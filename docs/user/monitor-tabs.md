@@ -85,8 +85,14 @@ count towards the session's bytes but not towards its message counts.
 **Recording Stopped** names the reason recording ended for the session:
 `malformed_frame`, or for a `permessage-deflate` stream
 `pmd_inflate_error` (it could not be inflated) or `pmd_inflate_ceiling`
-(it exceeded the decompression ceiling). The relay is unaffected in
-both cases: only the recording stops.
+(it exceeded the decompression ceiling). By default the relay is
+unaffected in both cases: only the recording stops, the session carries
+on and what follows is not recorded, which is the gap this field names.
+A tenant that turns on
+[**Close a WebSocket session when its recording stops**](tenant-settings.md#recording)
+has the session closed at that point instead; the client sees the
+connection close, and the session's **Recording Stopped** still names
+the reason.
 
 Sessions older than the live window are found on the
 [Search](app:/search?search_type=websocket_sessions) page's **WebSocket
@@ -331,7 +337,8 @@ tab (tenant admins) is rarely needed:
   an upstream CA named "<host> CA Certificate", described "Imported from
   SSL error". Offered only when the certificate was captured.
 - **Extract Cert from Host** connects to the host again, fetches its
-  certificate and saves it the same way.
+  certificate and saves it the same way. Offered only to a `tenant_admin`
+  of the tenant, since the connection leaves from the proxy's own host.
 
 The two that save a certificate only help a tenant that verifies with
 its own list: upstream CAs are consulted in **Verify with Custom CA

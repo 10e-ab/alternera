@@ -649,7 +649,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
       "regex" ->
         case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, value)
+          {:ok, regex} -> RegexCache.match_compiled?(regex, value)
           {:error, _} -> false
         end
 
@@ -691,7 +691,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
       "regex" ->
         case compile_regex(pattern) do
-          {:ok, regex} -> Regex.match?(regex, ip)
+          {:ok, regex} -> RegexCache.match_compiled?(regex, ip)
           {:error, _} -> false
         end
 
@@ -914,20 +914,13 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
     {:error, "Empty body"}
   end
 
+  # The body is traffic: `SafeXml` refuses a DOCTYPE and bounds the atoms a
+  # document may create before xmerl sees it.
   def parse_xml_body(body) when is_binary(body) do
-    # SweetXml.parse can throw or exit on invalid XML
-    import SweetXml, only: [parse: 1]
-    doc = parse(body)
-    {:ok, doc}
-  rescue
-    error ->
-      {:error, "XML parse error: #{inspect(error)}"}
-  catch
-    :exit, reason ->
-      {:error, "XML parse error: #{inspect(reason)}"}
-
-    :throw, reason ->
-      {:error, "XML parse error: #{inspect(reason)}"}
+    case ReactiveProxy.SafeXml.scan(body) do
+      {:ok, doc} -> {:ok, doc}
+      {:error, reason} -> {:error, "XML parse error: #{inspect(reason)}"}
+    end
   end
 
   def parse_xml_body(_body) do

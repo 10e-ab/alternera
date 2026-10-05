@@ -410,7 +410,7 @@ defmodule ReactiveProxyWeb.ServerCertificatesTabTest do
           name: "Referencing Site",
           hostnames: ["in-use-#{System.unique_integer([:positive])}.rp-test.example"],
           upstream_scheme: :http,
-          upstream_host: "10.0.0.12",
+          upstream_host: "origin.example",
           upstream_port: 8080,
           server_certificate_id: cert.id
         },

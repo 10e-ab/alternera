@@ -43,9 +43,10 @@ defmodule ReactiveProxy.Compression do
   # is a coding a mock is stored as.
   @serve_time_encodings ["gzip", "br", "zstd", "deflate"]
 
-  # Output buffer per NIF call for ezstd streaming decompression.
-  # The NIF iterates internally if a chunk decompresses to more than this,
-  # so this is a performance tuning value, not a correctness limit. 128 KB.
+  # Output buffer per NIF call for ezstd streaming decompression: one call
+  # decodes at most this much, and `zstd_decompress_segment/6` calls again
+  # for the rest. It is also the most a zstd decode can overrun its output
+  # budget by. 128 KB.
   @zstd_decompress_buf_size 131_072
 
   @doc """
@@ -382,9 +383,11 @@ defmodule ReactiveProxy.Compression do
       {:error, {:zstd_nif_crash, e}}
   end
 
-  # Input slice size for capped decompression. Small slices keep the
-  # per-call transient output bounded (worst case ≈ slice × max deflate
-  # ratio) — same trade the InspectionBuffer's incremental decode makes.
+  # Input slice size for capped decompression. For gzip and deflate small
+  # slices are what bounds the per-call transient output (worst case ≈ slice
+  # × the deflate ratio of ~1032). Brotli and zstd have no such ratio — a
+  # few bytes of either decode to megabytes — so their decoders take the
+  # output budget themselves (`decompress_slice/3`).
   @capped_decompress_slice 16 * 1024
 
   @doc """
@@ -396,7 +399,8 @@ defmodule ReactiveProxy.Compression do
   Feeds the input through the streaming decompressor in
   #{@capped_decompress_slice}-byte slices and aborts with
   `{:error, :decompressed_too_large}` once the output exceeds `max_bytes`.
-  Peak memory ≈ `max_bytes` + one slice's inflation.
+  Peak memory ≈ `max_bytes` + the overrun `streaming_decompress_chunk_capped/3`
+  documents.
 
   Input that stops before the end of its compressed stream — a truncated
   body — is `{:error, :incomplete_stream}`, never the part that decoded:
@@ -582,10 +586,25 @@ defmodule ReactiveProxy.Compression do
     e -> {:error, {:decompress_chunk_error, e}}
   end
 
-  def streaming_decompress_chunk({:brotli, decoder}, data) do
-    case brotli_decompress(decoder, data) do
-      {:ok, decompressed} ->
-        {:ok, IO.iodata_to_binary(decompressed), {:brotli, decoder}}
+  # No output budget: everything the chunk decodes to is returned. Traffic
+  # is decoded through `streaming_decompress_chunk_capped/3` instead.
+  def streaming_decompress_chunk({:brotli, _decoder} = stream, data),
+    do: decompress_slice(stream, data, :infinity)
+
+  def streaming_decompress_chunk({:zstd, %{ctx: _, frames: _}} = stream, data),
+    do: decompress_slice(stream, data, :infinity)
+
+  def streaming_decompress_chunk(_, _data) do
+    {:error, :invalid_stream_state}
+  end
+
+  # One slice through a decoder that stops once it has produced more than
+  # `budget` bytes: `{:capped, prefix, stream}` when it stopped with input
+  # still to decode, `{:ok, decoded, stream}` when the slice was consumed.
+  defp decompress_slice({:brotli, decoder} = stream, data, budget) do
+    case brotli_decompress(decoder, data, budget) do
+      {status, decompressed} when status in [:ok, :capped] ->
+        {status, IO.iodata_to_binary(decompressed), stream}
 
       {:error, reason} ->
         Logger.warning("[Compression] brotli decompress_chunk error: #{inspect(reason)}")
@@ -597,10 +616,11 @@ defmodule ReactiveProxy.Compression do
       {:error, {:brotli_chunk_error, e}}
   end
 
-  def streaming_decompress_chunk({:zstd, %{ctx: ctx, frames: frames} = zstd}, data) do
+  defp decompress_slice({:zstd, %{ctx: ctx, frames: frames} = zstd}, data, budget) do
     with {:ok, segments, frames} <- ZstdFrames.split(frames, data),
-         {:ok, decompressed} <- zstd_decompress_frames(ctx, segments, []) do
-      {:ok, decompressed, {:zstd, %{zstd | frames: frames}}}
+         {status, decompressed} when status in [:ok, :capped] <-
+           zstd_decompress_frames(ctx, segments, [], 0, budget) do
+      {status, IO.iodata_to_binary(decompressed), {:zstd, %{zstd | frames: frames}}}
     else
       {:error, reason} ->
         Logger.warning("[Compression] zstd decompress_chunk error: #{inspect(reason)}")
@@ -612,9 +632,13 @@ defmodule ReactiveProxy.Compression do
       {:error, {:zstd_chunk_error, e}}
   end
 
-  def streaming_decompress_chunk(_, _data) do
-    {:error, :invalid_stream_state}
-  end
+  defp decompress_slice(stream, data, _budget), do: streaming_decompress_chunk(stream, data)
+
+  defp within_budget(out, size, budget),
+    do: if(over_budget?(size, budget), do: {:capped, out, size}, else: :within_budget)
+
+  defp over_budget?(_size, :infinity), do: false
+  defp over_budget?(size, budget), do: size > budget
 
   # A brotli body is one stream (RFC 7932), and the NIF answers `:ok` when it
   # ends without saying whether input was left over. The stream ends inside
@@ -622,57 +646,130 @@ defmodule ReactiveProxy.Compression do
   # each chunk's last byte goes in a call of its own: a stream that ends
   # before it had bytes after its end. The price is one extra NIF call per
   # chunk, paid deliberately.
-  defp brotli_decompress(_decoder, <<>>), do: {:ok, <<>>}
+  defp brotli_decompress(_decoder, <<>>, _budget), do: {:ok, <<>>}
 
-  defp brotli_decompress(decoder, data) do
+  defp brotli_decompress(decoder, data, budget) do
     if :brotli_decoder.is_finished(decoder) do
       {:error, :trailing_data}
     else
       head_size = byte_size(data) - 1
       <<head::binary-size(^head_size), last::binary>> = data
 
-      with {:more, head_out} <- brotli_stream(decoder, head),
-           {_ok_or_more, last_out} <- brotli_stream(decoder, last) do
-        {:ok, [head_out | last_out]}
+      with {:more, head_out, size} <- brotli_stream(decoder, head, [], 0, budget),
+           :within_budget <- within_budget(head_out, size, budget),
+           {status, out, _size} when status in [:ok, :more] <-
+             brotli_stream(decoder, last, head_out, size, budget) do
+        {:ok, out}
       else
-        {:ok, _head_out} -> {:error, :trailing_data}
+        {:ok, _head_out, _size} -> {:error, :trailing_data}
+        {:capped, out, _size} -> {:capped, out}
         {:error, reason} -> {:error, reason}
       end
     end
   end
 
-  defp brotli_stream(decoder, data) do
-    case :brotli_decoder.stream(decoder, data) do
-      {status, out} when status in [:ok, :more] -> {status, out}
-      :error -> {:error, :invalid_data}
-      {:error, reason} -> {:error, reason}
+  # `:brotli_decoder.stream/2` loops until its input is consumed and returns
+  # all of the output, however much that is, so the steps are driven here.
+  # The decoder is given no output buffer: a step runs until its window is
+  # full, hands that over through `decoder_take_output/1` and says how much
+  # input is left. A window is 16 MiB at most (RFC 7932 §9.1), which is how
+  # far past `budget` a decode can get before this stops asking.
+  defp brotli_stream(decoder, data, acc, size, budget) do
+    result = :brotli_nif.decoder_decompress_stream(decoder, data)
+    {acc, size} = brotli_take_output(decoder, acc, size)
+
+    case result do
+      :ok ->
+        {:ok, acc, size}
+
+      {:more_input, _left} ->
+        {:more, acc, size}
+
+      {:more_output, left} ->
+        if over_budget?(size, budget) do
+          {:capped, acc, size}
+        else
+          rest = binary_part(data, byte_size(data) - left, left)
+          brotli_stream(decoder, rest, acc, size, budget)
+        end
+
+      :error ->
+        {:error, :invalid_data}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  # One call per frame segment from `ZstdFrames.split/2`: once libzstd
-  # finishes a frame, `:ezstd.decompress_streaming/2` returns and drops the
-  # rest of its input, so two frames in one call lose the second.
-  defp zstd_decompress_frames(_ctx, [], acc), do: {:ok, IO.iodata_to_binary(acc)}
+  defp brotli_take_output(decoder, acc, size) do
+    case :brotli_nif.decoder_take_output(decoder) do
+      <<>> -> {acc, size}
+      out -> brotli_take_output(decoder, [acc | out], size + byte_size(out))
+    end
+  end
 
-  defp zstd_decompress_frames(ctx, [segment | rest], acc) do
-    case :ezstd.decompress_streaming(ctx, segment) do
-      {:error, reason} -> {:error, reason}
-      out when is_list(out) or is_binary(out) -> zstd_decompress_frames(ctx, rest, [acc | out])
-      other -> {:error, {:unexpected_result, other}}
+  # One segment per frame from `ZstdFrames.split/2`: once libzstd finishes a
+  # frame the NIF returns and drops the rest of its input, so two frames in
+  # one call lose the second.
+  defp zstd_decompress_frames(_ctx, [], acc, _size, _budget), do: {:ok, acc}
+
+  defp zstd_decompress_frames(ctx, [segment | rest], acc, size, budget) do
+    if over_budget?(size, budget) do
+      {:capped, acc}
+    else
+      case zstd_decompress_segment(ctx, segment, 0, acc, size, budget) do
+        {:ok, acc, size} -> zstd_decompress_frames(ctx, rest, acc, size, budget)
+        capped_or_error -> capped_or_error
+      end
+    end
+  end
+
+  # `:ezstd.decompress_streaming/2` repeats this call up to 1000 times and
+  # returns everything, 128 MB for one segment, so the loop lives here and
+  # stops at `budget`. The NIF fills the context's buffer per call and says
+  # where in the segment it stopped.
+  defp zstd_decompress_segment(ctx, segment, offset, acc, size, budget) do
+    case :ezstd_nif.decompress_streaming_chunk(ctx, segment, offset) do
+      {:ok, out} ->
+        {:ok, [acc | out], size + byte_size(out)}
+
+      {:continue, out, next_offset} ->
+        size = size + byte_size(out)
+
+        if over_budget?(size, budget) do
+          {:capped, [acc | out]}
+        else
+          zstd_decompress_segment(ctx, segment, next_offset, [acc | out], size, budget)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+
+      other ->
+        {:error, {:unexpected_result, other}}
     end
   end
 
   @doc """
-  Bounded variant of `streaming_decompress_chunk/2` for capture-time
-  decompression: a single wire chunk can legally inflate ~1000× (zip bomb),
-  and the unbounded variant materializes all of that output in one call.
+  Bounded variant of `streaming_decompress_chunk/2`, for every decode of
+  traffic: a single wire chunk can legally inflate ~1000× as gzip and far
+  more as brotli or zstd, and the unbounded variant materializes all of that
+  output in one call.
 
   Feeds `data` through the stream in #{@capped_decompress_slice}-byte input
   slices and stops once more than `max_bytes` of decoded output has
-  accumulated for THIS call, returning `{:capped, decoded_prefix, stream}` —
-  the prefix may overshoot `max_bytes` by up to one slice's inflation. The
-  caller owns the stream on every return, including `{:error, _}` — typically
-  it calls `streaming_decompress_finish/1` on the non-`:ok` shapes.
+  accumulated for THIS call, returning `{:capped, decoded_prefix, stream}`.
+  The prefix overshoots `max_bytes` by at most:
+
+    * gzip, deflate — one slice's inflation, about 16 MiB;
+    * br — one decoder window, 16 MiB at most and whatever the stream
+      declares otherwise (4 MiB from the common encoders);
+    * zstd — one decoder buffer, #{@zstd_decompress_buf_size} bytes.
+
+  The caller owns the stream on every return, including `{:error, _}` —
+  typically it calls `streaming_decompress_finish/1` on the non-`:ok` shapes.
+  A `:capped` stream stopped with input undecoded: it can be finished, not
+  fed again.
   """
   @spec streaming_decompress_chunk_capped(term(), binary(), pos_integer()) ::
           {:ok, binary(), term()} | {:capped, binary(), term()} | {:error, term()}
@@ -688,7 +785,7 @@ defmodule ReactiveProxy.Compression do
     slice = min(byte_size(data), @capped_decompress_slice)
     <<chunk::binary-size(^slice), rest::binary>> = data
 
-    case streaming_decompress_chunk(stream, chunk) do
+    case decompress_slice(stream, chunk, max_bytes - size) do
       {:ok, out, stream} ->
         new_size = size + byte_size(out)
 
@@ -697,6 +794,9 @@ defmodule ReactiveProxy.Compression do
         else
           capped_chunk_loop(stream, rest, [acc, out], new_size, max_bytes)
         end
+
+      {:capped, out, stream} ->
+        {:capped, IO.iodata_to_binary([acc, out]), stream}
 
       {:error, reason} ->
         {:error, reason}

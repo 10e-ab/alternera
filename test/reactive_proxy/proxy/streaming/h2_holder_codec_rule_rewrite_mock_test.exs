@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.RoutingRuleTransformer
   alias ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Testing.{Test, TestMatcher}
@@ -71,6 +72,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest do
 
   test "the rewritten target alone does not match (pre-fix behavior)", ctx do
     assert :no_mock = H2HolderCodec.run_test_executor(ctx.state, ctx.rewritten, <<>>)
+  end
+
+  # `rewrite_host` with a port leaves `host: "127.0.0.1:8112"` AND
+  # `port: 8112` on the request. The rebuilt `:authority` appended the port a
+  # second time ("127.0.0.1:8112:8112"), which `extract_upstream_target/2`
+  # cannot parse, so every stream the rule matched was refused.
+  describe "a rewrite_host target with a port" do
+    test "becomes an :authority carrying the port once" do
+      original = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "app.test"},
+        {":path", "/x"}
+      ]
+
+      mutated =
+        RoutingRuleTransformer.apply_request_transformations(
+          %{
+            method: "GET",
+            scheme: "https",
+            host: "app.test",
+            port: 443,
+            path: "/x",
+            url: "https://app.test/x",
+            headers: %{"host" => "app.test"}
+          },
+          [
+            %{
+              request_transformations: [
+                %{"type" => "rewrite_host", "target_host" => "127.0.0.1:8112"}
+              ]
+            }
+          ]
+        )
+
+      built = H2HolderCodec.rule_request_to_h2_headers(mutated, original)
+
+      assert {":authority", "127.0.0.1:8112"} in built
+    end
   end
 
   describe "rule-authored header names" do

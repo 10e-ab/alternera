@@ -146,6 +146,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
     end
   end
 
+  describe "request_target/1" do
+    test "returns the target as written, whatever its form" do
+      assert H1Grammar.request_target("GET /a?b=c HTTP/1.1") == "/a?b=c"
+
+      assert H1Grammar.request_target("GET http://h.example/a HTTP/1.1\r\n") ==
+               "http://h.example/a"
+
+      assert H1Grammar.request_target("OPTIONS * HTTP/1.1") == "*"
+    end
+
+    test "is nil when the line does not have three components" do
+      assert H1Grammar.request_target("GET /") == nil
+      assert H1Grammar.request_target("GET / a HTTP/1.1") == nil
+      assert H1Grammar.request_target(nil) == nil
+    end
+  end
+
+  describe "served_request_target?/1" do
+    test "admits origin-form, `*` and http(s) absolute-form" do
+      assert H1Grammar.served_request_target?("/")
+      assert H1Grammar.served_request_target?("/a?b=c")
+      assert H1Grammar.served_request_target?("*")
+      assert H1Grammar.served_request_target?("http://h.example/a")
+      assert H1Grammar.served_request_target?("https://h.example/a")
+    end
+
+    test "refuses every other form" do
+      refute H1Grammar.served_request_target?("ws://h.example/a")
+      refute H1Grammar.served_request_target?("HTTP://h.example/a")
+      refute H1Grammar.served_request_target?("h.example:80")
+      refute H1Grammar.served_request_target?("a")
+      refute H1Grammar.served_request_target?("")
+      refute H1Grammar.served_request_target?(nil)
+    end
+  end
+
   describe "forbidden_trailer_field?/1" do
     # One list, two answers: `H1ChunkedDecoder` REFUSES a message carrying one
     # of these in a trailer section (the H1 -> H1 path replays raw bytes, so
@@ -194,6 +230,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
     test "non-binary input is not forbidden" do
       refute H1Grammar.forbidden_trailer_field?(nil)
       refute H1Grammar.forbidden_trailer_field?(:content_length)
+    end
+  end
+
+  describe "connect_host?/1" do
+    test "accepts DNS names and IP literals" do
+      assert H1Grammar.connect_host?("example.com")
+      assert H1Grammar.connect_host?("Example.COM")
+      assert H1Grammar.connect_host?("mq-eu-central-1.eu1.platform.example.com")
+      assert H1Grammar.connect_host?("under_score.example.com")
+      assert H1Grammar.connect_host?("example.com.")
+      assert H1Grammar.connect_host?("localhost")
+      assert H1Grammar.connect_host?("xn--bcher-kva.example")
+      assert H1Grammar.connect_host?("127.0.0.1")
+      # An IPv6 literal arrives with its brackets already peeled.
+      assert H1Grammar.connect_host?("::1")
+      assert H1Grammar.connect_host?("2001:db8::8a2e:370:7334")
+    end
+
+    test "refuses bytes no hostname carries" do
+      # Not valid UTF-8: `String.to_charlist/1` raises on it, which is what
+      # took the certificate manager down.
+      refute H1Grammar.connect_host?(<<0xFF, ".a.b.c">>)
+      refute H1Grammar.connect_host?("bücher.example")
+      refute H1Grammar.connect_host?("a b.example")
+      refute H1Grammar.connect_host?("a\0b.example")
+      refute H1Grammar.connect_host?("a\r\nb.example")
+      refute H1Grammar.connect_host?("user@example.com")
+      refute H1Grammar.connect_host?("example.com/path")
+      refute H1Grammar.connect_host?("*.example.com")
+      refute H1Grammar.connect_host?("fe80::1%eth0")
+      refute H1Grammar.connect_host?("not:an:address")
+    end
+
+    test "refuses empty, dots-only, overlong and non-binary input" do
+      refute H1Grammar.connect_host?("")
+      refute H1Grammar.connect_host?(".")
+      refute H1Grammar.connect_host?("..")
+      refute H1Grammar.connect_host?(String.duplicate("a", 254))
+      assert H1Grammar.connect_host?(String.duplicate("a", 253))
+      refute H1Grammar.connect_host?(nil)
+      refute H1Grammar.connect_host?(~c"example.com")
     end
   end
 end

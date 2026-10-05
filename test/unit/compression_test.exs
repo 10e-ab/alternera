@@ -499,6 +499,63 @@ defmodule ReactiveProxy.CompressionTest do
     end
   end
 
+  describe "streaming_decompress_chunk_capped/3 output bound" do
+    # One chunk smaller than an input slice that inflates far past the
+    # budget: slicing the input does not bound it, the decoder has to stop.
+    @inflated 32 * 1024 * 1024
+    @budget 1024 * 1024
+
+    for {encoding, opts, step} <- [
+          # A brotli decoder yields at most one window per step, and RFC 7932
+          # caps the window at 16 MiB.
+          {"br", [brotli_quality: 5], 16 * 1024 * 1024},
+          # The zstd context decodes into a 128 KiB buffer.
+          {"zstd", [], 128 * 1024}
+        ] do
+      test "#{encoding}: decoding stops within one decoder step of the budget" do
+        {:ok, chunk} =
+          Compression.compress(
+            :binary.copy(<<0>>, @inflated),
+            unquote(encoding),
+            unquote(opts)
+          )
+
+        assert byte_size(chunk) < 16 * 1024
+
+        {:ok, stream} = Compression.streaming_decompress_init(unquote(encoding))
+
+        assert {:capped, prefix, _stream} =
+                 Compression.streaming_decompress_chunk_capped(stream, chunk, @budget)
+
+        assert byte_size(prefix) > @budget
+        assert byte_size(prefix) <= @budget + unquote(step)
+        assert prefix == :binary.copy(<<0>>, byte_size(prefix))
+      end
+
+      test "#{encoding}: under the budget the output is what the uncapped decoder returns" do
+        plain = :crypto.strong_rand_bytes(300_000) <> :binary.copy("abc", 200_000)
+        {:ok, body} = Compression.compress(plain, unquote(encoding), unquote(opts))
+
+        for piece <- [byte_size(body), 40_000, 1_000] do
+          {:ok, stream} = Compression.streaming_decompress_init(unquote(encoding))
+
+          {decoded, stream} =
+            body
+            |> chunk_every_bytes(piece)
+            |> Enum.reduce({[], stream}, fn chunk, {acc, stream} ->
+              assert {:ok, out, stream} =
+                       Compression.streaming_decompress_chunk_capped(stream, chunk, 2_000_000)
+
+              {[acc, out], stream}
+            end)
+
+          assert IO.iodata_to_binary(decoded) == plain
+          assert :ok = Compression.streaming_decompress_finish(stream)
+        end
+      end
+    end
+  end
+
   defp compress_parts(parts, encoding) do
     Enum.map_join(parts, fn part ->
       {:ok, compressed} = Compression.compress(part, encoding)

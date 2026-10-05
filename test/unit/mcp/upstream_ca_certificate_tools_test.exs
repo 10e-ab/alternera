@@ -56,4 +56,35 @@ defmodule ReactiveProxy.Mcp.UpstreamCaCertificateToolsTest do
     assert Exception.message(error) =~ "Failed to create: No certificate found in PEM data"
     assert Ash.read!(UpstreamCaCertificate, tenant: tenant.id, authorize?: false) == []
   end
+
+  test "stores a normalised pinned_host and returns it from create and list", %{tenant: tenant} do
+    assert {:ok, cert} =
+             run(
+               :create_upstream_ca_cert,
+               %{
+                 name: "Pinned",
+                 cert_pem: Fixtures.test_ca_cert_pem(),
+                 pinned_host: " App.Example.com. "
+               },
+               tenant
+             )
+
+    assert cert.pinned_host == "app.example.com"
+
+    assert {:ok, %{upstream_ca_certificates: [listed]}} =
+             run(:list_upstream_ca_certs, %{}, tenant)
+
+    assert listed.pinned_host == "app.example.com"
+  end
+
+  test "pinned_host is nil when the argument is omitted", %{tenant: tenant} do
+    assert {:ok, cert} =
+             run(
+               :create_upstream_ca_cert,
+               %{name: "Plain", cert_pem: Fixtures.test_ca_cert_pem()},
+               tenant
+             )
+
+    assert cert.pinned_host == nil
+  end
 end

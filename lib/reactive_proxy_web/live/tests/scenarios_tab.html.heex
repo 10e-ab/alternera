@@ -1,4 +1,4 @@
-<div>
+<div id="scenarios-tab">
   <div class="flex justify-end"></div>
   <%!-- Filter Panel --%>
   <.reactive_filter_panel
@@ -239,7 +239,11 @@
                   class="w-36 flex-shrink-0 px-6 py-4 whitespace-nowrap text-center text-sm font-medium"
                   data-no-expand
                 >
+                  <%!-- A manual run spends the credentials of a matching auth
+                       profile, so it needs the role that creates tests. --%>
                   <button
+                    :if={@can_create_test}
+                    id={"run-scenario-#{scenario.id}"}
                     phx-click="run_scenario"
                     phx-target={@myself}
                     phx-value-scenario-id={scenario.id}

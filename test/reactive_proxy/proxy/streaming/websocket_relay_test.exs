@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
+  alias ReactiveProxy.Proxy.WebSocketFrameRecorder
 
   describe "byte equality both directions" do
     setup :sockets
@@ -196,6 +197,64 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     end
   end
 
+  # H1-6 of docs/PROXY_SECURITY_REVIEW.md. The recorder gives up on a
+  # session it cannot parse (here: a client frame with no mask) and the relay
+  # used to go on copying whatever the tenant wanted, so a peer could switch
+  # its own recording off.
+  describe "a recorder that stops" do
+    setup :sockets
+
+    defp client_recorder do
+      WebSocketFrameRecorder.new("relay-test-session", :client_to_server,
+        record_fun: fn _session, _direction, _type, _payload, _opts -> :ok end
+      )
+    end
+
+    # A client frame must be masked; this one is not.
+    @unmasked_text <<0x81, 0x02, "hi">>
+
+    test "with close_on_recording_stop the session is closed", ctx do
+      {_pid, ref} =
+        start_relay(ctx.inbound, ctx.upstream,
+          c2u_recorder: client_recorder(),
+          close_on_recording_stop: true
+        )
+
+      :ok = :gen_tcp.send(ctx.client, @unmasked_text)
+
+      summary = await_relay(ref, 2_000)
+      assert summary.close_reason == :recording_stopped
+
+      # Both peers see the connection end.
+      assert {:error, :closed} = :gen_tcp.recv(ctx.client, 0, 1_000)
+      assert drain_until_closed(ctx.server) == :closed
+    end
+
+    test "without it the session goes on, unrecorded", ctx do
+      {_pid, ref} = start_relay(ctx.inbound, ctx.upstream, c2u_recorder: client_recorder())
+
+      :ok = :gen_tcp.send(ctx.client, @unmasked_text)
+      assert {:ok, @unmasked_text} = :gen_tcp.recv(ctx.server, byte_size(@unmasked_text), 1_000)
+
+      # Still relaying after the recorder gave up.
+      :ok = :gen_tcp.send(ctx.client, "more")
+      assert {:ok, "more"} = :gen_tcp.recv(ctx.server, 4, 1_000)
+
+      :gen_tcp.close(ctx.client)
+      :gen_tcp.close(ctx.server)
+      summary = await_relay(ref, 2_000)
+      refute summary.close_reason == :recording_stopped
+    end
+
+    defp drain_until_closed(sock) do
+      case :gen_tcp.recv(sock, 0, 1_000) do
+        {:ok, _bytes} -> drain_until_closed(sock)
+        {:error, :closed} -> :closed
+        {:error, other} -> other
+      end
+    end
+  end
+
   # --- helpers ---
 
   defp setup_pair do
@@ -255,7 +314,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
     %{inbound: inbound, client: client, upstream: upstream, server: server}
   end
 
-  defp start_relay(inbound, upstream) do
+  defp start_relay(inbound, upstream, relay_opts \\ []) do
     test_pid = self()
     ref = make_ref()
 
@@ -267,7 +326,9 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketRelayTest do
             # these tests assert byte-faithful relaying and teardown, not the
             # length of the half-close window, so waiting the full grace on every
             # teardown just adds ~2s of dead time per test.
-            result = WebSocketRelay.relay(in_sock, up_sock, drain_timeout_ms: 100)
+            result =
+              WebSocketRelay.relay(in_sock, up_sock, [drain_timeout_ms: 100] ++ relay_opts)
+
             send(test_pid, {reply_ref, result})
         after
           5_000 -> :ok

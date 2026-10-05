@@ -11,8 +11,7 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
 
   @events [
     [:reactive_proxy, :passthrough, :connection],
-    [:reactive_proxy, :passthrough, :http],
-    [:reactive_proxy, :passthrough, :fallback]
+    [:reactive_proxy, :passthrough, :http]
   ]
 
   @doc """
@@ -50,9 +49,6 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
 
         [:reactive_proxy, :passthrough, :http] ->
           handle_http_event(measurements, metadata)
-
-        [:reactive_proxy, :passthrough, :fallback] ->
-          handle_fallback_event(measurements, metadata)
 
         _ ->
           Logger.warning("Unhandled telemetry event: #{inspect(event_name)}")
@@ -97,26 +93,6 @@ defmodule ReactiveProxy.Telemetry.PassthroughMetrics do
       bytes_received: measurements[:bytes_received] || 0,
       response_time_us: measurements[:response_time_us] || 0,
       status_code: metadata[:status_code]
-    }
-
-    PassthroughStatsCollector.record_passthrough_request(metadata[:tenant_id], metrics)
-  end
-
-  defp handle_fallback_event(measurements, metadata) do
-    metrics = %{
-      host: metadata[:host],
-      port: metadata[:port],
-      client_ip: metadata[:client_ip],
-      timestamp: metadata[:timestamp] || System.system_time(:millisecond),
-      # Must use :type field to match update_stats pattern in PassthroughStatsCollector
-      type: :https_fallback,
-      stats_type: :fallback,
-      connection_count: measurements[:count] || 1,
-      request_count: 0,
-      bytes_sent: measurements[:bytes_sent] || 0,
-      bytes_received: measurements[:bytes_received] || 0,
-      response_time_us: measurements[:response_time_us] || 0,
-      reason: metadata[:reason]
     }
 
     PassthroughStatsCollector.record_passthrough_request(metadata[:tenant_id], metrics)

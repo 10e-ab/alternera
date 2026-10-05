@@ -452,7 +452,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "recording_mode" => atom_to_string(tenant.recording_mode),
       "recorded_hosts" => tenant.recorded_hosts || [],
       "ignored_hosts" => tenant.ignored_hosts || [],
-      "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || []
+      "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || [],
+      "websocket_close_on_recording_stop" => tenant.websocket_close_on_recording_stop
     }
   end
 

@@ -916,9 +916,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   # check first (`after 0`) so unpaused streaming pays no cost; once a
   # `:flow_paused` is seen, block for the matching `:flow_resumed`. Pause/resume
   # strictly alternate (codec-side `bridge_flow_paused` set), so a lone
-  # `:flow_resumed` can never sit stale ahead of a real pause. No timeout: the
-  # spawn_link to the codec tears us down if it dies, and the codec always
-  # resumes on drain or RSTs (killing us) on abort — so we can't hang.
+  # `:flow_resumed` can never sit stale ahead of a real pause. No timeout here:
+  # the spawn_link to the codec tears us down if it dies, and the codec either
+  # resumes on drain or kills us — on an abort, and when the queue that paused
+  # us has sent nothing for the inbound send timeout
+  # (`H2HolderCodec.check_send_stall/2`). The deadline lives there because the
+  # codec is the one that can see the client's window.
   defp wait_if_flow_paused do
     receive do
       :flow_paused -> block_until_flow_resumed()

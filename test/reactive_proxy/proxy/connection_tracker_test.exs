@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
       :ets.delete(:proxy_connections)
     end
 
-    if :ets.info(:proxy_connection_tenants, :name) != :undefined do
-      :ets.delete(:proxy_connection_tenants)
+    for table <- [:proxy_connection_tenants, :proxy_connection_sites] do
+      if :ets.info(table, :name) != :undefined, do: :ets.delete(table)
     end
 
     ConnectionTracker.init_table()
@@ -189,6 +189,102 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
     test "returns 0 and does nothing for a tenant with no connections" do
       assert ConnectionTracker.close_tenant("tenant-none") == 0
+    end
+  end
+
+  # A reverse connection is pinned to one site for its life. The site tag is
+  # what lets the connection be found when that site stops being served.
+  describe "site tags" do
+    test "set_site/2 tags a tracked connection; nil and unknown connections are no-ops" do
+      conn_id = unique_id()
+      ConnectionTracker.register(conn_id, spawn_idle())
+
+      assert ConnectionTracker.set_site(conn_id, nil) == true
+      assert ConnectionTracker.site_of(conn_id) == nil
+
+      ConnectionTracker.set_site(conn_id, "site-a")
+      assert ConnectionTracker.site_of(conn_id) == "site-a"
+
+      assert ConnectionTracker.set_site(:gone, "site-a") == true
+      assert ConnectionTracker.site_of(:gone) == nil
+    end
+
+    test "the tag goes wherever the row goes" do
+      [unregistered, by_pid, stale] = for _ <- 1..3, do: unique_id()
+      dead = spawn(fn -> :ok end)
+
+      for {id, pid} <- [{unregistered, spawn_idle()}, {by_pid, dead}, {stale, spawn_idle()}] do
+        ConnectionTracker.register(id, pid)
+        ConnectionTracker.set_site(id, "site-a")
+      end
+
+      ConnectionTracker.unregister(unregistered)
+      ConnectionTracker.cleanup_by_pid(dead)
+      [{^stale, stale_pid, _, type, target}] = :ets.lookup(:proxy_connections, stale)
+      :ets.insert(:proxy_connections, {stale, stale_pid, 0, type, target})
+      ConnectionTracker.cleanup_stale()
+
+      assert :ets.tab2list(:proxy_connection_sites) == []
+    end
+  end
+
+  describe "close_sites_not_in/2" do
+    test "closes the connections of sites that are not served, by drain target" do
+      h2 = spawn_mailbox_forwarder(self(), :h2)
+      ws = spawn_mailbox_forwarder(self(), :ws)
+      bare = spawn_idle()
+      served = spawn_idle()
+      forward = spawn_idle()
+
+      for {pid, target, site} <- [
+            {h2, {:http2, h2}, "site-gone"},
+            {ws, {:websocket, ws}, "site-gone"},
+            {bare, nil, "site-also-gone"},
+            {served, nil, "site-served"},
+            # A forward-door connection has no site and is never touched.
+            {forward, nil, nil}
+          ] do
+        id = unique_id()
+        ConnectionTracker.register(id, pid)
+        ConnectionTracker.set_shutdown_target(id, target)
+        ConnectionTracker.set_site(id, site)
+      end
+
+      bare_ref = Process.monitor(bare)
+
+      assert ConnectionTracker.close_sites_not_in(["site-served"], 60_000) == 3
+
+      assert_receive {:h2, :graceful_shutdown}
+      assert_receive {:ws, :graceful_shutdown}
+      assert_receive {:DOWN, ^bare_ref, :process, ^bare, :killed}
+      assert Process.alive?(served)
+      assert Process.alive?(forward)
+    end
+
+    test "kills what is still alive once the grace has passed" do
+      h2 = spawn_mailbox_forwarder(self(), :h2)
+      id = unique_id()
+      ConnectionTracker.register(id, h2)
+      ConnectionTracker.set_shutdown_target(id, {:http2, h2})
+      ConnectionTracker.set_site(id, "site-gone")
+      ref = Process.monitor(h2)
+
+      assert ConnectionTracker.close_sites_not_in([], 50) == 1
+
+      assert_receive {:h2, :graceful_shutdown}
+      assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
+      assert ConnectionTracker.get_info(id) == :not_found
+      assert ConnectionTracker.site_of(id) == nil
+    end
+
+    test "does nothing while every tagged site is served" do
+      id = unique_id()
+      pid = spawn_idle()
+      ConnectionTracker.register(id, pid)
+      ConnectionTracker.set_site(id, "site-served")
+
+      assert ConnectionTracker.close_sites_not_in(["site-served"]) == 0
+      assert Process.alive?(pid)
     end
   end
 

@@ -33,6 +33,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     recorded_hosts: ["api.example.com"],
     ignored_hosts: ["cdn.example.com"],
     save_large_payload_to_file_domains: ["files.example.com"],
+    websocket_close_on_recording_stop: true,
     # protocol + ssl
     outbound_protocol_preference: :http2,
     inbound_protocol_preference: :http2,

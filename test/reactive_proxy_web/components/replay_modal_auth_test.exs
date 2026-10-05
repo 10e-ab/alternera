@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
   @moduledoc """
   Tests for host-bound authorization in the Replay modal (025 T022/T024):
 
-    * indicator visibility keyed to `AuthHostMatcher.match/2` (present only for
+    * indicator visibility keyed to `AuthHostMatcher.match_url/2` (present only for
       an enabled matching profile; absent for no-match/disabled-only), and
       live recompute as the URL's host is edited (FR-023);
     * the header-injection seam `ReplayModal.resolve_outgoing_headers/4`

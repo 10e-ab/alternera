@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.H1Connection
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
   alias ReactiveProxy.SSL.CertificateVerifier
 
@@ -34,6 +35,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
   @settings_initial_window_size 0x4
+  @settings_max_header_list_size 0x6
 
   # Cap (and error-path default) for our advertised
   # SETTINGS_INITIAL_WINDOW_SIZE — the per-stream receive window the peer may
@@ -126,23 +128,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # CONNECT tunnel does — otherwise a request to `169.254.169.254` (cloud
     # metadata) or any private/loopback address would be forwarded unchecked.
     #
-    # Exception (feature 026): reverse-proxy holders dial the site's
-    # operator-configured `fixed_upstream` (validated at ingress, NOT
-    # client-controlled) and legitimately front internal/private origins, so the
-    # client-SSRF guard does not apply. `reverse_trusted?` is part of the H2
-    # holder key (see H2ConnectionHolder), so a forward request can never reuse a
-    # reverse-trusted holder and inherit the bypass.
+    # A reverse-proxy holder dials the site's `fixed_upstream`, which a tenant
+    # admin typed, not the client. It gets the guard's reverse check
+    # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+    # upstreams are for the allowlist to admit, and a link-local or metadata
+    # address is refused even there. `reverse_trusted?` is part of the H2
+    # holder key (see H2ConnectionHolder), so a forward request never reuses a
+    # holder that was dialed under the reverse check.
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
+    #
+    # The guard answers with the addresses it checked, and those are what
+    # `connect/6` dials; `host` stays the name for SNI, certificate
+    # verification and logging.
     ssrf_result =
-      if Keyword.get(opts, :reverse_trusted?, false),
-        do: :ok,
-        else: ssrf_check(host, port, ssrf_allowlist)
+      ssrf_check(host, port, ssrf_allowlist, Keyword.get(opts, :reverse_trusted?, false))
 
     # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
     # own listeners. Runs REGARDLESS of reverse_trusted? — a reverse
     # `fixed_upstream` of loopback:8443 must not recurse into the reverse
-    # ingress's own H2 listener even though its SSRF check is skipped. (H1 has
+    # ingress's own H2 listener where the allowlist admits loopback. (H1 has
     # the equivalent guard; the streaming H2 path previously had none.)
     self_loop_result =
       if SelfLoopGuard.points_to_self?(host, port) do
@@ -162,8 +167,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     dial_started_us = System.monotonic_time(:microsecond)
 
     with :ok <- self_loop_result,
-         :ok <- ssrf_result,
-         {:ok, socket, tcp_connect_us} <- connect(host, port, scheme, opts, connect_timeout) do
+         {:ok, targets} <- ssrf_result,
+         {:ok, socket, tcp_connect_us} <-
+           connect(host, targets, port, scheme, opts, connect_timeout) do
       emit_upstream_handshake(
         scheme,
         System.monotonic_time(:microsecond) - dial_started_us - tcp_connect_us,
@@ -216,10 +222,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   defp close_socket(socket, :https), do: :ssl.close(socket)
   defp close_socket(socket, :http), do: :gen_tcp.close(socket)
 
-  defp ssrf_check(host, port, allowlist) do
-    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
-      :ok ->
-        :ok
+  defp ssrf_check(host, port, allowlist, reverse_trusted?) do
+    checked =
+      if reverse_trusted?,
+        do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: allowlist),
+        else: SsrfProtection.resolve_connection(host, port, allowlist: allowlist)
+
+    case checked do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning("[H2Connector] SSRF block #{host}:#{port}: #{inspect(reason)}")
@@ -283,19 +294,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
   ## ── connect ─────────────────────────────────────────────────────────────
 
-  defp connect(host, port, :http, _opts, timeout) do
-    host_charlist = String.to_charlist(host)
+  defp connect(_host, targets, port, :http, _opts, timeout) do
     started = System.monotonic_time(:microsecond)
 
-    case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+    case SsrfProtection.connect_tcp(targets, port, tcp_connect_options(), timeout) do
       {:ok, socket} -> {:ok, socket, System.monotonic_time(:microsecond) - started}
       {:error, _} = err -> err
     end
   end
 
-  defp connect(host, port, :https, opts, timeout) do
-    host_charlist = String.to_charlist(host)
-
+  defp connect(host, targets, port, :https, opts, timeout) do
     case build_tls_opts(host, opts) do
       {:ok, tls_opts} ->
         # Two-phase connect (TCP, then TLS upgrade) so the TCP connect time
@@ -305,7 +313,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
         # tls_opts (see build_tls_opts/2).
         started = System.monotonic_time(:microsecond)
 
-        case :gen_tcp.connect(host_charlist, port, tcp_connect_options(), timeout) do
+        case SsrfProtection.connect_tcp(targets, port, tcp_connect_options(), timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 
@@ -327,7 +335,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
 
               {:error, reason} ->
                 _ = :gen_tcp.close(tcp_socket)
-                classify_connect_error(reason, host, Keyword.get(opts, :client_identity_fp))
+
+                reason
+                |> CertificateVerifier.scrub_connect_error()
+                |> classify_connect_error(host, Keyword.get(opts, :client_identity_fp))
             end
 
           {:error, _} = err ->
@@ -532,12 +543,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     end
   end
 
-  # `nil` tenant carries no policy to resolve; keep the pre-existing behavior.
-  # `get_ssl_options_with_identity/2` already returns {:ok,_,_} | {:error,_} —
-  # an {:error,_} (tenant missing / DB error / build failure, NOT the benign
-  # no-CA case) now fails the connection closed rather than downgrading to
-  # verify_none.
-  defp tenant_tls_opts(nil, _host), do: {:ok, [verify: :verify_none], nil}
+  # `nil` tenant carries no policy to resolve, so it gets the default one:
+  # the peer verified against the system roots and for the hostname
+  # (`CertificateVerifier.default_ssl_options/1`). It used to be dialled with
+  # verify_none. `get_ssl_options_with_identity/2` already returns
+  # {:ok,_,_} | {:error,_} — an {:error,_} (tenant missing / DB error / build
+  # failure, NOT the benign no-CA case) fails the connection closed rather
+  # than downgrading to verify_none.
+  defp tenant_tls_opts(nil, host),
+    do: {:ok, CertificateVerifier.default_ssl_options(host), nil}
 
   defp tenant_tls_opts(tenant_id, host) when is_binary(tenant_id) and is_binary(host) do
     CertificateVerifier.get_ssl_options_with_identity(tenant_id, host)
@@ -551,7 +565,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # aren't throttled to 65_535/RTT. The holder's lazy WINDOW_UPDATE
     # crediting (every ~32 KB drained) keeps the window replenished; the
     # larger initial value just stops the window from being the bottleneck.
-    settings_payload = <<@settings_initial_window_size::16, stream_recv_window::32>>
+    # SETTINGS_MAX_HEADER_LIST_SIZE is the limit the holder's decoder puts on
+    # a response header list (`H2HpackCodecPair.decode/2`).
+    settings_payload =
+      <<@settings_initial_window_size::16, stream_recv_window::32,
+        @settings_max_header_list_size::16, H2HpackCodecPair.max_header_list_size()::32>>
+
     settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 
     do_send(socket, scheme, [@h2_preface, settings_frame])

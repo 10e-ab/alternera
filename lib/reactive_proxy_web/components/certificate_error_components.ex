@@ -33,6 +33,11 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
     doc:
       "Whether an expanded row offers the remedies and the Show connection button. Their events are handled by the monitor's SSL Errors tab, so a page without those handlers passes false."
 
+  attr :can_extract, :boolean,
+    default: false,
+    doc:
+      "Whether the remedies include Extract Cert from Host, which makes the proxy host dial the row's host. The monitor's SSL Errors tab reads the user's role once and passes it here."
+
   attr :target, :any,
     default: nil,
     doc: "Optional phx-target for events (e.g. @myself for LiveComponent)"
@@ -106,6 +111,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
           timezone={@timezone}
           target={@target}
           actions={@actions}
+          can_extract={@can_extract}
         />
       </:expanded>
     </.reactive_expandable_table>
@@ -125,6 +131,10 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
   attr :actions, :boolean,
     default: true,
     doc: "Show the remedies menu and the Show connection button (see certificate_error_table/1)"
+
+  attr :can_extract, :boolean,
+    default: false,
+    doc: "Offer Extract Cert from Host among the remedies (see certificate_error_table/1)"
 
   def certificate_error_details(assigns) do
     ~H"""
@@ -188,6 +198,7 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
                 Import Certificate
               </button>
               <button
+                :if={@can_extract}
                 type="button"
                 data-no-expand
                 phx-click="extract_certificate"

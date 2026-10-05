@@ -24,9 +24,12 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
   import ReactiveProxy.SecureIngressTestHelpers
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestMatcher
 
   @moduletag :integration
   @moduletag :use_traffic_repo
@@ -92,6 +95,65 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
       end,
       timeout: 10_000
     )
+  end
+
+  # A preface carries no headers, so a registered source address is all the
+  # front door has. The identity it resolves has to reach the codec, as it
+  # does on HTTP/1.1 and on the TLS leg; handed none, the codec treated the
+  # connection as anonymous and ignored the test-control headers of a proxy
+  # user that is opted in to them. Seen from outside: an UPDATE request goes
+  # past a matching mock to the origin, so the real response can be recorded.
+  test "a connection authenticated by its source address is served as that proxy user", ctx do
+    by_address =
+      create_proxy_user(ctx.tenant, %{
+        auth_methods: [:ip],
+        auth_match: :any,
+        test_control_headers: true
+      })
+
+    create_proxy_ip(by_address, ctx.tenant, "127.0.0.1")
+    # The address cache is node-wide: no later test may find this row in it.
+    on_exit(&Authenticator.clear_ip_cache/0)
+
+    create_mock!(ctx.tenant, "/mocked")
+
+    # Baseline: the address authenticates, and the mock answers.
+    sock = connect!(ctx.port)
+    send_h2_request!(sock, ctx.origin.port, nil, path: "/mocked")
+    assert recv_h2_status(sock) == {:ok, "200"}
+    assert dials(ctx.origin) == 0
+    :gen_tcp.close(sock)
+
+    sock = connect!(ctx.port)
+
+    send_h2_request!(sock, ctx.origin.port, nil,
+      path: "/mocked",
+      extra: [{"reactive-proxy-test-id", "update-me"}, {"reactive-proxy-test-update", "mock"}]
+    )
+
+    assert recv_h2_status(sock) == {:ok, "200"}
+
+    assert dials(ctx.origin) == 1,
+           "the opted-in proxy user's UPDATE request must reach the origin, not the mock"
+
+    :gen_tcp.close(sock)
+  end
+
+  # FWD-5 of docs/PROXY_SECURITY_REVIEW.md: a connection nobody has
+  # identified counts against the node's budget of such connections, and
+  # stops counting once it has an identity.
+  test "a connection counts as unauthenticated until its credentials are accepted", ctx do
+    ConnectionAdmission.reset_unauthenticated_counts()
+    on_exit(&ConnectionAdmission.reset_unauthenticated_counts/0)
+
+    sock = connect!(ctx.port)
+    assert_eventually(fn -> ConnectionAdmission.unauthenticated_connection_count() == 1 end)
+
+    send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+    assert recv_h2_status(sock) == {:ok, "200"}
+    assert ConnectionAdmission.unauthenticated_connection_count() == 0
+
+    :gen_tcp.close(sock)
   end
 
   test "wrong credentials are refused and never reach the origin", ctx do
@@ -172,21 +234,46 @@ defmodule ReactiveProxy.Integration.ForwardProxyH2cAuthTest do
 
   defp basic(username, password), do: "Basic " <> Base.encode64("#{username}:#{password}")
 
+  # A mock that answers every GET of `path` from the proxy.
+  defp create_mock!(tenant, path) do
+    Test
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "GET #{path}",
+      type: :mock,
+      enabled: true,
+      priority: 100,
+      conditions: %{
+        "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+        "2" => %{"type" => "path", "pattern" => path, "operator" => "equals", "enabled" => true}
+      },
+      status_code: 200,
+      response_text_body: "served-by-mock",
+      response_headers: %{"content-type" => "text/plain"}
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+  end
+
   defp connect!(port) do
     {:ok, sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
     sock
   end
 
-  defp send_h2_request!(sock, origin_port, proxy_auth) do
+  defp send_h2_request!(sock, origin_port, proxy_auth, opts \\ []) do
     authority = "127.0.0.1:#{origin_port}"
+    path = Keyword.get(opts, :path, "/h2c-auth-#{System.unique_integer([:positive])}")
 
-    headers = [
-      {":method", "GET"},
-      {":scheme", "http"},
-      {":authority", authority},
-      {":path", "/h2c-auth-#{System.unique_integer([:positive])}"},
-      {"host", authority}
-    ]
+    headers =
+      [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", authority},
+        {":path", path},
+        {"host", authority}
+      ] ++ Keyword.get(opts, :extra, [])
 
     headers =
       if proxy_auth, do: headers ++ [{"proxy-authorization", proxy_auth}], else: headers

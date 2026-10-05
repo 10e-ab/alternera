@@ -184,7 +184,7 @@ it. `system_test/setup_tenants.exs` creates the seeded keys.
 The target also has to be allowed to dial the suite's upstreams. The
 system and load suites start their mock servers beside the runner and ask
 the proxy for them as `localhost`, and every upstream dial goes through
-`Proxy.SsrfProtection.validate_connection/3`, which refuses loopback,
+`Proxy.SsrfProtection.resolve_connection/3`, which refuses loopback,
 private and link-local addresses unless the requested host name is in
 `:ssrf_connect_allowlist`. The match is on the name as written, before any
 resolution. `config/dev.exs` and `config/test.exs` list `localhost` and

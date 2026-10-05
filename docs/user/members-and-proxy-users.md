@@ -254,6 +254,27 @@ and an **Authentication** summary such as "all of: Password + Cert".
 The hash is stored; the password is not, and there is no way to read it
 back.
 
+**Test-control headers**, off by default, lets requests that
+authenticate as this user create, update and delete the tenant's tests
+with the `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+([creating tests with headers](tests.md#creating-tests-with-headers)).
+Without it those headers are ordinary request headers. Switch it on for
+the user a test suite or a recording session runs as, not for the users
+ordinary clients share: whoever holds the credential can then overwrite
+and delete mocks. The tenant's **Auto-Mock Headers** switches have to be
+on as well.
+
+**Relay client address**, off by default, lets a connection that
+authenticates as this user over the companion relay's channel say which
+client it is carrying, and has that address recorded as the client's.
+Switch it on for the user the relay itself connects as. Without it the
+connection is served all the same and is recorded with the address the
+proxy sees, the relay's: a proxy user that could name any address would
+decide what the tenant's records say about where its traffic came from.
+The box is offered where licensing covers the companion relay; a user
+that holds the permission shows a **Relay client address** badge in the
+list.
+
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in
@@ -289,6 +310,16 @@ may belong to one proxy user in the whole installation ("This IP
 address is already in use or is invalid. Each IP can only be assigned
 once.").
 
+Because an address belongs to one proxy user in the whole installation,
+adding one claims it: every connection from it that presents no
+credential is served as this user. On an installation with more than
+one tenant only a super admin adds an address; a tenant's own admins
+see the list, switch an address off and on and delete it, and read
+"Only a super admin can add an IP address on an installation with more
+than one tenant." where the input would be. On an installation that has
+a single tenant and no licence for more, the tenant's `tenant_admin` and
+`test_admin` members add addresses themselves.
+
 The MCP tools `list_proxy_users`, `create_proxy_user`,
 `update_proxy_user`, `regenerate_proxy_user` and `delete_proxy_user`
 do the same; a minted password comes back once in the tool's response
@@ -311,12 +342,18 @@ same proxy user; with a certificate in the set, such a user can only
 connect over TLS to the proxy port, because a plain connection cannot
 present one.
 
-On a plain connection the proxy first looks the source address up in
-its IP cache; only active users with the IP method are in it. A hit
-under **Any** authenticates as `ip`. A miss falls back to the
-`Proxy-Authorization` header, authenticating as `basic`. Under **All**
-over password and IP, both must hold and name the same user, recorded
-as `both`. On a TLS connection the certificate is matched at the
+On a plain connection a request that carries a `Proxy-Authorization`
+header is identified by it: the credential names the proxy user, and
+the source address only counts when it is in that user's own list. A
+credential from an address in the user's list authenticates as `ip`
+under **Any** and as `both` under **All**; from any other address it
+authenticates as `basic` under **Any** and is refused under **All**
+over password and IP. A header that does not verify is refused, even
+from an address in some user's list. A request with no header is
+identified by its source address: only active users with the IP method
+are looked up, and a match under **Any** authenticates as `ip`. The
+exception is HTTP/2 with prior knowledge, where a listed address
+authenticates the connection before any request is read. On a TLS connection the certificate is matched at the
 handshake and recorded as `cert`, or `cert+basic`, `cert+ip` and
 `cert+basic+ip` when **All** also demands the other methods — the
 address is checked at the handshake, the password on the first request.
@@ -331,14 +368,18 @@ credentials at all.
 flowchart TD
     A[Connection on the proxy port] --> T{TLS with a registered certificate?}
     T -- yes --> C[Authenticated: cert, plus basic/ip under All]
-    T -- no --> B{Source IP in a user's list?}
+    T -- no --> H{Proxy-Authorization present?}
+    H -- no --> B{Source IP in a user's list?}
     B -- yes, match Any --> I[Authenticated: ip]
-    B -- yes, match All --> D{Password names the same user?}
-    D -- yes --> E[Authenticated: both]
-    D -- no --> X[407 and close]
-    B -- no --> F{Proxy-Authorization valid?}
-    F -- yes --> G[Authenticated: basic]
+    B -- yes, match All --> X[407 and close]
+    B -- no --> X
+    H -- yes --> F{Credential valid?}
     F -- no --> X
+    F -- yes --> D{Source IP in that user's list?}
+    D -- yes, match Any --> I
+    D -- yes, match All --> E[Authenticated: both]
+    D -- no, match Any --> G[Authenticated: basic]
+    D -- no, match All with IP --> X
 ```
 
 Verified credentials are cached for five minutes per node, and the
@@ -388,6 +429,14 @@ days** under 30 days, **Expired**) and the first 16 characters of the
 fingerprint with a copy button for the whole value, oldest first, ten
 per page. **Deactivate** keeps the row but stops the certificate from
 authenticating; **Delete** removes it.
+
+A certificate belongs to one tenant, also after it is deleted. Whoever
+holds its key goes on presenting it, so a certificate this tenant deleted
+can be registered again here and nowhere else, and one that another
+tenant registered, or deleted, is refused with "this certificate cannot
+be registered in this tenant". The message is the same in both cases and
+does not say which tenant. A certificate deleted before this rule existed
+is not covered by it.
 
 ### Assigning a certificate to a proxy user
 

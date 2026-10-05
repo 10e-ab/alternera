@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
+  alias ReactiveProxy.Proxy.Streaming.H2HostOverride
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.Settings
@@ -186,8 +187,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     # Inbound-connection recording. HTTPS+ALPN paths record the row during
     # the TLS handshake / auth and carry the id through `auth_info`; h2c
-    # prior-knowledge has `auth_info: %{}`, so record now for that case and
-    # keep `inbound_connections` ahead of anything that links to it. May
+    # prior-knowledge on the plain port has recorded none, so record now for
+    # that case and keep `inbound_connections` ahead of anything that links
+    # to it. May
     # still be nil (tenant-less / insert failure) — nil is threaded through
     # unchanged rather than substituted, see `dispatch_peeked_headers`.
     inbound_connection_id =
@@ -317,6 +319,11 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     with :ok <- check_h2c_inbound_allowed(tenant_id, opts),
          {:streaming_forward, entry_point} <- PathSelector.select(protocol, tenant_id, []),
          :ok <- ConnectionAdmission.claim_tenant_slot(tenant_id) do
+      # The tenant was unknown when `attempt_streaming_forward/4` tagged the
+      # connection, so the tag is set here: it is what lets disabling the
+      # tenant close this connection, and what takes it out of the node's
+      # count of unauthenticated ones.
+      ConnectionTracker.set_tenant(Keyword.get(opts, :connection_id), tenant_id)
       correct_advertised_max_streams(inbound_sock, transport, tenant_id)
 
       inbound_connection_id =
@@ -467,9 +474,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           auth_info
         )
 
-      authority_points_to_self?(authority) ->
+      H2HostOverride.points_to_self?(authority) ->
         dispatch_self_loop_authority(
-          usable_host_override(host_header),
+          H2HostOverride.for_stream(entry_point, authority, host_header),
           inbound_sock,
           transport,
           tenant_id,
@@ -495,7 +502,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
           client_ip,
           inbound_connection_id,
           auth_info,
-          forward_proxy_host_override(entry_point, authority, host_header)
+          H2HostOverride.for_stream(entry_point, authority, host_header)
         )
     end
   end
@@ -590,7 +597,7 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp goaway_error_code({:frame_parse, :frame_size_error}), do: 0x06
   defp goaway_error_code({:frame_parse, _reason}), do: 0x01
-  defp goaway_error_code({:hpack_decode, _reason}), do: 0x09
+  defp goaway_error_code({:hpack_decode, reason}), do: H2HpackCodecPair.error_code(reason)
 
   # The connection-level errors the peek answers itself (F15). Same codes the
   # codec would have produced had it been the one to see the frame — the two
@@ -633,73 +640,12 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
   defp absolute_uri_path?(_), do: false
 
-  # A forward-proxy h2c client's `:authority` is whatever address it dialed
-  # the PROXY at — which equals the proxy's own address only when it connected
-  # to us directly. Behind the companion byte relay it is the relay's address,
-  # so `authority_points_to_self?/1` (port-only, against OUR port) cannot see
-  # the loop, and dialing the authority sends the request back into the relay
-  # and round again. `host` is where the client actually wants to go — the
-  # convention this proxy already honours on the self-loop branch — so on the
-  # forward-proxy entry points a DIFFERING host header decides the upstream.
-  #
-  # This cannot capture a well-formed origin request: HTTP/2 forbids a `host`
-  # that disagrees with `:authority` (RFC 9113 §8.3.1). The MITM/ALPN entry
-  # point is excluded outright — there `:authority` IS the origin.
-  defp forward_proxy_host_override(entry_point, authority, host_header)
-       when entry_point in [:h2_cleartext, :h2_upgrade] do
-    case usable_host_override(host_header) do
-      nil -> nil
-      ^authority -> nil
-      override -> override
-    end
-  end
-
-  defp forward_proxy_host_override(_entry_point, _authority, _host_header), do: nil
-
-  # Returns true when the H2 `:authority` pseudo-header's port matches the
-  # proxy's own listening port. Mint clients that connect to the proxy via
-  # `Mint.HTTP2.connect(:http, host, proxy_port)` set `:authority` to the
-  # connect target, so without this check the byte-faithful path would open
-  # an upstream socket back to the proxy's own listener and recurse.
-  #
-  # Detection is intentionally port-only: there is no legitimate scenario in
-  # which a request reaching this proxy would have a real upstream listening
-  # on the same port the proxy itself uses (regardless of hostname).
-  defp authority_points_to_self?(authority) when is_binary(authority) do
-    proxy_port = actual_proxy_port()
-
-    case String.split(authority, ":", parts: 2) do
-      [_host, port_str] ->
-        case Integer.parse(port_str) do
-          {^proxy_port, ""} -> true
-          _ -> false
-        end
-
-      [_host_only] ->
-        # No port in :authority means the URL scheme's default port (80 for
-        # http, 443 for https). The proxy's plaintext h2c listener never
-        # binds to a default port, so a bare-host :authority cannot collide.
-        false
-    end
-  end
-
-  defp authority_points_to_self?(_), do: false
-
-  # The proxy's actual listening port. Mirrors the lookup used at listener
-  # startup (http_proxy_server.ex `get_security_config/2`):
-  # `:proxy` (runtime env-var overrides) → `:proxy_defaults` (config.exs).
-  defp actual_proxy_port do
-    proxy_config = Application.get_env(:reactive_proxy, :proxy, [])
-    proxy_defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    Keyword.get(proxy_config, :port, Keyword.get(proxy_defaults, :port, 8888))
-  end
-
   defp run_streaming_or_close(
          inbound_sock,
          _transport,
          tenant_id,
          entry_point,
-         _authority,
+         authority,
          scheme,
          prefix_bytes,
          client_ip,
@@ -713,11 +659,14 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
     # each request's `:authority` pseudo-header — no need for the dispatcher
     # to pre-resolve + connect upstream.
     #
-    # `upstream_authority_override` is set ONLY when the caller detected a
-    # self-loop on `:authority` and substituted a host-header value (Mint
+    # `upstream_authority_override` is set ONLY when the first stream's
+    # `host` field names its target (`H2HostOverride.for_stream/3`, the Mint
     # h2c forward-proxy pattern). For the normal case it stays nil and the
     # holder uses each request's own :authority — important for H2
-    # connections that serve multiple hosts on one TCP connection.
+    # connections that serve multiple hosts on one TCP connection. With an
+    # override the codec still settles every stream's target itself; the
+    # override is what a stream gets that names nothing but `authority`,
+    # the address this first stream dialed.
     run_holder_codec(
       inbound_sock,
       tenant_id,
@@ -727,7 +676,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       client_ip,
       inbound_connection_id,
       auth_info,
-      upstream_authority_override
+      upstream_authority_override,
+      authority
     )
   end
 
@@ -740,7 +690,8 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
          client_ip,
          inbound_connection_id,
          auth_info,
-         upstream_authority_override
+         upstream_authority_override,
+         dialed_authority
        ) do
     base_opts = [
       tenant_id: tenant_id,
@@ -767,7 +718,9 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
 
     opts =
       if upstream_authority_override do
-        Keyword.put(base_opts, :upstream_authority_override, upstream_authority_override)
+        base_opts
+        |> Keyword.put(:upstream_authority_override, upstream_authority_override)
+        |> Keyword.put(:dialed_authority, dialed_authority)
       else
         base_opts
       end
@@ -1113,19 +1066,6 @@ defmodule ReactiveProxy.Proxy.Http2Handler do
       if String.downcase(k) == name, do: v
     end)
   end
-
-  # A host header is usable as an upstream override when it's:
-  #   * present and non-empty
-  #   * NOT pointing at the proxy itself (otherwise we'd just trade
-  #     authority self-loop for host-header self-loop)
-  defp usable_host_override(nil), do: nil
-  defp usable_host_override(""), do: nil
-
-  defp usable_host_override(host) when is_binary(host) do
-    if authority_points_to_self?(host), do: nil, else: host
-  end
-
-  defp usable_host_override(_), do: nil
 
   defp pseudo(headers, key) do
     case List.keyfind(headers, key, 0) do

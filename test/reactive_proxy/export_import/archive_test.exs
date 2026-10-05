@@ -126,6 +126,77 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       do: assert({:error, _} = Archive.extract_archive("not a zip"))
   end
 
+  describe "extract_archive/1 limits" do
+    test "refuses on the declared size, before inflating anything" do
+      zip = zip!([{~c"bodies/abc.bin", "small"}]) |> declare_size(200 * 1024 * 1024)
+
+      assert {:error, message} = Archive.extract_archive(zip)
+      assert message =~ "Archive too large"
+    end
+
+    test "refuses an entry that inflates past its declared size" do
+      zip = zip!([{~c"bodies/abc.bin", :binary.copy(<<0>>, 1024 * 1024)}]) |> declare_size(10)
+
+      assert {:error, message} = Archive.extract_archive(zip)
+      assert message =~ "larger than its declared size"
+    end
+
+    test "refuses a stored entry that is larger than its declared size" do
+      zip = zip!([{~c"bodies/abc.bin", "uncompressed"}], compress: []) |> declare_size(4)
+
+      assert {:error, message} = Archive.extract_archive(zip)
+      assert message =~ "larger than its declared size"
+    end
+
+    test "refuses an archive with too many entries" do
+      entries = for n <- 1..10_001, do: {~c"rules/r#{n}.yaml", ""}
+
+      assert {:error, message} = Archive.extract_archive(zip!(entries))
+      assert message =~ "too many entries"
+    end
+
+    test "refuses a YAML entry over 1 MB, by name, without parsing it" do
+      oversized = "name: big\n# " <> String.duplicate("a", 1024 * 1024)
+
+      for name <- ~w(meta.yaml settings.yaml rules/big.yaml tests/mocks/big.yaml) do
+        zip = zip!([{~c"meta.yaml", "format_version: 1\n"}, {to_charlist(name), oversized}])
+
+        assert {:error, message} = Archive.extract_archive(zip)
+        assert message =~ name
+        assert message =~ "1 MB"
+      end
+    end
+
+    test "a body file is not held to the YAML limit" do
+      body = :binary.copy(<<0>>, 2 * 1024 * 1024)
+      zip = zip!([{~c"bodies/abc.bin", body}])
+
+      assert {:ok, %{bodies: %{"abc" => ^body}}} = Archive.extract_archive(zip)
+    end
+
+    test "reads a stored entry" do
+      zip = zip!([{~c"bodies/abc.bin", "uncompressed"}], compress: [])
+
+      assert {:ok, %{bodies: %{"abc" => "uncompressed"}}} = Archive.extract_archive(zip)
+    end
+
+    test "reads an entry too large for one inflate step" do
+      body = :crypto.strong_rand_bytes(64 * 1024) |> :binary.copy(8)
+      zip = zip!([{~c"bodies/abc.bin", body}])
+
+      assert {:ok, %{bodies: %{"abc" => ^body}}} = Archive.extract_archive(zip)
+    end
+
+    test "refuses an entry whose content does not match its checksum" do
+      zip = zip!([{~c"bodies/abc.bin", "uncompressed"}], compress: [])
+      {at, _} = :binary.match(zip, "uncompressed")
+      <<head::binary-size(^at), _::8, tail::binary>> = zip
+
+      assert {:error, message} = Archive.extract_archive(head <> "U" <> tail)
+      assert message =~ "checksum"
+    end
+  end
+
   describe "round-trip" do
     test "create → extract preserves all data", %{tenant: tenant, user: user} do
       {:ok, test} =
@@ -157,6 +228,24 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
   end
 
   # Helpers
+
+  defp zip!(entries, opts \\ []) do
+    {:ok, {_name, zip}} = :zip.create(~c"import.zip", entries, [:memory | opts])
+    zip
+  end
+
+  # Rewrites the uncompressed size a single-entry archive declares, in its
+  # local header (at offset 0) and in its central directory.
+  defp declare_size(zip, size) do
+    {central, _} = zip |> :binary.matches(<<"PK", 1, 2>>) |> List.last()
+
+    zip |> put_uint32(22, size) |> put_uint32(central + 24, size)
+  end
+
+  defp put_uint32(binary, at, value) do
+    <<head::binary-size(^at), _::32, tail::binary>> = binary
+    <<head::binary, value::little-32, tail::binary>>
+  end
 
   defp create_test_resource(tenant, user, attrs \\ %{}) do
     defaults = %{

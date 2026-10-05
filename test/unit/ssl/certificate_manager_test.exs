@@ -57,9 +57,17 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
   # Named setup: start the manager and give the tenant its own active CA, so leaf
   # generation has something to sign with. Exposes the tenant id, the tenant's CA
   # cert path (for openssl verify), and the tenant's leaf/domains dir.
-  defp start_manager_with_ca(%{ca_dir: ca_dir, storage_paths: storage_paths}) do
-    {:ok, _pid} = CertificateManager.start_test_instance(storage_paths)
+  defp start_manager_with_ca(%{ca_dir: ca_dir, storage_paths: storage_paths} = context) do
+    {:ok, _pid} =
+      CertificateManager.start_test_instance(
+        storage_paths,
+        Map.get(context, :manager_opts, [])
+      )
 
+    tenant_with_ca(ca_dir)
+  end
+
+  defp tenant_with_ca(ca_dir) do
     tenant = create_tenant()
     assert {:ok, _cert} = TenantCaProvisioner.provision_default_ca(tenant.id, tenant.name)
     # Provisioning refreshes the cache via an async cast; force a synchronous
@@ -72,6 +80,7 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
     %{
       tenant_id: tenant.id,
       ca_cert: Path.join(cert_base, "ca.pem"),
+      ca_key: Path.join(cert_base, "ca-key.pem"),
       domains_dir: Path.join(cert_base, "domains")
     }
   end
@@ -133,6 +142,71 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
                CertificateManager.get_certificate_for_domain("test*.com", tenant_id)
     end
 
+    # The hostname is whatever a client wrote after `CONNECT`. One that is not
+    # valid UTF-8 reached `String.to_charlist/1` inside the manager and raised
+    # there, taking the process — and the leaf cache it served — down for
+    # every tenant.
+    test "refuses a hostname that is not a hostname, and keeps serving", %{tenant_id: tenant_id} do
+      manager = GenServer.whereis(CertificateManager.server_name())
+
+      for hostname <- [<<0xFF, ".a.b.c">>, "bücher.example", "a b.example", "a\0b.example"] do
+        assert {:error, :invalid_hostname} =
+                 CertificateManager.get_certificate_for_domain(hostname, tenant_id)
+      end
+
+      assert Process.alive?(manager)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("after.example.com", tenant_id)
+    end
+
+    # One server mints for every tenant, so an exception while minting is the
+    # caller's error and never the server's death. A plain file where the
+    # tenant's leaf directory belongs makes `File.mkdir_p!/1` raise.
+    @tag :capture_log
+    test "an exception while minting is returned to the caller, not fatal to the manager", %{
+      tenant_id: tenant_id,
+      domains_dir: domains_dir
+    } do
+      manager = GenServer.whereis(CertificateManager.server_name())
+
+      File.rm_rf!(domains_dir)
+      File.write!(domains_dir, "")
+
+      assert {:error, {:generation_failed, %File.Error{}}} =
+               CertificateManager.get_certificate_for_domain("blocked.example.com", tenant_id)
+
+      assert Process.alive?(manager)
+
+      File.rm!(domains_dir)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("blocked.example.com", tenant_id)
+    end
+
+    # A CA stored before uploads were checked can carry a passphrase-protected
+    # key. `openssl` asks for the passphrase and waits; inside the manager that
+    # wait would hold up every tenant's minting.
+    @tag :capture_log
+    test "a passphrase-protected CA key fails the mint instead of holding the manager", %{
+      tenant_id: tenant_id,
+      ca_key: ca_key
+    } do
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("before.example.com", tenant_id)
+
+      {encrypted, 0} =
+        System.cmd("openssl", ["pkcs8", "-topk8", "-in", ca_key, "-passout", "pass:test"])
+
+      File.write!(ca_key, encrypted)
+
+      assert {:error, {:generation_failed, _}} =
+               CertificateManager.get_certificate_for_domain("locked.example.org", tenant_id)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("before.example.com", tenant_id)
+    end
+
     test "handles concurrent certificate requests", %{tenant_id: tenant_id} do
       # Make multiple concurrent requests for different domains
       tasks =
@@ -169,6 +243,103 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
                {:ok, ^cert_path, ^key_path} -> true
                _ -> false
              end)
+    end
+  end
+
+  # The hostname is the client's, so the number of distinct names is too.
+  describe "what a client-chosen hostname can make the manager keep" do
+    setup :start_manager_with_ca
+
+    test "names that differ in case or a trailing dot share one leaf", %{tenant_id: tenant_id} do
+      {:ok, cert, key} = CertificateManager.get_certificate_for_domain("example.org", tenant_id)
+
+      for variant <- ["EXAMPLE.org", "Example.Org", "example.org."] do
+        assert {:ok, ^cert, ^key} =
+                 CertificateManager.get_certificate_for_domain(variant, tenant_id)
+      end
+
+      assert %{size: 1} = CertificateManager.cache_stats()
+    end
+
+    test "hosts that share a wildcard leaf share one cache row", %{tenant_id: tenant_id} do
+      {:ok, cert, key} =
+        CertificateManager.get_certificate_for_domain("a.example.net", tenant_id)
+
+      for n <- 1..20 do
+        assert {:ok, ^cert, ^key} =
+                 CertificateManager.get_certificate_for_domain("h#{n}.example.net", tenant_id)
+      end
+
+      assert %{size: 1} = CertificateManager.cache_stats()
+    end
+
+    @tag manager_opts: [max_leaves: 3]
+    test "a CA keeps a bounded number of leaves; the oldest go first", %{
+      tenant_id: tenant_id,
+      domains_dir: domains_dir
+    } do
+      {:ok, oldest, oldest_key} =
+        CertificateManager.get_certificate_for_domain("oldest.example", tenant_id)
+
+      File.touch!(oldest, {{2020, 1, 1}, {0, 0, 0}})
+      File.touch!(oldest_key, {{2020, 1, 1}, {0, 0, 0}})
+
+      for name <- ["second.example", "third.example", "fourth.example"] do
+        assert {:ok, _cert, _key} = CertificateManager.get_certificate_for_domain(name, tenant_id)
+      end
+
+      leaves = domains_dir |> File.ls!() |> Enum.filter(&String.ends_with?(&1, "-key.pem"))
+      assert length(leaves) <= 3
+      refute File.exists?(oldest)
+      refute File.exists?(oldest_key)
+      assert File.exists?(Path.join(domains_dir, "fourth.example.pem"))
+
+      # The pruned leaf is not served from the cache, and is minted again.
+      assert {:ok, ^oldest, ^oldest_key} =
+               CertificateManager.get_certificate_for_domain("oldest.example", tenant_id)
+
+      assert File.exists?(oldest)
+    end
+  end
+
+  describe "minting for several tenants" do
+    setup :start_manager_with_ca
+
+    # One tenant's mint must not be what another tenant waits for. A named
+    # pipe in place of the first tenant's CA key holds its `openssl` in
+    # `open(2)` until something writes the key into the pipe.
+    @tag :capture_log
+    @tag timeout: 60_000
+    test "a tenant's slow mint does not hold up another tenant's", %{
+      tenant_id: slow_tenant,
+      ca_key: slow_ca_key,
+      ca_dir: ca_dir
+    } do
+      %{tenant_id: other_tenant} = tenant_with_ca(ca_dir)
+
+      # Materialise both CAs before swapping the key for the pipe.
+      {:ok, _, _} = CertificateManager.get_certificate_for_domain("warm.example", slow_tenant)
+      {:ok, _, _} = CertificateManager.get_certificate_for_domain("warm.example", other_tenant)
+
+      key_pem = File.read!(slow_ca_key)
+      File.rm!(slow_ca_key)
+      {_, 0} = System.cmd("mkfifo", [slow_ca_key])
+
+      slow =
+        isolated_task(fn ->
+          CertificateManager.get_certificate_for_domain("slow.example", slow_tenant)
+        end)
+
+      # Let the slow mint reach the pipe.
+      Process.sleep(500)
+
+      assert {:ok, _cert, _key} =
+               CertificateManager.get_certificate_for_domain("quick.example", other_tenant)
+
+      assert Task.yield(slow, 0) == nil, "the other tenant waited for the slow mint to end"
+
+      File.write!(slow_ca_key, key_pem)
+      assert {:ok, _cert, _key} = Task.await(slow, 30_000)
     end
   end
 
@@ -393,8 +564,13 @@ defmodule ReactiveProxy.SSL.CertificateManagerTest do
 
       assert %{size: 1} = CertificateManager.cache_stats()
 
+      # Rows are keyed by the leaf's name, which for a subdomain is the
+      # wildcard leaf it shares.
       assert [{_, _, _}] =
-               :ets.lookup(CertificateManager.cache_table(), {"keep.example.com", tenant_id})
+               :ets.lookup(
+                 CertificateManager.cache_table(),
+                 {"wildcard.example.com", tenant_id}
+               )
     end
 
     test "another node's announcement drops this node's cached leaves", %{tenant_id: tenant_id} do

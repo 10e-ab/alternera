@@ -21,22 +21,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
   """
 
-  defstruct buffer: <<>>, max_frame_size: 16_384, header_acc: nil
+  defstruct buffer: <<>>, max_frame_size: 16_384, header_acc: nil, now_ms: 0
 
   # While a HEADERS/PUSH_PROMISE → CONTINUATION sequence is in flight,
   # `header_acc` holds the partial header block:
   #   %{kind: :headers | :push_promise, stream_id: sid,
   #     end_stream?: boolean, promised_id: pos_integer | nil,
-  #     fragments: iodata, size: bytes-accumulated}
+  #     fragments: iodata, size: bytes-accumulated, frames: count,
+  #     opened_ms: the clock when its first frame arrived}
+  # `now_ms` is the clock of the `feed/3` call being parsed.
   @opaque t :: %__MODULE__{
             buffer: binary(),
             max_frame_size: pos_integer(),
-            header_acc: map() | nil
+            header_acc: map() | nil,
+            now_ms: integer()
           }
 
-  # Sanity cap on a reassembled header block. A peer can otherwise stream
-  # CONTINUATION frames forever and grow the accumulator unbounded.
-  @max_header_block_size 1_048_576
+  # Cap on a reassembled header block. A peer can otherwise stream
+  # CONTINUATION frames forever and grow the accumulator unbounded, and the
+  # block is decoded whole before its list is measured, so this is also what
+  # bounds that decode. Four times the header list limit: Huffman coding
+  # spends at most 30 bits on an octet, so no list inside the limit needs a
+  # larger block.
+  @max_header_block_size 4 * ReactiveProxy.Proxy.Streaming.H2HpackCodecPair.max_header_list_size()
+
+  # Cap on the frames of one header block. The size cap counts bytes, and an
+  # empty CONTINUATION carries none: a peer could send them without end, each
+  # one a frame to parse and a fragment to hold. A block at the size cap in
+  # full-size frames is 64 of them, so the cap leaves a sender that splits
+  # its block four times as finely alone. Over it the block is refused with
+  # the size cap's error.
+  @max_header_block_frames 256
+
+  # How long a header block may stay open, from its first frame. The two caps
+  # above bound what a block holds; without this one a peer that sends a
+  # CONTINUATION inside each idle timeout, which every frame restarts, kept
+  # the block and its connection for 256 idle timeouts. The 30 seconds are
+  # what the HTTP/1.1 doors give a request head. Checked when a frame of the
+  # block arrives: a peer that sends nothing more is the idle timeout's.
+  @header_block_deadline_ms 30_000
 
   # Frame type codes (RFC 7540 §6 + RFC 9218 PRIORITY_UPDATE).
   @data 0x0
@@ -131,9 +154,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   @spec pending(t()) :: binary()
   def pending(%__MODULE__{buffer: buffer}), do: buffer
 
-  @spec feed(t(), binary()) :: {:ok, [frame()], t()} | {:error, term()}
-  def feed(%__MODULE__{} = state, bytes) when is_binary(bytes) do
-    parse_loop(%__MODULE__{state | buffer: state.buffer <> bytes}, [])
+  @doc """
+  Parse `bytes`, with what an earlier call left over, into frames.
+
+  `now_ms` is a monotonic clock in milliseconds, read by the deadline on an
+  open header block; a test passes its own.
+  """
+  @spec feed(t(), binary(), integer()) :: {:ok, [frame()], t()} | {:error, term()}
+  def feed(%__MODULE__{} = state, bytes, now_ms \\ System.monotonic_time(:millisecond))
+      when is_binary(bytes) and is_integer(now_ms) do
+    parse_loop(%__MODULE__{state | buffer: state.buffer <> bytes, now_ms: now_ms}, [])
   end
 
   @doc """
@@ -232,7 +262,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       end_stream?: end_stream?,
       promised_id: nil,
       fragments: block,
-      size: byte_size(block)
+      size: byte_size(block),
+      frames: 1,
+      opened_ms: state.now_ms
     })
   end
 
@@ -253,7 +285,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
       end_stream?: false,
       promised_id: promised_id,
       fragments: block,
-      size: byte_size(block)
+      size: byte_size(block),
+      frames: 1,
+      opened_ms: state.now_ms
     })
   end
 
@@ -270,10 +304,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
          {:continuation, sid, end_headers?, block}
        ) do
     size = acc.size + byte_size(block)
+    frames = acc.frames + 1
 
     cond do
-      size > @max_header_block_size ->
+      size > @max_header_block_size or frames > @max_header_block_frames ->
         {:error, :header_block_too_large}
+
+      state.now_ms - acc.opened_ms > @header_block_deadline_ms ->
+        {:error, :header_block_timeout}
 
       end_headers? ->
         full_block = IO.iodata_to_binary([acc.fragments, block])
@@ -288,7 +326,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
 
       true ->
         {:hold,
-         %__MODULE__{state | header_acc: %{acc | fragments: [acc.fragments, block], size: size}}}
+         %__MODULE__{
+           state
+           | header_acc: %{
+               acc
+               | fragments: [acc.fragments, block],
+                 size: size,
+                 frames: frames
+             }
+         }}
     end
   end
 

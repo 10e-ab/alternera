@@ -12,6 +12,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
   `apply_settings/2` applies INITIAL_WINDOW_SIZE deltas to existing streams
   per RFC 7540 §6.5.2.
 
+  The receive windows are what the peer may still send: the size it was
+  advertised (`new/2`, `grow_connection_recv/2`), less the DATA recorded,
+  plus every WINDOW_UPDATE the caller reports with `window_update_sent/3`.
+  `check_recv/3` answers whether a DATA frame fits them, before it is
+  recorded. A peer that honours flow control never fails it, because a
+  WINDOW_UPDATE is counted here no later than the peer can see it.
+
   Receive-side backpressure (credit-on-ack, used by `H2ConnectionHolder`):
   `record_recv_unacked/3` records received bytes as dispatched-but-unacked —
   the recv windows shrink but the drained counters that drive
@@ -42,7 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
 
   @opaque t :: %__MODULE__{
             connection_send: integer,
-            connection_recv: non_neg_integer,
+            connection_recv: integer,
             stream_send: %{pos_integer => integer},
             stream_recv: %{pos_integer => integer},
             connection_drained: non_neg_integer,
@@ -162,6 +169,65 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FlowControl do
     else
       {:ok, %__MODULE__{fc | stream_send: Map.put(fc.stream_send, stream_id, new_value)}}
     end
+  end
+
+  @doc """
+  Whether `bytes` of DATA on `stream_id` fit the receive windows the peer
+  was given. Ask before recording the frame. Stream 0 asks about the
+  connection alone, for DATA on a stream that is no longer tracked.
+
+  RFC 9113 §6.9.1 makes an overrun a FLOW_CONTROL_ERROR: of the connection
+  for `:connection_window`, of the stream (or the connection) for
+  `:stream_window`.
+  """
+  @spec check_recv(t(), non_neg_integer, non_neg_integer) ::
+          :ok | {:error, :connection_window | :stream_window}
+  def check_recv(%__MODULE__{} = fc, stream_id, bytes)
+      when is_integer(stream_id) and stream_id >= 0 and is_integer(bytes) and bytes >= 0 do
+    cond do
+      bytes > fc.connection_recv ->
+        {:error, :connection_window}
+
+      stream_id > 0 and
+          bytes > Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size) ->
+        {:error, :stream_window}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc """
+  Raise the connection-level receive window by `increment`: the caller sent
+  a WINDOW_UPDATE on stream 0 that lifts the window above the RFC default,
+  rather than one that returns DATA already consumed.
+  """
+  @spec grow_connection_recv(t(), pos_integer) :: t()
+  def grow_connection_recv(%__MODULE__{} = fc, increment)
+      when is_integer(increment) and increment > 0 do
+    %__MODULE__{fc | connection_recv: fc.connection_recv + increment}
+  end
+
+  @doc """
+  The caller sent the WINDOW_UPDATE that `window_update_to_send/2` asked
+  for: the peer may send `increment` more at that level (stream 0 = the
+  connection), and the drained count that produced it starts again.
+  """
+  @spec window_update_sent(t(), non_neg_integer, pos_integer) :: t()
+  def window_update_sent(%__MODULE__{} = fc, 0, increment)
+      when is_integer(increment) and increment > 0 do
+    %__MODULE__{fc | connection_recv: fc.connection_recv + increment, connection_drained: 0}
+  end
+
+  def window_update_sent(%__MODULE__{} = fc, stream_id, increment)
+      when is_integer(stream_id) and stream_id > 0 and is_integer(increment) and increment > 0 do
+    stream_recv = Map.get(fc.stream_recv, stream_id, fc.local_initial_window_size)
+
+    %__MODULE__{
+      fc
+      | stream_recv: Map.put(fc.stream_recv, stream_id, stream_recv + increment),
+        stream_drained: Map.put(fc.stream_drained, stream_id, 0)
+    }
   end
 
   @spec record_recv(t(), pos_integer, pos_integer) :: t()

@@ -114,7 +114,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update recording mode and host settings.
 
       Fields: recording_mode ("record_all" or "record_selected"), recorded_hosts (array),
-      ignored_hosts (array), save_large_payload_to_file_domains (array).
+      ignored_hosts (array), save_large_payload_to_file_domains (array),
+      websocket_close_on_recording_stop (boolean).
       """
 
       argument :recording_mode, :atom do
@@ -132,6 +133,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :save_large_payload_to_file_domains, {:array, :string} do
         description "Domains whose large payloads save to files"
+      end
+
+      argument :websocket_close_on_recording_stop, :boolean do
+        description "When recording of a WebSocket session stops (a malformed frame, or compressed data that inflates past the recorder's ceiling), close the session instead of relaying the rest unrecorded. Off by default: the session continues and its session row carries the reason recording stopped."
       end
 
       run fn input, context ->
@@ -204,7 +209,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :body_inspect_max_bytes, :integer do
-        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold"
+        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill"
       end
 
       argument :body_matching_enabled, :boolean do
@@ -216,7 +221,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :body_match_max_bytes, :integer do
-        description "Largest request body, in bytes, buffered before applying a routing rule or matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content."
+        description "Largest request body, in bytes, buffered before applying a routing rule or matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do

@@ -249,6 +249,12 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
 
       argument :description, :string, description: "Optional description"
 
+      argument :pinned_host, :string do
+        description "Optional host to accept this certificate for when it is the upstream's " <>
+                      "own certificate rather than a CA. Leave it empty for a CA, or for a " <>
+                      "certificate that is accepted only for a host its own names cover."
+      end
+
       argument :cert_pem, :string do
         description "PEM-encoded certificate content"
         allow_nil? false
@@ -268,6 +274,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
                    tenant_id: tenant_id,
                    name: input.arguments[:name],
                    description: input.arguments[:description],
+                   pinned_host: input.arguments[:pinned_host],
                    cert_pem: cert_pem,
                    subject: cert_info.subject,
                    issuer: cert_info.issuer,
@@ -1099,6 +1106,7 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       id: cert.id,
       name: cert.name,
       description: cert.description,
+      pinned_host: cert.pinned_host,
       subject: cert.subject,
       issuer: cert.issuer,
       valid_from: cert.valid_from,

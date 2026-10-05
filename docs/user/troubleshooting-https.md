@@ -25,6 +25,7 @@ filter and the **HTTPS Fallback** card above the list say why:
 | Type **HTTPS**, Reason filter **Normal**, tenant in **Record Selected** mode | The host is not on the recorded list | **Record Host** / **Record Domain** in the same menu |
 | Type **Fallback**; the HTTPS Fallback card's **Failure Reasons** lists **No active ca** | The tenant has no active CA, so nothing can be intercepted; the tenant page shows "No active CA — HTTPS is 100% passthrough" | Activate a CA on the tenant's [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab ([tenant CA](certificates.md#tenant-ca)) |
 | Type **Fallback**; **Failure Reasons** lists **Certificate generation failed** | The proxy could not mint a leaf certificate for the host | Look in the server log for the host; pre-generate it under [domain certificates](certificates.md#pre-generating-domain-certificates) to see the error |
+| A probe, a token fetch for an auth profile or a replay through the proxy fails with `502` and "the tunnel to host:port cannot be intercepted" | The proxy's own requests are never tunnelled unread: with no active CA, or when the leaf cannot be minted, they are refused instead of falling back | Activate a CA as above; for a minting failure, look in the server log for the host |
 | Listed with the Reason filter on **Rate Limited** | A recording rate limit was at its ceiling; traffic was forwarded but not recorded | Raise the limit on the gated [Rate Limiting](tenant-settings.md#rate-limits) card, or wait for the window to reset |
 
 The menu entries change tenant settings and need the tenant admin role.
@@ -59,6 +60,11 @@ the client does not trust the tenant's active CA:
 A client that pins the upstream's real certificate can never accept an
 intercepted one. Put such a host on the ignored list so it is tunnelled
 untouched ([ignoring a host or domain](recording.md#ignoring-a-host-or-domain)).
+
+When the handshake inside the tunnel fails, the proxy closes the
+connection; it does not fall back to tunnelling the host unread. The same
+goes for a protocol that is not TLS or HTTP sent through `CONNECT` to an
+intercepted host: it needs the host on the ignored list.
 
 ## The proxy refuses the upstream's certificate
 

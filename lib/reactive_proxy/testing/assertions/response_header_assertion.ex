@@ -70,6 +70,8 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  alias ReactiveProxy.RegexCache
+
   @impl true
   def evaluate(config, _request, response) do
     headers = Map.get(response, :headers, %{})
@@ -203,7 +205,7 @@ defmodule ReactiveProxy.Testing.Assertions.ResponseHeaderAssertion do
       actual_value ->
         case Regex.compile(pattern) do
           {:ok, regex} ->
-            if Regex.match?(regex, actual_value) do
+            if RegexCache.match_compiled?(regex, actual_value) do
               {:ok,
                %{
                  header: header_name,

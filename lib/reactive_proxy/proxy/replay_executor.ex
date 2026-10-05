@@ -34,13 +34,14 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   tenant's `ReactiveProxy.SSL.CertificateVerifier.get_ssl_options/2`
   (default `:verify_peer`), falling back to `verify_none` — with a logged
   warning — only when those options are unavailable, and runs
-  `SsrfProtection.validate_connection/3` before dialing.
+  `SsrfProtection.resolve_connection/3` and dials the addresses it checked.
   """
 
   require Logger
 
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.ResponseBodyLimit
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.SSL.CertificateVerifier
 
@@ -82,6 +83,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   """
   def replay(attrs, opts \\ []) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    # The response body is read up to this size (`ResponseBodyLimit`).
+    max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
     mode = Map.get(attrs, :mode, :proxy)
     uri = URI.parse(attrs.url || "")
 
@@ -108,7 +111,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
              body,
              proxy_headers,
              timeout,
-             Map.get(attrs, :tenant_id)
+             Map.get(attrs, :tenant_id),
+             max_body_bytes
            ) do
         {:ok, result} ->
           {:ok, Map.put(result, :time_us, System.monotonic_time(:microsecond) - start_time)}
@@ -151,22 +155,24 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
          body,
          proxy_headers,
          timeout,
-         tenant_id
+         tenant_id,
+         max_body_bytes
        ) do
-    with :ok <- validate_direct_target(mode, host, port),
+    with {:ok, targets} <- direct_dial_targets(mode, host, port),
          {:ok, connect_opts} <-
            connect_opts(mode, scheme, protocols, proxy_headers, timeout, tenant_id, host) do
       do_connect_and_run(
         mode,
         scheme,
-        host,
+        targets,
         port,
         connect_opts,
         method,
         path,
         headers,
         body,
-        timeout
+        timeout,
+        max_body_bytes
       )
     end
   end
@@ -174,16 +180,18 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   # SECURITY (SSRF): `:direct` replay dials the user-supplied URL straight from
   # the Phoenix host, with no rules/mocks/recording. Unlike every other outbound
   # path it skipped `SsrfProtection`, so any monitor user could point it at an
-  # internal/link-local/metadata address. Validate before connecting. `:proxy`
-  # mode rides the proxy, which runs its own SSRF checks.
-  defp validate_direct_target(:proxy, _host, _port), do: :ok
+  # internal/link-local/metadata address. Validate before connecting, and
+  # connect to the addresses that were validated: Mint looking the name up
+  # again could get a different answer. `:proxy` mode rides the proxy, which
+  # runs its own SSRF checks, so the name goes to Mint as it is.
+  defp direct_dial_targets(:proxy, host, _port), do: {:ok, [host]}
 
-  defp validate_direct_target(:direct, host, port) do
+  defp direct_dial_targets(:direct, host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        :ok
+    case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning(
@@ -197,19 +205,34 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp do_connect_and_run(
          mode,
          scheme,
-         host,
+         targets,
          port,
          connect_opts,
          method,
          path,
          headers,
          body,
-         timeout
+         timeout,
+         max_body_bytes
        ) do
-    case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+    # Mint bounds each connect itself, so the walk over the addresses
+    # carries no budget of its own.
+    connect = fn target, _left ->
+      Mint.HTTP.connect(scheme, mint_address(target), port, connect_opts)
+    end
+
+    case SsrfProtection.dial(targets, :infinity, connect) do
       {:ok, conn} ->
         try do
-          send_and_receive(conn, normalize_method(method), path, headers, body, timeout)
+          send_and_receive(
+            conn,
+            normalize_method(method),
+            path,
+            headers,
+            body,
+            timeout,
+            max_body_bytes
+          )
         after
           # best-effort close; ignore result
           safe_close(conn)
@@ -219,6 +242,11 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         {:error, unreachable_message(mode, format_reason(reason))}
     end
   end
+
+  # An allowlisted host comes back from the guard as the charlist
+  # `:gen_tcp` takes; Mint takes a string or an address.
+  defp mint_address(target) when is_list(target), do: List.to_string(target)
+  defp mint_address(target), do: target
 
   defp unreachable_message(:proxy, reason), do: "Could not reach proxy: #{reason}"
   defp unreachable_message(:direct, reason), do: "Could not reach upstream: #{reason}"
@@ -241,7 +269,9 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
             ]
 
         :direct ->
-          base
+          # The dial goes to an address; the name is what Mint uses for SNI,
+          # certificate verification and the `Host` header.
+          base ++ [hostname: host]
       end
 
     # `transport_opts` here apply to the inner/target connection. For http the
@@ -288,11 +318,12 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
     end
   end
 
-  defp send_and_receive(conn, method, path, headers, body, timeout) do
+  defp send_and_receive(conn, method, path, headers, body, timeout, max_body_bytes) do
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         deadline = System.monotonic_time(:millisecond) + timeout
-        recv_loop(conn, ref, deadline, %{status: nil, headers: [], body: []})
+        acc = ResponseBodyLimit.new(%{status: nil, headers: []}, max_body_bytes)
+        recv_loop(conn, ref, deadline, acc)
 
       {:error, _conn, reason} ->
         {:error, "Request rejected: #{format_reason(reason)}"}
@@ -333,12 +364,15 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
         apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
 
       {:data, ^ref, data} ->
-        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
-        # nests the existing iodata as the head with the new binary as the
-        # (improper) tail — valid iodata, flattened once in `finalize/1`.
-        # NOT the same as `[data | acc.body]`, which would prepend and
-        # yield the body reversed since finalize never re-reverses.
-        apply_responses(rest, ref, %{acc | body: [acc.body | data]})
+        # A body past the limit ends the replay here; `do_connect_and_run/11`
+        # closes the connection, so the rest is never read.
+        case ResponseBodyLimit.append(acc, data) do
+          {:ok, acc} ->
+            apply_responses(rest, ref, acc)
+
+          {:error, too_large} ->
+            {:error, "Upstream error: #{ResponseBodyLimit.format(too_large)}"}
+        end
 
       {:done, ^ref} ->
         {:done, acc}

@@ -13,7 +13,8 @@ defmodule ReactiveProxyWeb.JsonApi.ProxyClientCertificatesTest do
     * POST error contract — 422 with exact snake_case `code`:
       `pem_required`, `invalid_pem` (garbage AND multi-cert PEM),
       `certificate_expired`, `fingerprint_already_registered` (same-tenant
-      re-register AND cross-tenant — uniqueness is global),
+      re-register), `certificate_not_registrable` (another tenant's —
+      uniqueness is global, and the refusal does not say live or deleted),
       `proxy_user_not_found` (unknown id AND other-tenant proxy user)
     * PATCH update — name/description only; `cert_pem` immutable
     * PATCH :id/activate and :id/deactivate — flip the `active` flag
@@ -371,7 +372,7 @@ defmodule ReactiveProxyWeb.JsonApi.ProxyClientCertificatesTest do
       )
     end
 
-    test "same certificate under ANOTHER tenant → fingerprint_already_registered (global uniqueness)",
+    test "same certificate under ANOTHER tenant → certificate_not_registrable (global uniqueness)",
          %{conn: conn, tenant_id: tenant_id, fx: fx, proxy_user_id: proxy_user_id} do
       _first = create_cert!(conn, tenant_id, fx, proxy_user_id)
 
@@ -387,7 +388,7 @@ defmodule ReactiveProxyWeb.JsonApi.ProxyClientCertificatesTest do
         )
 
       assert json = json_response(other_conn, 422)
-      assert_error_code(json, "fingerprint_already_registered")
+      assert_error_code(json, "certificate_not_registrable")
     end
 
     test "unknown proxy_user_id → proxy_user_not_found", %{

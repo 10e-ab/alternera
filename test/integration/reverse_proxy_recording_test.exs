@@ -209,6 +209,66 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
     end
   end
 
+  describe "test-control headers from a reverse client" do
+    # A client of a reverse site is anyone who can reach it. The headers that
+    # create, update and delete tests are an instrumented client's tools on
+    # the forward door, where the client is one of the tenant's proxy users.
+    defp tests_of(tenant), do: Ash.read!(MockTest, authorize?: false, tenant: tenant.id)
+
+    defp control_request(ctx, path, control_header) do
+      plain_request(
+        ctx.http_port,
+        "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\nREACTIVE-PROXY-TEST-ID: rev-client\r\n" <>
+          "#{control_header}\r\nConnection: close\r\n\r\n"
+      )
+    end
+
+    # The header would have acted when the exchange ended, which the complete
+    # response on a closed connection says it has; the test it would have
+    # written follows within moments. Not tied to the recorded row, which a
+    # busy machine can delay past any timeout worth waiting for.
+    defp settle, do: Process.sleep(1_500)
+
+    test "a CREATE header is forwarded like any header and creates no test", ctx do
+      response = control_request(ctx, "/ctl-create", "REACTIVE-PROXY-TEST-CREATE: true")
+
+      assert response =~ "HTTP/1.1 200"
+      assert response =~ "reverse-upstream-body"
+
+      settle()
+      assert tests_of(ctx.tenant) == []
+    end
+
+    test "a DELETE header deletes nothing", ctx do
+      {:ok, existing} =
+        MockTest
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "kept",
+          type: :mock,
+          enabled: false,
+          conditions: %{
+            "1" => %{
+              "type" => "header",
+              "field" => "REACTIVE-PROXY-TEST-ID",
+              "value" => "rev-client",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          status_code: 200
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      response = control_request(ctx, "/ctl-delete", "REACTIVE-PROXY-TEST-DELETE: true")
+      assert response =~ "HTTP/1.1 200"
+
+      settle()
+      assert [%{id: id}] = tests_of(ctx.tenant)
+      assert id == existing.id
+    end
+  end
+
   describe "mock rules on the reverse path (scenario 9)" do
     test "a mock matching the site's host is served without contacting the upstream, and the execution is recorded",
          ctx do

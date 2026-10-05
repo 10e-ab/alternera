@@ -119,7 +119,15 @@ parked in `accept/2` cannot service its mailbox.
 
 With `PROXY_PROTOCOL_ENABLED` set, the listener reads a PROXY protocol v1
 header before anything else and believes the source address it carries.
-Version 2, the binary form, is not parsed.
+Version 2, the binary form, is not parsed. `ProxyProtocol.read_header/1`
+reads the line a byte at a time, since what follows it belongs to the
+protocol detector, and gives up at the 107 bytes the protocol allows a v1
+line. The source is taken only when it parses strictly as an address of the
+family the line names (`TCP4` or `TCP6`), and is returned in the form
+`:inet.ntoa/1` gives a socket's own peer address, because it becomes an ETS
+key, a log field and a recorded column. A line that is too long, ends
+wrongly or names no such address is not believed: the connection goes on
+under the socket's own address, minus the bytes the reader consumed.
 
 This is a trust boundary, and it is not defended in code because it cannot
 be: the header is authoritative by design, so anything that can reach the
@@ -143,6 +151,26 @@ back only when that process dies. `max_connections_per_ip` is therefore a
 ceiling on concurrent live connections from one source address, which is
 what makes it the limit that matters behind a NAT or the companion relay,
 where the observed peer address is shared by every client behind it.
+
+The same call applies a second rule, for connections nobody has identified
+yet. Every admitted connection is counted as unauthenticated, per address
+and in a node total, until it gets an identity: a tenant slot is claimed
+for it or `ConnectionTracker.set_tenant/2` tags it
+(`ConnectionAdmission.mark_authenticated/1`), on either door, or its
+process ends. The node's budget for such connections is half of
+`max_total_connections`. Below the budget the rule does nothing, so a
+burst from one address needs no tuning. At the budget, an address is
+admitted only while it holds less than its share: the budget divided by
+the addresses that hold unauthenticated connections, itself included, and
+never less than one. An address alone has the whole budget; five addresses
+that filled it are each held to a fifth while a sixth is let in. The
+refusal is the same 503. Nothing is taken back from an address over its
+share: its connections end at the request-head deadline, and it reconnects
+under the smaller share. An address a proxy user is registered for is not
+held back (`Authenticator.authenticate/2` with no credentials is asked,
+and only once the budget is full). Without this, `max_connections_per_ip`
+at 1,000 and `max_total_connections` at 5,000 let five addresses hold
+every slot of the node with connections that never sent a request.
 
 Every slot's monitor is held by the `ConnectionAdmission` process, so each
 connection that closes sends it a `DOWN`, and that process is also the one
@@ -238,15 +266,28 @@ any authentication work, and a head that already violates the request
 grammar is answered 400 immediately instead of reading more bytes until
 the cap is hit.
 
-If the head is incomplete and the source IP does not resolve a user on its
-own, the dispatcher reads more from the socket and retries. On the plain
-leg the only hard bound is the 64 KiB cap: each `recv` gets a fresh
-`initial_request_timeout_ms` (30 s), so a client trickling bytes under
-that timeout holds the connection until it exceeds the cap. The TLS leg is
-stricter: `read_more_request_head_ssl/2` carries one deadline for the
-whole head phase, as does `SecureIngress.read_connect_head/2` for a
-`CONNECT` head, so a trickling client there is bounded in time as well as
-in bytes. If the head is complete and nothing resolves, the
+If the head is incomplete, nothing is authenticated yet and the dispatcher
+reads more from the socket and retries. That holds for a client on a
+registered address too: whether it presents a credential is known only
+once the head is complete, and a presented credential is evaluated before
+the address. A head that passes the 64 KiB bound in that loop is refused
+there, on both legs (`refuse_oversized_head/2`), with the split the
+forwarder and the reverse door make (`Http1Head.head_too_large_kind/1`):
+431 when the request line ended inside the bound and the header fields
+are what grew, 400 when the request line itself never ended. The head is bounded in time as well as in bytes, on both
+legs: it gets one budget, `initial_request_timeout_ms` (30 s), not a fresh
+timeout per `recv`, which a client could renew for ever by sending a little
+inside each one. On the plain leg the budget starts when the first bytes
+are in hand (`start_plain_head_deadline/0`) and is shared by whichever path
+reads the rest: the dispatcher's retry loop (`read_more_request_head/2`),
+which closes the connection when it runs out, and the parse front door a
+`CONNECT` takes, where each header line keeps its own `headers_timeout_ms`
+(10 s) inside it and running out is answered 408. It is cleared once the
+head is complete. On the TLS leg `read_more_request_head_ssl/2` carries
+the same kind of deadline, as does `SecureIngress.read_connect_head/2` for
+a `CONNECT` head. The later heads of a keep-alive connection, on either leg, are
+`H1PoolForwarder`'s, which gives each one 30 seconds from its first byte
+and answers 408 when it runs out. If the head is complete and nothing resolves, the
 connection is definitively unauthenticated: an IP already over the failure
 threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
 failure recorded against their IP. `AuthRateLimiter` blocks a source after
@@ -255,6 +296,19 @@ failure recorded against their IP. `AuthRateLimiter` blocks a source after
 `blocked?/1` check here, the front door could only ever answer 407 and a
 brute-force source was never slowed down.
 
+A blocked source does not get a credential verified. When the complete
+head carries `Proxy-Authorization` and the source is over the threshold,
+`authenticate_for_streaming/2` answers unauthenticated without calling
+`Authenticator.authenticate/2` (`credential_check_blocked?/2`), so the
+answer is the 429 whether the guess was right or wrong, and no Bcrypt
+round or database read is spent on it. The TLS leg's
+certificate-plus-password check (`tls_leg_require_password/6`) is gated
+the same way. A head with no credential is not gated on this path: it
+verifies nothing, and a client that authenticates by address alone is
+served even while its address is blocked. `CONNECT` on the plain leg is
+stricter: `process_request/3` refuses every request from a blocked source
+before authentication, credential or not.
+
 `Authenticator.authenticate/2` resolves in a fixed order:
 
 . An *internal single-use token* on a loopback connection. The replay and
@@ -262,16 +316,46 @@ brute-force source was never slowed down.
   the exchange they are replaying, which loopback IP attribution could not.
   The token is only honoured from loopback so a remote client can never
   assume a tenant with it.
-. *IP authentication*, from an ETS cache of proxy IP addresses that only
-  contains users whose `auth_methods` include `:ip`.
-. *Basic authentication* from `Proxy-Authorization`, which only succeeds for
-  users whose methods include `:password`.
+. A presented `Proxy-Authorization` header: *Basic authentication*, which
+  only succeeds for users whose methods include `:password`. The
+  credential names the user, and the source address counts only as
+  evidence for that user. When the address is the user's own, the result is
+  `ip` under `:any` and `both` under `:all`; when it is unregistered or
+  registered to another user, the user's policy is evaluated on the
+  password alone (`basic` under `:any`, a refusal under `:all` with `ip`).
+  A header that does not verify (wrong password, unknown user, a scheme
+  other than Basic) fails the request, and the address does not stand in
+  for it.
+. With no header, *IP authentication*, from an ETS cache of proxy IP
+  addresses that only contains users whose `auth_methods` include `:ip`.
+
+The credential comes first because an address is ambient: every client
+behind it presents it, and it belongs to whichever proxy user registered
+it first, in any tenant (the column is unique across the installation).
+Evaluated first, it let that user take every request from the address,
+including those that carried another tenant's valid credential. One entry
+still reads the address first: an h2c prior-knowledge connection from a
+registered address is authenticated before any `HEADERS` frame is read, so
+a credential in its first request is not consulted (see below).
+
+A request with no credential is still attributed by address alone, so who
+may register an address decides whose traffic that is. The `:create`
+policy of `Accounts.ProxyIpAddress` admits the licensed super admin
+(`Policies.SuperAdminCheck`) and the system actor; a tenant's
+`tenant_admin` and `test_admin` members are admitted only where
+`Policies.SingleTenantInstallation` holds, which is the `:multi_tenant`
+feature being off and at most one tenant row existing. Both halves are
+needed: the feature alone would admit a lapsed licence that left several
+tenants behind, the count alone a licensed installation that has created
+only its first tenant. Reading, updating and destroying a row stay with
+the tenant's admins.
 
 A proxy user selects its methods from `password`, `ip` and `client_cert`
 and combines them with `auth_match`: `:any` means one satisfied method is
 enough, `:all` means every selected method must hold. Under `:all` with
-`{password, ip}`, an IP hit must be confirmed by credentials that resolve
-to the *same* user. Under `:all` with `client_cert` selected, the plain leg
+`{password, ip}`, the credential and the address must both be the *same*
+user's, and a request from the address with no header is refused. Under
+`:all` with `client_cert` selected, the plain leg
 always fails, because a certificate can only be presented on the TLS leg,
 where the certificate-leg dispatcher enforces the remaining methods itself
 and never consults this path. The authentication result carries the tenant,
@@ -323,7 +407,11 @@ handler checks that the tenant allows `h2c` inbound; if not, it sends an
 empty `SETTINGS` frame followed by `GOAWAY` with error code
 `HTTP_1_1_REQUIRED` and closes, which a well-behaved client treats as an
 instruction to fall back to HTTP/1.1. Otherwise
-`Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant.
+`Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant
+and with the identity the address resolved as the connection's
+`auth_info`, the map an HTTP/1.1 connection from the same address carries,
+so the codec applies that proxy user's pinned rule and test versions, its
+recording opt-out and its opt-in to the test-control headers.
 
 When the address resolves no one, the handler passes
 `authenticate_first_headers: true` instead (the TLS leg does the same for a
@@ -432,8 +520,8 @@ or anonymous. A matched certificate keeps its identity; a credential
 alongside it must resolve to the same user and marks the password method
 satisfied, while a missing credential is a refusal only when the
 registration's `:all` policy owes `:password`. A credential with no
-certificate selects the identity on its own (evaluated credential-first,
-never through the IP-first `authenticate/2`, so an ambient IP allowlist
+certificate selects the identity on its own (evaluated credential-first
+by the channel itself, with its own refusals, so an ambient IP allowlist
 hit cannot override it). Neither certificate nor credential leaves the
 connection anonymous, with the asserted client address dropped as a spoof
 guard. The asserted address is attribution only: it
@@ -442,8 +530,19 @@ limiter and admission in every state. Refusals close with zero bytes,
 because a relay forwards whatever it receives to a client that may be
 speaking h2c or TLS and can only report a status line as a framing error.
 
-On an authenticated channel the asserted address lands in two places. The
-inbound connection row records it instead of the observed peer, as a pair:
+Being authenticated is not enough to assert an address. Any proxy user
+can offer `rpsr/1` and write a preamble, and the address would be
+whatever it liked, in the tenant's own records. The channel's proxy user
+has to hold the `relay_client_address` permission, off by default
+(`Proxy.RelayClientAddressAccess.allowed?/2`: one read of the proxy user
+per channel, made only when an address is asserted, uncached and failing
+closed). Without it the channel is served as before and the asserted pair
+is dropped (`SecureIngress.asserted_address/2`), with an info line that
+names the proxy user.
+
+On a channel whose proxy user may assert it, the address lands in two
+places. The inbound connection row records it instead of the observed
+peer, as a pair:
 `client_ip` and `client_port` are both taken from the preamble, and the
 port is left `nil` when the preamble asserted none, because the asserted
 address beside the relay's own ephemeral port would describe a socket that
@@ -537,7 +636,14 @@ machine:
 
 `Connect.handle_connect_request/3` runs once a `CONNECT` has been
 authenticated. It parses the target authority, including bracketed IPv6,
-and routes on two decisions.
+and refuses with 400 a host that is not a DNS name (letters, digits, `-`,
+`.` and `_`) or an IP literal (`H1Grammar.connect_host?/1`). The host is
+resolved, dialed and minted a certificate for, and each of those converts
+it with `String.to_charlist/1`, which raises on bytes that are not valid
+UTF-8; an internationalised name arrives in its `xn--` form and passes.
+The TLS leg applies the same check in `SecureIngress.parse_connect_head/1`,
+before it authenticates the `CONNECT`. A target that passes is routed on
+two decisions.
 
 First, a *test header* on the `CONNECT` (`TestMatcher.check_test_header/1`)
 sends the tunnel to the mocked island, where the proxy terminates TLS with
@@ -636,28 +742,31 @@ the row would keep whichever reason landed last.
 When no certificate can be produced, most often because the tenant has no
 active CA, the tunnel *falls back to passthrough* and the fallback is
 counted in the passthrough statistics with its reason. The fallback is
-always a blind tunnel, never a silent downgrade of the client's TLS. That
+always a blind tunnel, never a silent downgrade of the client's TLS. An
+internal client is the exception, for the reason it is always intercepted:
+where its tunnel cannot be intercepted, `Connect` answers its `CONNECT`
+with a 502 and dials nothing, since a blind tunnel would run its
+unverified TLS against the real upstream. That
 counting is the plain leg's; the TLS leg's passthrough is thinner. It logs
 the missing CA and relays, without the fallback statistic, the connection
 telemetry, or the ClientHello/ServerHello capture, so a passthrough behind
 the companion relay reaches the byte counters but not the connection
 counts and leaves an inbound row with no TLS facts on it.
 
-There is a second fallback, on the other side of the handshake. If the
-client refuses the minted leaf (certificate pinning, an unsupported
-cipher, or a first byte that only looked like TLS), `perform_ssl_handshake`
-records a certificate error against the tenant, evicts the leaf from the
-cache when the failure names the certificate file itself, and hands the
-connection to `fallback_to_tunnel/6`, which relays blind. That fallback
-dials through `dial_passthrough/3` like every other blind relay, and for a
-specific reason: an intercepted target is otherwise SSRF-checked only
-after a successful inner handshake, so a client that deliberately fails
-the handshake would otherwise reach a raw TCP tunnel to an internal
-address. The TLS leg deliberately does *not* do this.
-`SecureIngress.mitm_inner_tls/7` closes the tunnel on the same failure:
-the client has already been told the tunnel is established, and relaying
-its bytes onward at that point would hand an unverified origin a
-connection the tenant asked the proxy to inspect.
+There is no fallback on the other side of the handshake. If the client
+refuses the minted leaf (certificate pinning, an unsupported cipher, a
+first byte that only looked like TLS, or a protocol the detection does
+not know and tries as TLS), `perform_ssl_handshake` records a certificate
+error against the tenant, evicts the leaf from the cache when the failure
+names the certificate file itself, and closes the connection with the
+reason `handshake_error`. The plain leg used to relay blind from there:
+the client has already been told the tunnel is established, the tenant
+asked for the host to be intercepted, and a client that failed the
+handshake on purpose got an unrecorded tunnel past the rules. Both legs
+now close, the TLS leg in `SecureIngress.mitm_inner_tls/7`. A protocol
+that is not TLS reaches a host through `CONNECT` only when the host is
+passed through (ignored, or not selected for recording), not when it is
+intercepted.
 
 ==== Passthrough
 
@@ -666,8 +775,13 @@ connect as one step, so that no blind relay can exist without the check.
 It is the one correct place for this guard on the passthrough path, because
 a passthrough dials exactly the authority the client named; on the
 intercepted path rules may rewrite the host, so the codecs validate the
-post-rewrite target instead. `SsrfProtection` resolves the host and refuses
-private, loopback, link-local and cloud-metadata ranges unless allowlisted.
+post-rewrite target instead. `SsrfProtection.resolve_connection/3` looks
+the host up once, refuses private, loopback, link-local and cloud-metadata
+ranges unless the host is allowlisted, and answers with the IPv4 addresses
+it checked; `SsrfProtection.connect_tcp/4` dials those, in order, under one
+timeout. The name is never looked up a second time for the dial, so the
+address that was checked is the address that is connected to. An
+allowlisted host is not looked up by the guard and is dialed by name.
 A refused passthrough is answered `403` with the body `Access denied` on
 either leg, and the TLS leg closes its inbound row with the reason
 `ssrf_blocked`.
@@ -795,6 +909,11 @@ call site passed.
 | `ConnectionAdmission`, before classification
 | 503
 
+| Unauthenticated connections (half of `max_total_connections`, shared
+  between the addresses that hold them)
+| `ConnectionAdmission`, before classification, only once the budget is full
+| 503
+
 | Connections per tenant (tenant quota)
 | `ConnectionAdmission.claim_tenant_slot/1`, after authentication
 | 503 on HTTP/1.1 (zero bytes on a relay channel), `GOAWAY(ENHANCE_YOUR_CALM)`
@@ -804,14 +923,15 @@ call site passed.
 
 | Request head size (64 KiB) and header limits
 | `HttpProxyServer` head peek
-| 431
+| 431; 400 when the request line alone passes the bound
 
 | Failed authentications (10 per source, counted from the first failure
   and forgotten two minutes after it)
 | `AuthRateLimiter`
-| 429 instead of 407, for one minute; an h2c connection authenticating from
-  its first `HEADERS` is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its
-  credential is checked
+| 429 instead of 407, for one minute, and a credential the source presents
+  is not verified; an h2c connection authenticating from its first `HEADERS`
+  is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its credential is
+  checked
 
 | Handshake time
 | `SecureIngress`

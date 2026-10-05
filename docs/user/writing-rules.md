@@ -53,7 +53,7 @@ The [editor](app:/routing-rules/new) offers eleven condition types:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
-| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it |
+| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
 | Headers          | A header name, compared case-insensitively; a trailing `*` matches a name prefix |
@@ -141,11 +141,18 @@ What each one does exactly:
   values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}` and `${path}`; these are the only placeholders
   rules support, and they are not the `{{VAR}}` syntax of
-  [variables](variables-and-auth-profiles.md).
+  [variables](variables-and-auth-profiles.md). A header name has to be a
+  valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
+  colon — or the rule is refused with "is not a valid header name". A
+  rule cannot change `Content-Length` or `Transfer-Encoding` of a
+  request, in any casing: the body is forwarded as the client framed it,
+  and such a change is ignored.
 - **Path Transformation** replaces the whole path with the literal you
   type, adding the leading `/` if it is missing, and keeps the query
   string. The field's placeholder text shows `$1`, but there are no
-  capture groups: the value is taken as written.
+  capture groups: the value is taken as written. It may not contain a
+  space or a control character (write `%20` for a space); such a rule is
+  refused with "carries a space or a control character".
 - **Query Parameters** Add sets a parameter, Remove drops it, and Modify
   sets it whether or not it exists — unlike Modify for headers.
   Placeholders are not substituted in query values.
@@ -154,6 +161,12 @@ Through the API, an MCP tool or an import a rule can also carry
 `rewrite_url` (a full `target_url`), a `path` transformation with action
 `prefix`, `strip_prefix` or `rewrite`, and a header `set`, which replaces
 a header case-insensitively.
+
+A WebSocket handshake is a request too, and request transformations
+apply to it before the upgrade: a rule can add a header to it or send it
+to another host. On a [reverse site](reverse-proxy.md) the WebSocket
+always goes to the site's upstream. Response transformations do not apply
+to a WebSocket.
 
 **Response transformations** offer Header Manipulation, applied to the
 header list as it arrives so duplicate headers such as `Set-Cookie`

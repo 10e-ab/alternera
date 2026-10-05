@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
 
   require Logger
 
+  alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
@@ -289,7 +290,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestBodyAssertion do
       true ->
         case Regex.compile(pattern) do
           {:ok, regex} ->
-            if Regex.match?(regex, actual_body) do
+            if RegexCache.match_compiled?(regex, actual_body) do
               {:ok, "Request body matches pattern '#{pattern}'"}
             else
               {:error,

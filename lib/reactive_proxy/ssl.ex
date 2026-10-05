@@ -12,5 +12,6 @@ defmodule ReactiveProxy.SSL do
     resource ReactiveProxy.SSL.UpstreamClientCertificate
     resource ReactiveProxy.SSL.ProxyClientCertificate
     resource ReactiveProxy.SSL.EndpointCertificate
+    resource ReactiveProxy.SSL.ProxyClientCertificateTombstone
   end
 end

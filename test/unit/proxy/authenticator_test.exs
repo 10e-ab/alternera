@@ -212,6 +212,78 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
     end
   end
 
+  # An address is ambient evidence: every client behind it presents it,
+  # whoever registered it. A `Proxy-Authorization` header is a statement of
+  # who the client is, so it is evaluated first and the address counts only
+  # as evidence for the user the credential names.
+  describe "authenticate/2 with a credential from another user's address" do
+    setup %{tenant: tenant} do
+      address_user = create_proxy_user(tenant, %{auth_methods: [:ip], auth_match: :any})
+      _ip = create_proxy_ip(address_user, tenant, "192.168.9.10")
+
+      %{address_user: address_user, other_tenant: create_tenant()}
+    end
+
+    test "the credential's user is served, not the address's", ctx do
+      user = create_proxy_user(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
+
+      assert {:ok, user_id, auth_info} =
+               Authenticator.authenticate(credential_headers(user), "192.168.9.10")
+
+      assert user_id == user.id
+      assert auth_info.method == "basic"
+      assert auth_info.tenant_id == ctx.other_tenant.id
+    end
+
+    test "a credential that does not verify is refused; the address does not stand in", ctx do
+      user = create_proxy_user(ctx.other_tenant, %{auth_methods: [:password], auth_match: :any})
+      headers = credential_headers(user.username, "not-the-password")
+
+      assert {:error, :authentication_failed} =
+               Authenticator.authenticate(headers, "192.168.9.10")
+    end
+
+    test "a header in a scheme the proxy does not verify is refused as well" do
+      headers = %{"proxy-authorization" => "Bearer some-token"}
+
+      assert {:error, :authentication_failed} =
+               Authenticator.authenticate(headers, "192.168.9.10")
+    end
+
+    test ":all over [password, ip] is not satisfied by another user's address", ctx do
+      user =
+        create_proxy_user(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :all})
+
+      _ip = create_proxy_ip(user, ctx.other_tenant, "192.168.9.20")
+
+      assert {:error, :ip_auth_required} =
+               Authenticator.authenticate(credential_headers(user), "192.168.9.10")
+    end
+
+    test "without a header the address authenticates its own user as before", ctx do
+      assert {:ok, user_id, %{method: "ip"}} = Authenticator.authenticate(%{}, "192.168.9.10")
+      assert user_id == ctx.address_user.id
+    end
+
+    test "a user's own credential from that user's own address is unchanged", ctx do
+      user =
+        create_proxy_user(ctx.other_tenant, %{auth_methods: [:password, :ip], auth_match: :any})
+
+      _ip = create_proxy_ip(user, ctx.other_tenant, "192.168.9.30")
+
+      assert {:ok, user_id, %{method: "ip", ip: "192.168.9.30"}} =
+               Authenticator.authenticate(credential_headers(user), "192.168.9.30")
+
+      assert user_id == user.id
+    end
+
+    defp credential_headers(proxy_user),
+      do: credential_headers(proxy_user.username, proxy_user.__metadata__[:plaintext_password])
+
+    defp credential_headers(username, password),
+      do: %{"proxy-authorization" => "Basic " <> Base.encode64("#{username}:#{password}")}
+  end
+
   # Caching behavior tests
   describe "caching behavior" do
     test "caches valid credentials for repeated requests", %{tenant: tenant} do

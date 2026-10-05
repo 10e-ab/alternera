@@ -175,7 +175,8 @@ page. A refused attempt says "You don't have permission to create
 tests", or "Your permissions could not be checked. Please try again."
 when the role could not be read. The JSON:API answers 403.
 [Tests a client creates with headers](#creating-tests-with-headers)
-are made by the proxy, not by an account, and need no role.
+are made by the proxy, not by an account, and need no role: they need a
+proxy user that has **Test-control headers** switched on.
 
 ## Creating a test from an exchange
 
@@ -238,9 +239,18 @@ everything it touched.
 
 Every control header needs `REACTIVE-PROXY-TEST-ID` alongside it — that
 id names the test being written, becomes a header condition on it, and
-later selects it. Without the id the control headers are ignored. The
-three actions are switched per tenant under
-[Testing](tenant-settings.md#testing) and are all on by default:
+later selects it. Without the id the control headers are ignored. They
+act only for a [proxy user](members-and-proxy-users.md#creating-a-proxy-user)
+that has **Test-control headers** switched on, which is off by default
+and is set where the proxy user is created or edited. From any other
+proxy user, and on a [reverse proxy](reverse-proxy.md) site, whose
+clients are not the tenant's proxy users, a request carrying them is
+forwarded and recorded like any other, a mock that matches it answers
+it, and no test is created, updated or deleted.
+`REACTIVE-PROXY-TEST-ID` on its own selects a test for every client. The
+three actions are also switched per tenant under
+[Testing](tenant-settings.md#testing), where all three are on by
+default:
 
 | Header | Value | What happens |
 |---|---|---|
@@ -349,9 +359,10 @@ response without the header is left alone.
 
 ### Walkthrough: record a suite into mocks
 
-1. Check that the **Auto-Mock Headers** switches are on under the
-   tenant's [Testing](tenant-settings.md#testing) settings (they are by
-   default).
+1. Switch **Test-control headers** on for the proxy user the suite
+   authenticates as, and check that the **Auto-Mock Headers** switches
+   are on under the tenant's [Testing](tenant-settings.md#testing)
+   settings (they are by default).
 2. Have the suite send `REACTIVE-PROXY-TEST-ID: <a stable id per call>`
    and `REACTIVE-PROXY-TEST-CREATE: mock` on every request it makes
    through the proxy, and run it once against the real upstreams.
@@ -463,6 +474,10 @@ from the others:
 - Over HTTP/2 the request needs a `Content-Length` header; a body
   without one is not read for matching.
 - A request with no body is matched against the empty body.
+- A **Request Body XML** condition does not match a body that carries a
+  `DOCTYPE` declaration, or one that introduces more than 1,000 element
+  names, attribute names and namespaces the proxy has not seen before.
+  Such a body is not parsed; the request is forwarded as usual.
 
 The **Add condition...** picker marks the three with "holds the body in
 memory". Body *assertions* are a different thing: they read the body of

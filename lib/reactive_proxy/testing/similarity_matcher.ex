@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.ResponseComparability, as: Comparability
 
   alias ReactiveProxy.Testing.{
@@ -919,7 +920,7 @@ defmodule ReactiveProxy.Testing.SimilarityMatcher do
       |> then(&("^" <> &1 <> "$"))
 
     case Regex.compile(regex_pattern) do
-      {:ok, regex} -> Regex.match?(regex, url)
+      {:ok, regex} -> RegexCache.match_compiled?(regex, url)
       {:error, _} -> false
     end
   end

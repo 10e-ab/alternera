@@ -27,6 +27,21 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   "Force Apply Pools" on the tenant page is the ungraceful sibling: it
   calls `H1ConnectionPool.stop_tenant/1` and `H2ConnectionHolder.stop_tenant/1`
   directly, across every generation.
+
+  ## Retiring pools for a trust change
+
+  A pooled connection was verified under the rules in force when it was
+  dialled. `retire_pools/2` is the recreation for a change of those rules:
+  the settings cache calls it when a tenant's `ssl_verification_mode` or
+  `ssl_skip_verification_hostnames` changes, and
+  `ReactiveProxy.SSL.Notifiers.RetireUpstreamPools` calls
+  `retire_pools_everywhere/2` when an upstream CA is deleted. Unlike
+  `recreate_pools/3` it is never refused: while a drain is running it bumps
+  the generation again and the running drain takes in the pools of the
+  generation just retired. `retire_pools_everywhere/2` also announces the
+  retirement on `pubsub_topic/0`, tagged with the origin node, which every
+  other node's manager acts on; a deleted CA reaches the other nodes no
+  other way.
   """
 
   use GenServer
@@ -36,6 +51,7 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   alias ReactiveProxy.Settings.Defaults
 
   @ets_table :pool_recreation_state
+  @pubsub_topic "pool_manager:retire"
   @cleanup_delay_ms 5_000
 
   defp default_drain_timeout_ms,
@@ -104,6 +120,50 @@ defmodule ReactiveProxy.Proxy.PoolManager do
   end
 
   @doc """
+  Retires the tenant's pools and holders because the rules their
+  connections were dialled under changed (see "Retiring pools for a trust
+  change" in the module documentation). `reason` is logged.
+
+  Returns `{:ok, :completed}` when nothing was left to drain and
+  `{:ok, :in_progress}` when a drain is running, started here or earlier.
+  """
+  @spec retire_pools(String.t(), atom()) :: {:ok, :completed | :in_progress}
+  def retire_pools(tenant_id, reason) when is_binary(tenant_id) and is_atom(reason) do
+    GenServer.call(__MODULE__, {:retire_pools, tenant_id, reason})
+  end
+
+  @doc """
+  `retire_pools/2` on this node and, through `pubsub_topic/0`, on every
+  other node of the cluster. For a change the other nodes learn of no other
+  way.
+  """
+  @spec retire_pools_everywhere(String.t(), atom()) :: {:ok, :completed | :in_progress}
+  def retire_pools_everywhere(tenant_id, reason) when is_binary(tenant_id) and is_atom(reason) do
+    result = retire_pools(tenant_id, reason)
+
+    case Phoenix.PubSub.broadcast(
+           ReactiveProxy.PubSub,
+           @pubsub_topic,
+           {:retire_pools, tenant_id, reason, node()}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, broadcast_error} ->
+        Logger.error(
+          "Failed to announce pool retirement (#{reason}) for tenant #{tenant_id}: " <>
+            inspect(broadcast_error)
+        )
+    end
+
+    result
+  end
+
+  @doc "The PubSub topic `retire_pools_everywhere/2` announces on."
+  @spec pubsub_topic() :: String.t()
+  def pubsub_topic, do: @pubsub_topic
+
+  @doc """
   Checks if pool recreation is in progress for a tenant.
   """
   @spec recreation_in_progress?(String.t()) :: boolean()
@@ -162,6 +222,10 @@ defmodule ReactiveProxy.Proxy.PoolManager do
     # paths read the generation without a call.
     :ets.new(@ets_table, [:named_table, :public, :set, read_concurrency: true])
 
+    # Other nodes' `retire_pools_everywhere/2`. PubSub is started by the
+    # application supervisor ahead of `Proxy.Supervisor`.
+    :ok = Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, @pubsub_topic)
+
     {:ok, %{}}
   end
 
@@ -172,6 +236,11 @@ defmodule ReactiveProxy.Proxy.PoolManager do
     else
       {:reply, start_recreation(tenant_id, new_settings, opts), state}
     end
+  end
+
+  @impl true
+  def handle_call({:retire_pools, tenant_id, reason}, _from, state) do
+    {:reply, retire(tenant_id, reason), state}
   end
 
   @impl true
@@ -239,6 +308,18 @@ defmodule ReactiveProxy.Proxy.PoolManager do
     {:noreply, state}
   end
 
+  # `retire_pools_everywhere/2` on another node. The origin node has
+  # already retired its own.
+  @impl true
+  def handle_info({:retire_pools, _tenant_id, _reason, origin}, state) when origin == node() do
+    {:noreply, state}
+  end
+
+  def handle_info({:retire_pools, tenant_id, reason, _origin}, state) do
+    retire(tenant_id, reason)
+    {:noreply, state}
+  end
+
   @impl true
   def handle_info({:cleanup_state, tenant_id}, state) do
     case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
@@ -291,6 +372,32 @@ defmodule ReactiveProxy.Proxy.PoolManager do
         Process.send_after(self(), {:drain_tick, tenant_id}, poll_interval_ms)
         Process.send_after(self(), {:drain_timeout, tenant_id}, drain_timeout_ms)
         {:ok, :in_progress}
+    end
+  end
+
+  # A trust change must not wait for a drain to finish: while one runs, the
+  # generation is bumped again and the running drain is moved up to it, so
+  # its next pass also collects the pools of the generation just retired.
+  # The drain keeps its first deadline.
+  defp retire(tenant_id, reason) do
+    case :ets.lookup(@ets_table, {:recreating, tenant_id}) do
+      [{_, %{status: :draining} = recreation}] ->
+        generation = bump_generation(tenant_id)
+
+        Logger.info(
+          "Retiring pools for tenant #{tenant_id} (#{reason}, generation #{generation}) " <>
+            "inside the drain already running"
+        )
+
+        :ets.insert(
+          @ets_table,
+          {{:recreating, tenant_id}, %{recreation | generation: generation}}
+        )
+
+        {:ok, :in_progress}
+
+      _ ->
+        start_recreation(tenant_id, %{reason: reason}, [])
     end
   end
 

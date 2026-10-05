@@ -360,6 +360,27 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         default true
       end
 
+      argument :test_control_headers, :boolean do
+        description """
+        Whether requests authenticated as this user may carry the
+        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        create, overwrite and delete the tenant's tests. Default false. The
+        tenant's own switches for those headers must be on as well.
+        """
+
+        default false
+      end
+
+      argument :relay_client_address, :boolean do
+        description """
+        Whether this user may assert the end client's address when it
+        connects as a relay (rpsr/1). Without it the address the proxy
+        observes is recorded. Default false.
+        """
+
+        default false
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -369,7 +390,9 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             display_name: input.arguments[:display_name],
             auth_methods: input.arguments[:auth_methods] || [:password],
             auth_match: input.arguments[:auth_match] || :any,
-            active: input.arguments[:active]
+            active: input.arguments[:active],
+            test_control_headers: input.arguments[:test_control_headers] || false,
+            relay_client_address: input.arguments[:relay_client_address] || false
           }
 
           case Ash.create(ProxyUser, attrs, opts) do
@@ -432,6 +455,25 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :auth_match, :atom do
         description "How the selected methods combine: any (OR) or all (AND)"
         constraints one_of: [:any, :all]
+      end
+
+      argument :test_control_headers, :boolean do
+        description """
+        Whether requests authenticated as this user may carry the
+        REACTIVE-PROXY-TEST-CREATE, -UPDATE and -DELETE headers, which
+        create, overwrite and delete the tenant's tests (true = allow,
+        false = refuse, omitted = leave unchanged). The tenant's own
+        switches for those headers must be on as well.
+        """
+      end
+
+      argument :relay_client_address, :boolean do
+        description """
+        Whether this user may assert the end client's address when it
+        connects as a relay (rpsr/1). Without it the address the proxy
+        observes is recorded (true = allow, false = refuse, omitted = leave
+        unchanged).
+        """
       end
 
       argument :mock_version, :integer do
@@ -977,7 +1019,11 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :key, :string, description: "Updated key"
       argument :value, :string, description: "Updated value"
       argument :description, :string, description: "Updated description"
-      argument :is_secret, :boolean, description: "Updated secret status"
+
+      argument :is_secret, :boolean,
+        description:
+          "Updated secret status. Turning it off needs a new value in the same call; the stored secret is never revealed"
+
       argument :is_global, :boolean, description: "Updated global status"
       argument :environment_id, :string, description: "Updated environment ID"
 
@@ -1151,6 +1197,10 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       description """
       Create a host-bound authorization profile. Requires tenant_admin role.
 
+      The profile's token is sent only over https, and only to one port: the
+      `port` argument, or 443 when it is empty. Set `allow_http` to also send
+      it over plain http (to the port, or 80 when it is empty).
+
       Secret arguments (client_secret, password, refresh_token, static_token)
       are write-only: encrypted at rest and masked in the response.
       """
@@ -1180,6 +1230,14 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
       argument :header_prefix, :string,
         description: "Prefix written before the token in the Authorization header"
+
+      argument :port, :integer,
+        description:
+          "Port the profile applies to (1-65535); empty means the scheme's default (443)"
+
+      argument :allow_http, :boolean,
+        description:
+          "Also send the token over plain http (for a local or test upstream); off by default, so the token only travels over https"
 
       argument :enabled, :boolean
 
@@ -1238,6 +1296,15 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       end
 
       argument :header_prefix, :string
+
+      argument :port, :integer,
+        description:
+          "Port the profile applies to (1-65535); empty means the scheme's default (443)"
+
+      argument :allow_http, :boolean,
+        description:
+          "Also send the token over plain http (for a local or test upstream); off by default, so the token only travels over https"
+
       argument :enabled, :boolean
 
       run fn input, context ->
@@ -1483,15 +1550,24 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
-    # Auth profile reads (incl. forcing a verification token fetch): any
-    # authenticated role may read/verify. Requires the :auth_profiles feature —
-    # these tools run authorize?: false (see extract_context), so the resource
-    # data-layer gate does not apply; gate explicitly here.
-    policy action([:list_auth_profiles, :get_auth_profile, :fetch_auth_profile_token]) do
+    # Auth profile reads: any authenticated role may read. Requires the
+    # :auth_profiles feature — these tools run authorize?: false (see
+    # extract_context), so the resource data-layer gate does not apply; gate
+    # explicitly here.
+    policy action([:list_auth_profiles, :get_auth_profile]) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
 
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    # Forcing a token fetch spends the profile's credentials at its token
+    # endpoint. It needs the role that may run a probe by hand, which spends
+    # them the same way; reading a profile's status does not.
+    policy action([:fetch_auth_profile_token]) do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :auth_profiles}
+
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
     # Auth profile writes: tenant_admin only (holds live upstream credentials,
@@ -1631,6 +1707,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       active: user.active,
       auth_methods: Enum.map(user.auth_methods, &to_string/1),
       auth_match: to_string(user.auth_match),
+      test_control_headers: user.test_control_headers,
+      relay_client_address: user.relay_client_address,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       rule_version: user.rule_version,
@@ -1691,6 +1769,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       scope: profile.scope,
       client_auth_method: to_string(profile.client_auth_method),
       header_prefix: profile.header_prefix,
+      port: profile.port,
+      allow_http: profile.allow_http,
       enabled: profile.enabled
     }
   end

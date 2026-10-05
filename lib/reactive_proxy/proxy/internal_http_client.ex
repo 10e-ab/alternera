@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
 
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.InternalAuth
+  alias ReactiveProxy.Proxy.ResponseBodyLimit
 
   @proxy_host "127.0.0.1"
   @default_timeout 30_000
@@ -66,6 +67,9 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
       `ReactiveProxy.Proxy.CredentialRedaction`.
     * `:timeout` - total deadline in ms for connect + response (default
       #{@default_timeout}).
+    * `:max_body_bytes` - the response body is read up to this size; a longer
+      one ends the request with `{:response_failed, {:body_too_large, _}}`
+      (default `ResponseBodyLimit.max_bytes/0`).
 
   Returns `{:ok, %{status:, headers:, body:}}` or `{:error, reason}`. Use
   `format_error/1` for a human-readable, secret-free description.
@@ -96,6 +100,7 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
 
   defp send_through_proxy(method, url, headers, body, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
+    max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
     uri = URI.parse(url)
 
     with {:ok, scheme} <- scheme_atom(uri.scheme),
@@ -114,7 +119,8 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
         path,
         headers,
         normalize_body(body),
-        timeout
+        timeout,
+        max_body_bytes
       )
     end
   end
@@ -131,6 +137,9 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
 
   def format_error({:request_rejected, reason}),
     do: "Request rejected: #{reason_text(reason)}"
+
+  def format_error({:response_failed, {:body_too_large, _max} = reason}),
+    do: "Response refused: #{ResponseBodyLimit.format(reason)}"
 
   def format_error({:response_failed, reason}),
     do: "Connection error: #{reason_text(reason)}"
@@ -182,7 +191,18 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
     end
   end
 
-  defp connect_and_run(scheme, host, port, connect_opts, method, path, headers, body, timeout) do
+  defp connect_and_run(
+         scheme,
+         host,
+         port,
+         connect_opts,
+         method,
+         path,
+         headers,
+         body,
+         timeout,
+         max_body_bytes
+       ) do
     case Mint.HTTP.connect(scheme, host, port, connect_opts) do
       {:ok, conn} ->
         try do
@@ -191,8 +211,11 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
           # the inner conn (`unsafe_proxy.ex:138`) and is the only guarantee
           # that does not depend on which option bag Mint reads.
           case Mint.HTTP.set_mode(conn, :passive) do
-            {:ok, conn} -> send_and_receive(conn, method, path, headers, body, timeout)
-            {:error, reason} -> {:error, {:unreachable, reason}}
+            {:ok, conn} ->
+              send_and_receive(conn, method, path, headers, body, timeout, max_body_bytes)
+
+            {:error, reason} ->
+              {:error, {:unreachable, reason}}
           end
         after
           safe_close(conn)
@@ -203,11 +226,12 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
     end
   end
 
-  defp send_and_receive(conn, method, path, headers, body, timeout) do
+  defp send_and_receive(conn, method, path, headers, body, timeout, max_body_bytes) do
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         deadline = System.monotonic_time(:millisecond) + timeout
-        recv_loop(conn, ref, deadline, %{status: nil, headers: [], body: []})
+        acc = ResponseBodyLimit.new(%{status: nil, headers: []}, max_body_bytes)
+        recv_loop(conn, ref, deadline, acc)
 
       {:error, _conn, reason} ->
         {:error, {:request_rejected, reason}}
@@ -248,11 +272,12 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
         apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
 
       {:data, ^ref, data} ->
-        # O(1) iodata APPEND that preserves chunk order: `[acc.body | data]`
-        # nests the existing iodata as the head with the new binary as the
-        # (improper) tail — valid iodata, flattened once in `finalize/1`.
-        # NOT `[data | acc.body]`, which would yield the body reversed.
-        apply_responses(rest, ref, %{acc | body: [acc.body | data]})
+        # A body past the limit ends the request here; `connect_and_run/10`
+        # closes the connection, so the rest is never read.
+        case ResponseBodyLimit.append(acc, data) do
+          {:ok, acc} -> apply_responses(rest, ref, acc)
+          {:error, _too_large} = error -> error
+        end
 
       {:done, ^ref} ->
         {:done, acc}

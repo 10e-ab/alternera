@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Proxy.Connect do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxy.Proxy.Streaming.Forwarder
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.PathSelector
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
@@ -168,28 +169,43 @@ defmodule ReactiveProxy.Proxy.Connect do
     auth_info = Map.get(request_data, :auth_info, %{})
     {host, port} = parse_connect_target(request_data.uri)
 
-    # Combined log line with all relevant info (connection_id comes from Logger metadata)
-    auth_method = Map.get(auth_info, :method, "unknown")
-    display_name = Map.get(auth_info, :display_name, "-")
-    tenant_id = Map.get(auth_info, :tenant_id) || "-"
-    user_display = user_id || "-"
-    client_ip = request_data.client_ip
+    # The host is dialed, resolved and minted a certificate for, and each of
+    # those converts it with `String.to_charlist/1`, which raises on bytes
+    # that are not valid UTF-8. Refuse a target that is not a hostname or an
+    # IP literal here, before anything downstream reads it. The TLS leg does
+    # the same in `SecureIngress.parse_connect_head/1`.
+    if H1Grammar.connect_host?(host) do
+      # Combined log line with all relevant info (connection_id comes from Logger metadata)
+      auth_method = Map.get(auth_info, :method, "unknown")
+      display_name = Map.get(auth_info, :display_name, "-")
+      tenant_id = Map.get(auth_info, :tenant_id) || "-"
+      user_display = user_id || "-"
+      client_ip = request_data.client_ip
 
-    # auth_method flows via auth_info to record_inbound_connection_open
+      # auth_method flows via auth_info to record_inbound_connection_open
 
-    Logger.debug(
-      "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
-    )
+      Logger.debug(
+        "[CONNECT] #{host}:#{port} ✓ #{auth_method}/#{display_name} (ip: #{client_ip}, user: #{user_display}, tenant: #{tenant_id})"
+      )
 
-    route_connect_request(
-      socket,
-      request_data,
-      host,
-      port,
-      request_start_time,
-      user_id,
-      auth_info
-    )
+      route_connect_request(
+        socket,
+        request_data,
+        host,
+        port,
+        request_start_time,
+        user_id,
+        auth_info
+      )
+    else
+      Logger.warning(
+        "[CONNECT] refused: target host #{inspect(host)} is not a hostname or an IP literal " <>
+          "(from #{request_data.client_ip})"
+      )
+
+      ProxyHelpers.send_error_response(socket, 400, "Bad Request")
+      ProxyHelpers.close_socket(socket)
+    end
   end
 
   defp parse_connect_target({_scheme, host, port}) when is_integer(port), do: {host, port}
@@ -479,12 +495,14 @@ defmodule ReactiveProxy.Proxy.Connect do
   def dial_passthrough(host, port, opts \\ []) do
     allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: allowlist) do
-      :ok ->
+    case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
+      {:ok, targets} ->
         socket_opts = Keyword.get(opts, :socket_opts, @passthrough_socket_opts)
         timeout = Keyword.get(opts, :timeout, 30_000)
 
-        case :gen_tcp.connect(String.to_charlist(host), port, socket_opts, timeout) do
+        # The addresses the check passed, not the name: a second lookup
+        # could answer differently.
+        case SsrfProtection.connect_tcp(targets, port, socket_opts, timeout) do
           {:ok, upstream} -> {:ok, upstream}
           {:error, reason} -> {:error, {:connect_failed, reason}}
         end
@@ -748,16 +766,46 @@ defmodule ReactiveProxy.Proxy.Connect do
         # passthrough fallback below ever runs. `inspect/1` renders any term.
         log_cert_failure(reason, host)
 
-        if tenant_id do
-          PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
-            type: :https_fallback,
-            host: host,
-            reason: passthrough_reason(reason)
-          })
-        end
+        if internal_client?(auth_info) do
+          refuse_internal_tunnel(socket, host, port, request_data, reason)
+        else
+          if tenant_id do
+            PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+              type: :https_fallback,
+              host: host,
+              reason: passthrough_reason(reason)
+            })
+          end
 
-        handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+          handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
+        end
     end
+  end
+
+  # The proxy's own clients (probes, token fetches, replay through the proxy)
+  # do not verify the certificate inside the tunnel: they rely on the tunnel
+  # ending at the leaf this node forges, which is why
+  # `should_intercept_connect?/3` always intercepts them. A blind tunnel
+  # would run that unverified TLS against whatever answers at the upstream's
+  # address, with the credentials the client then sends. So where an
+  # ordinary client's CONNECT falls back to a blind tunnel, theirs is refused.
+  defp internal_client?(auth_info), do: Map.get(auth_info, :method) == "internal"
+
+  defp refuse_internal_tunnel(socket, host, port, request_data, reason) do
+    Logger.warning(
+      "[CONNECT] refusing an internal client's tunnel to #{host}:#{port}: it cannot be " <>
+        "intercepted (#{inspect(reason)}) and is not relayed blind"
+    )
+
+    ProxyHelpers.send_error_response(
+      socket,
+      502,
+      "Bad Gateway",
+      Map.get(request_data, :headers, []),
+      "the tunnel to #{host}:#{port} cannot be intercepted (#{inspect(reason)})"
+    )
+
+    ProxyHelpers.close_socket(socket)
   end
 
   # `:no_active_ca` is the configured CA-removal behavior (tenant hasn't
@@ -1056,7 +1104,6 @@ defmodule ReactiveProxy.Proxy.Connect do
 
       {:error, reason} ->
         Logger.error("[CONNECT] SSL handshake failed: #{inspect(reason)}")
-        Logger.debug("[CONNECT] Falling back to tunnel for #{host}")
 
         # A `:certfile`/`:no_certs` handshake error means the MITM leaf cert on
         # disk is broken (e.g. a 0-byte `.pem` left by a failed signing). The
@@ -1077,7 +1124,20 @@ defmodule ReactiveProxy.Proxy.Connect do
             auth_info
           )
 
-        fallback_to_tunnel(socket, host, port, tenant_id, request_data.client_ip, inbound_id)
+        # The tenant asked for this host to be intercepted, and the client
+        # has been told the tunnel is established. Relaying its bytes blind
+        # from here would give any client that fails the handshake on purpose
+        # an unrecorded tunnel past the rules (and would run an internal
+        # client's unverified TLS against the real upstream). The tunnel is
+        # closed, as `SecureIngress.mitm_inner_tls/7` closes it on the TLS
+        # leg. A protocol that is not TLS reaches a host through `CONNECT`
+        # only when the host is passed through, not intercepted.
+        Logger.warning(
+          "[CONNECT] closing the tunnel to #{host}:#{port}: the handshake with the " <>
+            "forged leaf failed and an intercepted host is not relayed blind"
+        )
+
+        ProxyHelpers.close_connection(socket, inbound_id, :handshake_error)
     end
   end
 
@@ -1901,55 +1961,6 @@ defmodule ReactiveProxy.Proxy.Connect do
 
         # Continue handling more requests
         handle_fully_mocked_ssl_requests(ssl_socket, host, port, client_ip, test_id, auth_info)
-    end
-  end
-
-  defp fallback_to_tunnel(client_socket, host, port, tenant_id, client_ip, inbound_id) do
-    # Fall back to simple tunneling if SSL termination fails
-    Logger.debug("Falling back to simple tunnel for #{host}:#{port}")
-
-    # Ensure client socket is in passive mode before tunnel_data takes over
-    # (it may be in active mode from a prior SSL handshake attempt)
-    :inet.setopts(client_socket, [{:active, false}])
-
-    # SECURITY (SSRF): intercepted CONNECT targets skip SSRF validation until
-    # AFTER a successful TLS handshake, so a client can deliberately fail the
-    # inner handshake (non-TLS / garbled first byte) to force this fallback and
-    # reach a raw TCP tunnel to an internal/link-local address. This fallback
-    # is a blind relay, so it dials through the guarded dialer like every
-    # other one.
-    case dial_passthrough(host, port, label: "[Connect] tunnel fallback", client_ip: client_ip) do
-      {:ok, upstream_socket} ->
-        Logger.debug("Connected to upstream #{host}:#{port}, starting tunnel")
-        tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id)
-
-      {:error, {:ssrf_blocked, _reason}} ->
-        emit_fallback_telemetry(tenant_id, client_ip, host, port, :ssrf_blocked)
-        ProxyHelpers.close_connection(client_socket, inbound_id, :ssrf_blocked)
-
-      {:error, {:connect_failed, tunnel_reason}} ->
-        Logger.error("Failed to connect to upstream #{host}:#{port}: #{inspect(tunnel_reason)}")
-
-        emit_fallback_telemetry(tenant_id, client_ip, host, port, :upstream_connection_failed)
-        ProxyHelpers.close_connection(client_socket, inbound_id, :upstream_connection_failed)
-    end
-  end
-
-  # Track a failed/blocked tunnel-fallback connection.
-  defp emit_fallback_telemetry(tenant_id, client_ip, host, port, reason) do
-    if tenant_id && client_ip do
-      :telemetry.execute(
-        [:reactive_proxy, :passthrough, :fallback],
-        %{count: 1},
-        %{
-          tenant_id: tenant_id,
-          host: host,
-          port: port,
-          client_ip: client_ip,
-          timestamp: System.system_time(:millisecond),
-          reason: reason
-        }
-      )
     end
   end
 

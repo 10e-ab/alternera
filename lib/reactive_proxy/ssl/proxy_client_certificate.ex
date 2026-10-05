@@ -27,6 +27,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
 
   alias ReactiveProxy.SSL.Changes.GenerateProxyClientCertificate
   alias ReactiveProxy.SSL.Changes.RefreshProxyClientCertStore
+  alias ReactiveProxy.SSL.Changes.TombstoneProxyClientCertificate
   alias ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate
   alias ReactiveProxy.SSL.Changes.ValidateProxyClientCertificateBinding
   alias ReactiveProxy.SSL.Errors.FeatureNotLicensed
@@ -189,6 +190,8 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
       primary? true
       # The refresh hook is plain Elixir (after_transaction).
       require_atomic? false
+      # Leaves a tombstone so no other tenant can register this certificate.
+      change TombstoneProxyClientCertificate
       change RefreshProxyClientCertStore
     end
   end

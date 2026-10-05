@@ -24,33 +24,163 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
   4. Blocks link-local addresses (169.254.0.0/16, fe80::/10)
   5. Blocks cloud metadata services
   6. Optionally allows certain hosts via allowlist
+
+  ## The check and the dial share one lookup
+
+  `resolve_connection/3` looks the name up once and answers with the
+  addresses it checked, and the caller dials those (`connect_tcp/4`,
+  `dial/3`), keeping the name for SNI, certificate verification and the
+  `Host` header. There is no entry point that only says yes or no: a caller
+  that checked a name and then dialed the name resolved it a second time,
+  and the second answer is the one that was connected to.
   """
 
   require Logger
 
+  @typedoc """
+  What a caller hands to `:gen_tcp.connect/4` as the address: an address
+  that passed the check, or the hostname itself for a dial the check does
+  not apply to (an allowlisted host on the forward path).
+  """
+  @type dial_target :: :inet.ip_address() | charlist()
+
   @doc """
-  Validates whether a connection to the given host and port should be allowed.
+  Checks whether a connection to the given host and port is allowed, and
+  answers with the addresses to dial.
 
   Returns:
-  - `:ok` if the connection is safe
+  - `{:ok, targets}` if the connection is safe. For a checked host these are
+    its IPv4 addresses, in resolver order: the ones `:gen_tcp.connect/4`
+    would walk for the name. Its IPv6 addresses are checked as well and are
+    not dialed, as before. For an allowlisted host it is the name, which is
+    not looked up here.
   - `{:error, reason}` if the connection should be blocked
+
+  Options: `:allowlist` (hosts that skip the check) and `:resolver`, a
+  `(charlist, :inet | :inet6 -> {:ok, [address]} | {:error, term})` that
+  defaults to `:inet.getaddrs/2` (the unit tests pass their own).
 
   ## Examples
 
-      iex> SsrfProtection.validate_connection("example.com", 443)
-      :ok
+      iex> SsrfProtection.resolve_connection("8.8.8.8", 443)
+      {:ok, [{8, 8, 8, 8}]}
 
-      iex> SsrfProtection.validate_connection("127.0.0.1", 80)
-      {:error, :private_ip}
+      iex> SsrfProtection.resolve_connection("127.0.0.1", 80)
+      {:error, :loopback_address}
 
-      iex> SsrfProtection.validate_connection("169.254.169.254", 80)
+      iex> SsrfProtection.resolve_connection("169.254.169.254", 80)
       {:error, :metadata_service}
   """
-  def validate_connection(host, port, opts \\ []) do
+  @spec resolve_connection(String.t(), :inet.port_number() | String.t(), keyword()) ::
+          {:ok, [dial_target(), ...]} | {:error, atom()}
+  def resolve_connection(host, port, opts \\ []) do
     with :ok <- validate_port(port) do
-      validate_host(host, opts)
+      resolve_targets(host, opts)
     end
   end
+
+  @doc """
+  The check for a reverse site's own upstream, answering with the addresses
+  to dial.
+
+  A site fronts whatever its tenant admin typed, so the upstream gets the
+  same check as a client's target, with two differences. An allowlisted host
+  is still looked up and is dialed at the addresses that were looked up, and
+  a link-local or metadata address among them refuses it: the allowlist is
+  how an installation fronts a service on loopback or a private network, and
+  nothing a site fronts lives on the metadata address. Takes the options of
+  `resolve_connection/3`.
+  """
+  @spec resolve_reverse_upstream(String.t(), :inet.port_number() | String.t(), keyword()) ::
+          {:ok, [dial_target(), ...]} | {:error, atom()}
+  def resolve_reverse_upstream(host, port, opts \\ []) do
+    with :ok <- validate_port(port) do
+      resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
+
+      case resolve_host(host, resolver) do
+        {:ok, ipv4_addrs, ipv6_addrs} ->
+          case first_refusal(ipv4_addrs ++ ipv6_addrs, reverse_upstream_check(host, opts)) do
+            :ok -> {:ok, ipv4_addrs}
+            error -> error
+          end
+
+        {:error, reason} ->
+          Logger.warning("Failed to resolve reverse upstream #{host}: #{inspect(reason)}")
+          {:error, :dns_resolution_failed}
+      end
+    end
+  end
+
+  @doc """
+  What `resolve_reverse_upstream/3` would answer for an upstream written as
+  an address, without a lookup: the check a site's upstream gets when it is
+  saved. A name passes here and is checked when it is dialed, since what it
+  resolves to can change after the save. The address is read the way the
+  dial reads it, so `127.1` is `127.0.0.1`.
+  """
+  @spec check_reverse_upstream_literal(String.t(), keyword()) :: :ok | {:error, atom()}
+  def check_reverse_upstream_literal(host, opts \\ []) when is_binary(host) do
+    case :inet.parse_address(String.to_charlist(host)) do
+      {:ok, ip} -> reverse_upstream_check(host, opts).(ip)
+      {:error, _not_an_address} -> :ok
+    end
+  end
+
+  # The dial target of an allowlisted host on the forward path: the name
+  # itself, resolved by the dial.
+  defp unchecked_target(host) when is_binary(host), do: [String.to_charlist(host)]
+
+  @doc """
+  `:gen_tcp.connect/4` over the targets `resolve_connection/3` answered with.
+  See `dial/3`.
+  """
+  @spec connect_tcp([dial_target(), ...], :inet.port_number(), list(), timeout()) ::
+          {:ok, :gen_tcp.socket()} | {:error, term()}
+  def connect_tcp(targets, port, socket_opts, timeout) do
+    dial(targets, timeout, fn target, remaining ->
+      :gen_tcp.connect(target, port, socket_opts, remaining)
+    end)
+  end
+
+  @doc """
+  Runs `connect` against each target in turn until one connects, the way
+  `:gen_tcp.connect/4` walks the addresses of a name: the next one is tried
+  when one fails, `timeout` bounds all the attempts together, and the last
+  error is the answer when none connects. `connect` receives the target and
+  the time that is left.
+  """
+  @spec dial([dial_target(), ...], timeout(), (dial_target(), timeout() ->
+                                                 {:ok, term()} | {:error, term()})) ::
+          {:ok, term()} | {:error, term()}
+  def dial([first | rest], timeout, connect) when is_function(connect, 2) do
+    deadline = dial_deadline(timeout)
+
+    case connect.(first, timeout) do
+      {:error, _} = error -> dial_next(rest, deadline, connect, error)
+      connected -> connected
+    end
+  end
+
+  defp dial_next([], _deadline, _connect, last_error), do: last_error
+
+  defp dial_next([target | rest], deadline, connect, last_error) do
+    case time_left(deadline) do
+      0 ->
+        last_error
+
+      left ->
+        case connect.(target, left) do
+          {:error, _} = error -> dial_next(rest, deadline, connect, error)
+          connected -> connected
+        end
+    end
+  end
+
+  defp dial_deadline(:infinity), do: :infinity
+  defp dial_deadline(ms), do: System.monotonic_time(:millisecond) + ms
+
+  defp time_left(:infinity), do: :infinity
+  defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
   # Validate port is in valid range
   defp validate_port(port) when is_integer(port) and port > 0 and port <= 65_535, do: :ok
@@ -64,22 +194,23 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
 
   defp validate_port(_), do: {:error, :invalid_port}
 
-  # Validate host is not a private/internal IP
-  defp validate_host(host, opts) do
-    # Check allowlist first (if provided)
+  # The allowlist is consulted first (callers pass `:ssrf_connect_allowlist`;
+  # dev and test list loopback there). Everything else is looked up ONCE:
+  # the answers are checked, and the same answers are what the caller dials.
+  defp resolve_targets(host, opts) do
     if allowed_by_config?(host, opts) do
-      :ok
+      {:ok, unchecked_target(host)}
     else
-      # Resolve hostname to IP and validate
-      case resolve_host(host) do
-        {:ok, ip_addresses} ->
-          # Check all resolved IPs - if any are private, block the request
-          Enum.reduce_while(ip_addresses, :ok, fn ip, _acc ->
-            case validate_ip(ip) do
-              :ok -> {:cont, :ok}
-              error -> {:halt, error}
-            end
-          end)
+      resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
+
+      case resolve_host(host, resolver) do
+        {:ok, ipv4_addrs, ipv6_addrs} ->
+          # Every answer is checked - if any is private, block the request.
+          # The IPv4 answers are the ones a dial walks.
+          case first_refusal(ipv4_addrs ++ ipv6_addrs, &validate_ip/1) do
+            :ok -> {:ok, ipv4_addrs}
+            error -> error
+          end
 
         {:error, reason} ->
           Logger.warning("Failed to resolve host #{host}: #{inspect(reason)}")
@@ -89,28 +220,49 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
     end
   end
 
-  # Check if host is in the allowlist (e.g., from tenant settings)
-  defp allowed_by_config?(_host, []), do: false
+  defp first_refusal(ip_addresses, check) do
+    Enum.reduce_while(ip_addresses, :ok, fn ip, _acc ->
+      case check.(ip) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
 
+  # The per-address check of a reverse upstream: the whole of `validate_ip/1`,
+  # or for an allowlisted host only its link-local and metadata refusals.
+  defp reverse_upstream_check(host, opts) do
+    if allowed_by_config?(host, opts),
+      do: &validate_allowlisted_upstream_ip/1,
+      else: &validate_ip/1
+  end
+
+  defp validate_allowlisted_upstream_ip(ip) do
+    case validate_ip(ip) do
+      {:error, reason} when reason in [:link_local, :metadata_service] -> {:error, reason}
+      _other -> :ok
+    end
+  end
+
+  # Check if host is in the allowlist (e.g., from tenant settings)
   defp allowed_by_config?(host, opts) do
-    allowlist = Keyword.get(opts, :allowlist, [])
-    host in allowlist
+    host in Keyword.get(opts, :allowlist, [])
   end
 
   # Resolve hostname to IP addresses
-  defp resolve_host(host) when is_binary(host) do
+  defp resolve_host(host, resolver) when is_binary(host) do
     charlist_host = String.to_charlist(host)
 
-    case :inet.getaddrs(charlist_host, :inet) do
+    case resolver.(charlist_host, :inet) do
       {:ok, ipv4_addrs} ->
         # Also try IPv6
-        case :inet.getaddrs(charlist_host, :inet6) do
+        case resolver.(charlist_host, :inet6) do
           {:ok, ipv6_addrs} ->
-            {:ok, ipv4_addrs ++ ipv6_addrs}
+            {:ok, ipv4_addrs, ipv6_addrs}
 
           {:error, _} ->
             # IPv6 resolution failed, but IPv4 succeeded
-            {:ok, ipv4_addrs}
+            {:ok, ipv4_addrs, []}
         end
 
       {:error, reason} ->
@@ -221,9 +373,34 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
       a == 0x0064 and b == 0xFF9B and c == 0 and d == 0 and e == 0 and f == 0 ->
         validate_ip({g >>> 8, g &&& 0xFF, h >>> 8, h &&& 0xFF})
 
+      # NAT64 local-use prefix: 64:ff9b:1::/48 (RFC 8215). Where the IPv4
+      # address sits inside it depends on the prefix length the operator of
+      # the gateway chose, so there is no one embedded address to check;
+      # the prefix is local-use by definition and is refused whole.
+      a == 0x0064 and b == 0xFF9B and c == 0x0001 ->
+        {:error, :reserved_address}
+
+      # 6to4: 2002::/16 — the next 32 bits are the IPv4 address a relay
+      # delivers to.
+      a == 0x2002 ->
+        validate_ip({b >>> 8, b &&& 0xFF, c >>> 8, c &&& 0xFF})
+
+      # Teredo: 2001::/32 — the last 32 bits are the client's IPv4 address,
+      # inverted.
+      a == 0x2001 and b == 0 ->
+        client_hi = bxor(g, 0xFFFF)
+        client_lo = bxor(h, 0xFFFF)
+        validate_ip({client_hi >>> 8, client_hi &&& 0xFF, client_lo >>> 8, client_lo &&& 0xFF})
+
       # Link-local: fe80::/10
       (a &&& 0xFFC0) == 0xFE80 ->
         {:error, :link_local}
+
+      # The EC2 metadata service over IPv6: fd00:ec2::254. It sits in the ULA
+      # range below; it is named so that an allowlisted reverse upstream,
+      # which may be private, is still refused there.
+      {a, b, c, d, e, f, g, h} == {0xFD00, 0x0EC2, 0, 0, 0, 0, 0, 0x0254} ->
+        {:error, :metadata_service}
 
       # Unique local addresses (ULA): fc00::/7
       (a &&& 0xFE00) == 0xFC00 ->

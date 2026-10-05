@@ -25,9 +25,13 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
        API cannot be used to probe other tenants' proxy-user ids). Omitting
        it is allowed: certificates are registered before the user that will
        present them exists, and are bound afterwards.
-    5. the derived fingerprint is not already registered, in ANY tenant
-       (else `fingerprint_already_registered` — a friendly pre-check; the
-       global `unique_fingerprint` identity is the race backstop)
+    5. the derived fingerprint is not known elsewhere: registered in ANOTHER
+       tenant, or deleted by another tenant (a
+       `ProxyClientCertificateTombstone`) — both refuse as the single
+       `certificate_not_registrable`, which says neither which of the two it
+       is nor where. Registered in THIS tenant is
+       `fingerprint_already_registered`. A friendly pre-check; the
+       global `unique_fingerprint` identity is the race backstop
 
   On success, derives `subject`, `fingerprint_sha256`, `serial_number`,
   `valid_from`, `valid_until`, and re-encodes `cert_pem` from the parsed
@@ -43,11 +47,13 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.SSL.ProxyClientCertificate
+  alias ReactiveProxy.SSL.ProxyClientCertificateTombstone
   alias ReactiveProxy.SSL.UpstreamClientCertificateValidation, as: Validation
   alias ReactiveProxy.SSL.X509
 
   alias ReactiveProxy.SSL.Errors.{
     CertificateExpired,
+    CertificateNotRegistrable,
     FingerprintAlreadyRegistered,
     InvalidPem,
     PemRequired,
@@ -74,7 +80,7 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
          :ok <- Validation.ensure_not_expired(valid_until),
          :ok <- ensure_proxy_user(proxy_user_id, tenant_id),
          fingerprint <- X509.fingerprint(leaf_der),
-         :ok <- ensure_fingerprint_available(fingerprint) do
+         :ok <- ensure_fingerprint_available(fingerprint, tenant_id) do
       changeset
       # Re-encode from the parsed leaf rather than persisting the caller's
       # string: parse_leaf/1 only asserts that exactly one CERTIFICATE block
@@ -122,22 +128,32 @@ defmodule ReactiveProxy.SSL.Changes.ValidateProxyClientCertificate do
     end
   end
 
-  defp ensure_fingerprint_available(fingerprint) do
-    already_registered? =
+  defp ensure_fingerprint_available(fingerprint, tenant_id) do
+    registered_in =
       ProxyClientCertificate
       |> Ash.Query.filter(fingerprint_sha256 == ^fingerprint)
-      |> Ash.exists?(authorize?: false)
+      |> Ash.Query.select([:tenant_id])
+      |> Ash.read!(authorize?: false)
+      |> Enum.map(& &1.tenant_id)
 
-    if already_registered? do
-      {:error, {:fingerprint_already_registered, fingerprint}}
-    else
-      :ok
+    tombstoned_by =
+      ProxyClientCertificateTombstone
+      |> Ash.Query.filter(fingerprint_sha256 == ^fingerprint)
+      |> Ash.read!(authorize?: false)
+      |> Enum.map(& &1.tenant_id)
+
+    cond do
+      Enum.any?(registered_in, &(&1 != tenant_id)) -> {:error, :certificate_not_registrable}
+      Enum.any?(tombstoned_by, &(&1 != tenant_id)) -> {:error, :certificate_not_registrable}
+      registered_in != [] -> {:error, {:fingerprint_already_registered, fingerprint}}
+      true -> :ok
     end
   end
 
   defp error_for(:pem_required), do: PemRequired.exception([])
   defp error_for(:invalid_pem), do: InvalidPem.exception([])
   defp error_for(:certificate_expired), do: CertificateExpired.exception([])
+  defp error_for(:certificate_not_registrable), do: CertificateNotRegistrable.exception([])
   defp error_for(:proxy_user_not_found), do: ProxyUserNotFound.exception([])
 
   defp error_for({:fingerprint_already_registered, fingerprint}),

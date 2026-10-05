@@ -51,6 +51,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.Streaming.RetryPolicy
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.UpstreamFailure
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.RoutingRules.BodyMatch, as: RulesBodyMatch
   alias ReactiveProxy.RoutingRules.BodyTransform
   alias ReactiveProxy.Settings.Defaults
@@ -73,7 +74,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
 
-  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor, TestMatcher}
+  alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor}
 
   @recv_timeout_default 30_000
   # One source for the cap — `Http1Head` exists so the peek and the serving
@@ -81,6 +82,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # the drift it was created to prevent. Resolved at compile time so it can be
   # used in guards.
   @max_request_head_size Http1Head.max_head_bytes()
+
+  # First byte to last of a request head. The same 30 s the reverse ingress
+  # gives the first head of a connection (`ReverseProxy.Ingress`).
+  @head_deadline_ms 30_000
 
   # Proxy-control request headers that MUST NOT be forwarded to the upstream
   # origin. The proxy is the sole consumer: `proxy-authorization` carries the
@@ -333,6 +338,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
+      # How long a request head may take from its first byte to its last
+      # (see `keep_reading_head/3`).
+      head_deadline_ms: Keyword.get(opts, :head_deadline_ms, @head_deadline_ms),
       # Per-tenant inbound read timeout (`read_timeout_ms`), resolved once.
       # Used for all inbound-client recv calls; falls back to the 30s default
       # when the tenant has no override. Previously these reads ignored the
@@ -381,7 +389,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # original_host_header` were captured at parse time and keep the
         # client-facing identity for recording. Everything is a no-op when
         # `state.reverse` is nil (forward path).
-        handle_parsed_request(state, parsed)
+        case route_check(state, parsed) do
+          :ok ->
+            handle_parsed_request(state, parsed)
+
+          {:refuse, status, reason, detail} ->
+            refuse_route(state, status, reason, detail)
+        end
 
       {:error, :closed} ->
         :ok
@@ -411,23 +425,148 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        do: 431
 
   defp head_failure_status(:unsupported_http_version), do: 505
+  defp head_failure_status(:head_deadline_exceeded), do: 408
   defp head_failure_status(_), do: 400
+
+  # Feature 026. `ReverseProxy.Ingress` routes the request that OPENS a
+  # connection: it refuses `CONNECT`, requires a `Host` and resolves the site
+  # the connection is pinned to. Every later request on a keep-alive
+  # connection is read here and never passes the ingress, so each request is
+  # held to the same route (the first is checked twice, at the cost of a
+  # table lookup). Without this a later request could carry any `Host`: rules
+  # and mocks match on it, the `:preserve` policy forwards it and
+  # `X-Forwarded-Host` repeats it, all under the pinned site's tenant.
+  # `H2HolderCodec.reverse_authority_admission/2` is the per-stream
+  # equivalent.
+  #
+  # The lookup reads the live vhost table, so a site that is disabled or
+  # deleted while the connection is open is refused at its next request. A
+  # reverse context without a `site_id` matches no site and is refused too.
+  # The forward door: only the form of the target is checked. `CONNECT` is
+  # left as it was; its authority-form is not a target this check judges.
+  defp route_check(%{reverse: nil}, parsed) do
+    if parsed.method != "CONNECT" and not H1Grammar.served_request_target?(parsed.target) do
+      {:refuse, 400, :invalid_request_target,
+       "request target #{inspect(parsed.target)} in a form this door does not serve"}
+    else
+      :ok
+    end
+  end
+
+  defp route_check(%{reverse: reverse}, parsed) do
+    pinned_site_id = Map.get(reverse, :site_id)
+    host_header = parsed.original_host_header
+
+    cond do
+      parsed.method == "CONNECT" ->
+        {:refuse, 405, :connect_refused, "CONNECT #{inspect(parsed.target)} is never tunneled"}
+
+      # See `H1Grammar.served_request_target?/1`: the authority check below
+      # reads `http(s)://` targets only.
+      not H1Grammar.served_request_target?(parsed.target) ->
+        {:refuse, 400, :invalid_request_target,
+         "request target #{inspect(parsed.target)} in a form this door does not serve"}
+
+      # A malformed value was refused at parse (`validate_host_framing/2`).
+      not is_binary(host_header) ->
+        {:refuse, 400, :invalid_host_field, "absent Host field (RFC 9112 §3.2)"}
+
+      true ->
+        {header_host, _port} = host_from_value(host_header, 0)
+
+        case reverse_site_relation(header_host, pinned_site_id) do
+          :pinned ->
+            # An absolute-form target is routed by its own authority, which
+            # `upstream_target/3` put in `parsed.host`.
+            if parsed.host == header_host or
+                 reverse_site_relation(parsed.host, pinned_site_id) == :pinned do
+              :ok
+            else
+              {:refuse, 421, :foreign_authority,
+               "absolute-form target #{inspect(parsed.target)} names a foreign authority"}
+            end
+
+          :other_site ->
+            {:refuse, 421, :pinned_site_mismatch,
+             "Host #{inspect(host_header)} names another site"}
+
+          :no_match ->
+            {:refuse, 421, :unknown_host, "unknown Host #{inspect(host_header)}"}
+        end
+    end
+  end
+
+  defp reverse_site_relation(host, pinned_site_id) do
+    case SiteCache.match(host) do
+      {:ok, %{site_id: ^pinned_site_id}} -> :pinned
+      {:ok, _other_site} -> :other_site
+      :no_match -> :no_match
+    end
+  end
+
+  # The same answer and the same count the ingress gives the same request
+  # when it opens a connection: logged, counted as a front-door refusal of
+  # the pinned site's tenant, not recorded as an exchange, connection closed.
+  defp refuse_route(%{reverse: nil} = state, status, reason, detail) do
+    Logger.warning(
+      "[H1PoolForwarder] request refused: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} client=#{inspect(state.client_ip)}) -> #{status}"
+    )
+
+    send_error_safe(state, status)
+    {:error, reason}
+  end
+
+  defp refuse_route(state, status, reason, detail) do
+    site_id = Map.get(state.reverse, :site_id)
+
+    Logger.warning(
+      "[H1PoolForwarder] reverse request refused: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} site=#{inspect(site_id)} " <>
+        "client=#{inspect(state.client_ip)}) -> #{status}"
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :reverse_proxy, :refused],
+      %{count: 1},
+      %{status: status, reason: reason, tenant_id: state.tenant_id, site_id: site_id}
+    )
+
+    send_error_safe(state, status, "")
+    :ok
+  end
 
   defp handle_parsed_request(state, parsed) do
     cond do
-      # No rule engine runs on the WS/h2c handoff branches, so the reverse
-      # dial baseline is resolved here (unconditionally — nothing could
-      # have rewritten the target yet). The forward branch resolves it in
-      # `forward/2`, AFTER rules/mocks matched the client-facing identity.
+      # A request with the WebSocket handshake headers is still a request:
+      # any client can add them to a plain GET, and an upstream that does not
+      # speak WebSocket answers it as the GET it also is. It therefore goes
+      # through the rule engine and the mock matcher like any other, and
+      # leaves for the WebSocket handoff where a request that matched no mock
+      # would be forwarded (`forward_after_mock_check/2`).
       parsed.ws_upgrade? ->
-        handoff_to_legacy_for_ws(state, apply_reverse_baseline(state, parsed))
+        forward_parsed_request(state, parsed)
 
+      # No rule engine runs on the h2c handoff branch, so the reverse dial
+      # baseline is resolved here (unconditionally — nothing could have
+      # rewritten the target yet). The forward branch resolves it in
+      # `forward/2`, AFTER rules/mocks matched the client-facing identity.
+      #
       # RFC 7540 §3.2: the h2c Upgrade mechanism is defined for CLEARTEXT
       # HTTP only — over TLS, HTTP/2 is negotiated via ALPN, never Upgrade.
       # `H1PoolForwarder` also serves CONNECT-MITM'd TLS inner requests, so
       # gate on the inbound socket actually being plaintext; an `Upgrade:
       # h2c` inside a TLS tunnel falls through to plain H1 forwarding.
-      state.inbound_transport == :tcp and
+      #
+      # Never on the reverse door. The upgraded connection is served by
+      # `H2HolderCodec`, and this handoff carries no `:reverse` context: the
+      # codec would run it as a forward connection, with no pinned site, no
+      # fixed upstream and no per-stream `:authority` check, for a client
+      # that never authenticated. The plain reverse listener speaks
+      # HTTP/1.1 only (a prior-knowledge preface is answered 505), so the
+      # offer is ignored, which RFC 9110 §7.8 allows, and the request is
+      # forwarded as the HTTP/1.1 request it also is.
+      is_nil(state.reverse) and state.inbound_transport == :tcp and
         H2cUpgrade.detect_upgrade?(parsed.headers) and
           tenant_allows_h2c_inbound?(state.tenant_id) ->
         # Feature 024 Phase D (T058): h2c upgrade dispatch. The
@@ -501,6 +640,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # completion (success OR proxy-synthesized 502 / 503 / 504); WS-upgrade
   # / auto-mock fallbacks return before forward/2 dispatches and get
   # re-counted by the legacy handler.
+  defp forward_after_mock_check(state, %{ws_upgrade?: true} = parsed) do
+    # Rules have run and no mock answered. The reverse dial baseline is
+    # resolved now, as `forward/2` does for a plain request; a rule that
+    # rewrote the scheme moves the WebSocket dial with it. On a reverse
+    # connection `WebSocketUpgrade` dials the site's fixed upstream whatever
+    # a rule rewrote.
+    state =
+      case Map.get(parsed, :rewritten_scheme) do
+        nil -> state
+        scheme -> %{state | upstream_scheme: scheme}
+      end
+
+    handoff_to_legacy_for_ws(state, apply_reverse_baseline(state, parsed))
+  end
+
   defp forward_after_mock_check(state, parsed) do
     case transform_request_body(state, parsed) do
       {:ok, state, parsed} -> forward_transformed(state, parsed)
@@ -550,8 +704,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # never short-circuit them on an existing mock (an UPDATE would
       # otherwise re-record the stale mock, and the upstream route would
       # never be hit). Mirrors the legacy path skipping `TestExecutor` when
-      # `auto_mock_action != nil` (`http_proxy_server.ex`).
-      TestMatcher.auto_mock_mutation?(parsed.headers) ->
+      # `auto_mock_action != nil` (`http_proxy_server.ex`). The headers of a
+      # reverse client, or of a proxy user that is not opted in, are not
+      # acted on, so such a request is matched like any other.
+      AutoMockDispatch.mutation?(parsed.headers, state.reverse, state.auth_info, state.tenant_id) ->
         forward_after_mock_check(state, parsed)
 
       is_nil(state.tenant_id) ->
@@ -727,7 +883,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, match_body)
           state = apply_request_overrides(state, parsed)
 
-          if TestMatcher.auto_mock_mutation?(parsed.headers) do
+          if AutoMockDispatch.mutation?(
+               parsed.headers,
+               state.reverse,
+               state.auth_info,
+               state.tenant_id
+             ) do
             # See `dispatch_after_rules/2`: never served from a mock.
             forward_after_mock_check(state, Map.put(parsed, :prebuffered_body, raw_body))
           else
@@ -751,9 +912,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {_rule_outcome, parsed} = apply_rules_with_body(state, parsed, :unavailable)
     state = apply_request_overrides(state, parsed)
 
-    if TestMatcher.auto_mock_mutation?(parsed.headers),
-      do: forward_after_mock_check(state, parsed),
-      else: dispatch_url_header_mock(state, parsed)
+    # As in `dispatch_after_rules/2`: only a mutation the client may send.
+    if AutoMockDispatch.mutation?(
+         parsed.headers,
+         state.reverse,
+         state.auth_info,
+         state.tenant_id
+       ),
+       do: forward_after_mock_check(state, parsed),
+       else: dispatch_url_header_mock(state, parsed)
   end
 
   # After the body was read for matching: serve the mock the match stashed
@@ -1960,8 +2127,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
       end)
 
-    # Append headers added by rules (not in original list).
-    new_keys = Enum.reject(Map.keys(mutated_headers_map), &MapSet.member?(seen, &1))
+    # Append headers added by rules (not in original list). Their names are
+    # the rule author's text; the client's own were checked at the door.
+    new_keys =
+      mutated_headers_map
+      |> Map.keys()
+      |> Enum.reject(&MapSet.member?(seen, &1))
+      |> Enum.filter(&sendable_header_name?/1)
+
     appended = Enum.map(new_keys, fn k -> {k, to_string(Map.fetch!(mutated_headers_map, k))} end)
 
     new_headers = Enum.reverse(ordered_known) ++ appended
@@ -1980,8 +2153,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # (seeded by `build_rule_request/2`), so this is a no-op there.
     base = apply_upstream_target_rewrite(base, mutated_req, parsed)
 
-    new_method = mutated_req.method || parsed.method
-    new_target = build_request_target(mutated_req, parsed.target)
+    new_method = sendable_method(mutated_req.method, parsed.method)
+    new_target = sendable_target(build_request_target(mutated_req, parsed.target), parsed.target)
 
     if new_method != parsed.method or new_target != parsed.target do
       %{
@@ -2002,14 +2175,83 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A header a rule adds is written into the request head as `name: value`,
+  # so its name has to be a field name (RFC 9110 §5.1, a token). Anything
+  # else changes what the line means to the upstream: `Content-Length ` with
+  # a trailing space is a framing header to a lenient parser, and a name with
+  # a colon in it is a different header with a different value.
+  defp sendable_header_name?(name) do
+    if H1Grammar.token?(to_string(name)) do
+      true
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule added a header whose name is not a token " <>
+          "(#{inspect(name)}); not sent"
+      )
+
+      false
+    end
+  end
+
+  # The request line is `method SP target SP version`, so a rule-rewritten
+  # method or target goes onto the wire only if it cannot end its own part of
+  # the line: the method a token, the target free of space and control
+  # octets. A rewrite that fails this is not used and the request keeps what
+  # the client sent. Rules are checked for this when they are saved
+  # (`RoutingRules.Changes.ValidateTransformations`); this is for the rules
+  # stored before that check existed.
+  defp sendable_method(nil, original), do: original
+
+  defp sendable_method(method, original) do
+    if H1Grammar.token?(method) do
+      method
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule rewrote the method to #{inspect(method)}, which is not a " <>
+          "token; the client's method is kept"
+      )
+
+      original
+    end
+  end
+
+  defp sendable_target(target, original) when target == original, do: original
+
+  defp sendable_target(target, original) do
+    if target_octets?(target) do
+      target
+    else
+      Logger.warning(
+        "[H1PoolForwarder] rule rewrote the request target to #{inspect(target)}, which " <>
+          "carries a space or a control character; the client's target is kept"
+      )
+
+      original
+    end
+  end
+
+  defp target_octets?(<<c, rest::binary>>) when c > 0x20 and c != 0x7F,
+    do: rest == "" or target_octets?(rest)
+
+  defp target_octets?(_), do: false
+
+  @framing_headers ["content-length", "transfer-encoding"]
+
   # Rules must not rewrite request framing headers: `parsed.body_mode` /
   # `parsed.content_length` were derived from the ORIGINAL parse and the body
   # pump streams by them, so a mutated Content-Length / Transfer-Encoding on
   # the rebuilt wire block would desync framing on the pooled upstream
   # connection (request smuggling on the next reuse). Pin both to the
   # original parse and log when a rule tried to change them.
+  #
+  # The rule engine keys the client's headers in lower case, and a
+  # transformation writes its header under the name the rule's author typed,
+  # so `Content-Length` is a different key from `content-length`. Those are
+  # dropped first; what is left to check is the lower-case key.
   defp refuse_framing_header_mutations(mutated_headers_map, parsed) do
-    Enum.reduce(["content-length", "transfer-encoding"], mutated_headers_map, fn key, acc ->
+    mutated_headers_map = drop_recased_framing_headers(mutated_headers_map)
+
+    Enum.reduce(@framing_headers, mutated_headers_map, fn key, acc ->
       original =
         Enum.find_value(parsed.headers, fn {k, v} ->
           if String.downcase(k) == key, do: v
@@ -2049,6 +2291,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
               Map.put(acc, key, original)
           end
+      end
+    end)
+  end
+
+  defp drop_recased_framing_headers(headers) do
+    Enum.reduce(Map.keys(headers), headers, fn key, acc ->
+      name = to_string(key)
+      lower = String.downcase(name)
+
+      if lower in @framing_headers and name != lower do
+        Logger.warning(
+          "[H1PoolForwarder] rule wrote framing header #{name}; ignored (framing is " <>
+            "derived from the original request and cannot be rule-mutated)"
+        )
+
+        Map.delete(acc, key)
+      else
+        acc
       end
     end)
   end
@@ -2576,9 +2836,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Feature 026: `state.reverse` rides along inside the full state map
     # (T026 consumes it in WebSocketUpgrade for reverse-mode header
     # handling), and `parsed.host/port` carry the site's fixed upstream —
-    # `handle_parsed_request/2` applies `apply_reverse_baseline/2` before
-    # this handoff (no rules run on the WS branch), so the WS dial targets
-    # the configured origin without further threading.
+    # `forward_after_mock_check/2` applies `apply_reverse_baseline/2` before
+    # this handoff, and `WebSocketUpgrade` pins the dial to the fixed
+    # upstream again, so a rule cannot move a reverse site's WebSocket.
     case WebSocketUpgrade.upgrade_and_relay(state, parsed) do
       :ok ->
         # Relay completed; inbound is closed by the relay. Tell the
@@ -2604,13 +2864,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── request head reading ──────────────────────────────────────────────
 
   defp read_request_head(state) do
-    do_read_request_head(state, state.recv_buffer)
+    do_read_request_head(state, state.recv_buffer, nil)
   end
 
-  defp do_read_request_head(state, buffer) do
+  # `deadline` is when the head that is arriving has to be complete, in
+  # monotonic milliseconds; `nil` while no byte of it has arrived.
+  defp do_read_request_head(state, buffer, deadline) do
     case :binary.match(buffer, "\r\n\r\n") do
       {pos, 4} -> serve_complete_head(state, buffer, pos)
-      :nomatch -> keep_reading_head(state, buffer)
+      :nomatch -> keep_reading_head(state, buffer, deadline)
     end
   end
 
@@ -2653,7 +2915,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp keep_reading_head(state, buffer) do
+  # A head has one overall deadline from its first byte, the one the reverse
+  # ingress gives a connection's first head. The read timeout alone restarts
+  # with every read, so a client sending a byte now and then held its
+  # connection, and the tenant's connection slot, for as long as it liked. A
+  # connection that has sent nothing yet is idle between requests, which is
+  # the read timeout's to end, so the clock starts with the first byte.
+  defp keep_reading_head(state, buffer, deadline) do
     cond do
       # HTTP/0.9 style "GET <uri>\r\n" — only one CRLF, never the
       # second one. Detect by checking the first line: if it doesn't
@@ -2668,10 +2936,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, head_too_large_reason(buffer)}
 
       true ->
-        case do_recv_inbound(state, 0, state.read_timeout_ms) do
-          {:ok, bytes} -> do_read_request_head(state, buffer <> bytes)
+        deadline = head_deadline(state, buffer, deadline)
+
+        case recv_head_bytes(state, deadline) do
+          {:ok, bytes} -> do_read_request_head(state, buffer <> bytes, deadline)
           {:error, _} = err -> err
         end
+    end
+  end
+
+  defp head_deadline(_state, <<>>, nil), do: nil
+
+  defp head_deadline(state, _buffer, nil),
+    do: System.monotonic_time(:millisecond) + state.head_deadline_ms
+
+  defp head_deadline(_state, _buffer, deadline), do: deadline
+
+  defp recv_head_bytes(state, nil), do: do_recv_inbound(state, 0, state.read_timeout_ms)
+
+  defp recv_head_bytes(state, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 do
+      {:error, :head_deadline_exceeded}
+    else
+      case do_recv_inbound(state, 0, min(state.read_timeout_ms, remaining)) do
+        {:error, :timeout} when remaining <= state.read_timeout_ms ->
+          {:error, :head_deadline_exceeded}
+
+        other ->
+          other
+      end
     end
   end
 
@@ -3432,56 +3727,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp reverse_default_port(:https), do: 443
   defp reverse_default_port(_), do: 80
 
-  # `forward_headers: true` — inject the standard X-Forwarded-* trio.
-  # Client-supplied values are chained/replaced, never trusted for
-  # attribution (the recording uses `reverse.client_ip`, not the header):
+  # `forward_headers: true` — the proxy states the standard X-Forwarded-*
+  # trio itself. What the client sent under those names is unauthenticated
+  # and never reaches the upstream (the recording uses `reverse.client_ip`,
+  # not the header):
   #
-  #   * X-Forwarded-For   — append our client IP to the existing chain
-  #     (comma-space, on the LAST existing line so overall chain order is
-  #     kept), else append a new line.
+  #   * X-Forwarded-For   — the address the proxy saw, alone. The client's
+  #     chain is not kept: appended to, its leftmost entries, the ones an
+  #     origin reads as the client, were the client's own words.
   #   * X-Forwarded-Proto — the LISTENER transport ("https"/"http" from
-  #     the inbound socket type, NOT the upstream scheme), replacing any
-  #     client-supplied value under its existing key.
+  #     the inbound socket type, NOT the upstream scheme).
   #   * X-Forwarded-Host  — the ORIGINAL client Host value captured at
-  #     parse time (before any Host rewrite), same replace-or-append.
+  #     parse time (before any Host rewrite).
+  #
+  # Each takes the first existing line of its name, key bytes kept, and
+  # drops the later ones, else is appended. `Forwarded` and `X-Real-IP`
+  # say the same things in other words and are dropped: the proxy writes
+  # neither, so a copy that arrived could only be the client's.
   defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
     original_host = Map.get(parsed, :original_host_header)
 
     lines
-    |> reverse_chain_xff(client_ip)
+    |> reverse_set_xff(client_ip)
     |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
     |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+    |> drop_header_lines("forwarded")
+    |> drop_header_lines("x-real-ip")
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
 
-  defp reverse_chain_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "" do
-    # Chain onto the LAST existing X-Forwarded-For line: with multiple XFF
-    # lines the chain is their in-order concatenation, so the nearest-hop
-    # entry belongs at the end of the last one. Implemented by replacing
-    # the FIRST match over the reversed list.
-    case replace_header_line_value(Enum.reverse(lines), "x-forwarded-for", fn old ->
-           old <> ", " <> client_ip
-         end) do
-      {:replaced, reversed} -> Enum.reverse(reversed)
-      :not_found -> lines ++ ["X-Forwarded-For: " <> client_ip]
-    end
-  end
+  defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
+    do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
 
-  defp reverse_chain_xff(lines, _client_ip), do: lines
+  # No address to state: the client's chain is dropped all the same.
+  defp reverse_set_xff(lines, _client_ip), do: drop_header_lines(lines, "x-forwarded-for")
+
+  defp drop_header_lines(lines, lname),
+    do: Enum.reject(lines, &reverse_header_line_parts(&1, lname))
 
   defp reverse_replace_or_append(lines, _lname, _canonical, value)
        when not is_binary(value) or value == "" do
     lines
   end
 
+  # The first line of that name keeps its key bytes and takes the value;
+  # every later line of that name is dropped. A client's copies are
+  # unauthenticated, and one left behind reaches the upstream beside ours.
   defp reverse_replace_or_append(lines, lname, canonical, value) do
     case replace_header_line_value(lines, lname, fn _old -> value end) do
-      {:replaced, lines} -> lines
+      {:replaced, lines} -> drop_later_header_lines(lines, lname)
       :not_found -> lines ++ [canonical <> ": " <> value]
     end
+  end
+
+  defp drop_later_header_lines(lines, lname) do
+    {kept, _seen?} =
+      Enum.reduce(lines, {[], false}, fn line, {acc, seen?} ->
+        case {reverse_header_line_parts(line, lname), seen?} do
+          {nil, _} -> {[line | acc], seen?}
+          {_parts, false} -> {[line | acc], true}
+          {_parts, true} -> {acc, true}
+        end
+      end)
+
+    Enum.reverse(kept)
   end
 
   # Replace the VALUE of the first line whose header name matches `lname`
@@ -4119,9 +4431,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            request_body: <<>>,
            request_end_stream?: not has_body?,
            transport: state.inbound_transport,
-           # Feature 026: reverse H1→H2 bridge dials the site's fixed upstream;
-           # skip the client-SSRF guard (key-isolated in the H2 holder).
-           reverse_trusted?: reverse_trusted?(state),
+           # Feature 026: a reverse H1→H2 bridge that dials the site's fixed
+           # upstream gets the guard's reverse check (key-isolated in the H2
+           # holder); a rule-rewritten target gets the client check.
+           reverse_trusted?: reverse_trusted?(state, parsed),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
@@ -6971,7 +7284,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       exchange_view,
       parsed.headers,
       state.tenant_id,
-      request_data
+      request_data,
+      state.reverse,
+      state.auth_info
     )
   end
 
@@ -7468,12 +7783,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       state.tenant_id,
       parsed.host,
       scheme,
-      pool_acquire_opts(state),
+      pool_acquire_opts(state, parsed),
       "H1PoolForwarder"
     )
   end
 
-  defp pool_acquire_opts(state) do
+  defp pool_acquire_opts(state, parsed) do
     base =
       case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
         %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
@@ -7484,22 +7799,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     # Feature 026: mark reverse-proxy connections so the H1 pool key isolates
-    # them and H1Connection.connect_upstream skips the client-SSRF guard for the
-    # site's operator-configured fixed upstream. Malformed reverse upstreams
-    # never reach here (handle_connection/2 fails closed).
-    if reverse_trusted?(state) do
+    # them and H1Connection.connect_upstream applies the guard's reverse check
+    # to the site's fixed upstream. Malformed reverse upstreams never reach
+    # here (handle_connection/2 fails closed).
+    if reverse_trusted?(state, parsed) do
       [{:reverse_trusted?, true} | base]
     else
       base
     end
   end
 
-  # A reverse connection with a well-formed fixed upstream dials an operator-
-  # configured origin, so it skips the client-SSRF guard (key-isolated in the H1
+  # A reverse request that dials its site's fixed upstream dials the origin
+  # the site was configured with, so it gets the guard's reverse check
+  # (`SsrfProtection.resolve_reverse_upstream/3`; key-isolated in the H1
   # pool / H2 holder). Malformed reverse upstreams never reach a dial —
   # handle_connection/2 fails closed first.
-  defp reverse_trusted?(state) do
-    Map.get(state, :reverse) != nil and reverse_upstream_valid?(state)
+  #
+  # The trust belongs to that TARGET, not to the connection. A `rewrite_host`
+  # or `rewrite_url` rule wins over the fixed upstream
+  # (`apply_reverse_baseline/2`), and where it sends the request is not the
+  # site's configuration: that dial goes through the guard like any forward
+  # one, and into the pool under an untrusted key.
+  defp reverse_trusted?(state, parsed) do
+    case Map.get(state, :reverse) do
+      %{fixed_upstream: %{host: host, port: port}} ->
+        reverse_upstream_valid?(state) and parsed.host == host and parsed.port == port
+
+      _ ->
+        false
+    end
   end
 
   # `state.reverse` is built by the ingress from the site's fixed_upstream.

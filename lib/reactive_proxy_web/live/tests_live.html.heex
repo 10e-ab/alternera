@@ -156,6 +156,7 @@
         scenario_id={@url_params["scenario_id"]}
         initial_expanded={@url_params["scenarios_expanded"]}
         url_params={@url_params}
+        can_create_test={@can_create_test}
       />
     <% @active_tab == "executions" -> %>
       <.live_component

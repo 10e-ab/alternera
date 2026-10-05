@@ -32,7 +32,7 @@
       </:col>
       <:col :let={profile} label="Host Pattern" class="w-56 hidden md:block">
         <code class="text-sm font-mono text-purple-600 dark:text-purple-400">
-          {profile.host_pattern}
+          {profile.host_pattern}{if profile.port, do: ":#{profile.port}"}
         </code>
       </:col>
       <:col :let={profile} label="Grant Type" class="w-56 hidden lg:block">
@@ -55,7 +55,10 @@
       </:col>
       <:col :let={profile} label="Actions" class="w-40">
         <div class="flex items-center space-x-2">
+          <%!-- A forced fetch spends the profile's credentials: tenant admin
+               or test admin, which `@is_admin` alone does not cover. --%>
           <button
+            :if={@can_fetch_token}
             type="button"
             id={"fetch-token-#{profile.id}"}
             phx-click="fetch_token_now"
@@ -167,6 +170,24 @@
           placeholder="e.g., api.example.com or *.example.com"
           class="font-mono"
           required
+        />
+
+        <.reactive_input
+          label="Port"
+          type="number"
+          name="profile_form[port]"
+          value={@profile_form["port"]}
+          placeholder="443"
+          min="1"
+          max="65535"
+          help="Optional. The profile applies to this port only; empty means 443."
+        />
+
+        <.reactive_checkbox
+          label="Allow plain http"
+          name="profile_form[allow_http]"
+          checked={@profile_form["allow_http"] == "true"}
+          help="Also send the token over plain http, for a local or test upstream. Off, it travels over https only."
         />
 
         <.reactive_select

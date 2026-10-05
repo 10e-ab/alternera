@@ -493,15 +493,33 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
+      "websocket_close_on_recording_stop" =>
+        to_string(tenant.websocket_close_on_recording_stop == true),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => to_string(tenant.enable_response_decompression != false),
       # Body inspection and body matching: two independent caps and the
-      # switch that allows body conditions to be evaluated at all.
-      "body_inspect_max_bytes" => to_string(tenant.body_inspect_max_bytes || 1_048_576),
+      # switch that allows body conditions to be evaluated at all. The caps
+      # are the values in force, so a save writes a clamped value back.
+      "body_inspect_max_bytes" => to_string(body_inspect_cap_in_force(tenant)),
       "body_matching_enabled" => to_string(tenant.body_matching_enabled || false),
       "body_transformations_enabled" => to_string(tenant.body_transformations_enabled || false),
-      "body_match_max_bytes" => to_string(tenant.body_match_max_bytes || 65_536)
+      "body_match_max_bytes" => to_string(body_match_cap_in_force(tenant))
     }
+  end
+
+  # The body caps the card shows, in the read-only view and in the edit form:
+  # the stored value clamped to its ceiling, the default when nothing is
+  # stored. A row saved before the maxima existed can hold a larger value;
+  # traffic already uses the clamped one (`Settings.get_body_match_max_bytes/1`,
+  # `Settings.get_body_inspect_max_bytes/1`), and showing the stored number
+  # would put a value in the box that the input's `max` and the resource both
+  # refuse, so the card could not be saved until it was lowered by hand.
+  defp body_match_cap_in_force(tenant) do
+    min(tenant.body_match_max_bytes || 65_536, Defaults.body_match_max_bytes_ceiling())
+  end
+
+  defp body_inspect_cap_in_force(tenant) do
+    min(tenant.body_inspect_max_bytes || 1_048_576, Defaults.body_inspect_max_bytes_ceiling())
   end
 
   defp proxy_protocol_form_data(tenant) do
@@ -620,6 +638,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       recording_mode: safe_to_existing_atom(params["recording_mode"]),
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
+      # An unticked box submits nothing, which reads as off.
+      websocket_close_on_recording_stop: params["websocket_close_on_recording_stop"] == "true",
       allowed_inbound_protocols: parse_atom_list_field(params["allowed_inbound_protocols"]),
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),

@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
     pattern_to_check = pattern_host || pattern
 
     case compile_pattern(pattern_to_check) do
-      %Regex{} = regex -> Regex.match?(regex, host)
+      %Regex{} = regex -> RegexCache.match_compiled?(regex, host)
       nil -> false
     end
   end
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         # Pattern had a port, so compile just the host part
         case compile_pattern(pattern_host) do
           %Regex{} = regex ->
-            Regex.match?(regex, request_host)
+            RegexCache.match_compiled?(regex, request_host)
 
           nil ->
             false
@@ -133,7 +133,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
         # No port in pattern, can use the pre-compiled pattern
         case rule[:compiled_pattern] || compile_pattern(pattern_host) do
           %Regex{} = regex ->
-            Regex.match?(regex, request_host)
+            RegexCache.match_compiled?(regex, request_host)
 
           nil ->
             false
@@ -496,7 +496,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
 
   defp evaluate_url_comparison("wildcard", request_url, pattern) do
     case do_compile_pattern(pattern) do
-      %Regex{} = regex -> Regex.match?(regex, request_url)
+      %Regex{} = regex -> RegexCache.match_compiled?(regex, request_url)
       nil -> false
     end
   end
@@ -508,7 +508,7 @@ defmodule ReactiveProxy.Proxy.RoutingRuleMatcher do
   defp evaluate_path_comparison("matches", request_path, pattern) do
     # Use do_compile_pattern which handles both regex (starting with ^) and wildcard patterns
     pattern_regex = do_compile_pattern(pattern)
-    pattern_regex && Regex.match?(pattern_regex, request_path)
+    pattern_regex && RegexCache.match_compiled?(pattern_regex, request_path)
   end
 
   defp evaluate_path_comparison("equals", request_path, pattern) do

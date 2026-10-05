@@ -58,7 +58,8 @@ defmodule ReactiveProxy.Application do
     # start is not draining.
     ProxyHelpers.reset_draining_on_boot()
 
-    # Initialize SSL certificate manager
+    # Leaf-certificate cache table — owned here so it outlives a restart of
+    # the CertificateManager, which is a child of the tree below.
     CertificateManager.init()
 
     # Initialize proxy authentication cache
@@ -142,6 +143,12 @@ defmodule ReactiveProxy.Application do
       # ahead of anything that could plausibly send mail during boot.
       ReactiveProxy.Email.OAuthToken,
       {Phoenix.PubSub, name: ReactiveProxy.PubSub},
+      # Mints the leaf for every intercepted CONNECT, for every tenant. Its
+      # cache table is created above by `CertificateManager.init/0` and owned
+      # by this process, so a restart of the manager keeps the cached leaves.
+      # Placed after PubSub, which it subscribes to for other nodes' cache
+      # invalidations, and ahead of everything that can ask for a leaf.
+      CertificateManager,
       # Reads the stored licence key (it lives in the database, so nothing
       # before the Repo can) and takes the boot feature snapshot that later
       # supervisor inits read. Must precede every child that consults

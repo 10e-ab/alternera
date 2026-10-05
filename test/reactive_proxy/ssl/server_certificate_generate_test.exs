@@ -113,7 +113,7 @@ defmodule ReactiveProxy.SSL.ServerCertificateGenerateTest do
             name: "Generated Cert Site",
             hostnames: ["site.acme.example"],
             upstream_scheme: :http,
-            upstream_host: "10.0.0.12",
+            upstream_host: "origin.example",
             upstream_port: 8080,
             server_certificate_id: cert.id
           },

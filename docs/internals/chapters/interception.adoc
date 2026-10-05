@@ -50,15 +50,35 @@ on the request head first and read the body before matching only when it
 decides which rules fire or which test matches (<<body-matching>>); H1
 reads it off the socket before dialling, H2 holds the stream until
 END_STREAM. A body read for the rules is the one the tests are matched
-on, so it is never read twice. Nothing below
-applies to a WebSocket:
-the upgrade branch is taken before the rule engine runs, so a rule cannot
-retarget or rewrite a WebSocket handshake, no mock or spy is matched
-against it, and `WebSocketRelay` copies frames without consulting either
-family (<<streaming-path>>); a WebSocket session's only
-interception-adjacent behaviour is frame recording. Reading
-`H1PoolForwarder` top to bottom after the request head is parsed and the
-upgrade checks have passed:
+on, so it is never read twice.
+
+A WebSocket handshake goes through the same stages up to the forward. Any
+client can add the four handshake headers to a plain `GET`, and an
+upstream that does not speak WebSocket answers it as the request it also
+is, so the handshake is a request like any other until an upstream says
+`101`: the rules transform it, a mock that matches answers it and no
+upgrade happens, and only a request that no mock answered leaves for
+`WebSocketUpgrade`, at the point where the diagram says "forward"
+(`forward_after_mock_check/2`). On the forward door a rule that rewrites
+the host or the scheme moves the WebSocket dial, through the client-SSRF
+guard like any dial; on a reverse site `WebSocketUpgrade` pins the dial to
+the site's fixed upstream whatever a rule rewrote. The handshake's
+exchange row carries what the rules did, the fields `Recording` copies
+from `rule_meta` on any request, so the rule executions are written when
+the rules ask for them; and a spy the handshake matched is evaluated
+against the answer the client got, the `101` or a declined upgrade's
+status, headers and relayed body, and leaves its test execution
+(`WebSocketUpgrade.put_rule_fields/2`, `put_spy_test_info/6`). What does
+not apply to a WebSocket: response transformations do not run, the spy's
+result headers are not added to the response (a `101` head goes to the
+client as the upstream wrote it), the handoff claims no `StreamBudget`
+slot (the session holds a tenant connection slot for its whole life, and
+the budget is sized for HTTP/2 streams), and `WebSocketRelay` copies
+frames without consulting either family (<<streaming-path>>). The
+upgrade's exchange row records the request as it was dialed, and when the
+upstream declines the upgrade the bytes of its answer that were relayed
+are recorded as the response body (`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
+request head is parsed and the h2c upgrade check has passed:
 
 ifdef::env-github[]
 image::images/interception-order.svg[interception order]
@@ -178,7 +198,7 @@ When they differ, the first pass found a test whose body condition
 decides, and `decide/3` answers `:read_body`.
 
 On `:read_body` the codec buffers the body through `InspectionBuffer`, up
-to the tenant's `body_match_max_bytes` (default 64 KiB), and runs
+to the tenant's `body_match_max_bytes` (default 64 KiB, at most 1 MiB), and runs
 `TestExecutor` with the decoded body in place of the placeholder. A body
 that cannot be read is not matched on its content: the request is matched
 on its head with body conditions failing, a
@@ -204,6 +224,25 @@ transfer coding, and on H2 a HEADERS frame without END_STREAM whose
 read that key, and fall back to the bytes under `:body` for a request that
 carries none, such as one built from a recorded exchange.
 
+A `request_body_xml` condition needs xmerl's record tree for
+`:xmerl_xpath`, and `:xmerl_scan` cannot be given a body as it arrives: a
+`DOCTYPE` makes it read the path the document names, and every element
+name, attribute name, namespace URI and processing instruction target
+becomes an atom that is never collected. `ReactiveProxy.SafeXml.scan/2` is
+the only caller of `:xmerl_scan` on traffic. It reads the body first with
+`:xmerl_sax_parser`, which creates no atoms and is told to fetch nothing
+(`external_entities: :none`, `disallow_entities`), and passes it on only
+when it is well-formed, has no `DOCTYPE` in any form, and would create at
+most 1,000 atoms that do not exist yet. Those new atoms also have to fit a
+node-wide budget: XML may fill the atom table to half of
+`:erlang.system_info(:atom_limit)`. Past that point a body whose names are
+all existing atoms is still parsed and any other is refused until the node
+restarts. A refused body is logged and its condition does not match;
+a body that is not XML is `:malformed` and the condition does not match
+either. The same function parses for the two other consumers of the tree:
+`XmlFormatter`, behind **Prettify** and the XML detection of a recorded
+body, and the test editor's XPath preview.
+
 `Testing.Validations.BodyConditionNeedsOtherCondition` refuses a mock or
 spy whose enabled conditions are body conditions only. Such a test matches
 any head, so every request with a body in the tenant would be read. The
@@ -212,8 +251,15 @@ test is being enabled.
 
 Body *assertions* are separate. An assertion runs after its test has
 matched, so the codec reads the body of that one exchange on demand, up to
-`body_inspect_max_bytes` (default 1 MiB), whatever `body_matching_enabled`
-says. The match was made on the head and stays made: the request keeps
+`body_inspect_max_bytes` (default 1 MiB, at most 2 MiB), whatever
+`body_matching_enabled` says. Both caps have a ceiling
+(`Defaults.body_match_max_bytes_ceiling/0`,
+`body_inspect_max_bytes_ceiling/0`) that the tenant resource enforces on
+a save and the `Settings` getters apply on a read, so a value stored
+before the ceiling existed is bounded as well. The match buffer is held
+in memory before the request is forwarded; the inspection buffer has to
+stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream
+stalls before the buffer can fill. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
 === Routing rules
@@ -226,6 +272,58 @@ priority rules also apply. Transformations act on headers, query
 parameters, path, host, scheme, port and method, and, through the codecs,
 on bodies (<<body-transformations>>). A transformation of a type the
 transformer does not know is skipped.
+
+What a rule writes ends up in the head of a request on a pooled upstream
+connection, so three things are held to the grammar of that head. On
+HTTP/1.1 `H1PoolForwarder.rule_request_to_h1_parsed/2` rebuilds the head
+and applies them. Framing is not a rule's to change: `content-length` and
+`transfer-encoding` are pinned to what the client sent, because the body
+pump streams by the original parse. The rule engine keys the client's
+headers in lower case while a transformation writes its header under the
+name the author typed, so a framing header written in any other case is
+dropped first (`drop_recased_framing_headers/1`) and the lower-case key is
+then restored or removed. A header the rule adds is sent only if its name
+is a token (`H1Grammar.token?/1`). A rewritten method must be a token and
+a rewritten target must be free of space and control octets; one that is
+not is not used, and the request keeps the client's. Each refusal is
+logged as a warning and the request is still forwarded. On HTTP/2
+`H2HolderCodec` lower-cases the rule's header names and the rewritten
+request then goes through `HeaderTranslator.validate_request/1`, on the
+direct path and before the bridge builds an HTTP/1.1 head from it. That
+refuses a method that is not a token, a path with CR, LF, NUL or a space,
+`transfer-encoding`, a header name or value with CR, LF or NUL, and a
+header name that is not a lower-case token, and it resets the stream
+rather than dropping the change.
+`RoutingRules.Changes.ValidateTransformations` checks header names and
+paths when a rule is saved, so all of this is for rules stored before it
+did.
+
+The response side holds the same line on framing.
+`ResponseRuleTransforms.apply/2`, which every streaming path uses for a
+rule's response-header transformations, keeps `content-length` and
+`transfer-encoding` at the upstream's value, or absent, whatever a rule
+sets, changes or removes (`pin_framing_headers/2`): the body is relayed
+with the framing the upstream's head announced, and a head that said
+otherwise would disagree with it. The attempt is logged as a warning and
+the rest of the rule's changes apply.
+
+A pattern in a rule, a test condition, an assertion or an ignore rule is
+the tenant's, and the value it is matched against is the client's or the
+upstream's. All of them are matched through `ReactiveProxy.RegexCache`
+(`match?/2`, `match_compiled?/2`, `replace/3`), which runs `:re` with a
+match limit of 100,000 steps and logs a match that ran past it: such a
+match counts as no match, and a `regex_replace` transformation leaves its
+value unchanged. That holds for the wildcard patterns too, which are
+compiled to regexes, and for a compiled rule module, whose regex host
+check calls `RegexCache.match_case_insensitive?/2` (a module compiled
+before that keeps calling `Regex.match?/2` until the tenant compiles
+again). The functions of `Regex` are not used for these: they run under
+the VM's default limit of 10,000,000, about 120 ms for one attempt of a
+backtracking pattern, and report a match that ran past it as no match
+without saying so. `test/reactive_proxy/regex_call_sites_test.exs` fails
+on a `Regex` call in `lib/` whose pattern is neither a literal nor a
+module attribute. Body masking is stricter and is described in
+<<recording>>.
 
 `RoutingRuleEngine.apply_rules/3` is called on the request's own process.
 Its fast path asks an ETS cache whether *any* rule's host pattern matches
@@ -244,7 +342,12 @@ only when the request's `record_execution` flag says so. Interpreted
 evaluation always sets it; a compiled version carries the compiler option
 baked in as `record_execution?/0`, so a tenant that compiled with
 execution recording off gets rule evaluation without the per-exchange
-rows.
+rows. The compiler reads that option as a boolean
+(`RulesCompiler.record_execution_option/1`): `false` or `"false"` under
+the atom or the string key switches recording off, and any other value,
+which the test API's compile endpoint passes through from its JSON body,
+is the default `true`. Only the resulting literal is written into the
+generated source.
 
 A rule can also carry *configuration overrides* in its free-form
 `metadata` map, read by `RoutingRules.Overrides`: `retry_policy`
@@ -549,7 +652,10 @@ The pipeline around both compilers is the same shape:
   the editor and the MCP tool, on the caller's process, with no timeout
   and no concurrency guard.
 . `Storage` (or `TestsStorage`) writes the bytecode and source to the
-  database as a versioned `CompiledModule`, and tracks a
+  database as a versioned `CompiledModule`, as the system actor: the
+  bytecode is loaded and run by the node, so `:create` on `CompiledModule`
+  and `CompiledTestModule` admits no tenant role and neither resource has
+  an update action. It also tracks a
   `CompilationStatus`. Each tenant can hold many versions with one active
   per type; clearing the active version means "interpret".
 . `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`,
@@ -727,7 +833,21 @@ Each of the three actions is a per-tenant toggle
 (`auto_mock_create_enabled` and its update and delete siblings, all on by
 default), checked in `AutoMockDispatch` before anything is scheduled: a
 tenant can accept the headers for matching and refuse to let traffic
-write tests. The work itself runs in a task under
+write tests. The three headers act for one kind of client only: a client
+of the forward door whose proxy user has `test_control_headers` set, which
+is off by default. `Testing.TestControlAccess.allowed?/2` reads that flag
+from the database for each request that carries one of the headers, with
+no cache, and answers false when the read fails; the flag is not part of
+the authentication cache. A client of a reverse site is whoever can reach
+it, and a proxy user that is not opted in is any client that holds one of
+the tenant's credentials, so for both, and for a connection attributed to
+no proxy user (a replay, a probe), `AutoMockDispatch` creates, updates and
+deletes nothing and logs the attempt: the headers are ordinary request
+headers, forwarded and recorded, and such a request is matched against
+mocks like any other (`AutoMockDispatch.mutation?/4`, which both codecs
+ask with their reverse context and the connection's `auth_info`; the
+headers are looked at before the proxy user is). `REACTIVE-PROXY-TEST-ID`
+still selects tests for every client on both doors. The work itself runs in a task under
 `ReactiveProxy.TaskSupervisor`, so the client's response never waits on
 it, and the codec threads the original request map along, since without
 it the idempotency check has nothing to match against and every CREATE
@@ -767,7 +887,9 @@ test.
 
 | `REACTIVE-PROXY-TEST-CREATE-INCLUDE-URL`, `-EXCLUDE-URL`, `-MAX-DEPTH`
 | Which calls get a test: URL regexes (exclude wins) and a cap on the
-  nesting depth of the sequence.
+  nesting depth of the sequence. The regexes are a client's, so they are
+  matched through `RegexCache.match_untrusted/2`: under the match limit,
+  and never compiled into the cache, which has no eviction.
 
 | `REACTIVE-PROXY-TEST-MOCK-URL`, `-SPY-URL`, `-SPY-SEQ`
 | When both types are requested, which calls become mocks and which spies,
@@ -873,7 +995,7 @@ substitution time and masks them back for display, and caches variables
 in ETS with invalidation on writes. `AuthProfile` binds a host pattern to a
 grant (OAuth2 client credentials, password, refresh token, or a static
 token); at send time `AuthHostMatcher` finds the best profile for the
-target host, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
+target URL, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
 sets `Authorization`. Secrets are stored encrypted through the vault and
 only decrypted for the executor. Traffic that carries these credentials is
 why internal connections are always intercepted rather than tunnelled: the
@@ -897,6 +1019,24 @@ exchange reaches the recorder, on top of the tenant's own `redact_*`
 settings. The pending row the monitor shows first gets the same header
 redaction.
 
+A test execution is a second record of the same request, and a mock or a
+spy on the token endpoint would otherwise store what the exchange row
+does not. `TestExecutionRecorder` builds every `test_executions` row and
+the live broadcast through `Testing.ExecutionRedaction.execution/1`, which
+for a marked request (`request_snapshot.body_redacted`, set by
+`TestExecutor` from `auth_info`) keeps what is the test's own (the
+assertion's identity, operator, expected value and outcome, a condition's
+pattern) and replaces everything else with a marker: the request body, an
+assertion's `actual`, `details` and `message`, the `actual` of each
+matched condition, and the response body of a spy's snapshot. A failure
+reason becomes one fixed sentence, since the assertion modules write
+values into theirs. It is an allow-list, so a field a new assertion adds
+is withheld until it is listed. Matching and evaluation still run on the
+real bytes; the results are also redacted where they are evaluated, so
+the failure log and the `reactive-proxy-test-failure-reason` header carry
+no value either. On the spy path the mark rides on the map `execute_spy/3`
+returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
+
 `CredentialRedaction` rewrites a form or JSON body field by field,
 replacing the credential fields (nested ones too, in JSON) with the
 redaction marker and keeping the rest, so a failed grant still shows the
@@ -912,7 +1052,7 @@ concurrent callers for one key park on a single in-flight fetch rather than
 stampeding the authorization server. A failed fetch is cached negatively for
 thirty seconds, so a broken profile fails fast instead of retrying on every
 request. The `auth_profiles` licence check lives inside
-`AuthHostMatcher.match/2` rather than in a policy, because the runtime path
+`AuthHostMatcher.match_url/2` rather than in a policy, because the runtime path
 runs with authorization disabled and a resource policy would never be
 consulted there.
 
@@ -927,11 +1067,19 @@ within five seconds are answered with the last outcome, so the button
 cannot be used to hammer an identity provider. Every create, update and
 destroy of a profile calls `AuthTokenCache.invalidate_profile/1` and
 `AuthHostMatcher.invalidate/1` from its after-action hook. The matcher
-ranks an exact hostname above any wildcard and, among wildcards, the
-longest suffix, over enabled profiles only.
+is asked with the whole URL, `match_url/2`, never with a host alone: a
+profile's token must not travel over cleartext or to another port of the
+same host. Over the tenant's enabled profiles it first keeps those whose
+scheme and port fit (`https`, or `http` when the profile has `allow_http`;
+any other scheme matches nothing; the URL's effective port, explicit or
+the scheme's 443 or 80, must equal the profile's `port`, which is the
+scheme's default when nil), and only then ranks an exact hostname above
+any wildcard and, among wildcards, the longest suffix. Filtering first
+keeps an exact-host profile that fails the test from shadowing a wildcard
+that passes.
 
 There are two callers and they pass different environments.
-`ProbeExecutor` matches the substituted target host, unless the probe has
+`ProbeExecutor` matches the substituted target URL, unless the probe has
 `use_host_auth: false`, and passes its execution's `environment_id`, so
 a profile's `{{NAME}}` references resolve per environment and each
 environment has its own cached token. The replay modal passes `nil`:
@@ -954,7 +1102,13 @@ with the tenant id, profile id and grant type as metadata.
 Reading a profile is open to any member of the tenant. Creating,
 updating and destroying one needs the `tenant_admin` role, stricter than
 variables, which `test_admin` may also write, because a profile holds
-live credentials for an upstream system.
+live credentials for an upstream system. Spending those credentials needs
+`test_admin` or above (`TestWriteAccess` in the pages, `ApiKeyRole` on the
+MCP tools): running a probe or a scenario by hand, re-authorising a
+replay, and a forced fetch from the button or from
+`fetch_auth_profile_token`. Each page asks when the event arrives and
+leaves the control out for anyone else. Scheduled runs and the scenario
+webhook are not a member's action and are not gated this way.
 
 === Staleness
 

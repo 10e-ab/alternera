@@ -106,8 +106,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
   defmodule BadCapacityStub do
     @moduledoc false
-    # Stands in for a registered holder whose :capacity call yields something
-    # the scan can't use (mid-teardown holder, future shape drift). Stays
+    # Stands in for a registrant the scan can't use: it published no load
+    # (mid-teardown holder, future shape drift, a non-holder process). Stays
     # alive so BOTH the fast-path scan and the coordinator's re-scan see it
     # — a stub that crashes once would be pruned from the registry and let
     # the second scan self-heal.
@@ -166,6 +166,77 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       assert {:ok, ^healthy} =
                H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+    end
+  end
+
+  # H2-10 in docs/PROXY_SECURITY_REVIEW.md: selection used to make a
+  # synchronous `:capacity` call to every holder of the key on every acquire,
+  # so one holder blocked in a send held up every caller for that upstream.
+  describe "acquire/5 — a holder's published load" do
+    defp load_key do
+      {"load-tenant-#{System.unique_integer([:positive])}", "upstream.example", 443, :https,
+       false, nil, 0}
+    end
+
+    defp published(key) do
+      [{_pid, load}] = Registry.lookup(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key)
+      H2ConnectionHolder.published_capacity(load)
+    end
+
+    test "is what capacity/1 answers, through a stream, a SETTINGS change and a GOAWAY" do
+      key = load_key()
+      {holder, peer} = loopback_pair_with_holder(registry_key: key)
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      assert published(key) == {:ok, %{open_streams: 0, max_streams: 100, draining?: false}}
+
+      {:ok, %{upstream_stream_id: sid}} =
+        H2ConnectionHolder.open_stream(holder, [{":method", "GET"}, {":path", "/"}], true)
+
+      assert published(key) == H2ConnectionHolder.capacity(holder)
+      assert {:ok, %{open_streams: 1}} = published(key)
+
+      # SETTINGS_MAX_CONCURRENT_STREAMS = 7
+      :ok = :gen_tcp.send(peer, encode_frame(0x4, 0, 0, <<0x3::16, 7::32>>))
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], true)
+      send_peer_goaway(peer, sid, 0)
+
+      # The three frames reach the holder through its socket, in their own time.
+      ReactiveProxy.TestHelpers.assert_eventually(fn ->
+        assert published(key) == {:ok, %{open_streams: 0, max_streams: 7, draining?: true}}
+      end)
+
+      assert published(key) == H2ConnectionHolder.capacity(holder)
+    end
+
+    test "is read without a call to the holder" do
+      key = load_key()
+      parent = self()
+
+      # Registered like a holder with one of 100 streams open, and never
+      # answering a call: a holder blocked in a send.
+      stub =
+        spawn(fn ->
+          load = H2ConnectionHolder.new_load(1, 100, false)
+
+          {:ok, _} =
+            Registry.register(ReactiveProxy.Proxy.Streaming.H2HolderRegistry, key, load)
+
+          send(parent, :registered)
+          Process.sleep(:infinity)
+        end)
+
+      on_exit(fn -> Process.exit(stub, :kill) end)
+      assert_receive :registered, 1_000
+
+      {tenant, host, port, scheme, _reverse_trusted?, _client_identity_fp, _generation} = key
+
+      task =
+        Task.async(fn ->
+          H2ConnectionHolder.acquire(tenant, host, port, scheme, connect_timeout_ms: 200)
+        end)
+
+      assert Task.yield(task, 1_000) == {:ok, {:ok, stub}}
     end
   end
 
@@ -312,6 +383,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
 
       # Connection survives — no GOAWAY, holder still serving.
       assert {:ok, %{open_streams: 1, draining?: false}} = H2ConnectionHolder.capacity(holder)
+    end
+
+    test "a response header list over the limit is GOAWAY(ENHANCE_YOUR_CALM), streams closed" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(
+          holder,
+          [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+          true
+        )
+
+      {_, ps} = recv_one_frame(peer, peer_state())
+
+      _ =
+        send_peer_headers(
+          peer,
+          peer_hpack,
+          sid,
+          [{":status", "200"} | List.duplicate({"x-repeated", String.duplicate("v", 3_000)}, 30)],
+          false
+        )
+
+      assert {{:goaway, _last_sid, 0xB, _debug}, _ps} = recv_one_frame(peer, ps)
+
+      assert_receive {:h2_holder, ^holder,
+                      {:closed, {:hpack_decode_error, {:header_list_too_large, 65_536}}}},
+                     1_000
+
+      refute_received {:h2_stream, ^ref, {:headers, _, _}}
     end
 
     test "bare CONTINUATION from upstream is a connection-level GOAWAY(PROTOCOL_ERROR)" do
@@ -780,6 +882,100 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert drained == :binary.copy("a", 600)
 
       assert :sys.get_state(holder).pending_send_total == 0
+    end
+  end
+
+  # Finding H2-5 of `docs/PROXY_SECURITY_REVIEW.md`. The holder withholds
+  # WINDOW_UPDATE until its consumer has taken the bytes; that bounds what a
+  # consumer has queued only if an upstream that sends past the window is
+  # stopped (RFC 9113 §6.9.1).
+  describe "receive windows are enforced" do
+    @get [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}]
+    @flow_control_error 0x3
+
+    test "DATA past a stream's window resets that stream; the connection goes on" do
+      # A stream window below the connection's 65,535, so the stream is over first.
+      {holder, peer} = loopback_pair_with_holder(local_initial_window_size: 20_000)
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid_a, ref: ref_a}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+
+      peer_hpack = send_peer_headers(peer, peer_hpack, sid_a, [{":status", "200"}], false)
+      chunk = String.duplicate("a", 16_000)
+      send_peer_data(peer, sid_a, chunk, false)
+      send_peer_data(peer, sid_a, chunk, false)
+
+      assert_receive {:h2_stream, ^ref_a, {:data, ^chunk, false}}, 1_000
+      assert_receive {:h2_stream, ^ref_a, {:rst_stream, @flow_control_error}}, 1_000
+      refute_received {:h2_stream, ^ref_a, {:data, _, _}}
+
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:rst_stream, ^sid_a, @flow_control_error} = frame
+
+      {:ok, %{upstream_stream_id: sid_b, ref: ref_b}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {_, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid_b, [{":status", "200"}], false)
+      send_peer_data(peer, sid_b, "still served", true)
+
+      assert_receive {:h2_stream, ^ref_b, {:data, "still served", true}}, 1_000
+    end
+
+    test "DATA past the connection's window ends the connection" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+      holder_ref = Process.monitor(holder)
+
+      {:ok, %{upstream_stream_id: sid_a}} = H2ConnectionHolder.open_stream(holder, @get, true)
+      {:ok, %{upstream_stream_id: sid_b}} = H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, ps} = recv_one_frame(peer, ps)
+      {_, ps} = recv_one_frame(peer, ps)
+
+      peer_hpack = send_peer_headers(peer, peer_hpack, sid_a, [{":status", "200"}], false)
+      _ = send_peer_headers(peer, peer_hpack, sid_b, [{":status", "200"}], false)
+
+      # 32,000 on each stream fits both stream windows and, at 64,000, the
+      # connection's. One more frame is inside its stream's window and past
+      # the connection's.
+      chunk = String.duplicate("a", 16_000)
+      for sid <- [sid_a, sid_a, sid_b, sid_b, sid_b], do: send_peer_data(peer, sid, chunk, false)
+
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, _last_id, @flow_control_error, _debug} = frame
+      assert_receive {:DOWN, ^holder_ref, :process, _, _}, 2_000
+    end
+
+    test "an upstream that waits for its credit is never refused" do
+      {holder, peer} = loopback_pair_with_holder()
+      peer_hpack = H2HpackCodecPair.new(4096, 4096)
+
+      {:ok, %{upstream_stream_id: sid, ref: ref} = handle} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      ps = peer_state()
+      {_, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], false)
+
+      # Four windows' worth, each chunk acknowledged before the next is sent.
+      chunk = String.duplicate("a", 16_000)
+
+      for _ <- 1..16 do
+        send_peer_data(peer, sid, chunk, false)
+        assert_receive {:h2_stream, ^ref, {:data, ^chunk, false}}, 1_000
+        :ok = H2ConnectionHolder.ack_recv(handle, 16_000)
+      end
+
+      # `capacity/1` is a call: every ack before it has been handled.
+      _ = H2ConnectionHolder.capacity(holder)
+      refute_received {:h2_stream, ^ref, {:rst_stream, _}}
+      assert Process.alive?(holder)
     end
   end
 
@@ -1318,6 +1514,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
                H2ConnectionHolder.select_from_capacities([
                  {p, {:ok, %{open_streams: 90, max_streams: 100, draining?: false}}}
                ])
+    end
+
+    test "a holder whose upstream allows no streams is full, and counts against the cap" do
+      p = fake_pid()
+      zero = [{p, {:ok, %{open_streams: 0, max_streams: 0, draining?: false}}}]
+
+      # Under the cap another connection may be opened, under pressure.
+      assert {:spawn_new, true} = H2ConnectionHolder.select_from_capacities(zero)
+
+      assert {:spawn_new, true} =
+               H2ConnectionHolder.select_from_capacities(zero, max_holders: 2)
+
+      # At the cap there is nothing to reuse and nothing more to open.
+      assert {:exhausted, true} =
+               H2ConnectionHolder.select_from_capacities(zero, max_holders: 1)
     end
 
     test "80% exactly is saturated (>= threshold)" do

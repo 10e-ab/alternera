@@ -20,7 +20,8 @@ defmodule ReactiveProxy.Proxy.Streaming.SelfLoopGuard do
       i.e. the target is this instance's own bound listener (no other local
       process can also be bound to that port), never an external service that
       merely happens to use 8080/8443. This matters especially for reverse-mode
-      dials, which skip the client-SSRF guard (see `H1Connection`/`H2Connector`).
+      dials where the allowlist admits loopback, since the SSRF guard then lets
+      a loopback upstream through (see `SsrfProtection.resolve_reverse_upstream/3`).
   """
 
   # Literal loopback hosts. Matched case-insensitively (see loopback?/1).

@@ -1032,10 +1032,13 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
     end
   end
 
+  # `filter` is the value of a request header (`-CREATE-INCLUDE-URL` and its
+  # siblings), so it is matched without entering the compiled-pattern cache
+  # and under the match limit.
   defp url_matches_regex?(url, filter) do
-    case RegexCache.compile(filter) do
-      {:ok, regex} ->
-        Regex.match?(regex, url || "")
+    case RegexCache.match_untrusted(filter, url || "") do
+      {:ok, matched?} ->
+        matched?
 
       {:error, reason} ->
         Logger.error(

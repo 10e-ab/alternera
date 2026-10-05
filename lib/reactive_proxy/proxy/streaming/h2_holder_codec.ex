@@ -24,7 +24,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   """
 
   require Logger
-  import Bitwise, only: [|||: 2]
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.SSL.ClientIdentityStore
@@ -34,6 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
+    H2HostOverride,
     H2HpackCodecPair,
     InspectionBuffer,
     Recording,
@@ -59,7 +59,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Testing.AutoMockDispatch
   alias ReactiveProxy.Testing.BodyMatch
   alias ReactiveProxy.Testing.TestExecutor
-  alias ReactiveProxy.Testing.TestMatcher
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -76,8 +75,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # RFC 9113 §4.3: "A decoding error in a header block MUST be treated as a
   # connection error of type COMPRESSION_ERROR." We used to GOAWAY(PROTOCOL_ERROR)
   # for HPACK failures — and, for the subset HPAX raises on rather than returning,
-  # closed with no GOAWAY at all (see `H2HpackCodecPair.decode/2`).
-  @h2_compression_error 0x9
+  # closed with no GOAWAY at all (see `H2HpackCodecPair.decode/2`). The code
+  # comes from `H2HpackCodecPair.error_code/1`, which answers a header list
+  # over the limit with ENHANCE_YOUR_CALM instead.
   # RFC 9113 §6.3: a PRIORITY frame whose length is not 5 octets is a STREAM
   # error of this type — the one frame-size rule that is not connection-level.
   @h2_frame_size_error 0x6
@@ -94,6 +94,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # for every closed stream before this.
   @max_closed_sids 256
   @idle_timeout_ms 30_000
+
+  # How many streams a client may reset while the codec is still working on
+  # them: a burst, refilled at a steady rate, per connection. A stream that is
+  # opened and reset at once costs a rule evaluation, a StreamBudget claim, an
+  # upstream request and a recorded row, and it never raises concurrency, so
+  # nothing else here reacts to a client doing that as fast as it can write
+  # (CVE-2023-44487). Past the allowance the connection ends with
+  # GOAWAY(ENHANCE_YOUR_CALM). The numbers are the ones nghttp2 ships with:
+  # the burst covers a client cancelling everything it has in flight several
+  # times over, the rate one that cancels as a habit.
+  @reset_burst 1_000
+  @reset_refill_per_second 33
+  @h2_enhance_your_calm 0xB
   # RFC 7540 §7 / §11.4 registry: HTTP_1_1_REQUIRED = 0xD (13 decimal).
   # RST_STREAM with this code signals the client to retry on HTTP/1.1.
   # Per RFC 7540 §9.1.1 compliant H2 clients (curl 7.66+) will retry;
@@ -118,6 +131,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # H1 read loop) is documented as a follow-up in the translator
   # moduledoc.
   @max_pending_send_per_stream 16 * 1024 * 1024
+
+  # The same queues, summed over the connection. A stream's StreamBudget claim
+  # is released as soon as its response's END_STREAM has been produced, while
+  # its bytes may still be queued here, so a client that keeps its windows
+  # closed and keeps opening streams is not held back by the budget: without
+  # this cap the queues of one connection grow with every stream. The stream
+  # whose bytes would cross it is reset like one that crosses its own cap.
+  # Four stream caps: a bridge stream pauses its upstream at
+  # `@bridge_pause_high_water`, and an upstream HTTP/2 connection is credited
+  # only as these queues drain, so a client that merely reads slowly stays far
+  # below it.
+  @max_pending_send_per_connection 4 * @max_pending_send_per_stream
 
   # W2 H2->H1 response-side backpressure watermarks. When a bridge stream's
   # window-queued response bytes (`pending_send_bytes`) cross the HIGH mark, the
@@ -160,6 +185,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   Optional:
 
     * `:idle_timeout_ms` — defaults to 30_000.
+    * `:inbound_send_timeout_ms` — the bound on a blocked write to the
+      client, and on a response queue that the client's flow-control window
+      keeps from draining (see `check_send_stall/2`). Defaults to the
+      `inbound_send_timeout_ms` setting.
+    * `:max_pending_send_per_connection` — see `pending_send_caps/0`; tests
+      pass a small value.
+    * `:reset_burst`, `:reset_refill_per_second` — the allowance for client
+      resets of open streams (see `reset_allowance/0`); tests pass small
+      values.
     * `:prefix_bytes` — bytes already consumed from the inbound socket
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
@@ -175,12 +209,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
       :http | :https, host: binary, port: 1..65535}, host_header_policy:
       :preserve | :rewrite, forward_headers: boolean, client_ip: binary}`.
-      When present, every stream's upstream target is `fixed_upstream`
+      When present, a stream's upstream target is `fixed_upstream`
       (the request's `:authority`/`:scheme` pseudo-headers route and are
-      validated against the pinned site, but never pick the upstream),
-      forwarded headers / Host policy are applied toward the upstream,
-      a stream whose `:authority` resolves to a DIFFERENT site than the
-      connection's pinned `site_id` is refused per-stream (421), and
+      validated against the pinned site, but do not pick the upstream)
+      unless a routing rule rewrote `:authority` to another host or port,
+      in which case the rule's target is dialed under the client-SSRF
+      guard. Forwarded headers / Host policy are applied toward the
+      upstream, a stream whose `:authority` resolves to a DIFFERENT site
+      than the connection's pinned `site_id` is refused per-stream (421), and
       recorded exchanges carry `direction: :reverse` + `reverse_site_id`.
   """
   @spec handle_connection(
@@ -305,6 +341,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     do: handle_holder_stream_event(state, ref, event)
 
   @doc false
+  def test_check_send_stall(state, sid), do: check_send_stall(state, sid)
+
+  @doc false
+  def test_resolve_forward_target(state, decoded), do: resolve_forward_target(state, decoded)
+
+  @doc false
   def test_apply_stream_budget_update(state, per_connection),
     do: apply_stream_budget_update(state, per_connection)
 
@@ -347,6 +389,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       idle_timeout_ms:
         Keyword.get(opts, :idle_timeout_ms) ||
           resolve_idle_timeout_ms(Keyword.get(opts, :tenant_id)),
+      # How long a window-queued response may go without sending a byte before
+      # its stream is reset, and what the queues may hold together.
+      send_stall_ms:
+        Keyword.get(
+          opts,
+          :inbound_send_timeout_ms,
+          ProxyHelpers.get_inbound_timeout(:send_timeout_ms, @inbound_send_timeout)
+        ),
+      max_pending_send_per_connection:
+        Keyword.get(opts, :max_pending_send_per_connection, @max_pending_send_per_connection),
+      # Client-reset allowance, a token bucket counted in thousandths of a
+      # reset so the refill needs no floats (see `spend_reset_allowance/1`).
+      reset_burst_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
+      reset_refill_per_second:
+        Keyword.get(opts, :reset_refill_per_second, @reset_refill_per_second),
+      reset_tokens_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
+      reset_tokens_at: System.monotonic_time(:millisecond),
       # Per-stream request-body floor for the streams this codec reads itself
       # (see `arm_body_floor/4`): idle bound = the tenant's read timeout, as
       # the bridge translator uses; rate floor = the tenant's setting.
@@ -356,13 +415,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           @idle_timeout_ms,
       body_min_rate:
         Keyword.get(opts, :body_min_rate_bytes_per_sec) || tenant_body_min_rate(tenant_id),
-      # Override for upstream resolution: when set, all streams on this
-      # connection use this value as the effective `:authority` for
-      # picking the upstream host:port. Set by Http2Handler when the
-      # client's `:authority` pseudo-header points at the proxy itself
-      # (Mint h2c forward-proxy pattern); the override is the host
-      # request header value. Forwarded `:authority` bytes are unchanged.
+      # The target of a stream on this connection that names none of its
+      # own: no absolute-URI `:path`, no `host` that differs, and an
+      # `:authority` that is only the address the client dialed. It
+      # replaces that stream's `:authority` before the rules run
+      # (`resolve_forward_target/2`), so the rules, the recording, the dial
+      # and the upstream all see it. Set by Http2Handler when the first
+      # stream's `:authority` is the address the client dialed (the proxy
+      # itself, or a relay in front of it); the value is that stream's
+      # `host` field, and `dialed_authority` is that stream's `:authority`.
       upstream_authority_override: Keyword.get(opts, :upstream_authority_override),
+      dialed_authority: Keyword.get(opts, :dialed_authority),
       # Reverse-proxy ingress context (feature 026); nil on the forward
       # path (behavior unchanged). See the `:reverse` opt doc on
       # `handle_connection/2`. Drives fixed-upstream target resolution,
@@ -375,7 +438,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       bridge_opts: Keyword.get(opts, :bridge_opts, []),
       router: H2FrameRouter.new(),
       hpack: H2HpackCodecPair.new(4096, 4096),
-      flow: H2FlowControl.new(@rfc_default_window),
+      flow: initial_flow(),
       # Peer-advertised SETTINGS_MAX_FRAME_SIZE. Initialized at the
       # RFC 7540 §6.5.2 floor (16 KiB) and replaced by the peer's
       # value on receipt of its SETTINGS frame. Used to size DATA
@@ -440,6 +503,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       pending_send: %{},
       # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
       pending_send_bytes: %{},
+      # %{sid => monotonic ms} — when `pending_send[sid]` last sent a byte (or
+      # became non-empty). An entry means a `{:send_stall_check, sid}` timer is
+      # armed for the stream; see `check_send_stall/2`.
+      pending_send_progress: %{},
       # MapSet of bridge sids we've told the translator to pause (response-side
       # backpressure, W2). Guarantees strictly-alternating pause/resume signals
       # so the translator never sees a stale resume.
@@ -507,6 +574,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   @initial_window_size 4 * 1024 * 1024
   @initial_window_delta @initial_window_size - 65_535
 
+  # The flow-control state of a new connection. Its receive side starts at
+  # what `initial_server_settings_iodata/1` hands the client, because that
+  # is what `H2FlowControl.check_recv/3` holds the client to: the lifted
+  # per-stream window and the connection window after its WINDOW_UPDATE.
+  defp initial_flow do
+    @rfc_default_window
+    |> H2FlowControl.new(@initial_window_size)
+    |> H2FlowControl.grow_connection_recv(@initial_window_delta)
+  end
+
   @doc """
   The SETTINGS_MAX_CONCURRENT_STREAMS a connection for `tenant_id` starts at,
   and the value `init_state/2` assumes the client was told. Public so a caller
@@ -530,6 +607,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   @doc """
+  How many response bytes may wait for the client's flow-control window:
+  for one stream, and for all streams of a connection together.
+  """
+  @spec pending_send_caps() :: %{per_stream: pos_integer(), per_connection: pos_integer()}
+  def pending_send_caps do
+    %{
+      per_stream: @max_pending_send_per_stream,
+      per_connection: @max_pending_send_per_connection
+    }
+  end
+
+  @doc """
+  The allowance a connection gives its client for resetting streams that are
+  still open: `burst` resets at once, refilled at `refill_per_second`.
+  """
+  @spec reset_allowance() :: %{burst: pos_integer(), refill_per_second: pos_integer()}
+  def reset_allowance, do: %{burst: @reset_burst, refill_per_second: @reset_refill_per_second}
+
+  @doc """
   Returns the iodata for the proxy's initial server SETTINGS + the
   connection-level WINDOW_UPDATE that lifts the connection recv window
   to match. Public so callers that need to send these bytes before
@@ -542,10 +638,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   def initial_server_settings_iodata(tenant_id \\ nil) do
     max_streams = initial_max_concurrent_streams(tenant_id)
 
-    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3).
-    # Each setting is 6 bytes (2-byte id + 4-byte value); frame length matches.
+    # SETTINGS_INITIAL_WINDOW_SIZE (0x4) + SETTINGS_MAX_CONCURRENT_STREAMS (0x3)
+    # + SETTINGS_MAX_HEADER_LIST_SIZE (0x6), the limit `H2HpackCodecPair.decode/2`
+    # enforces. Each setting is 6 bytes (2-byte id + 4-byte value); frame
+    # length matches.
     settings_payload =
-      <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32>>
+      <<0x4::16, @initial_window_size::32, 0x3::16, max_streams::32, 0x6::16,
+        H2HpackCodecPair.max_header_list_size()::32>>
 
     settings_frame = [
       <<byte_size(settings_payload)::24, 0x4::8, 0::8, 0::1, 0::31>>,
@@ -766,6 +865,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:body_floor_check, sid, token} ->
         {:cont, check_body_floor(state, sid, token)}
 
+      {:send_stall_check, sid} ->
+        {:cont, check_send_stall(state, sid)}
+
       {:stream_budget_update, per_connection} ->
         # StreamBudget AIMD governor re-advertised this tenant's per-connection
         # stream ceiling (broadcast on every budget change). Update our
@@ -826,6 +928,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         stream_by_ref: %{},
         pending_send: %{},
         pending_send_bytes: %{},
+        pending_send_progress: %{},
         pending_rule_meta: %{},
         pending_trailers: %{},
         open?: false,
@@ -965,6 +1068,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # tail — the client's wait would vanish from the row.
     arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
 
+    # The target is settled before anything reads the head: what follows
+    # (rules, test matching, the recorded URL, the dial) takes it from
+    # `:authority`, and must not disagree about which host that is.
+    decoded = resolve_forward_target(state, decoded)
+
     # T010: routing-rule engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
@@ -1051,9 +1159,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #
     # Every other stream is answered or forwarded here, unbuffered.
     match =
-      if TestMatcher.auto_mock_mutation?(original_decoded || decoded),
-        do: :no_match,
-        else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
+      if AutoMockDispatch.mutation?(
+           original_decoded || decoded,
+           state.reverse,
+           state.auth_info,
+           state.tenant_id
+         ),
+         do: :no_match,
+         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
 
     case match do
       :read_body -> dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
@@ -1158,11 +1271,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # The same, answered as `match_before_dispatch/4` answers, for a stream that
-  # goes through `dispatch_match/5`. An auto-mock mutation never matches.
+  # goes through `dispatch_match/5`. An auto-mock mutation the client may
+  # send (`AutoMockDispatch.mutation?/4`) never matches.
   defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
 
   defp match_without_body(state, decoded, original_decoded) do
-    if TestMatcher.auto_mock_mutation?(original_decoded || decoded) do
+    if AutoMockDispatch.mutation?(
+         original_decoded || decoded,
+         state.reverse,
+         state.auth_info,
+         state.tenant_id
+       ) do
       :no_match
     else
       exchange_record_id = Uniq.UUID.uuid7()
@@ -1622,7 +1741,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     hold_stream(state, sid, decoded, inspection_buffer, body_match)
   end
 
+  # A held stream is a stream in flight: it takes its `StreamBudget` slot
+  # here, not when it is forwarded, so a client cannot keep streams (and up
+  # to a cap of buffered bytes each) outside the tenant's budget by never
+  # finishing their bodies. The entry carries `claimed?: true`, so every
+  # release path gives the slot back; a forward keeps it
+  # (`open_held_upstream_stream/3`) and a mock answer returns it.
   defp hold_stream(state, sid, decoded, inspection_buffer, body_match) do
+    case StreamBudget.claim_stream(state.tenant_id) do
+      :ok ->
+        hold_claimed_stream(state, sid, decoded, inspection_buffer, body_match)
+
+      {:error, :budget_exhausted} ->
+        Logger.debug(
+          "[H2HolderCodec] StreamBudget exhausted for tenant=#{inspect(state.tenant_id)}"
+        )
+
+        :ok = InspectionBuffer.release(inspection_buffer)
+        state = count_refusal(state, "budget")
+        state = send_inbound_rst(state, sid, @h2_refused_stream)
+        drop_pending_meta(state, sid)
+    end
+  end
+
+  defp hold_claimed_stream(state, sid, decoded, inspection_buffer, body_match) do
     %{rule_meta: rule_meta, spy_info: spy_info} = pending_meta_for(state, sid)
 
     # A stream is deferred precisely because its body is still to come, so
@@ -1634,7 +1776,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         %{
           handle: nil,
           ref: nil,
-          claimed?: false,
+          claimed?: true,
           mock_served?: false,
           deferred?: true,
           deferred_headers: decoded,
@@ -1680,15 +1822,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         original_decoded = pending_meta_for(state, sid).original_decoded
 
         deferred_result =
-          if TestMatcher.auto_mock_mutation?(original_decoded || headers),
-            do: :no_mock,
-            else: run_deferred_executor(state, headers, body, original_decoded, body_match)
+          if AutoMockDispatch.mutation?(
+               original_decoded || headers,
+               state.reverse,
+               state.auth_info,
+               state.tenant_id
+             ),
+             do: :no_mock,
+             else: run_deferred_executor(state, headers, body, original_decoded, body_match)
 
         case deferred_result do
           {:mock, mock_response} ->
             test_response = TestExecutor.create_response(mock_response)
             payload = response_to_mock_payload(test_response)
-            # Drop the deferred entry; serve_mock_stream rebuilds it.
+            # Drop the deferred entry; serve_mock_stream rebuilds it, and a
+            # mock-served stream holds no budget slot.
+            :ok = StreamBudget.release_stream(state.tenant_id)
             state = %{state | streams: Map.delete(state.streams, sid)}
             state = %{state | streams_total: state.streams_total - 1}
 
@@ -1787,7 +1936,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # the buffered DATA. END_STREAM rides on the final DATA frame, or — when
     # the request ended in trailing HEADERS — on the forwarded trailers
     # (normal H2 trailer semantics; the body must be fully dispatched first).
-    state = open_upstream_stream(state, sid, headers, false)
+    state = open_held_upstream_stream(state, sid, headers)
 
     case Map.fetch(state.streams, sid) do
       {:ok, %{handle: handle}} when not is_nil(handle) ->
@@ -2277,8 +2426,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     else
       case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
         {:ok, header_block, hpack} ->
-          flags = end_headers_flag() ||| if(end_stream?, do: end_stream_flag(), else: 0)
-          frame = encode_frame(0x1, flags, sid, header_block)
+          frame = headers_frames(state, sid, header_block, end_stream?)
           state = %{state | hpack: hpack}
           state = send_inbound(state, frame)
           if end_stream?, do: release_stream(state, sid), else: state
@@ -2311,7 +2459,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if Map.has_key?(state.streams, sid) do
       case H2HpackCodecPair.encode(state.hpack, decoded) do
         {:ok, header_block, hpack} ->
-          frame = encode_frame(0x1, end_headers_flag(), sid, header_block)
+          frame = headers_frames(state, sid, header_block, false)
           send_inbound(%{state | hpack: hpack}, frame)
       end
     else
@@ -2452,7 +2600,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # Always send HEADERS without end_stream; end_stream travels
         # on the final DATA frame (or on the empty DATA frame when
         # the buffer happened to be empty and end_stream is true).
-        state = send_inbound(state, encode_frame(0x1, end_headers_flag(), sid, header_block))
+        state = send_inbound(state, headers_frames(state, sid, header_block, false))
 
         # Mark the stream as no longer buffering BEFORE sending DATA
         # so downstream DATA arriving while we flush isn't redirected
@@ -2543,10 +2691,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # `rewrite_host` with a port sets `host` to the whole target
+  # ("127.0.0.1:8112") as well as `port`, so a host already carrying a port is
+  # an authority as it stands; appending `port` again produced
+  # "127.0.0.1:8112:8112", which `extract_upstream_target/2` cannot parse.
+  # The H1 door reads the port out of `host` the same way
+  # (`H1PoolForwarder.apply_upstream_target_rewrite/3`).
   defp rule_authority(req, original_decoded) do
     case Map.get(req, :host) do
-      nil -> pseudo_value_from(original_decoded, ":authority") || ""
-      h -> with_port(h, req.port, req.scheme)
+      nil ->
+        pseudo_value_from(original_decoded, ":authority") || ""
+
+      h ->
+        if Regex.match?(~r/^(\[[^\]]*\]|[^:\[\]]+):\d+$/, h),
+          do: h,
+          else: with_port(h, req.port, req.scheme)
     end
   end
 
@@ -2895,8 +3054,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state = %{state | hpack: hpack}
 
         end_stream_on_headers? = body_bin == <<>>
-        flags = end_headers_flag() ||| if(end_stream_on_headers?, do: end_stream_flag(), else: 0)
-        state = send_inbound(state, encode_frame(0x1, flags, sid, header_block))
+
+        state =
+          send_inbound(state, headers_frames(state, sid, header_block, end_stream_on_headers?))
 
         state =
           if end_stream_on_headers? do
@@ -3091,7 +3251,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
           {:error, reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-            send_inbound_goaway(state, @h2_compression_error)
+            send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
             close(state, {:hpack_error, reason})
         end
 
@@ -3117,32 +3277,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # RFC 9113 §6.9.1: DATA past a receive window is a FLOW_CONTROL_ERROR. The
+  # codec withholds WINDOW_UPDATE to pace an upload to what the upstream takes
+  # (see `credit_tracked_data_flow/5`); that bounds what is buffered here, in
+  # a bridge translator's mailbox and in an upstream holder only when a client
+  # that sends on regardless is stopped. A stream's own window is asked about
+  # only while the stream is tracked: its bookkeeping goes with its entry.
   defp handle_inbound_frame({:data, sid, end_stream?, payload, flow_size}, state) do
-    # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
-    # its send window; credit WINDOW_UPDATE against it, not the unpadded
-    # `byte_size(payload)`, or a padded peer under-credits and stalls.
-    state = credit_inbound_data_flow(state, sid, flow_size, byte_size(payload))
+    scope = if Map.has_key?(state.streams, sid), do: sid, else: 0
 
-    # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
-    # request half is finished and DATA on it is a STREAM error of type
-    # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
-    if inbound_done?(state, sid) do
-      stream_closed_error(state, sid, :data)
-    else
-      # Mark only sids we actually track: for an untracked sid the dispatch
-      # below either refuses the frame or ignores it, and the ignore branch
-      # (a sid evicted from the bounded `closed_sids`) never cleans the mark
-      # up — `inbound_done_sids` would grow one entry per old sid for the
-      # life of the connection, defeating the @max_closed_sids bound.
-      state =
-        if Map.has_key?(state.streams, sid),
-          do: mark_inbound_done(state, sid, end_stream?),
-          else: state
+    case H2FlowControl.check_recv(state.flow, scope, flow_size) do
+      :ok ->
+        accept_inbound_data(state, sid, end_stream?, payload, flow_size)
 
-      case count_request_length(state, sid, byte_size(payload), end_stream?) do
-        {:ok, state} -> dispatch_inbound_data(state, sid, end_stream?, payload)
-        {:malformed, reason} -> refuse_malformed_request(state, sid, reason)
-      end
+      {:error, :connection_window} ->
+        Logger.warning(
+          "[H2HolderCodec] DATA on stream #{sid} overruns the connection's receive window " <>
+            "— GOAWAY(FLOW_CONTROL_ERROR)"
+        )
+
+        state = send_inbound_goaway(state, @h2_flow_control_error)
+        close(state, {:flow_control_error, :connection_window})
+
+      {:error, :stream_window} ->
+        Logger.warning(
+          "[H2HolderCodec] DATA on stream #{sid} overruns the stream's receive window " <>
+            "— RST_STREAM(FLOW_CONTROL_ERROR)"
+        )
+
+        # The frame did arrive, so the connection is debited for it, and
+        # credited: nothing will consume it.
+        state = credit_orphan_data_flow(state, flow_size)
+        state = send_inbound_rst(state, sid, @h2_flow_control_error)
+        state = abort_upstream_side(state, sid, h2_cancel())
+        release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
     end
   end
 
@@ -3155,56 +3323,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # whether the client had finished uploading decides the recorded abort
     # phase (feature 038).
     request_done? = MapSet.member?(state.inbound_done_sids, sid)
+    open? = Map.has_key?(state.streams, sid)
 
-    state =
-      if Map.has_key?(state.streams, sid),
-        do: remember_closed_sid(state, sid, :peer_reset),
-        else: state
+    state = if open?, do: remember_closed_sid(state, sid, :peer_reset), else: state
 
-    case Map.fetch(state.streams, sid) do
-      {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
-        # Bridge-served stream — the translator is blocked inside
-        # `H1Connection.recv_response_head` (or similar), waiting on a
-        # slow upstream. `:abort` alone would only be processed once
-        # that recv returns naturally, which for a 5-second sleep handler
-        # means the upstream worker (and TestServer's GenServer) is
-        # blocked the full duration. Kill the translator outright; the
-        # link is severed first so the EXIT message lands in our mailbox
-        # for the trap-exit handler to drain. NimblePool sees the caller
-        # die mid-checkout and drops the worker, which closes the H1
-        # socket — Bandit upstream sees TCP RST and aborts the in-flight
-        # Plug invocation.
-        kill_bridge_translator(translator)
-
-        state = %{
-          state
-          | dying_translators: MapSet.put(state.dying_translators, translator.pid)
-        }
-
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      {:ok, %{handle: nil}} ->
-        # Mock-served stream — no upstream to reset.
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      {:ok, %{handle: handle}} ->
-        H2ConnectionHolder.reset_stream(handle, code)
-        # The CLIENT cancelled (feature 038): its reset code is the reason,
-        # and the termination is what keeps this row out of rate-limit
-        # sampling (FR-007).
-        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
-
-      :error ->
-        if idle_stream?(state, sid) do
-          # RFC 9113 §5.1 / §6.4: RST_STREAM on a stream that has never been
-          # opened is a connection PROTOCOL_ERROR (h2spec `5.1/2`, `6.4/2`).
-          idle_stream_goaway(state, sid, :rst_stream)
-        else
-          # A stream we already released — the peer resetting something we
-          # finished with is the §5.1 race, not an error.
-          state
-        end
-    end
+    state
+    |> release_reset_stream(sid, code, request_done?)
+    |> then(&if(open?, do: spend_reset_allowance(&1), else: &1))
   end
 
   defp handle_inbound_frame({:settings, false, settings_kw}, state) do
@@ -3480,7 +3605,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3500,8 +3625,107 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp handle_inbound_frame(_other, state), do: state
 
-  # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
+  defp release_reset_stream(state, sid, code, request_done?) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{bridge_translator: translator}} when not is_nil(translator) ->
+        # Bridge-served stream — the translator is blocked inside
+        # `H1Connection.recv_response_head` (or similar), waiting on a
+        # slow upstream. `:abort` alone would only be processed once
+        # that recv returns naturally, which for a 5-second sleep handler
+        # means the upstream worker (and TestServer's GenServer) is
+        # blocked the full duration. Kill the translator outright; the
+        # link is severed first so the EXIT message lands in our mailbox
+        # for the trap-exit handler to drain. NimblePool sees the caller
+        # die mid-checkout and drops the worker, which closes the H1
+        # socket — Bandit upstream sees TCP RST and aborts the in-flight
+        # Plug invocation.
+        kill_bridge_translator(translator)
 
+        state = %{
+          state
+          | dying_translators: MapSet.put(state.dying_translators, translator.pid)
+        }
+
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      {:ok, %{handle: nil}} ->
+        # Mock-served stream — no upstream to reset.
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      {:ok, %{handle: handle}} ->
+        H2ConnectionHolder.reset_stream(handle, code)
+        # The CLIENT cancelled (feature 038): its reset code is the reason,
+        # and the termination is what keeps this row out of rate-limit
+        # sampling (FR-007).
+        release_stream(state, sid, termination: {:rst_stream, code}, request_done?: request_done?)
+
+      :error ->
+        if idle_stream?(state, sid) do
+          # RFC 9113 §5.1 / §6.4: RST_STREAM on a stream that has never been
+          # opened is a connection PROTOCOL_ERROR (h2spec `5.1/2`, `6.4/2`).
+          idle_stream_goaway(state, sid, :rst_stream)
+        else
+          # A stream we already released — the peer resetting something we
+          # finished with is the §5.1 race, not an error.
+          state
+        end
+    end
+  end
+
+  # One reset of an open stream out of the allowance. The stream itself is
+  # released first, like any other; what ends is the connection, once the
+  # bucket is empty.
+  defp spend_reset_allowance(%{open?: false} = state), do: state
+
+  defp spend_reset_allowance(state) do
+    now = System.monotonic_time(:millisecond)
+    refill = (now - state.reset_tokens_at) * state.reset_refill_per_second
+    tokens = min(state.reset_tokens_milli + refill, state.reset_burst_milli)
+
+    if tokens >= 1_000 do
+      %{state | reset_tokens_milli: tokens - 1_000, reset_tokens_at: now}
+    else
+      Logger.warning(
+        "[H2HolderCodec] client #{state.client_ip} reset more open streams than the " <>
+          "allowance of #{div(state.reset_burst_milli, 1_000)} plus " <>
+          "#{state.reset_refill_per_second}/s — GOAWAY(ENHANCE_YOUR_CALM)"
+      )
+
+      state = send_inbound_goaway(state, @h2_enhance_your_calm)
+      close(state, {:protocol_error, :reset_allowance_spent})
+    end
+  end
+
+  defp accept_inbound_data(state, sid, end_stream?, payload, flow_size) do
+    # `flow_size` (Pad Length + Data + Padding) is what the peer debited from
+    # its send window; credit WINDOW_UPDATE against it, not the unpadded
+    # `byte_size(payload)`, or a padded peer under-credits and stalls.
+    state = credit_inbound_data_flow(state, sid, flow_size, byte_size(payload))
+
+    # RFC 9113 §5.1, half-closed (remote): the client sent END_STREAM, so its
+    # request half is finished and DATA on it is a STREAM error of type
+    # STREAM_CLOSED (h2spec `5.1/5`). We used to forward it to the upstream.
+    if inbound_done?(state, sid) do
+      stream_closed_error(state, sid, :data)
+    else
+      # Mark only sids we actually track: for an untracked sid the dispatch
+      # below either refuses the frame or ignores it, and the ignore branch
+      # (a sid evicted from the bounded `closed_sids`) never cleans the mark
+      # up — `inbound_done_sids` would grow one entry per old sid for the
+      # life of the connection, defeating the @max_closed_sids bound.
+      state =
+        if Map.has_key?(state.streams, sid),
+          do: mark_inbound_done(state, sid, end_stream?),
+          else: state
+
+      case count_request_length(state, sid, byte_size(payload), end_stream?) do
+        {:ok, state} -> dispatch_inbound_data(state, sid, end_stream?, payload)
+        {:malformed, reason} -> refuse_malformed_request(state, sid, reason)
+      end
+    end
+  end
+
+  # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
   defp dispatch_inbound_data(state, sid, end_stream?, payload) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{mock_served?: true} = entry} ->
@@ -3637,7 +3861,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3735,7 +3959,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -3892,7 +4116,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
           {:error, hpack_reason} ->
             Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(hpack_reason)}")
-            send_inbound_goaway(state, @h2_compression_error)
+            send_inbound_goaway(state, H2HpackCodecPair.error_code(hpack_reason))
             close(state, {:hpack_error, hpack_reason})
         end
     end
@@ -3923,7 +4147,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] HPACK decode error: #{inspect(reason)}")
-        send_inbound_goaway(state, @h2_compression_error)
+        send_inbound_goaway(state, H2HpackCodecPair.error_code(reason))
         close(state, {:hpack_error, reason})
     end
   end
@@ -4095,7 +4319,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         buffered = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
         state = %{state | streams: Map.delete(state.streams, sid)}
         state = %{state | streams_total: state.streams_total - 1}
-        state = open_upstream_stream(state, sid, headers, false)
+        state = open_held_upstream_stream(state, sid, headers)
         flush_overcap_body(state, sid, buffered, end_stream?)
 
       _ ->
@@ -4255,26 +4479,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
-    # Forward-proxy h2c clients send the upstream URL as an absolute URI in
-    # the `:path` pseudo-header while `:authority` points at the proxy
-    # itself. Rewrite `:path` to the URI's origin-form, replace
-    # `:authority` and `:scheme` with the URI's host:port and scheme, then
-    # let `extract_upstream_target/2` resolve the upstream from the
-    # rewritten `:authority`. Byte-faithfulness of the request target is
-    # lost; body and other headers are preserved.
-    #
-    # Skipped in reverse mode (feature 026): reverse-ingress clients speak
-    # origin-form to a site, never the forward-proxy absolute-URI pattern,
-    # and the upstream target is the site's `fixed_upstream` regardless of
-    # what the pseudo-headers say — rewriting them here would corrupt the
-    # recorded request and the `:authority` sent upstream.
-    decoded_headers =
-      if state.reverse,
-        do: decoded_headers,
-        else: rewrite_absolute_uri_path(decoded_headers)
+  # Opens the upstream stream of a stream that was held for its body. The
+  # slot was claimed when the stream was held (`hold_stream/5`) and is
+  # carried over, not claimed a second time. HEADERS only: the buffered body
+  # follows.
+  defp open_held_upstream_stream(state, inbound_sid, decoded_headers) do
+    do_open_upstream_stream(state, inbound_sid, decoded_headers, false, _claimed? = true)
+  end
 
-    case extract_upstream_target(decoded_headers, state) do
+  defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
+    # The forward door's target conventions (an absolute URI in `:path`, the
+    # connection's host override) were folded into `:authority` before the
+    # rules ran (`resolve_forward_target/2`), so the dial reads `:authority`
+    # as the rules left it.
+    case upstream_target(state, inbound_sid, decoded_headers) do
       {:ok, host, port, scheme} ->
         # Reverse mode: apply forwarded-header injection + Host/:authority
         # policy toward the upstream ONCE here, so both downstream dispatch
@@ -4770,7 +4988,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
 
     with {:ok, acquire_opts} <-
-           holder_acquire_opts(state, host, scheme),
+           holder_acquire_opts(state, host, port, scheme),
          {:ok, holder} <-
            H2ConnectionHolder.acquire(
              state.tenant_id,
@@ -5171,7 +5389,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            decoded_headers,
            {host, port, scheme},
            [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
-             reverse_trusted_opts(state) ++
+             reverse_trusted_opts(state, host, port) ++
              [
                # Honour the tenant's upstream connect timeout (was silently falling
                # back to the pool's 10s default).
@@ -5489,8 +5707,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, header_block, hpack} ->
         state = %{state | hpack: hpack}
 
-        state =
-          send_inbound(state, encode_frame(0x1, end_headers_flag(), inbound_sid, header_block))
+        state = send_inbound(state, headers_frames(state, inbound_sid, header_block, false))
 
         state
         |> debit_synthetic_send(byte_size(body))
@@ -5498,22 +5715,95 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # When `:path` is an absolute URI (forward-proxy h2c pattern), rewrite
-  # `:path` to origin-form and update `:authority` + `:scheme` to match the
-  # URI. Each H2 request can target a different upstream (the holder caches
-  # per host:port:scheme), so the rewrite runs per request — never via the
-  # connection-wide `upstream_authority_override`.
-  defp rewrite_absolute_uri_path(decoded_headers) do
-    case find_pseudo(decoded_headers, ":path") do
-      path when is_binary(path) ->
-        if absolute_uri_path?(path) do
-          rewrite_headers_from_absolute_path(decoded_headers, path)
-        else
-          decoded_headers
-        end
+  # The forward door lets a client name its target in three ways, and the
+  # codec settles on one before the rules run (`do_dispatch_new_stream/4`):
+  #
+  #   * an absolute URI in `:path`, the forward-proxy h2c pattern, with
+  #     `:authority` naming the proxy or anything else. `:path` becomes
+  #     origin-form and `:authority` and `:scheme` are the URI's. Decided
+  #     per stream: every request can name another upstream.
+  #   * its own `host` field, where `H2HostOverride.for_stream/3` says the
+  #     field names the target: on a cleartext connection when it differs
+  #     from `:authority`, which is then the address the client dialed (the
+  #     proxy itself, or a relay in front of it). Decided per stream too.
+  #   * the connection's `upstream_authority_override`, the `host` that
+  #     `Http2Handler` took from the first stream, for a stream that names
+  #     nothing of its own: its `:authority` is the address the first
+  #     stream dialed, or carries the proxy's own port.
+  #   * `:authority` itself, otherwise.
+  #
+  # Rules, test matching, the recorded URL and the dial all read the
+  # `:authority` this leaves. Resolved after the rules, as it used to be, a
+  # stream ran the rules of the host in `:authority` and was dialed to the
+  # host in `:path` or to the override. A `host` field that names something
+  # else is set to the same value, as the H2→H1 bridge does when it builds
+  # `Host` from `:authority`, so the upstream is not handed two names either.
+  #
+  # A reverse connection has no such conventions: its clients speak
+  # origin-form to a site and the site's upstream is the target. Only the
+  # `host` field is treated the same way, so that an HTTP/2 upstream of a
+  # site with the `:preserve` policy is not handed a `host` the stream was
+  # never admitted, routed or matched by.
+  defp resolve_forward_target(%{reverse: reverse}, decoded) when not is_nil(reverse),
+    do: align_host_field(decoded)
 
-      _ ->
-        decoded_headers
+  defp resolve_forward_target(state, decoded) do
+    path = find_pseudo(decoded, ":path")
+
+    resolved =
+      cond do
+        is_binary(path) and absolute_uri_path?(path) ->
+          rewrite_headers_from_absolute_path(decoded, path)
+
+        override = stream_authority_override(state, decoded) ->
+          put_authority(decoded, override)
+
+        true ->
+          decoded
+      end
+
+    align_host_field(resolved)
+  end
+
+  # The stream's own `host`, then the connection's override. A connection
+  # used to have the one override for all of its streams, so a later stream
+  # that named another host, in `host` or in `:authority`, was served and
+  # recorded as the first stream's.
+  defp stream_authority_override(state, decoded) do
+    authority = find_pseudo(decoded, ":authority")
+
+    case List.keyfind(decoded, "host", 0) do
+      {"host", host} -> H2HostOverride.for_stream(state.entry_point, authority, host)
+      nil -> nil
+    end || connection_authority_override(state, authority)
+  end
+
+  defp connection_authority_override(%{upstream_authority_override: override} = state, authority)
+       when is_binary(override) do
+    if state.dialed_authority in [nil, authority] or H2HostOverride.points_to_self?(authority),
+      do: override,
+      else: nil
+  end
+
+  defp connection_authority_override(_state, _authority), do: nil
+
+  # A request may leave `:authority` out; pseudo-headers go first.
+  defp put_authority(decoded, authority) do
+    if List.keymember?(decoded, ":authority", 0),
+      do: List.keyreplace(decoded, ":authority", 0, {":authority", authority}),
+      else: [{":authority", authority} | decoded]
+  end
+
+  defp align_host_field(decoded) do
+    with true <- List.keymember?(decoded, "host", 0),
+         authority when is_binary(authority) and authority != "" <-
+           find_pseudo(decoded, ":authority") do
+      Enum.map(decoded, fn
+        {"host", _} -> {"host", authority}
+        other -> other
+      end)
+    else
+      _ -> decoded
     end
   end
 
@@ -5524,8 +5814,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case URI.parse(path) do
       %URI{host: host, scheme: uri_scheme} = uri
       when is_binary(host) and is_binary(uri_scheme) ->
-        port = uri.port || default_port_for_scheme(uri_scheme)
-        authority = "#{host}:#{port}"
+        # The scheme's default port is left out, written or not: that is how
+        # a client writes the authority, and how rules name a host.
+        authority =
+          if uri.port in [nil, default_port_for_scheme(uri_scheme)],
+            do: host,
+            else: "#{host}:#{uri.port}"
 
         relative_path =
           case {uri.path || "/", uri.query} do
@@ -5559,10 +5853,67 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp default_port_for_scheme("https"), do: 443
   defp default_port_for_scheme(_), do: 80
 
-  # Reverse mode (feature 026): the upstream is ALWAYS the pinned site's
-  # `fixed_upstream` — the request's `:authority`/`:scheme` pseudo-headers
-  # were already validated against the pinned site in
-  # `reverse_authority_admission/2` (they route, but never pick the
+  # Reverse mode: a `rewrite_host`/`rewrite_url` rule wins over the site's
+  # fixed upstream, as it does on the HTTP/1.1 door
+  # (`H1PoolForwarder.apply_reverse_baseline/2`). The rule moved the target
+  # when the host and port its `:authority` names differ from those of the
+  # client's, captured before the rules ran (`stash_pending_rule_meta/6`);
+  # the rule's `:authority` and `:scheme` are then the target, and
+  # `reverse_trusted?/3` leaves that dial under the client-SSRF guard. The
+  # comparison is of host and port, as on the HTTP/1.1 door
+  # (`reverse_rule_rewrote_target?/1`), never of the text: any rule that
+  # changes the request has its `:authority` rebuilt without a default port
+  # (`rule_authority/2`), so "site.test:443" comes back as "site.test". A
+  # client `:authority` that is absent or does not parse leaves the dial on
+  # the fixed upstream. A malformed fixed upstream still fails closed in
+  # `extract_upstream_target/2`, rule or no rule.
+  defp upstream_target(
+         %{reverse: %{fixed_upstream: %{scheme: fixed_scheme, host: h, port: p}}} = state,
+         sid,
+         headers
+       )
+       when is_binary(h) and is_integer(p) and fixed_scheme in [:http, :https, "http", "https"] do
+    default_scheme = normalize_scheme(fixed_scheme)
+
+    client_target =
+      case pending_meta_for(state, sid).original_decoded do
+        original when is_list(original) -> authority_target(original, default_scheme)
+        _ -> nil
+      end
+
+    case {client_target, authority_target(headers, default_scheme)} do
+      {nil, _rule_target} ->
+        extract_upstream_target(headers, state)
+
+      {_client_target, nil} ->
+        {:error, :missing_authority}
+
+      {{client_host, client_port, _}, {host, port, scheme}} ->
+        if String.downcase(host) == String.downcase(client_host) and port == client_port,
+          do: extract_upstream_target(headers, state),
+          else: {:ok, host, port, scheme}
+    end
+  end
+
+  defp upstream_target(state, _sid, headers), do: extract_upstream_target(headers, state)
+
+  # The host, port and scheme a header list's `:authority` and `:scheme`
+  # name, or nil when the `:authority` is absent or does not parse.
+  defp authority_target(headers, default_scheme) do
+    scheme = normalize_scheme(find_pseudo(headers, ":scheme"), default_scheme)
+
+    with authority when is_binary(authority) <- find_pseudo(headers, ":authority"),
+         {host, port} <- parse_authority(authority, scheme) do
+      {host, port, scheme}
+    else
+      _ -> nil
+    end
+  end
+
+  # Reverse mode (feature 026), no rule moved the target: the upstream is the
+  # pinned site's `fixed_upstream` — the request's `:authority`/`:scheme`
+  # pseudo-headers were already validated against the pinned site in
+  # `reverse_authority_admission/2` (they route, but do not pick the
   # upstream). The forward-path clause below (incl. its
   # `:upstream_authority_override` h2c behavior) is untouched.
   defp extract_upstream_target(_headers, %{
@@ -5588,15 +5939,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp extract_upstream_target(headers, state) do
-    # Override (set by Http2Handler when :authority points at the proxy)
-    # takes precedence — see :upstream_authority_override doc in init_state.
-    # Falls back to the request's :authority pseudo-header.
+    # A target named in `host`, or the connection's
+    # `upstream_authority_override`, is already in `:authority`
+    # (`resolve_forward_target/2`), so a rule that rewrites the host moves
+    # the dial on such a connection as on any other.
     authority =
-      state.upstream_authority_override ||
-        Enum.find_value(headers, fn
-          {":authority", v} -> v
-          _ -> false
-        end)
+      Enum.find_value(headers, fn
+        {":authority", v} -> v
+        _ -> false
+      end)
 
     scheme =
       headers
@@ -5612,35 +5963,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Feature 026: reverse holders/bridges dial the site's operator-configured
-  # fixed upstream, so they skip the client-SSRF guard. Emitted as acquire opts
-  # so the H2 holder / H1 bridge-pool key isolates them (see H2ConnectionHolder /
-  # H1ConnectionPool) — a forward request can never reuse the trusted connection.
-  # Empty on the forward path and for a malformed reverse upstream (which never
-  # reaches dispatch — the stream is refused in extract_upstream_target/2).
-  defp reverse_trusted_opts(state) do
-    if reverse_trusted?(state), do: [reverse_trusted?: true], else: []
+  # Feature 026: reverse holders/bridges that dial the site's operator-
+  # configured fixed upstream skip the client-SSRF guard. Emitted as acquire
+  # opts so the H2 holder / H1 bridge-pool key isolates them (see
+  # H2ConnectionHolder / H1ConnectionPool) — a forward request can never reuse
+  # the trusted connection. Empty on the forward path, for a rule-rewritten
+  # target, and for a malformed reverse upstream (which never reaches dispatch
+  # — the stream is refused in extract_upstream_target/2).
+  defp reverse_trusted_opts(state, host, port) do
+    if reverse_trusted?(state, host, port), do: [reverse_trusted?: true], else: []
   end
 
   # Feature 028: resolve the tenant's upstream client identity for this
   # dial and fold its fingerprint into the holder-acquire opts (part of
   # the holder key — FR-010). Pure ETS read; :https only. Poisoned
   # (stored key unrecoverable) fails CLOSED (FR-011).
-  defp holder_acquire_opts(state, host, scheme) do
+  defp holder_acquire_opts(state, host, port, scheme) do
     ClientIdentityStore.acquire_opts(
       state.tenant_id,
       host,
       scheme,
-      reverse_trusted_opts(state),
+      reverse_trusted_opts(state, host, port),
       "H2HolderCodec"
     )
   end
 
-  defp reverse_trusted?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
+  # The trust belongs to the TARGET, not to the connection: only a dial to the
+  # site's fixed upstream is operator configuration. A rule's target is dialed
+  # under the guard, as `H1PoolForwarder.reverse_trusted?/2` does.
+  defp reverse_trusted?(
+         %{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}},
+         host,
+         port
+       )
        when is_binary(h) and is_integer(p) and s in [:http, :https, "http", "https"],
-       do: true
+       do: host == h and port == p
 
-  defp reverse_trusted?(_), do: false
+  defp reverse_trusted?(_state, _host, _port), do: false
 
   ## ── Feature 026: reverse-ingress upstream header policies ──────────────
 
@@ -5661,19 +6020,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp apply_reverse_request_headers(decoded_headers, _state), do: decoded_headers
 
-  # `forward_headers: true` — inject the standard reverse-proxy trio:
+  # `forward_headers: true` — the proxy states the standard reverse-proxy
+  # trio itself. What the client sent under those names is unauthenticated
+  # and never reaches the upstream:
   #
-  #   * `x-forwarded-for` — the client's IP, APPENDED to any client-sent
-  #     value(s) ("existing, ip" — standard XFF chaining; client-sent
-  #     values are carried, never trusted as attribution).
+  #   * `x-forwarded-for` — the address the proxy saw, alone. The client's
+  #     chain is not kept: appended to, its leftmost entries, the ones an
+  #     origin reads as the client, were the client's own words.
   #   * `x-forwarded-proto` — what the CLIENT spoke to us: "https" on the
   #     TLS reverse listener, "http" for a plaintext (h2c) inbound.
-  #     Client-sent values are replaced (they are unauthenticated).
-  #   * `x-forwarded-host` — the original `:authority` (pre-rewrite);
-  #     client-sent values are replaced.
+  #   * `x-forwarded-host` — the original `:authority` (pre-rewrite).
+  #
+  # `forwarded` and `x-real-ip` say the same things in other words and are
+  # dropped: the proxy writes neither, so a copy that arrived could only be
+  # the client's.
   #
   # H2 field names are lowercase per RFC 9113 §8.2.1, so name matching
   # and synthesis are lowercase — no casing concerns on this path.
+  @client_forwarded_fields ~w(x-forwarded-for x-forwarded-proto x-forwarded-host forwarded x-real-ip)
+
   defp inject_reverse_forwarded_headers(
          headers,
          %{forward_headers: true} = reverse,
@@ -5683,22 +6048,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
 
-    {existing_xff, headers} =
-      Enum.split_with(headers, fn {k, _v} -> String.downcase(k) == "x-forwarded-for" end)
-
     headers =
-      Enum.reject(headers, fn {k, _v} ->
-        String.downcase(k) in ["x-forwarded-proto", "x-forwarded-host"]
-      end)
-
-    xff_value =
-      (Enum.map(existing_xff, fn {_k, v} -> v end) ++ [client_ip])
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.join(", ")
+      Enum.reject(headers, fn {k, _v} -> String.downcase(k) in @client_forwarded_fields end)
 
     forwarded =
       [{"x-forwarded-proto", proto}] ++
-        if(xff_value == "", do: [], else: [{"x-forwarded-for", xff_value}]) ++
+        if(client_ip in [nil, ""], do: [], else: [{"x-forwarded-for", client_ip}]) ++
         case original_authority do
           a when is_binary(a) and a != "" -> [{"x-forwarded-host", a}]
           _ -> []
@@ -5800,11 +6155,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     BodyStorage.overflow_strategy_for(url, tenant_id)
   end
 
+  # A port outside 1..65535 is no port: `Integer.parse/1` takes "-1", "0" and
+  # "70000" alike, and the stream is refused rather than handed to a dial.
   defp parse_authority(authority, scheme) do
     case String.split(authority, ":", parts: 2) do
       [host, port_str] ->
         case Integer.parse(port_str) do
-          {port, ""} -> {host, port}
+          {port, ""} when port in 1..65_535 -> {host, port}
           _ -> nil
         end
 
@@ -6101,9 +6458,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp monitor_holder(state, _), do: state
 
-  defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, code}) do
-    do_handle_goaway(state, code)
-  end
+  # An upstream's GOAWAY stays on the upstream connection. The holder sends
+  # this event once per stream it carries, and it has already settled each of
+  # them: a stream above the upstream's last id is reset with REFUSED_STREAM
+  # (it arrives here as that stream's `{:rst_stream, _}`), the others finish,
+  # and the holder takes no new stream. Relaying the frame would tell the
+  # client that its connection to the proxy is going away, which it is not: a
+  # client connection can carry streams for other upstreams (a relay's carries
+  # other clients' streams), and the next stream for this upstream gets a
+  # fresh holder.
+  defp handle_holder_event(state, _holder_pid, {:goaway, _last_upstream_id, _code}), do: state
 
   defp handle_holder_event(state, holder_pid, {:closed, reason}) do
     # ONE upstream holder closed (idle reap, upstream GOAWAY, TLS error). An
@@ -6132,16 +6496,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_holder_event(state, _holder_pid, {:settings_changed, _diff}), do: state
-
-  defp do_handle_goaway(state, code) do
-    # Forward GOAWAY to inbound peer. last_stream_id is the highest inbound sid
-    # we may have acted on — see `last_processed_inbound_sid/1`.
-    last_inbound_id = last_processed_inbound_sid(state)
-
-    frame = encode_frame(0x7, 0, 0, <<0::1, last_inbound_id::31, code::32>>)
-    send_inbound(state, frame)
-    state
-  end
 
   # RFC 9113 §6.8: GOAWAY's last_stream_id must be the highest-numbered inbound
   # stream the receiver might have taken action on — so a compliant client
@@ -6672,6 +7026,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     )
   end
 
+  # A header block for the client: one HEADERS frame, or HEADERS followed by
+  # CONTINUATION frames when the block is larger than the client's
+  # SETTINGS_MAX_FRAME_SIZE (RFC 9113 §4.2, §6.10). One oversized frame is a
+  # connection error on the client's side, which ends every other stream of
+  # the connection, and how large a response head is is the upstream's
+  # choice. The frames are handed to `send_inbound/2` as one write, so no
+  # other frame can land between them.
+  defp headers_frames(state, sid, header_block, end_stream?) do
+    H2FrameRouter.encode_headers_with_continuation(
+      sid,
+      header_block,
+      end_stream?,
+      max_data_frame_size(state)
+    )
+  end
+
   defp max_data_frame_size(%{peer_max_frame_size: n}) when is_integer(n),
     do: clamp_max_frame_size(n)
 
@@ -6688,16 +7058,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp validate_settings(settings), do: H2FrameRouter.validate_settings(settings)
 
   defp enqueue_pending(state, sid, bytes, end_stream?) do
-    bytes_queued = Map.get(state.pending_send_bytes, sid, 0) + byte_size(bytes)
+    already_queued = Map.get(state.pending_send_bytes, sid, 0)
+    bytes_queued = already_queued + byte_size(bytes)
+    connection_queued = pending_send_total(state) + byte_size(bytes)
 
-    if bytes_queued > @max_pending_send_per_stream do
+    if bytes_queued > @max_pending_send_per_stream or
+         connection_queued > state.max_pending_send_per_connection do
       Logger.warning(
-        "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued}; aborting stream"
+        "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued} " <>
+          "connection=#{connection_queued}; aborting stream"
       )
 
       :telemetry.execute(
         [:reactive_proxy, :streaming, :send_queue, :overflow],
-        %{system_time: System.system_time(), bytes_queued: bytes_queued},
+        %{
+          system_time: System.system_time(),
+          bytes_queued: bytes_queued,
+          connection_bytes_queued: connection_queued
+        },
         %{tenant_id: state.tenant_id, inbound_stream_id: sid}
       )
 
@@ -6716,7 +7094,84 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         | pending_send: Map.put(state.pending_send, sid, queue),
           pending_send_bytes: Map.put(state.pending_send_bytes, sid, bytes_queued)
       }
+      |> watch_send_stall(sid, already_queued)
       |> maybe_signal_bridge_flow(sid, bytes_queued)
+    end
+  end
+
+  # A handful of integers per stream that has something queued; cheaper to add
+  # up than to keep a second counter in step at every place a queue changes.
+  defp pending_send_total(state),
+    do: Enum.reduce(state.pending_send_bytes, 0, fn {_sid, n}, acc -> acc + n end)
+
+  ## ── stalled response queues ────────────────────────────────────────────
+  #
+  # Bytes sit in `pending_send` because the CLIENT's flow-control window is
+  # closed, and only the client can open it. One that never does used to keep
+  # the bytes, the stream's upstream side (an H1 pool worker blocked in the
+  # bridge translator, or a slot and unacknowledged window on a shared
+  # upstream H2 connection) and the stream entry for as long as it kept the
+  # connection alive, which a PING inside the idle timeout does. The bound is
+  # the one a blocked WRITE to the same client already has: a queue that has
+  # sent nothing for `send_stall_ms` (`inbound_send_timeout_ms`, 30 s) gets
+  # its stream reset and its upstream side aborted. The connection stays.
+  #
+  # One timer per stream with a queue, not one per send: `drain_pending_for_stream/2`
+  # only stamps the time, and the timer re-arms itself for what is left.
+
+  # A queue that just went from empty to holding bytes starts its clock.
+  defp watch_send_stall(state, sid, 0 = _already_queued) do
+    if not Map.has_key?(state.pending_send_progress, sid),
+      do: Process.send_after(self(), {:send_stall_check, sid}, state.send_stall_ms)
+
+    note_send_progress(state, sid, true)
+  end
+
+  defp watch_send_stall(state, _sid, _already_queued), do: state
+
+  defp note_send_progress(state, sid, watched?) do
+    if watched? do
+      now = System.monotonic_time(:millisecond)
+      %{state | pending_send_progress: Map.put(state.pending_send_progress, sid, now)}
+    else
+      state
+    end
+  end
+
+  defp check_send_stall(state, sid) do
+    idle_ms =
+      System.monotonic_time(:millisecond) - Map.get(state.pending_send_progress, sid, 0)
+
+    cond do
+      not Map.has_key?(state.pending_send_progress, sid) ->
+        state
+
+      pending_empty?(state, sid) ->
+        %{state | pending_send_progress: Map.delete(state.pending_send_progress, sid)}
+
+      idle_ms < state.send_stall_ms ->
+        Process.send_after(self(), {:send_stall_check, sid}, state.send_stall_ms - idle_ms)
+        state
+
+      true ->
+        bytes_queued = Map.get(state.pending_send_bytes, sid, 0)
+
+        Logger.warning(
+          "[H2HolderCodec] sid=#{sid}: #{bytes_queued} response bytes queued behind the " <>
+            "client's flow-control window sent nothing for #{state.send_stall_ms}ms; " <>
+            "resetting the stream"
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :streaming, :send_queue, :stalled],
+          %{system_time: System.system_time(), bytes_queued: bytes_queued},
+          %{tenant_id: state.tenant_id, inbound_stream_id: sid}
+        )
+
+        state
+        |> send_inbound_rst(sid, h2_cancel())
+        |> abort_upstream_side(sid, h2_cancel())
+        |> release_stream(sid, termination: {:client_aborted, :inbound_send_failed})
     end
   end
 
@@ -6756,8 +7211,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp emit_end_stream_headers_now(state, sid, decoded) do
     case H2HpackCodecPair.encode(state.hpack, decoded) do
       {:ok, header_block, hpack} ->
-        flags = end_headers_flag() ||| end_stream_flag()
-        frame = encode_frame(0x1, flags, sid, header_block)
+        frame = headers_frames(state, sid, header_block, true)
         state = %{state | hpack: hpack}
         state = send_inbound(state, frame)
         release_stream(state, sid)
@@ -6792,6 +7246,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case try_send_data_chunks(state, sid, bytes, es?) do
           {:sent, state} ->
+            state = note_send_progress(state, sid, true)
+
             # Made progress; keep draining. If this entry was the logical
             # end-of-stream and the queue is now empty, also release the stream.
             state =
@@ -6806,7 +7262,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # its bytes to the running counter — we only sent `bytes - leftover`).
             front = Map.get(state.pending_send, sid, :queue.new())
             front = :queue.in_r({leftover, leftover_es?}, front)
-            put_pending_queue(state, sid, front, byte_size(leftover))
+
+            state
+            |> note_send_progress(sid, byte_size(leftover) < byte_size(bytes))
+            |> put_pending_queue(sid, front, byte_size(leftover))
         end
     end
   end
@@ -7012,6 +7471,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             flow: flow,
             pending_send: Map.delete(state.pending_send, sid),
             pending_send_bytes: Map.delete(state.pending_send_bytes, sid),
+            pending_send_progress: Map.delete(state.pending_send_progress, sid),
             pending_rule_meta: Map.delete(state.pending_rule_meta, sid),
             pending_trailers: Map.delete(state.pending_trailers, sid),
             request_lengths: Map.delete(state.request_lengths, sid),
@@ -7117,7 +7577,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           view,
           rec.request_headers,
           state.tenant_id,
-          auto_mock_request_data(state, stream)
+          auto_mock_request_data(state, stream),
+          state.reverse,
+          state.auth_info
         )
 
         result
@@ -7397,14 +7859,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, increment} ->
         send_inbound(state, encode_frame(0x8, 0, sid, <<0::1, increment::31>>))
 
-        flow =
-          if sid == 0 do
-            %{state.flow | connection_drained: 0}
-          else
-            %{state.flow | stream_drained: Map.put(state.flow.stream_drained, sid, 0)}
-          end
-
-        %{state | flow: flow}
+        %{state | flow: H2FlowControl.window_update_sent(state.flow, sid, increment)}
 
       :no_update_needed ->
         state
@@ -7477,7 +7932,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp end_stream_flag, do: 0x1
-  defp end_headers_flag, do: 0x4
 
   defp h2_cancel, do: 0x8
 

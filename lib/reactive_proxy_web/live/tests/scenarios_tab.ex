@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.TestWriteAccess
 
   @page_size 20
 
@@ -36,6 +37,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     {:ok,
      socket
      |> assign(:initialized, false)
+     |> assign(:can_create_test, false)
      |> assign(:total_count, 0)
      |> assign(:displayed_count, 0)
      |> assign(:expanded_rows, MapSet.new())
@@ -80,6 +82,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
           |> assign(:timezone, assigns[:timezone] || "UTC")
           |> assign(:live_action, assigns[:live_action] || :index)
           |> assign(:scenario_id, assigns[:scenario_id])
+          |> assign_run_access(assigns[:can_create_test] == true)
           |> then(fn s ->
             if s.assigns.initialized do
               s
@@ -119,6 +122,47 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
       end
 
     load_scenarios(socket)
+  end
+
+  # Read by the page at mount and on a tenant change (TestWriteAccess), the
+  # same assign the tests list gets: running a scenario by hand needs the role
+  # that creates tests. The Run button sits in the stream's rows, which only
+  # render when streamed, so a changed answer streams them again.
+  defp assign_run_access(socket, can_create_test) do
+    changed? = socket.assigns.can_create_test != can_create_test
+    socket = assign(socket, :can_create_test, can_create_test)
+
+    if changed? and socket.assigns.initialized, do: load_scenarios(socket), else: socket
+  end
+
+  defp start_scenario_run(scenario_id, current_user, tenant_id) do
+    liveview_pid = self()
+
+    send(self(), {:scenarios_tab_notify, :info, "Running scenario..."})
+
+    # Run in a Task to avoid blocking the LiveView
+    Task.start(fn ->
+      case Ash.get(Scenario, scenario_id, actor: current_user, tenant: tenant_id) do
+        {:ok, scenario} ->
+          case ScenarioExecutor.execute(scenario, tenant_id,
+                 triggered_by: :manual,
+                 actor: current_user
+               ) do
+            {:ok, execution} ->
+              send(liveview_pid, {:scenario_complete, scenario_id, execution})
+
+            {:error, error} ->
+              send(liveview_pid, {:scenario_error, scenario_id, error})
+          end
+
+        {:error, error} ->
+          Logger.warning(
+            "[ScenariosTab] Failed to load scenario for execution #{scenario_id}: #{inspect(error)}"
+          )
+
+          send(liveview_pid, {:scenario_error, scenario_id, :not_found})
+      end
+    end)
   end
 
   # Handle row expand forwarded from parent LiveView via send_update
@@ -293,37 +337,25 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
 
   defp apply_action(socket, _, _), do: socket
 
+  # A manual run sends each probe step's saved request with the bearer token
+  # of a matching auth profile, so it needs the role that creates tests. The
+  # role is read again here rather than taken from `@can_create_test`: it can
+  # change while the page is open, and the row leaving Run out for everyone
+  # else stops nobody from pushing the event.
   @impl true
   def handle_event("run_scenario", %{"scenario-id" => scenario_id}, socket) do
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
-    liveview_pid = self()
 
-    send(self(), {:scenarios_tab_notify, :info, "Running scenario..."})
+    case TestWriteAccess.check(current_user, tenant_id) do
+      :granted ->
+        start_scenario_run(scenario_id, current_user, tenant_id)
 
-    # Run in a Task to avoid blocking the LiveView
-    Task.start(fn ->
-      case Ash.get(Scenario, scenario_id, actor: current_user, tenant: tenant_id) do
-        {:ok, scenario} ->
-          case ScenarioExecutor.execute(scenario, tenant_id,
-                 triggered_by: :manual,
-                 actor: current_user
-               ) do
-            {:ok, execution} ->
-              send(liveview_pid, {:scenario_complete, scenario_id, execution})
-
-            {:error, error} ->
-              send(liveview_pid, {:scenario_error, scenario_id, error})
-          end
-
-        {:error, error} ->
-          Logger.warning(
-            "[ScenariosTab] Failed to load scenario for execution #{scenario_id}: #{inspect(error)}"
-          )
-
-          send(liveview_pid, {:scenario_error, scenario_id, :not_found})
-      end
-    end)
+      access ->
+        TestWriteAccess.log_refusal("ScenariosTab run_scenario", current_user, tenant_id, access)
+        message = TestWriteAccess.refusal_message(access, "run scenarios")
+        send(self(), {:scenarios_tab_notify, :error, message})
+    end
 
     {:noreply, socket}
   end

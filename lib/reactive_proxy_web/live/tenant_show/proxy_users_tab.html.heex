@@ -353,6 +353,26 @@
                   do: "s"}
               </.reactive_badge>
             <% end %>
+            <%= if user.test_control_headers do %>
+              <.reactive_badge
+                id={"proxy-user-test-control-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="This user's requests may create, update and delete tests with the REACTIVE-PROXY-TEST-* headers"
+              >
+                Test control
+              </.reactive_badge>
+            <% end %>
+            <%= if user.relay_client_address do %>
+              <.reactive_badge
+                id={"proxy-user-relay-client-address-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="A connection that authenticates as this user over the companion relay's channel may say which client it is carrying"
+              >
+                Relay client address
+              </.reactive_badge>
+            <% end %>
           </div>
           <%= if :ip in user.auth_methods do %>
             <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
@@ -516,6 +536,19 @@
             selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
           />
 
+          <.test_control_headers_field
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
+          <.relay_client_address_field
+            :if={relay_client_address_offered?(@secure_relay_licensed?, nil)}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
           <div class="flex justify-end space-x-3 pt-4">
             <button
               type="button"
@@ -592,6 +625,20 @@
               credentials, shown once after saving.
             </p>
 
+            <.test_control_headers_field
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
+
+            <.relay_client_address_field
+              :if={relay_client_address_offered?(@secure_relay_licensed?, @editing_proxy_user)}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              lapsed={not @secure_relay_licensed?}
+            />
+
             <div class="flex justify-end space-x-3 pt-4">
               <button
                 type="button"
@@ -625,9 +672,12 @@
   >
     <:body>
       <%= if @managing_ip_user do %>
-        <%!-- Add new IP address --%>
+        <%!-- Add new IP address. Adding one claims the address for the whole
+              installation, so the inputs are only offered to a user the
+              create policy lets through (@can_claim_ip, read when the modal
+              opens). The list below is the same for everyone. --%>
         <div class="mb-4">
-          <div class="flex flex-wrap sm:flex-nowrap gap-2">
+          <div :if={@can_claim_ip} class="flex flex-wrap sm:flex-nowrap gap-2">
             <input
               type="text"
               id="new_ip_address"
@@ -662,8 +712,18 @@
               Add IP
             </button>
           </div>
+          <p
+            :if={!@can_claim_ip}
+            id="ip-claim-restricted"
+            class="text-sm text-gray-600 dark:text-gray-300"
+          >
+            {ip_claim_refused_message()}
+          </p>
           <%= if @ip_error do %>
-            <div class="mt-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md">
+            <div
+              id="ip-error"
+              class="mt-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md"
+            >
               <div class="flex">
                 <div class="flex-shrink-0">
                   <svg class="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
@@ -682,7 +742,7 @@
               </div>
             </div>
           <% else %>
-            <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+            <p :if={@can_claim_ip} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
               Maximum 10 IP addresses per proxy user. Each IP can only be assigned once across all users.
             </p>
           <% end %>

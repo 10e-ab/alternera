@@ -149,6 +149,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :active,
         :auth_methods,
         :auth_match,
+        :test_control_headers,
+        :relay_client_address,
         :mock_version,
         :spy_version,
         :rule_version
@@ -210,6 +212,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :active,
         :auth_methods,
         :auth_match,
+        :test_control_headers,
+        :relay_client_address,
         :mock_version,
         :spy_version,
         :rule_version
@@ -416,6 +420,33 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       selected method authenticates the request (logical OR); :all means
       every selected method must pass AND resolve to the same proxy user
       (logical AND).
+      """
+    end
+
+    attribute :test_control_headers, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether requests authenticated as this proxy user may carry the
+      REACTIVE-PROXY-TEST-CREATE, REACTIVE-PROXY-TEST-UPDATE and
+      REACTIVE-PROXY-TEST-DELETE headers, which create, overwrite and delete
+      the tenant's tests from a request. Off by default. The tenant's own
+      switches for those headers must be on as well; this flag only opts
+      this user in.
+      """
+    end
+
+    attribute :relay_client_address, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this proxy user may assert the end client's address when it
+      connects as a relay (`rpsr/1`). Without it the address the proxy
+      observes is recorded. Off by default.
       """
     end
 

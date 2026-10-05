@@ -19,6 +19,10 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponseRuleTransforms do
   through verbatim. Removed keys drop all instances; pure additions are
   appended at the end under their downcased names.
 
+  `Content-Length` and `Transfer-Encoding` are not a rule's to change: the
+  body is relayed with the framing the upstream announced, so both keep the
+  upstream's value, or stay absent.
+
   Shared by the streaming response paths (H1→H1 pool forwarder, the
   bridge translators, and the holder codec) so they can't drift.
   """
@@ -30,6 +34,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponseRuleTransforms do
   alias ReactiveProxy.Proxy.RoutingRuleTransformer
 
   @type h1_headers :: [{String.t(), String.t()}]
+
+  @framing_headers ["content-length", "transfer-encoding"]
 
   @doc """
   Apply `applied_rules`' response transformations to `h1_headers`.
@@ -77,9 +83,11 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponseRuleTransforms do
       end
 
     tmap =
-      Enum.reduce(transformed.headers || %{}, %{}, fn {k, v}, acc ->
+      (transformed.headers || %{})
+      |> Enum.reduce(%{}, fn {k, v}, acc ->
         Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
       end)
+      |> pin_framing_headers(orig_map)
 
     # Keys the transform added or whose value it changed (vs the first-wins
     # `orig_map` value).
@@ -114,6 +122,27 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponseRuleTransforms do
 
     added_pairs = Enum.map(added_keys, fn k -> {k, Map.fetch!(changed, k)} end)
     rebuilt ++ added_pairs
+  end
+
+  # The body is relayed with the framing the upstream's head announced. A
+  # rule that changed, removed or added `Content-Length` or
+  # `Transfer-Encoding` in the head the client receives would make the head
+  # and the body disagree, so both keep the upstream's value, or stay absent,
+  # whatever a rule says. The request side does the same
+  # (`H1PoolForwarder.refuse_framing_header_mutations/2`).
+  defp pin_framing_headers(tmap, orig_map) do
+    Enum.reduce(@framing_headers, tmap, fn key, acc ->
+      original = Map.get(orig_map, key)
+
+      if Map.get(acc, key) != original do
+        Logger.warning(
+          "[ResponseRuleTransforms] rule changed framing header #{key}; kept the " <>
+            "upstream's (framing cannot be rule-mutated)"
+        )
+      end
+
+      if is_nil(original), do: Map.delete(acc, key), else: Map.put(acc, key, original)
+    end)
   end
 
   defp header_value_to_string([v]) when is_binary(v), do: v

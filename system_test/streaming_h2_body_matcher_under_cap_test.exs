@@ -49,8 +49,18 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherUnderCapTest do
     {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http2)
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
+    # A body condition is evaluated only while the tenant allows body
+    # matching, which is off by default. The bodies here are about 50 KB.
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: 65_536
+      })
+
     on_exit(fn ->
       cleanup_all_tests(@tenant_id, api_key)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{body_matching_enabled: false})
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :auto)

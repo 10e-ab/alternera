@@ -58,8 +58,11 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Proxy.Streaming.Recording
   alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
+  alias ReactiveProxy.Proxy.Streaming.SpyInjection
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.Streaming.WebSocketRelay
   alias ReactiveProxy.Proxy.UpstreamFailure
@@ -180,6 +183,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           |> seed_u2c_carryover(rest)
           |> seed_c2u_carryover(client_carryover)
           |> maybe_put_drain_timeout(state)
+          |> put_close_on_recording_stop(state)
 
         # Record the 101 handshake exchange BEFORE the relay starts so the
         # row lands even if the relay process crashes mid-session.
@@ -425,13 +429,20 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     _ = send_to_inbound(state, head_bytes)
     _ = maybe_send_carryover(state, rest)
 
+    response_headers = parse_response_headers(head_bytes)
+
+    # What the client received is recorded with it. Any client can dress a
+    # plain request as an upgrade, and an upstream that does not speak
+    # WebSocket answers it in full: without the body the exchange row says a
+    # 200 came back and not what was in it.
     safe_record_upgrade_exchange(
       state,
       parsed,
       status,
-      parse_response_headers(head_bytes),
+      response_headers,
       requested_at,
-      started_us
+      started_us,
+      declined_body(response_headers, rest)
     )
 
     {:error, {:upstream_status, status}}
@@ -781,17 +792,22 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp reverse_default_port(:https), do: 443
   defp reverse_default_port(_), do: 80
 
-  # `forward_headers: true` — inject the standard X-Forwarded-* trio on the
-  # upgrade request (contract `ingress_behavior.md` "Forwarding" applies to
-  # WS upgrades too). Client-supplied values are chained/replaced, never
-  # trusted for attribution (recording uses `reverse.client_ip`):
+  # `forward_headers: true` — the proxy states the standard X-Forwarded-*
+  # trio itself on the upgrade request (contract `ingress_behavior.md`
+  # "Forwarding" applies to WS upgrades too). What the client sent under
+  # those names is unauthenticated and never reaches the upstream (recording
+  # uses `reverse.client_ip`):
   #
-  #   * X-Forwarded-For   — append our client IP to the existing chain
-  #     (comma-space, on the LAST existing line), else append a new line.
+  #   * X-Forwarded-For   — the address the proxy saw, alone; the client's
+  #     chain is not kept (see `H1PoolForwarder`'s copy for why).
   #   * X-Forwarded-Proto — the LISTENER transport ("https"/"http" from the
-  #     inbound socket type, NOT the upstream scheme), replace-or-append.
+  #     inbound socket type, NOT the upstream scheme).
   #   * X-Forwarded-Host  — the ORIGINAL client Host value (captured at
-  #     parse time, before any Host rewrite), replace-or-append.
+  #     parse time, before any Host rewrite).
+  #
+  # Each takes the first existing line of its name, key bytes kept, and
+  # drops the later ones, else is appended. `Forwarded` and `X-Real-IP` are
+  # dropped: the proxy writes neither.
   defp reverse_apply_forwarded_headers(lines, state, parsed, %{forward_headers: true} = reverse) do
     client_ip = Map.get(reverse, :client_ip) || Map.get(state, :client_ip)
     proto = if state.inbound_transport == :tls, do: "https", else: "http"
@@ -803,38 +819,50 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       Map.get(parsed, :original_host_header) || find_header(parsed.headers, "host")
 
     lines
-    |> reverse_chain_xff(client_ip)
+    |> reverse_set_xff(client_ip)
     |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
     |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+    |> drop_header_lines("forwarded")
+    |> drop_header_lines("x-real-ip")
   end
 
   defp reverse_apply_forwarded_headers(lines, _state, _parsed, _reverse), do: lines
 
-  defp reverse_chain_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "" do
-    # Chain onto the LAST existing X-Forwarded-For line: with multiple XFF
-    # lines the chain is their in-order concatenation, so the nearest-hop
-    # entry belongs at the end of the last one — implemented by replacing
-    # the FIRST match over the reversed list.
-    case replace_header_line_value(Enum.reverse(lines), "x-forwarded-for", fn old ->
-           old <> ", " <> client_ip
-         end) do
-      {:replaced, reversed} -> Enum.reverse(reversed)
-      :not_found -> lines ++ ["X-Forwarded-For: " <> client_ip]
-    end
-  end
+  defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
+    do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
 
-  defp reverse_chain_xff(lines, _client_ip), do: lines
+  # No address to state: the client's chain is dropped all the same.
+  defp reverse_set_xff(lines, _client_ip), do: drop_header_lines(lines, "x-forwarded-for")
+
+  defp drop_header_lines(lines, lname),
+    do: Enum.reject(lines, &reverse_header_line_parts(&1, lname))
 
   defp reverse_replace_or_append(lines, _lname, _canonical, value)
        when not is_binary(value) or value == "" do
     lines
   end
 
+  # The first line of that name keeps its key bytes and takes the value;
+  # every later line of that name is dropped. A client's copies are
+  # unauthenticated, and one left behind reaches the upstream beside ours.
   defp reverse_replace_or_append(lines, lname, canonical, value) do
     case replace_header_line_value(lines, lname, fn _old -> value end) do
-      {:replaced, lines} -> lines
+      {:replaced, lines} -> drop_later_header_lines(lines, lname)
       :not_found -> lines ++ [canonical <> ": " <> value]
     end
+  end
+
+  defp drop_later_header_lines(lines, lname) do
+    {kept, _seen?} =
+      Enum.reduce(lines, {[], false}, fn line, {acc, seen?} ->
+        case {reverse_header_line_parts(line, lname), seen?} do
+          {nil, _} -> {[line | acc], seen?}
+          {_parts, false} -> {[line | acc], true}
+          {_parts, true} -> {acc, true}
+        end
+      end)
+
+    Enum.reverse(kept)
   end
 
   # Replace the VALUE of the first line whose header name matches `lname`
@@ -934,22 +962,32 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   defp open_upstream(%{upstream_scheme: :https, tenant_id: tenant_id} = state, parsed) do
     with :ok <- self_loop_check(parsed.host, parsed.port),
-         :ok <- ssrf_check(state, parsed.host, parsed.port) do
-      connect_tls(parsed.host, parsed.port, tenant_id, ws_connect_timeout(tenant_id))
+         {:ok, targets} <- ssrf_check(state, parsed.host, parsed.port) do
+      connect_tls(
+        parsed.host,
+        targets,
+        parsed.port,
+        tenant_id,
+        ws_connect_timeout(tenant_id),
+        # Tests only (a listener with a certificate of its own); production
+        # state never sets this key. Parity with the `:tls_opts` option of
+        # `H1Connection` and `H2Connector`.
+        Map.get(state, :upstream_tls_opts, [])
+      )
     end
   end
 
   defp open_upstream(%{tenant_id: tenant_id} = state, parsed) do
     with :ok <- self_loop_check(parsed.host, parsed.port),
-         :ok <- ssrf_check(state, parsed.host, parsed.port) do
-      connect_tcp(parsed.host, parsed.port, ws_connect_timeout(tenant_id))
+         {:ok, targets} <- ssrf_check(state, parsed.host, parsed.port) do
+      connect_tcp(targets, parsed.port, ws_connect_timeout(tenant_id))
     end
   end
 
   # SECURITY (self-loop): refuse a target pointing back at one of the proxy's
-  # own listeners — runs on BOTH the forward and reverse-trusted paths (unlike
-  # ssrf_check, which the reverse path skips), so a reverse `fixed_upstream` of
-  # loopback:8443 can't recurse into the ingress via a WS upgrade. Parity with
+  # own listeners — runs on BOTH the forward and reverse-trusted paths, so a
+  # reverse `fixed_upstream` of loopback:8443, which the allowlist may admit,
+  # can't recurse into the ingress via a WS upgrade. Parity with
   # H1Connection / H2Connector.
   defp self_loop_check(host, port) do
     if SelfLoopGuard.points_to_self?(host, port) do
@@ -963,26 +1001,33 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # SECURITY (SSRF): on the FORWARD path the upstream host/port come from
   # the client-controlled WebSocket upgrade target, so apply the same SSRF
   # guard as the CONNECT tunnel. In REVERSE mode (Feature 026) the dial
-  # target is the site's operator-configured fixed upstream — enforced by
+  # target is the site's fixed upstream — enforced by
   # `reverse_dial_override/1` before any client input can influence it —
-  # and reverse sites legitimately front internal/loopback services, so
-  # the client-SSRF guard does not apply. The reverse H1/H2 paths do the
-  # same via a `reverse_trusted?` flag that is part of their pool/holder key
-  # (H1ConnectionPool / H2ConnectionHolder), so a forward request can never
-  # reuse a reverse-trusted connection and inherit the bypass.
+  # which a tenant admin typed. It gets the guard's reverse check
+  # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+  # upstreams are for the allowlist to admit, and a link-local or metadata
+  # address is refused even there. The reverse H1/H2 paths do the same via
+  # a `reverse_trusted?` flag that is part of their pool/holder key
+  # (H1ConnectionPool / H2ConnectionHolder).
+  #
+  # Answers with what to dial: the addresses the guard checked. The dial
+  # never looks the name up a second time; `host` stays the name for SNI
+  # and certificate verification.
   defp ssrf_check(state, host, port) do
-    case Map.get(state, :reverse) do
-      %{fixed_upstream: _} -> :ok
-      _ -> client_target_ssrf_check(host, port)
-    end
-  end
-
-  defp client_target_ssrf_check(host, port) do
     ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-    case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-      :ok ->
-        :ok
+    checked =
+      case Map.get(state, :reverse) do
+        %{fixed_upstream: _} ->
+          SsrfProtection.resolve_reverse_upstream(host, port, allowlist: ssrf_allowlist)
+
+        _ ->
+          SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist)
+      end
+
+    case checked do
+      {:ok, targets} ->
+        {:ok, targets}
 
       {:error, reason} ->
         Logger.warning("[WebSocketUpgrade] SSRF block #{host}:#{port}: #{inspect(reason)}")
@@ -995,47 +1040,51 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     ReactiveProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
   end
 
-  defp connect_tcp(host, port, connect_timeout) do
-    opts = [
-      :binary,
-      {:active, false},
-      {:packet, :raw},
-      {:linger, {true, 0}},
-      {:nodelay, true}
-    ]
+  # Socket options of the upstream dial, plain and TLS alike. They ride on
+  # the TCP connect: `:ssl.connect/3` on a connected socket ignores transport
+  # options (see `H1Connection`'s `@tcp_connect_opts`).
+  @tcp_connect_opts [
+    :binary,
+    {:active, false},
+    {:packet, :raw},
+    {:linger, {true, 0}},
+    {:nodelay, true}
+  ]
 
-    case :gen_tcp.connect(
-           String.to_charlist(host),
-           port,
-           opts,
-           connect_timeout
-         ) do
+  defp connect_tcp(targets, port, connect_timeout) do
+    case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
       {:ok, sock} -> {:ok, sock, :tcp}
       {:error, reason} -> {:error, {:upstream_connect, reason}}
     end
   end
 
-  defp connect_tls(host, port, tenant_id, connect_timeout) do
+  defp connect_tls(host, targets, port, tenant_id, connect_timeout, explicit_tls_opts) do
     base_opts = [
       :binary,
       {:active, false},
       {:packet, :raw},
-      {:linger, {true, 0}},
       {:alpn_advertised_protocols, ["http/1.1"]},
       {:server_name_indication, String.to_charlist(host)},
       {:versions, [:"tlsv1.3", :"tlsv1.2"]},
       {:session_tickets, :auto},
-      {:reuse_sessions, true},
-      {:nodelay, true}
+      {:reuse_sessions, true}
     ]
 
     case tenant_tls_opts(tenant_id, host) do
       {:ok, tenant_opts} ->
-        opts = base_opts ++ tenant_opts
+        # TCP to a checked address, then the TLS upgrade on that socket, the
+        # shape `H1Connection` and `H2Connector` dial in. One budget covers
+        # both phases, as the one-call `:ssl.connect/4` it replaces did.
+        started = System.monotonic_time(:millisecond)
 
-        case :ssl.connect(String.to_charlist(host), port, opts, connect_timeout) do
-          {:ok, sock} -> {:ok, sock, :tls}
-          {:error, reason} -> {:error, {:upstream_connect, reason}}
+        case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, connect_timeout) do
+          {:ok, tcp_sock} ->
+            tls_timeout = connect_timeout - (System.monotonic_time(:millisecond) - started)
+            tls_opts = base_opts ++ Keyword.merge(tenant_opts, explicit_tls_opts)
+            upgrade_to_tls(tcp_sock, tls_opts, tls_timeout)
+
+          {:error, reason} ->
+            {:error, {:upstream_connect, reason}}
         end
 
       {:error, reason} ->
@@ -1043,9 +1092,26 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  # nil tenant carries no per-tenant cert config to verify against — verify_none
-  # is the established policy for that case (unchanged).
-  defp tenant_tls_opts(nil, _host), do: {:ok, [{:verify, :verify_none}]}
+  defp upgrade_to_tls(tcp_sock, _opts, tls_timeout) when tls_timeout <= 0 do
+    _ = :gen_tcp.close(tcp_sock)
+    {:error, {:upstream_connect, :timeout}}
+  end
+
+  defp upgrade_to_tls(tcp_sock, opts, tls_timeout) do
+    case :ssl.connect(tcp_sock, opts, tls_timeout) do
+      {:ok, sock} ->
+        {:ok, sock, :tls}
+
+      {:error, reason} ->
+        _ = :gen_tcp.close(tcp_sock)
+        {:error, {:upstream_connect, CertificateVerifier.scrub_connect_error(reason)}}
+    end
+  end
+
+  # nil tenant carries no per-tenant policy to read, so it gets the default
+  # one: the peer verified against the system roots and for the hostname. It
+  # used to be dialled with verify_none.
+  defp tenant_tls_opts(nil, host), do: {:ok, CertificateVerifier.default_ssl_options(host)}
 
   defp tenant_tls_opts(tenant_id, host) do
     case CertificateVerifier.get_ssl_options(tenant_id, host) do
@@ -1366,6 +1432,18 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
+  # The tenant's `websocket_close_on_recording_stop`. Only a session that is
+  # recorded has a recorder that can stop, so the setting is read for those.
+  defp put_close_on_recording_stop(relay_opts, state) do
+    recorded? =
+      Keyword.has_key?(relay_opts, :c2u_recorder) or Keyword.has_key?(relay_opts, :u2c_recorder)
+
+    if recorded? and
+         ReactiveProxy.Settings.get_websocket_close_on_recording_stop(Map.get(state, :tenant_id)),
+       do: Keyword.put(relay_opts, :close_on_recording_stop, true),
+       else: relay_opts
+  end
+
   defp finalize_session_recording(nil, _summary), do: :ok
 
   defp finalize_session_recording(session_id, summary) when is_binary(session_id) do
@@ -1387,6 +1465,50 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       )
 
       :ok
+  end
+
+  # The body bytes of a declined upgrade that were relayed: `rest` is what
+  # arrived with the response head, and the connection is closed after it, so
+  # a long body is cut for the client and here alike. The recorder stores a
+  # decoded body, never wire framing, so a chunked body is unwrapped and a
+  # declared length is honoured.
+  defp declined_body(_response_headers, <<>>), do: <<>>
+
+  defp declined_body(response_headers, rest) do
+    cond do
+      chunked?(response_headers) ->
+        unchunk(rest)
+
+      length = declared_length(response_headers) ->
+        binary_part(rest, 0, min(length, byte_size(rest)))
+
+      true ->
+        rest
+    end
+  end
+
+  defp chunked?(response_headers) do
+    case header_value_ci(response_headers, "transfer-encoding") do
+      value when is_binary(value) -> String.contains?(String.downcase(value), "chunked")
+      _ -> false
+    end
+  end
+
+  defp declared_length(response_headers) do
+    with value when is_binary(value) <- header_value_ci(response_headers, "content-length"),
+         {length, ""} when length >= 0 <- Integer.parse(String.trim(value)) do
+      length
+    else
+      _ -> nil
+    end
+  end
+
+  defp unchunk(bytes) do
+    case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), bytes) do
+      {:done, decoded, _leftover, _trailers} -> decoded
+      {:more, decoded, _decoder} -> decoded
+      {:error, _reason} -> <<>>
+    end
   end
 
   defp parse_response_headers(head_bytes) do
@@ -1668,6 +1790,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         request_trailing_headers: []
       }
       |> put_reverse_exchange_fields(state)
+      |> put_rule_fields(parsed)
+      |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)
 
     response_struct = %Response{
       status: status,
@@ -1698,6 +1822,73 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
       :ok
   end
+
+  # The rules ran on the handshake before it got here, and what they did
+  # belongs on its row as on any request's: the fields `Recording` copies
+  # from `ctx.rule_meta`, from which the recorder also writes the rule
+  # execution when the rules ask for one. Without them a rule could change a
+  # handshake and leave no trace.
+  defp put_rule_fields(prepared_request, parsed) do
+    case Map.get(parsed, :rule_meta) do
+      %{} = rule_meta ->
+        Map.merge(prepared_request, %{
+          routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
+          matching_rules: Map.get(rule_meta, :matching_rules, []),
+          compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
+          rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
+          rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
+          record_execution: Map.get(rule_meta, :record_execution, false)
+        })
+
+      _ ->
+        prepared_request
+    end
+  end
+
+  # A spy the handshake matched is evaluated against the answer the client
+  # got: the 101, or a declined upgrade's status, headers and relayed body.
+  # The result goes to the recorder, which writes the test execution. The
+  # spy's result headers are NOT added to the response, as they are on a
+  # plain request: a 101 head goes to the client as the upstream wrote it.
+  defp put_spy_test_info(prepared_request, parsed, status, response_headers, time_us, body) do
+    case Map.get(parsed, :spy_info) do
+      %{} = spy_info when map_size(spy_info) > 0 ->
+        {spy_status, results} =
+          SpyInjection.evaluate(
+            spy_info,
+            [{":status", Integer.to_string(status)} | header_pairs(response_headers)],
+            time_us,
+            body
+          )
+
+        duration = if is_map(results), do: Map.get(results, :evaluation_duration_us, 0), else: 0
+
+        spy_test_info =
+          H1PoolForwarder.build_spy_test_info(%{
+            spy_result: %{
+              spy_info: spy_info,
+              status: spy_status,
+              assertion_results: results,
+              evaluation_duration_us: duration
+            }
+          })
+
+        Map.put(prepared_request, :spy_test_info, spy_test_info)
+
+      _ ->
+        prepared_request
+    end
+  end
+
+  # This path keeps response headers as a map of name to value or values;
+  # `SpyInjection` reads a list of pairs, one per value.
+  defp header_pairs(headers) when is_map(headers) do
+    Enum.flat_map(headers, fn {name, value} ->
+      for v <- List.wrap(value), do: {name, v}
+    end)
+  end
+
+  defp header_pairs(headers) when is_list(headers), do: headers
 
   # An upgrade attempt IS a request the proxy served, and it already leaves an
   # http_exchange row — but this path records directly rather than through

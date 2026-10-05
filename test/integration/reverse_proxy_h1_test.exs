@@ -16,9 +16,12 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.ReverseProxyTestHelpers
+  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -320,23 +323,64 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert header_value(headers, "x-forwarded-host") == ctx.host
     end
 
-    test "appends the client IP to an existing X-Forwarded-For chain", ctx do
+    # REV-6 of docs/PROXY_SECURITY_REVIEW.md. The chain used to be appended
+    # to, which left its leftmost entries, the ones an origin reads as the
+    # client, to the client.
+    test "a client's X-Forwarded-For chain is replaced by the address the proxy saw", ctx do
       assert {:ok, %{status: 200}} =
                h1_request(ctx.http_port, "GET", "/fwd-chain", [
                  {"Host", ctx.host},
-                 {"X-Forwarded-For", "203.0.113.7"}
+                 {"X-Forwarded-For", "203.0.113.7"},
+                 {"x-forwarded-for", "203.0.113.8, 203.0.113.9"}
                ])
 
       assert [raw] = upstream_requests(ctx.upstream)
       {_line, headers} = parse_h1_head(raw)
 
-      chain =
-        headers
-        |> header_value("x-forwarded-for")
-        |> String.split(",")
-        |> Enum.map(&String.trim/1)
+      assert for({k, v} <- headers, String.downcase(k) == "x-forwarded-for", do: v) ==
+               ["127.0.0.1"]
+    end
 
-      assert chain == ["203.0.113.7", "127.0.0.1"]
+    test "a client's Forwarded and X-Real-IP never reach the upstream", ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-other", [
+                 {"Host", ctx.host},
+                 {"Forwarded", "for=203.0.113.7;proto=https"},
+                 {"X-Real-IP", "203.0.113.7"},
+                 {"forwarded", "for=203.0.113.8"},
+                 {"X-Kept", "1"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      names = for {k, _v} <- headers, do: String.downcase(k)
+      refute "forwarded" in names
+      refute "x-real-ip" in names
+      assert header_value(headers, "x-kept") == "1"
+      assert header_value(headers, "x-forwarded-for") == "127.0.0.1"
+    end
+
+    test "a client's X-Forwarded-Proto and X-Forwarded-Host never reach the upstream, however many it sends",
+         ctx do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/fwd-dup", [
+                 {"Host", ctx.host},
+                 {"X-Forwarded-Proto", "https"},
+                 {"X-Forwarded-Host", "first.example"},
+                 {"X-Forwarded-Proto", "https"},
+                 {"x-forwarded-host", "second.example"}
+               ])
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {_line, headers} = parse_h1_head(raw)
+
+      values = fn name ->
+        for {k, v} <- headers, String.downcase(k) == name, do: v
+      end
+
+      assert values.("x-forwarded-proto") == ["http"]
+      assert values.("x-forwarded-host") == [ctx.host]
     end
   end
 
@@ -374,6 +418,229 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
 
       assert {:ok, response} = raw_h1_request(ctx.http_port, request)
       assert response.status == 200
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    # The foreign-authority check reads the authority of an `http(s)://`
+    # target. Any other target that is not origin-form passed it with no
+    # authority to compare, and went to the upstream as the client wrote it.
+    test "a target that is neither origin-form nor http(s) absolute-form is 400", ctx do
+      foreign = unique_hostname("foreign")
+
+      targets = [
+        {"another scheme", "ws://#{foreign}/x"},
+        {"a scheme this door does not read", "HTTP://#{foreign}/x"},
+        {"authority-form without CONNECT", "#{foreign}:80"},
+        {"no leading slash", "x"}
+      ]
+
+      for {label, target} <- targets do
+        request = "GET #{target} HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+
+        assert {:ok, response} = raw_h1_request(ctx.http_port, request),
+               "#{label}: expected a response"
+
+        assert response.status == 400, "#{label}: expected 400, got #{response.status}"
+      end
+
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
+    # The upgraded connection is served by the HTTP/2 codec, and the handoff
+    # did not carry the reverse context — so the pinned site, its fixed
+    # upstream and the per-stream authority check were all gone after the
+    # 101. A server may ignore an Upgrade offer (RFC 9110 §7.8); this door
+    # does, and serves the request as the HTTP/1.1 request it also is.
+    test "an `Upgrade: h2c` offer is ignored and the request is served as HTTP/1.1", ctx do
+      request =
+        "GET /h2c-offer HTTP/1.1\r\n" <>
+          "Host: #{ctx.host}\r\n" <>
+          "Connection: Upgrade, HTTP2-Settings\r\n" <>
+          "Upgrade: h2c\r\n" <>
+          "HTTP2-Settings: AAMAAABkAAQAAP__\r\n\r\n"
+
+      assert {:ok, response} = raw_h1_request(ctx.http_port, request)
+
+      refute response.status == 101,
+             "the reverse door must not switch to h2c: the upgraded connection is not pinned to the site"
+
+      assert response.status == 200
+      assert response.body =~ "upstream-ok"
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+  end
+
+  # The ingress routes the request that opens a connection. Every later
+  # request on it is read by the forwarder, which has to hold it to the same
+  # route: the site the connection was pinned to, no `CONNECT`, a `Host`.
+  describe "later requests on a keep-alive connection" do
+    # The shared spy answers `Connection: close`, which ends the client's
+    # connection with the first response. These cases need a second request
+    # on it, so their site fronts an upstream that keeps the connection.
+    setup ctx do
+      upstream = start_upstream!(keep_alive: true)
+      host = unique_hostname("site-ka")
+      site = create_reverse_site!(ctx.tenant, hostname: host, upstream_port: upstream.port)
+
+      %{upstream: upstream, host: host, site: site}
+    end
+
+    test "a request naming the pinned site again is served", ctx do
+      assert {:ok, response} =
+               second_request(ctx, "GET /second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+
+      assert response.status == 200
+      assert upstream_request_count(ctx.upstream) == 2
+    end
+
+    test "a Host that names no site is 421 and is not forwarded", ctx do
+      request = "GET /second HTTP/1.1\r\nHost: #{unique_hostname("unknown")}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a Host that names another site is 421 and reaches neither upstream", ctx do
+      other_upstream = start_upstream!()
+      other_host = unique_hostname("site-b")
+
+      create_reverse_site!(ctx.tenant, hostname: other_host, upstream_port: other_upstream.port)
+
+      request = "GET /second HTTP/1.1\r\nHost: #{other_host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+      assert upstream_connection_count(other_upstream) == 0
+    end
+
+    test "an absolute-form target naming a foreign authority is 421", ctx do
+      request =
+        "GET http://#{unique_hostname("foreign")}/second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a request with no Host is 400", ctx do
+      assert {:ok, response} = second_request(ctx, "GET /second HTTP/1.1\r\n\r\n")
+      assert response.status == 400
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "CONNECT is 405", ctx do
+      request = "CONNECT #{ctx.host}:443 HTTP/1.1\r\nHost: #{ctx.host}:443\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 405
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a target that is neither origin-form nor http(s) absolute-form is 400", ctx do
+      request = "GET ws://#{unique_hostname("foreign")}/x HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} = second_request(ctx, request)
+      assert response.status == 400
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    test "a site disabled while the connection is open is 421 at the next request", ctx do
+      request = "GET /second HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+
+      assert {:ok, response} =
+               second_request(ctx, request, fn ->
+                 set_reverse_site_enabled!(ctx.site, false)
+               end)
+
+      assert response.status == 421
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+
+    # One connection: a first request the ingress routes to the site, then
+    # `request`. Returns the answer to the second. `between` runs after the
+    # first answer.
+    defp second_request(ctx, request, between \\ fn -> :ok end) do
+      {:ok, client} = open_http_client(ctx.http_port)
+
+      try do
+        :ok = send_raw(client, "GET /first HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n")
+        assert {:ok, %{status: 200}} = recv_http_response(client)
+
+        between.()
+
+        :ok = send_raw(client, request)
+        recv_http_response(client)
+      after
+        close_client(client)
+      end
+    end
+  end
+
+  # A `rewrite_host` rule wins over the site's upstream, and its target is
+  # not the site's configuration: it is dialed under the client-SSRF guard,
+  # as it is on the forward door.
+  describe "a rule that rewrites the target of a reverse request" do
+    setup ctx do
+      rule_target = start_upstream!(body: "rule-target-ok")
+
+      insert_routing_rule(%{
+        tenant_id: ctx.tenant.id,
+        name: "site -> another loopback port",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{rule_target.port}"}
+        ]
+      })
+
+      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      %{rule_target: rule_target}
+    end
+
+    test "is dialed under the SSRF guard", ctx do
+      # With loopback allowlisted (the test configuration) the rule's target
+      # is reached: the rule matches and wins over the site's upstream.
+      assert {:ok, %{status: 200, body: "rule-target-ok"}} =
+               h1_request(ctx.http_port, "GET", "/allowed", [{"Host", ctx.host}])
+
+      assert upstream_request_count(ctx.rule_target) == 1
+
+      without_ssrf_allowlist(fn ->
+        assert {:ok, response} =
+                 h1_request(ctx.http_port, "GET", "/guarded", [{"Host", ctx.host}])
+
+        assert response.status == 502
+        assert response.body =~ "request blocked by SSRF protection"
+      end)
+
+      assert upstream_connection_count(ctx.rule_target) == 1
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+  end
+
+  # A site's upstream is what a tenant admin typed. A loopback or private
+  # upstream is for the installation's allowlist to admit; without it the
+  # dial is refused, as a client's target would be.
+  describe "the site's own upstream" do
+    test "on loopback is dialed only when the SSRF allowlist admits it", ctx do
+      # Refused first: the guard runs at connect, and an allowed request
+      # could leave a pooled connection for the next one to reuse.
+      without_ssrf_allowlist(fn ->
+        assert {:ok, response} =
+                 h1_request(ctx.http_port, "GET", "/site-upstream", [{"Host", ctx.host}])
+
+        assert response.status == 502
+        assert response.body =~ "request blocked by SSRF protection"
+      end)
+
+      assert upstream_connection_count(ctx.upstream) == 0
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/site-upstream", [{"Host", ctx.host}])
+
       assert upstream_request_count(ctx.upstream) == 1
     end
   end

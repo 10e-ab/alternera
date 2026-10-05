@@ -32,7 +32,10 @@ empty response panel on the right.
   fetches a token and writes it over the recorded credential. Once you
   untick the box it stays unticked while you go on editing the URL,
   instead of coming back on at the next match; a URL whose host no
-  profile matches removes the option, and nothing is re-authorized. A replay has no environment, so
+  profile matches removes the option, and nothing is re-authorized. Re-authorizing spends the
+  tenant's stored credentials, so it needs the `test_admin` or `tenant_admin` role: for everyone
+  else the modal names the matching profile but leaves the option out, and the replay goes out
+  with the recorded header. A replay has no environment, so
   `{{VARS}}` in the profile resolve from global
   [variables](variables-and-auth-profiles.md#variables) only.
 
@@ -50,7 +53,13 @@ recorded value, which never leaves the server. To send a fresh value
 instead — a current session cookie, a new token — press the pencil
 button on a masked header row ("Override — send a new value instead of
 the recorded one") and type it; the same button discards the override.
-Query parameters have no override. A body that contains
+Query parameters have no override. For a viewer who may not see the
+recorded values, the replay sends them only to where they were recorded
+for: the recorded scheme, host and port, on any path. Change the host
+and **Send** is refused, naming the recorded host, until every masked
+header is unchecked or overridden and every masked query parameter is
+taken out of the URL; a body with masked content cannot be sent
+elsewhere at all. Whoever may see the values replays anywhere. A body that contains
 maskable content, a binary body, or a body over 1 MiB is read-only and
 sent as recorded; the modal says which. A compressed request body is
 inflated for editing (up to 10 MiB) and compressed again to match the
@@ -87,7 +96,9 @@ through the proxy — not recorded* or *sent directly to upstream — not
 recorded* — and the response **Headers** and body with the same
 masking and pretty-printing as an exchange view. A recorded replay
 appears in the [monitor](app:/monitor?monitor_tab=http) as a new
-exchange.
+exchange. A response body over 32 MiB is not read to its end: the replay
+stops with an error that says so. The same limit applies to the response
+of a probe and of an auth profile's token request.
 
 ### Reproducing a failing request with a change
 

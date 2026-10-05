@@ -37,6 +37,7 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
 
   require Logger
 
+  alias ReactiveProxy.SSL.OpenSSL
   alias ReactiveProxy.SSL.ServerCertificateValidation
 
   # Apple's Security framework rejects server certs valid > 398 days.
@@ -256,13 +257,16 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinter do
         paths.config,
         "-out",
         paths.cert
+        # A passphrase-protected CA key is a failed read, not a prompt this
+        # call would wait on.
+        | OpenSSL.no_passphrase()
       ],
       :sign_certificate
     )
   end
 
   defp openssl(args, step) do
-    case System.cmd("openssl", args, stderr_to_stdout: true) do
+    case OpenSSL.cmd(args, stderr_to_stdout: true) do
       {_output, 0} ->
         :ok
 

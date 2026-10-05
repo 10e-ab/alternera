@@ -35,7 +35,13 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     ManageHostnames
   }
 
-  alias ReactiveProxy.Proxy.ReverseSite.Validations.{FeatureLicensed, HostnameSyntax}
+  alias ReactiveProxy.Proxy.ReverseSite.Validations.{
+    FeatureLicensed,
+    HostnameCount,
+    HostnameSyntax,
+    UpstreamHostAllowed
+  }
+
   alias ReactiveProxy.ReverseProxy.SiteCache.RefreshChange
 
   postgres do
@@ -83,6 +89,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       :host_header_policy,
       :forward_headers,
       :server_certificate_id,
+      :max_concurrent_connections,
       :hostnames,
       :inserted_at,
       :updated_at
@@ -107,7 +114,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
         :upstream_port,
         :host_header_policy,
         :forward_headers,
-        :server_certificate_id
+        :server_certificate_id,
+        :max_concurrent_connections
       ]
 
       argument :hostnames, {:array, :string} do
@@ -119,6 +127,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {HostnameCount, []}
+      validate {UpstreamHostAllowed, []}
 
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
@@ -138,7 +148,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
         :upstream_port,
         :host_header_policy,
         :forward_headers,
-        :server_certificate_id
+        :server_certificate_id,
+        :max_concurrent_connections
       ]
 
       argument :hostnames, {:array, :string} do
@@ -148,6 +159,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
+      validate {HostnameCount, []}
+      validate {UpstreamHostAllowed, []}
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
@@ -298,6 +311,14 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       default true
       public? true
       description "FR-011: whether X-Forwarded-For/Proto/Host are injected"
+    end
+
+    attribute :max_concurrent_connections, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 1
+
+      description "Most client connections this site holds open at once; empty means no cap of its own (the tenant's connection quota still applies). Further connections are refused with 503, or GOAWAY on HTTP/2."
     end
 
     create_timestamp :inserted_at, public?: true

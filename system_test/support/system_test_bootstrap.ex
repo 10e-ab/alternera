@@ -92,6 +92,11 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
     reset_tenant_defaults()
 
+    # The suites that drive tests through the REACTIVE-PROXY-TEST-* headers
+    # need their proxy users opted in before the first request, whether or
+    # not the file ever asks the helper for the user.
+    opt_in_proxy_users()
+
     # In basic-auth identity mode (TEST_AUTH_MODE=basic, feature 027) mint
     # per-tenant credentials via the target's test-mode API before any test
     # runs. No-op in ip mode. Runs after reset_tenant_defaults/0 so a
@@ -148,6 +153,12 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       SystemTestHelper.reset_tenant_to_defaults(tenant_id)
       SystemTestHelper.reset_rate_limit_counters(tenant_id)
     end
+  end
+
+  defp opt_in_proxy_users do
+    alias ReactiveProxy.SystemTest.SystemTestHelper
+
+    SystemTestHelper.opt_in_system_test_proxy_users()
   end
 
   defp start_distributed_node do

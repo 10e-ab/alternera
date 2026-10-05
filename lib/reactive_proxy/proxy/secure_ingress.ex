@@ -47,9 +47,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.RelayClientAddressAccess
   alias ReactiveProxy.Proxy.SecureIngress.Preamble
   alias ReactiveProxy.Proxy.SecureIngress.SessionTickets
   alias ReactiveProxy.Proxy.SecureIngress.TlsInTls
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.SSL.ProxyClientCertStore
   alias ReactiveProxy.SSL.TLSConfig
@@ -695,7 +697,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         if :password in required_extras(entry) do
           {:error, :missing_channel_credential}
         else
-          {:ok, put_preamble_attribution(identity, fields)}
+          {:ok, put_preamble_attribution(identity, asserted_address(fields, entry))}
         end
 
       {scheme, credential} ->
@@ -705,7 +707,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
           {:ok,
            identity
            |> Map.put(:password_satisfied, true)
-           |> put_preamble_attribution(fields)}
+           |> put_preamble_attribution(asserted_address(fields, entry))}
         end
     end
   end
@@ -733,13 +735,15 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       {scheme, credential} ->
         with :ok <- require_basic_scheme(scheme),
              {:ok, auth_info} <- resolve_password_channel(credential, client_ip) do
+          {asserted_ip, _port} = asserted = asserted_address(fields, auth_info)
+
           {:ok,
            put_preamble_attribution(
              %{
-               channel_auth: override_attributed_ip(auth_info, fields.client_ip),
+               channel_auth: override_attributed_ip(auth_info, asserted_ip),
                password_satisfied: true
              },
-             fields
+             asserted
            )}
         end
     end
@@ -834,7 +838,8 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   end
 
   # D7: the asserted client-ip feeds attribution (auth_info[:ip] and the
-  # inbound row) on authenticated channels only.
+  # inbound row) on authenticated channels only, and only for a proxy user
+  # that may assert one (`asserted_address/2`).
   defp override_attributed_ip(auth_info, nil), do: auth_info
   defp override_attributed_ip(auth_info, client_ip), do: Map.put(auth_info, :ip, client_ip)
 
@@ -843,10 +848,32 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # its ip (the parser already refuses port-without-ip) — recording the
   # asserted ip with the relay's observed ephemeral port would fabricate an
   # ip:port pair that existed on neither side.
-  defp put_preamble_attribution(identity, fields) do
+  defp put_preamble_attribution(identity, {client_ip, client_port}) do
     identity
-    |> Map.put(:preamble_client_ip, fields.client_ip)
-    |> Map.put(:preamble_client_port, fields.client_port)
+    |> Map.put(:preamble_client_ip, client_ip)
+    |> Map.put(:preamble_client_port, client_port)
+  end
+
+  # The address pair the preamble asserts, when the channel's proxy user may
+  # assert one (`relay_client_address`, `RelayClientAddressAccess`), else
+  # `{nil, nil}` and the observed address is recorded. Being authenticated is
+  # not enough: any proxy user can offer `rpsr/1` and write a preamble, and
+  # the address would be whatever it liked, in the tenant's own records. The
+  # permission is read once per channel, and only when an address is asserted.
+  defp asserted_address(%{client_ip: nil}, _proxy_user), do: {nil, nil}
+
+  defp asserted_address(fields, %{proxy_user_id: proxy_user_id, tenant_id: tenant_id}) do
+    if RelayClientAddressAccess.allowed?(proxy_user_id, tenant_id) do
+      {fields.client_ip, fields.client_port}
+    else
+      Logger.info(
+        "[SecureIngress] rpsr/1 channel of proxy user #{proxy_user_id} asserted " <>
+          "client-ip #{fields.client_ip} — ignored: the proxy user may not assert a " <>
+          "client address (relay_client_address is off)"
+      )
+
+      {nil, nil}
+    end
   end
 
   defp channel_kind(%{channel_auth: _}), do: :password
@@ -1229,7 +1256,11 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     [request_line | header_lines] = String.split(head, "\r\n", trim: true)
 
     with ["CONNECT", authority, _version] <- String.split(request_line, " ", parts: 3),
-         {:ok, host, port} <- split_authority(authority) do
+         {:ok, host, port} <- split_authority(authority),
+         # Same refusal as the plain leg's `Connect.handle_connect_request/3`:
+         # the host is dialed, resolved and minted a certificate for, and a
+         # host that is not valid UTF-8 raises in each of those.
+         true <- H1Grammar.connect_host?(host) || {:error, :bad_connect_host} do
       headers =
         Map.new(header_lines, fn line ->
           case String.split(line, ":", parts: 2) do
@@ -1240,6 +1271,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
       {:ok, host, port, headers}
     else
+      {:error, :bad_connect_host} = error -> error
       _ -> {:error, :bad_connect_line}
     end
   end

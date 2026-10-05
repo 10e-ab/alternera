@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Compression do
   shape required by `contracts/inspection-buffer.md`:
 
       init(encoding) :: {:ok, state} | {:error, :unsupported}
-      feed(state, chunk) :: {:ok, decoded_chunk, state} | {:error, term}
+      feed(state, chunk, max_bytes) ::
+        {:ok, decoded_chunk, state} | {:capped, decoded_prefix, state} | {:error, term}
       finish(state) :: :ok | {:error, term}
 
   Encodings are atoms — `:identity`, `:gzip`, `:deflate`, `:br`, `:zstd`.
@@ -41,17 +42,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Compression do
   def init(_encoding), do: {:error, :unsupported}
 
   @doc """
-  Feed a chunk through the decompressor. Returns the decoded bytes plus
-  the next state.
+  Feed a chunk through the decompressor, decoding no more than about
+  `max_bytes` of output. Returns the decoded bytes plus the next state, or
+  `{:capped, decoded_prefix, state}` when the decoder stopped at the
+  ceiling with input left — see
+  `ReactiveProxy.Compression.streaming_decompress_chunk_capped/3` for how
+  far past `max_bytes` the prefix can reach. A capped state can only be
+  finished.
 
   An empty chunk is a valid no-op — useful when the encoding is `:identity`
   and the caller is looping over chunks of the same size.
   """
-  @spec feed(state(), binary()) :: {:ok, binary(), state()} | {:error, term()}
-  def feed(state, <<>>), do: {:ok, <<>>, state}
+  @spec feed(state(), binary(), pos_integer()) ::
+          {:ok, binary(), state()} | {:capped, binary(), state()} | {:error, term()}
+  def feed(state, <<>>, _max_bytes), do: {:ok, <<>>, state}
 
-  def feed(state, chunk) when is_binary(chunk) do
-    Compression.streaming_decompress_chunk(state, chunk)
+  def feed(state, chunk, max_bytes) when is_binary(chunk) do
+    Compression.streaming_decompress_chunk_capped(state, chunk, max_bytes)
   end
 
   @doc """

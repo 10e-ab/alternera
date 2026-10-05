@@ -71,10 +71,15 @@ domain certificate minted under it.
   when the clients trust it.
 - **Upload Existing** takes a **Name**, the CA certificate, optionally
   its private key, both PEM, and a description. Input that is not a
-  certificate is refused as "Invalid certificate format". Without the
-  key the proxy cannot sign leaf certificates with it, so such a CA can
-  be listed and downloaded but not activated: **Activate** answers
-  "this CA was uploaded without its private key and cannot sign".
+  certificate is refused as "Invalid certificate format", and so is a
+  certificate that is not a CA (no `CA:TRUE` basic constraint). Without
+  the key the proxy cannot sign leaf certificates with it, so such a CA
+  can be listed and downloaded but not activated: **Activate** answers
+  "this CA was uploaded without its private key and cannot sign". A key
+  has to be an RSA or EC key, the certificate's own, and without a
+  passphrase: the proxy signs unattended and cannot be asked for one.
+  Remove it first with
+  `openssl pkey -in ca-key.pem -out ca-key-plain.pem`.
 
 The private key is stored encrypted, with a key derived from the
 installation secret and the tenant id, and only ever used to sign.
@@ -111,9 +116,12 @@ are minted per name on disk under that CA, and the proxy collapses
 names: a host of exactly three labels such as `api.example.com` shares
 one wildcard certificate with every sibling and is listed as
 `*.example.com`; one- or two-label hosts and hosts of four labels or
-more get their own. Only certificates minted under the active CA are
+more get their own. Names are lower-cased first, so `API.Example.com`
+is the same certificate. Only certificates minted under the active CA are
 used for traffic, so generate them there; the on-demand path caches the
-same files. The table lists **Domain** and **Created** with a download
+same files. A CA keeps at most 5,000 leaf certificates: when a new one
+takes it past that, the oldest are removed, and a removed one is minted
+again the next time its host is requested. The table lists **Domain** and **Created** with a download
 (`<domain>.pem`, with `wildcard` in place of `*`) and a delete per row,
 and **Download Bundle** fetches every leaf under the chosen CA as one
 `domain-certificates-<8 characters of the CA id>.pem`. That link is a
@@ -155,7 +163,15 @@ with a **Hostname** and **Port** (443 by default), connects with a
 ten-second timeout, fetches the certificate the server presents — the
 leaf, not its issuer — and shows it for review with the name prefilled
 from the subject and the description "Extracted from host:port";
-**Save Certificate** stores it. The monitor's
+**Save Certificate** stores it. The connection leaves from the proxy's
+own host, so it is held to the rule for upstream connections: a host
+that resolves to a loopback, private or link-local address is answered
+"Destination not permitted" unless whoever runs the installation has
+allow-listed it (`SSRF_CONNECT_ALLOWLIST`), and so is the proxy's own
+port. For the same reason it needs the `tenant_admin` role, the one
+that saves the certificate: without it the panel is not offered, and
+the monitor answers "You don't have permission to extract a certificate
+from a host". The monitor's
 [SSL errors tab](monitor-tabs.md#ssl-errors) offers the same two steps
 per failed upstream from its own rows, and the
 [HTTP](app:/monitor?monitor_tab=http) tab's **Extract cert from host**
@@ -170,7 +186,14 @@ The list is used only in the **Verify with Custom CA Certificates**
 mode below; it replaces the system bundle rather than extending it. A
 certificate in the list may itself be a leaf: the proxy accepts it as
 a trust anchor, the way a Java trust store does, which is why
-extracting a server's own certificate is enough. Every certificate in
+extracting a server's own certificate is enough. A server's own
+certificate is trusted for one host: the one it was extracted from or
+imported for, which is stored with it, or a host its own names cover.
+Presented by any other host it is refused, so the key of one internal
+server cannot answer for the tenant's other upstreams. A certificate
+uploaded as a file has no host stored with it, so as a server's own
+certificate it works only where its names match; extract it from the
+host instead. Every certificate in
 the list is trusted; there is no active flag. MCP:
 `list_upstream_ca_certs`, `create_upstream_ca_cert` (name, description
 and the PEM; the subject, validity and fingerprint are derived from
@@ -308,6 +331,11 @@ Both verifying modes check the hostname and walk chains up to four
 certificates deep. The custom mode with an empty list trusts nothing,
 so every `https://` upstream fails to verify until a CA is added; the
 proxy logs a warning but the tab shows nothing.
+
+A change of the mode or of the skip list, and the deletion of a custom
+CA, also applies to upstream connections the proxy already holds open:
+they are retired, requests in flight finish on them, and the next request
+dials again under the new rules.
 
 ### Skipping verification for specific hosts
 

@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
 
       assert json = json_response(conn, 200)
       assert json["data"]["id"] == site_id
-      assert json["data"]["attributes"]["upstream_host"] == "10.0.0.12"
+      assert json["data"]["attributes"]["upstream_host"] == "origin.example"
       assert json["data"]["attributes"]["upstream_port"] == 8080
     end
 
@@ -226,7 +226,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
       assert json["data"]["id"]
       assert attrs["name"] == "acme-prod-api"
       assert attrs["upstream_scheme"] == "http"
-      assert attrs["upstream_host"] == "10.0.0.12"
+      assert attrs["upstream_host"] == "origin.example"
       assert attrs["upstream_port"] == 8080
       assert attrs["host_header_policy"] == "preserve"
       assert attrs["forward_headers"] == true
@@ -322,6 +322,32 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
 
       assert json = json_response(conn, 422)
       assert json["errors"] != []
+    end
+
+    test "returns 422 invalid_hostname for a wildcard with one label after the star", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => ["*.com"]}))
+
+      assert %{"errors" => [error]} = json_response(conn, 422)
+      assert error["code"] == "invalid_hostname"
+      assert error["detail"] =~ "a wildcard needs at least two labels after `*.`"
+    end
+
+    test "returns 400 invalid_argument on hostnames over 50 hostnames", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      tag = System.unique_integer([:positive])
+      hostnames = for i <- 1..51, do: "h#{i}-#{tag}.reverse.test"
+      conn = post(conn, sites_path(tenant_id), site_params(%{"hostnames" => hostnames}))
+
+      # An argument error, which AshJsonApi renders as 400 invalid_argument.
+      assert %{"errors" => [error]} = json_response(conn, 400)
+      assert error["code"] == "invalid_argument"
+      assert error["source"]["pointer"] == "/data/attributes/hostnames"
+      assert error["detail"] == "a site can have at most 50 hostnames"
     end
 
     test "returns 422 invalid_certificate_reference for a missing certificate", %{
@@ -525,7 +551,7 @@ defmodule ReactiveProxyWeb.ReverseSitesApiTest do
           "name" => "site-#{System.unique_integer([:positive])}",
           "hostnames" => [unique_hostname()],
           "upstream_scheme" => "http",
-          "upstream_host" => "10.0.0.12",
+          "upstream_host" => "origin.example",
           "upstream_port" => 8080,
           "host_header_policy" => "preserve",
           "forward_headers" => true

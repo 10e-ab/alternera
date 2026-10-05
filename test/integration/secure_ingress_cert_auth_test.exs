@@ -321,6 +321,37 @@ defmodule ReactiveProxy.Integration.SecureIngressCertAuthTest do
       :ssl.close(sock4)
     end
 
+    @tag :capture_log
+    test ":all: a blocked source gets 429 and its password is not checked", ctx do
+      require_all_methods!(ctx.proxy_user, ctx.tenant)
+      credentials = [basic_auth_header(ctx.proxy_user.username, ctx.password)]
+
+      # Baseline: the same request is served before the block.
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, "/before-block", credentials))
+      assert String.starts_with?(resp, "HTTP/1.1 200")
+      :ssl.close(sock)
+
+      Enum.each(1..25, fn _ -> AuthRateLimiter.record_failure("127.0.0.1") end)
+      assert AuthRateLimiter.blocked?("127.0.0.1"), "precondition: the IP is rate limited"
+      hits = :counters.get(ctx.upstream.hits, 1)
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      resp = request!(sock, absolute_get(ctx.upstream.port, "/blocked", credentials))
+
+      assert resp =~ "HTTP/1.1 429",
+             "a blocked source must not have its password checked, got: #{inspect(resp)}"
+
+      assert :counters.get(ctx.upstream.hits, 1) == hits,
+             "a request from a blocked source must not be forwarded"
+
+      :ssl.close(sock)
+    end
+
     test ":any: a Proxy-Authorization header does not displace the cert identity", ctx do
       # Under auth_match :any the cert identity is authoritative and the
       # header is NOT consulted for identity, so even another user's

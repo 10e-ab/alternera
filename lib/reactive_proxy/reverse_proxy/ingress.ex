@@ -83,9 +83,10 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
     meta = Map.put(tls_meta, :transport, :tls)
     client_ip = ProxyHelpers.get_client_ip(socket)
 
-    case ConnectionAdmission.claim_tenant_slot(pinned_entry.tenant_id) do
+    case claim_slots(pinned_entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(pinned_entry.tenant_id)
+        ConnectionTracker.tag_current_site(pinned_entry.site_id)
 
         # `H2HolderCodec` (like every H2 dispatch site) expects the 24-byte
         # client connection preface to have been consumed by its caller —
@@ -123,6 +124,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         )
 
         refuse_h2(socket, reason: :tenant_quota_exceeded, entry: pinned_entry)
+
+      {:error, :site_quota_exceeded} ->
+        Logger.warning(
+          "[ReverseProxy.Ingress] site connection cap reached " <>
+            "(tenant=#{pinned_entry.tenant_id} site=#{pinned_entry.site_id} " <>
+            "client=#{client_ip} protocol=h2) — refusing with GOAWAY"
+        )
+
+        refuse_h2(socket, reason: :site_quota_exceeded, entry: pinned_entry)
     end
   end
 
@@ -186,9 +196,10 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
   end
 
   defp admit_h1(socket, entry, meta, client_ip, initial_data) do
-    case ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
+    case claim_slots(entry) do
       :ok ->
         ConnectionTracker.tag_current_tenant(entry.tenant_id)
+        ConnectionTracker.tag_current_site(entry.site_id)
         connection_type = if meta.transport == :tls, do: :https, else: :http
         inbound_id = record_inbound(socket, entry, meta, connection_type)
         dispatch(socket, entry, meta, :h1, client_ip, inbound_id, initial_data: initial_data)
@@ -202,6 +213,37 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           reason: :tenant_quota_exceeded,
           entry: entry
         )
+
+      {:error, :site_quota_exceeded} ->
+        refuse(
+          socket,
+          503,
+          "site connection cap reached (tenant=#{entry.tenant_id} " <>
+            "site=#{entry.site_id} client=#{client_ip})",
+          reason: :site_quota_exceeded,
+          entry: entry
+        )
+    end
+  end
+
+  # The tenant's quota first, then the site's own cap. Both doors share the
+  # tenant's quota, so a site that anonymous clients can fill would refuse
+  # the tenant's forward-proxy users; a cap on the site below that quota
+  # leaves them room. A connection the site refuses gives its tenant slot
+  # back at once rather than when its process ends.
+  defp claim_slots(entry) do
+    with :ok <- ConnectionAdmission.claim_tenant_slot(entry.tenant_id) do
+      case ConnectionAdmission.claim_site_slot(
+             entry.site_id,
+             Map.get(entry, :max_concurrent_connections)
+           ) do
+        :ok ->
+          :ok
+
+        {:error, :site_quota_exceeded} = refused ->
+          ConnectionAdmission.release_tenant_slot(entry.tenant_id)
+          refused
+      end
     end
   end
 
@@ -253,6 +295,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         {:refuse, 400, :asterisk_form_misuse,
          "asterisk-form request target with method #{inspect(parsed.method)} " <>
            "(client=#{client_ip}) — RFC 9112 §3.2.4 admits `*` only for OPTIONS"}
+
+      # The foreign-authority check in `check_absolute_form/3` sees the
+      # authority of an `http(s)://` target only. Every other non-origin
+      # form would pass it unread and go upstream as written.
+      not H1Grammar.served_request_target?(H1Grammar.request_target(parsed.raw_request_line)) ->
+        {:refuse, 400, :invalid_request_target,
+         "request target in a form this door does not serve " <>
+           "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>
+           "origin-form, `*` or http(s) absolute-form only"}
 
       true ->
         :ok
@@ -474,7 +525,7 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
 
         case Forwarder.handle_connection(socket, ctx, dispatch_opts) do
           :hijacked ->
-            # WS relay (or h2c holder) owns the socket now — closing it here
+            # The WS relay owns the socket now — closing it here
             # would tear down the live relay. Tenant slot is released by
             # ConnectionAdmission's monitor when this handler exits.
             :hijacked

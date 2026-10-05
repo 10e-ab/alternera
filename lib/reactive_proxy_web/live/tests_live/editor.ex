@@ -70,50 +70,51 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp value_to_string(value), do: inspect(value)
 
+  # The body is recorded traffic, so it goes through `SafeXml` like a body
+  # being matched: no DOCTYPE, bounded atom creation.
   defp extract_xpath_value(body, xpath) when is_binary(body) do
-    import SweetXml, only: [parse: 1]
-
-    try do
-      xml_doc = parse(body)
-
-      xpath_charlist =
-        xpath
-        |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
-        |> String.to_charlist()
-
-      result = :xmerl_xpath.string(xpath_charlist, xml_doc)
-
-      case result do
-        [] ->
-          {:ok, nil}
-
-        [first_match | _] ->
-          extracted_value =
-            case first_match do
-              {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->
-                serialize_xml_element(first_match)
-
-              {:xmlAttribute, _, _, _, _, _, _, _, value, _} when is_list(value) ->
-                List.to_string(value)
-
-              {:xmlText, _, _, _, value, _} when is_list(value) ->
-                List.to_string(value)
-
-              _ ->
-                nil
-            end
-
-          {:ok, extracted_value}
-      end
-    rescue
-      error -> {:error, "XPath extraction failed: #{inspect(error)}"}
-    catch
-      :exit, reason -> {:error, "XML parse error: #{inspect(reason)}"}
-      :throw, reason -> {:error, "XPath error: #{inspect(reason)}"}
+    case ReactiveProxy.SafeXml.scan(body) do
+      {:ok, xml_doc} -> query_xpath_value(xml_doc, xpath)
+      {:error, reason} -> {:error, "XML parse error: #{inspect(reason)}"}
     end
   end
 
   defp extract_xpath_value(_, _), do: {:error, "No request body"}
+
+  defp query_xpath_value(xml_doc, xpath) do
+    xpath_charlist =
+      xpath
+      |> ReactiveProxy.XPathUtils.normalize_namespace_wildcards()
+      |> String.to_charlist()
+
+    case :xmerl_xpath.string(xpath_charlist, xml_doc) do
+      [] ->
+        {:ok, nil}
+
+      [first_match | _] ->
+        extracted_value =
+          case first_match do
+            {:xmlElement, _, _, _, _, _, _, _, _, _, _, _} ->
+              serialize_xml_element(first_match)
+
+            {:xmlAttribute, _, _, _, _, _, _, _, value, _} when is_list(value) ->
+              List.to_string(value)
+
+            {:xmlText, _, _, _, value, _} when is_list(value) ->
+              List.to_string(value)
+
+            _ ->
+              nil
+          end
+
+        {:ok, extracted_value}
+    end
+  rescue
+    error -> {:error, "XPath extraction failed: #{inspect(error)}"}
+  catch
+    :exit, reason -> {:error, "XML parse error: #{inspect(reason)}"}
+    :throw, reason -> {:error, "XPath error: #{inspect(reason)}"}
+  end
 
   # Serialize an XML element to a string
   defp serialize_xml_element(xml_element) do

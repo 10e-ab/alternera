@@ -41,6 +41,10 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
       primary? true
       accept [:proxy_user_id, :tenant_id, :ip_address, :description, :active]
 
+      # The proxy user must be one of the row's tenant (the update action
+      # cannot change either, so create is the only place this can be wrong).
+      validate ReactiveProxy.Accounts.Validations.ProxyUserInTenant
+
       # Validate IP format and uniqueness
       change fn changeset, _context ->
         ip = Ash.Changeset.get_attribute(changeset, :ip_address)
@@ -92,8 +96,25 @@ defmodule ReactiveProxy.Accounts.ProxyIpAddress do
       authorize_if always()
     end
 
-    # Tenant admins can manage IP addresses in their tenant
-    policy always() do
+    # Creating a row claims the address installation-wide (identity :unique_ip),
+    # and a connection from it is then served as the proxy user. Another
+    # tenant's admin must not be able to claim an address that tenant's clients
+    # use, so beyond the bypasses above only a single-tenant installation lets a
+    # tenant admin create one.
+    policy action_type(:create) do
+      forbid_unless {ReactiveProxy.Policies.SingleTenantInstallation, []}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                     )
+                   )
+    end
+
+    # Tenant admins can read, toggle and release IP addresses in their tenant:
+    # a super admin assigned the address, so these are not claims.
+    policy action_type([:read, :update, :destroy]) do
       authorize_if expr(
                      exists(
                        tenant.memberships,

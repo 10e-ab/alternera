@@ -80,17 +80,49 @@ need the `tenant_admin` role on the tenant you are switched to.
 | **Upstream Scheme**, **Upstream Host**, **Upstream Port** | Where requests go, e.g. `https` / `app.internal.example.com` / `8443`; `http` is the default scheme |
 | **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
-| **Forward headers**     | Inject `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (on by default) |
+| **Forward headers**     | Send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` upstream, in place of what the client sent (on by default) |
+| **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the
 port appended only when it is not the scheme's default. With forwarding
-on, `X-Forwarded-For` gets the proxy's observed client address appended
-to whatever the client sent, `X-Forwarded-Proto` says which listener
-took the connection (`https` on 8443, `http` on 8080 — not the upstream
-scheme), and `X-Forwarded-Host` carries the client's original `Host`.
-Recording always attributes the exchange to the observed peer address,
-never to a client-supplied header.
+on, `X-Forwarded-For` is the client address the proxy observed,
+`X-Forwarded-Proto` says which listener took the connection (`https` on
+8443, `http` on 8080 — not the upstream scheme), and `X-Forwarded-Host`
+carries the client's original `Host`. The upstream gets exactly one of
+each: whatever the client sent under those names is replaced, an
+`X-Forwarded-For` chain included, and a client's `Forwarded` and
+`X-Real-IP` headers are removed, so the upstream can trust what it reads
+there. A rule cannot set these five headers on such a site. With
+forwarding off the proxy adds nothing and removes nothing; use that for
+a site that sits behind another proxy whose `X-Forwarded-For` chain the
+upstream needs. Recording always attributes the exchange to the observed
+peer address, never to a client-supplied header.
+
+#### Which upstreams a site may front
+
+The **Upstream Host** is checked like a forward-proxy target. A name or
+address in public address space needs nothing. A loopback, private or
+otherwise reserved address is refused unless whoever runs the
+installation has allow-listed that host (`SSRF_CONNECT_ALLOWLIST`, a
+comma-separated list of the exact host strings, read at boot). A
+link-local address, the cloud metadata address `169.254.169.254`
+included, is always refused, allow-listed or not.
+
+An upstream written as an address is checked when the site is saved:
+"is a loopback, private or reserved address; the operator of this
+installation has to allow it (SSRF_CONNECT_ALLOWLIST)", or "is a
+link-local or metadata address; a site cannot front it". A name is
+checked each time the proxy connects to it, against the addresses it
+resolves to at that moment, and a refused connection answers `502` with
+"request blocked by SSRF protection".
+
+A site saved before this check existed keeps its upstream and can still
+be edited, enabled and disabled, but its requests get that `502` until
+the host is allow-listed. An installation that fronts a service on the
+proxy's own host or on a private network therefore sets
+`SSRF_CONNECT_ALLOWLIST` to those upstream hosts, written exactly as the
+sites have them, and restarts.
 
 ### Editing, disabling and deleting a site
 
@@ -98,9 +130,29 @@ never to a client-supplied header.
 without touching the others, and **Delete** asks for confirmation.
 
 A change to a site is live on the node that made it before the save
-returns and on the other nodes within 30 seconds; connections already
-open keep the configuration they resolved, so deleting a site does not
-cut them.
+returns and on the other nodes within 30 seconds. An edit applies to new
+connections: one that is already open keeps the upstream and the header
+settings it resolved. Disabling or deleting a site closes the connections
+that are open to it, WebSockets included, as does switching the tenant's
+**Reverse Proxy** off.
+
+#### Capping a site's connections
+
+**Max connections** limits how many client connections one site holds
+open at once, so a single busy or abused site cannot use up
+the tenant's whole [connection quota](tenant-settings.md#connection-quota).
+The count is per node: on an installation with several nodes each node
+applies the cap to its own connections, and the site may hold that many
+on every node. The tenant's quota still applies on top of the cap; a
+connection must fit under both. Empty means the site has no cap of its
+own, and a site that has one shows it under its hostnames in the list
+("max 50 connections"). A client over the cap is refused: HTTP/1.1 gets `503`, and HTTP/2
+gets a `GOAWAY` frame instead. Connections already open are not closed
+when the cap is lowered; the cap applies to new connections. A value
+below 1 is refused when you save, and the form says so. Emptying the box
+on an edit removes the cap. Over the API and the MCP tools
+(`create_reverse_site`, `update_reverse_site`) the field is
+`max_concurrent_connections`; send null to clear it.
 
 ### How a request is served and refused
 
@@ -121,9 +173,11 @@ sequenceDiagram
 
 The listener answers a request it will not forward with a status
 rather than a tunnel: `421 Misdirected Request` when the `Host` names
-an unknown site or a different site than the SNI selected, or when the
+an unknown site or a different site than the SNI selected, on the first
+request of a connection and on every later one, or when the
 request line names a foreign authority (the reverse listener is not an
-open proxy); `405` for `CONNECT`; `400` for a missing or invalid
+open proxy); `405` for `CONNECT`; `400` for a request target that is
+neither a path nor an `http://` or `https://` URL, and for a missing or invalid
 `Host` or a malformed request; `431` for a request head over the size
 limit; `408` when the head does not arrive within 30 seconds; `505` for
 an HTTP version other than 1.x; `503` when the tenant's connection
@@ -131,12 +185,21 @@ quota is full; `502` when the upstream cannot be reached. On the TLS
 listener a ClientHello whose SNI matches no served site, or a site with
 no certificate, gets the handshake cancelled — no certificate is ever
 presented for a name the proxy does not serve. HTTP/2 is negotiated by
-ALPN on the TLS listener; the plain listener speaks HTTP/1.1, with
-`h2c` only through an upgrade when the tenant allows it.
+ALPN on the TLS listener; the plain listener speaks HTTP/1.1 only, and
+serves a request that offers an `h2c` upgrade as an ordinary HTTP/1.1
+request.
 
 Rules and mocks see the request under the site's hostname, the identity
-the client used, while the dial goes to the site's fixed upstream; a
-rule that rewrites the host or URL wins over the site's upstream.
+the client used, while the dial goes to the site's fixed upstream. A
+rule that rewrites the host or URL wins over the site's upstream, over
+HTTP/1.1 and HTTP/2 alike, and the address it names is treated like a
+forward-proxy target: a loopback, private or link-local address is
+refused unless whoever runs the installation has allow-listed the host
+(`SSRF_CONNECT_ALLOWLIST`). The site's own upstream is held to the
+same rule. A WebSocket always goes to the site's upstream: a rule can
+change its handshake's headers and path, but never moves it. The
+headers that [create tests from traffic](tests.md#creating-tests-with-headers)
+do nothing on a site: its clients are whoever can reach it.
 
 In the monitor's [HTTP](app:/monitor?monitor_tab=http) tab a
 **Direction** filter (**Outbound (forward)** / **Inbound (reverse)**),
@@ -159,7 +222,17 @@ is normalised to lowercase without a trailing dot and must be a valid
 DNS name of at most 253 characters; a single leading `*.` label makes
 it a wildcard, so `*.acme.example.com` is allowed and
 `api.*.acme.example.com` is refused with "must be a plain hostname or
-a single leading `*.` wildcard".
+a single leading `*.` wildcard". A wildcard needs at least two labels
+after the `*.`, so `*.example.com` is allowed and `*.com` is refused
+with "a wildcard needs at least two labels after `*.`", and a site can
+have at most 50 hostnames. Two kinds of name can never be claimed: an
+address such as `192.0.2.1` ("an address is not a hostname"), and the
+hostname this application's own pages are served on, or a wildcard that
+covers it ("reserved"), since a site under that name would receive the
+browser's session cookies for the application. A development build
+served on `localhost`, with no `PHX_HOST` set, reserves nothing; an
+installation whose `PHX_HOST` is `localhost` reserves it like any other
+name.
 
 Hostnames are claimed **globally**, across all tenants of the
 installation. A second site — in any tenant — asking for a name that is
@@ -236,11 +309,12 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 |---------|---------------|
 | Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
-| `421 Misdirected Request` | The `Host` header names a different site than the SNI selected (a client reusing one connection for several hostnames), names no served site on the plain listener, or the request line carries a foreign authority. |
+| `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
-| `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full. |
-| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the site it resolved. On an installation with several nodes the other nodes follow within 30 seconds. |
+| `502` with "request blocked by SSRF protection" | The upstream, or the target a rule rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
+| `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |
+| A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Taking a hostname off the site is the exception: the next request on an open connection under that name gets `421`. Disabling or deleting the site closes its open connections. On an installation with several nodes the other nodes follow within 30 seconds. |
 
 Every refusal is written to the server log with the client address and
 the hostname it asked for, so a request that never shows in the

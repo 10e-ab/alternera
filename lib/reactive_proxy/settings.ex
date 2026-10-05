@@ -218,6 +218,22 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Whether a WebSocket session of `tenant_id` is closed when its recording
+  stops (a malformed frame, or compressed data that inflates past the
+  recorder's ceiling), instead of relaying the rest unrecorded.
+
+  Operator setting `websocket_close_on_recording_stop`, off by default.
+  Returns `false` for a `nil` tenant or a settings-cache miss.
+  """
+  @spec get_websocket_close_on_recording_stop(binary() | nil) :: boolean()
+  def get_websocket_close_on_recording_stop(nil), do: false
+
+  def get_websocket_close_on_recording_stop(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :websocket_close_on_recording_stop, false) == true
+  end
+
+  @doc """
   Get the `body_inspect_max_bytes` cap for a tenant.
 
   Per-tenant limit on how many decoded body bytes the streaming path will
@@ -225,13 +241,19 @@ defmodule ReactiveProxy.Settings do
   the cap, body inspection is skipped but forwarding proceeds.
 
   Defaults to 1 MiB when the setting isn't present (e.g. before the
-  feature 023 migration is applied).
+  feature 023 migration is applied). A stored value above
+  `Defaults.body_inspect_max_bytes_ceiling/0` (2 MiB; set before the
+  maximum existed) is clamped to it.
 
   See `docs/STREAMING_TENANT_SETTINGS.md` for tuning guidance.
   """
   def get_body_inspect_max_bytes(tenant_id) do
     settings = get_settings(tenant_id)
-    Map.get(settings, :body_inspect_max_bytes, 1_048_576)
+
+    case Map.get(settings, :body_inspect_max_bytes, 1_048_576) do
+      n when is_integer(n) -> min(n, Defaults.body_inspect_max_bytes_ceiling())
+      _ -> 1_048_576
+    end
   end
 
   @doc """
@@ -274,7 +296,8 @@ defmodule ReactiveProxy.Settings do
   Largest request body, in bytes, the proxy buffers before matching a test
   with a body condition. A larger body is forwarded without being matched
   on its content. Defaults to 64 KiB for a `nil` tenant, a settings-cache
-  miss, or a non-positive stored value.
+  miss, or a non-positive stored value. A stored value above
+  `Defaults.body_match_max_bytes_ceiling/0` (1 MiB) is clamped to it.
   """
   @spec get_body_match_max_bytes(binary() | nil) :: pos_integer()
   def get_body_match_max_bytes(nil), do: 65_536
@@ -283,7 +306,7 @@ defmodule ReactiveProxy.Settings do
     settings = get_settings(tenant_id)
 
     case Map.get(settings, :body_match_max_bytes) do
-      n when is_integer(n) and n > 0 -> n
+      n when is_integer(n) and n > 0 -> min(n, Defaults.body_match_max_bytes_ceiling())
       _ -> 65_536
     end
   end

@@ -351,7 +351,7 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update recording mode and host settings.
       Fields: recording_mode, recorded_hosts, ignored_hosts,
-      save_large_payload_to_file_domains.
+      save_large_payload_to_file_domains, websocket_close_on_recording_stop.
       """
     end
 

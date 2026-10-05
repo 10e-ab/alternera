@@ -11,9 +11,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
 
   Used one instance per hop by `H2HolderCodec` (inbound) and
   `H2ConnectionHolder` (outbound).
+
+  ## Header list size
+
+  `decode/2` refuses a block whose decoded list is larger than
+  `max_header_list_size/0`. HPACK is a compression format: a block of a few
+  kilobytes can stand for a list of gigabytes by referring to one table
+  entry over and over, and every consumer after this point copies, joins or
+  stores what it is given. The refusal is `{:error, {:header_list_too_large,
+  limit}}`, a connection error like any other decode error, because the
+  decoder state is not kept for a refused block. `error_code/1` gives the
+  GOAWAY code for either kind.
+
+  The list is still built before it is measured, since HPAX decodes a block
+  in one call. What bounds that is the size of the block:
+  `H2FrameRouter` accepts four times the list limit and no more.
   """
 
   require Logger
+
+  # The limit on a decoded header list, counted as RFC 9113 §6.5.2 counts
+  # it: name length plus value length plus 32 per field. 64 KiB is the cap
+  # the HTTP/1.1 doors put on a request head (`Http1Head.max_head_bytes/0`)
+  # and on an upstream response head.
+  @max_header_list_size 64 * 1024
+
+  @enhance_your_calm 0xB
+  @compression_error 0x9
+
+  @doc """
+  The largest decoded header list `decode/2` accepts, in the octets of RFC
+  9113 §6.5.2. Both hops advertise it as `SETTINGS_MAX_HEADER_LIST_SIZE`.
+  """
+  @spec max_header_list_size() :: pos_integer()
+  def max_header_list_size, do: @max_header_list_size
+
+  @doc """
+  The GOAWAY error code for a `decode/2` error: `ENHANCE_YOUR_CALM` for a
+  header list over the limit, `COMPRESSION_ERROR` (RFC 9113 §4.3) for a
+  block that does not decode.
+  """
+  @spec error_code(term()) :: 0x9 | 0xB
+  def error_code({:header_list_too_large, _limit}), do: @enhance_your_calm
+  def error_code(_reason), do: @compression_error
 
   defstruct [:decoder, :encoder]
 
@@ -37,7 +77,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   def decode(%__MODULE__{} = state, header_block) when is_binary(header_block) do
     case HPAX.decode(header_block, state.decoder) do
       {:ok, headers, new_decoder} ->
-        {:ok, normalize_decoded_values(headers), %{state | decoder: new_decoder}}
+        if within_list_size?(headers, @max_header_list_size) do
+          {:ok, normalize_decoded_values(headers), %{state | decoder: new_decoder}}
+        else
+          {:error, {:header_list_too_large, @max_header_list_size}}
+        end
 
       {:error, _} = error ->
         error
@@ -62,6 +106,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
     kind, reason ->
       Logger.warning("[H2HpackCodecPair] HPACK decode threw: #{inspect({kind, reason})}")
       {:error, {:compression_error, {kind, reason}}}
+  end
+
+  # Stops at the field that crosses the limit. A `nil` value is the empty
+  # one `normalize_decoded_values/1` turns into `""`.
+  defp within_list_size?([], _room), do: true
+
+  defp within_list_size?([{name, value} | rest], room) do
+    room = room - byte_size(name) - byte_size(value || "") - 32
+    room >= 0 and within_list_size?(rest, room)
   end
 
   # `HPAX.decode/2` up to 1.0.x returned `nil` — not `""` — as the value of a
@@ -126,12 +179,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   defp to_binary(nil), do: ""
   defp to_binary(v), do: to_string(v)
 
+  # Ceiling on our encoder's dynamic table, whatever size the peer's decoder
+  # offers to keep. Sixteen times the protocol default of 4096.
+  @max_encoder_table_size 65_536
+
   @doc """
   Apply a peer SETTINGS frame's `SETTINGS_HEADER_TABLE_SIZE`.
 
   The peer's advertised `header_table_size` bounds ONLY our **encoder**'s
   dynamic table (it is the largest table the peer's decoder will keep, so we
-  must not encode against a larger one). It says nothing about our **decoder**:
+  must not encode against a larger one). It is not what our encoder has to
+  keep, though: an encoder may use a smaller table, which `HPAX.Table.resize/2`
+  signals with a dynamic table size update at the start of the next block
+  (RFC 7541 §4.2). The table is memory on our side of every connection and
+  the peer may ask for up to 4 GiB of it, so the encoder's stops at
+  `@max_encoder_table_size`. It says nothing about our **decoder**:
   our decoder's max is the size WE advertised in our own SETTINGS
   (`new/2`'s first arg — never changed here). Resizing the decoder to the
   peer's value would shrink it below what we told the peer we accept, so a
@@ -143,7 +205,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPair do
   def apply_settings(%__MODULE__{} = state, settings) when is_map(settings) do
     case Map.fetch(settings, :header_table_size) do
       {:ok, new_size} when is_integer(new_size) and new_size >= 0 ->
-        %{state | encoder: HPAX.Table.resize(state.encoder, new_size)}
+        size = min(new_size, @max_encoder_table_size)
+        %{state | encoder: HPAX.Table.resize(state.encoder, size)}
 
       _ ->
         state

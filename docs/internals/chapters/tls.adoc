@@ -64,7 +64,14 @@ endif::[]
 All private keys are stored encrypted in the database, though the
 interception path materialises the tenant CA key and the leaves it signs
 as plaintext files under the SSL storage path, where `openssl` and the
-listener read them (the CA key is written `0600`). Reverse-site, endpoint
+listener read them. The CA key goes through
+`CertificateHelper.write_private_key_file!/2`, which closes the directory
+to others (`0700`) and creates the file empty and `0600` before the key
+is written into it, so it is at no point readable under the default mode.
+Generating a CA checks the key size (2048 to 4096 bits) and the validity
+(1 to 7300 days) before `openssl` is run; the same limits on the
+`TenantCertificate` attributes apply only when the row is saved, after the
+key exists. Reverse-site, endpoint
 and upstream client keys are encrypted directly with the Cloak vault
 (AES-GCM, key from `CLOAK_KEY`), and so are tenant CA keys.
 `SSL.CertificateHelper.decrypt_private_key/2` still reads the older
@@ -181,26 +188,71 @@ connection and a reload started inside the transaction can still read the
 previous active row. Every other node picks up only on its scheduled
 refresh, so the new CA starts signing there a refresh interval later.
 
-`CertificateManager.get_certificate_for_domain/2` is the hot path. It
-checks an ETS cache keyed by `{hostname, tenant_id}` without touching the
-GenServer, and only on a miss asks the GenServer to mint a leaf, so
-concurrent first requests for one host are generated once. The hostname
-is first folded to a certificate name by `get_cert_name_for_host/1`: a
+`CertificateManager.get_certificate_for_domain/2` is the hot path. The
+hostname is lower-cased and loses a trailing dot, is refused with
+`{:error, :invalid_hostname}` if it is outside the `CONNECT` grammar
+(`H1Grammar.connect_host?/1`, optionally behind a leading `*.`), and is
+then folded to a certificate name by `get_cert_name_for_host/1`: a
 single-level subdomain collapses to one shared `wildcard.<base>` leaf
 covering `*.base`, `base` and `www.base`, while apex domains, IP
 addresses, `localhost` and multi-level subdomains (which `*.` cannot
-match) get an exact-hostname leaf. The ETS key is per host, but the file
-on disk is often shared by every sibling subdomain. Leaves are EC P-256
+match) get an exact-hostname leaf. The call checks an ETS cache keyed by
+`{certificate name, tenant_id}` without touching the GenServer, so every
+spelling of a name and every host one wildcard leaf covers is one row,
+and the table holds no more rows than there are leaves.
+
+Only on a miss is the GenServer asked, and it does not mint: it queues
+the job in an `SSL.MintQueue` and answers the caller when the job's
+process ends. The queue runs one mint per tenant at a time, in arrival
+order, and at most 4 tenants at once (`@max_concurrent_mints`); a tenant
+whose mint ends goes to the back of the line if it has more waiting. The
+hostname is the client's, so a client decides how much minting its tenant
+asks for, and these two rules keep the wait inside that tenant: another
+tenant's first request waits for a free slot, never for the backlog.
+Because a tenant's mints are serial and a leaf lives under its tenant's
+directory, concurrent first requests for one host are still generated
+once: the second job finds the file. Nothing is refused or dropped; a
+job whose caller has gone by the time its turn comes is skipped. Each
+mint is a monitored process that returns its result as its exit reason,
+so an exception while minting reaches the caller as
+`{:error, {:generation_failed, exception}}` and a mint that dies some
+other way as `{:error, {:generation_failed, reason}}`, and neither
+touches the manager. The manager itself is a
+child of the application supervisor, and the cache table is owned by the
+application process and survives its restart (<<boot-and-supervision>>).
+
+A CA keeps at most 5,000 leaves on disk (`@default_max_leaves`). When a
+mint takes the directory past that, `prune_leaves/2` removes the oldest
+by modification time, and 500 more with them so the directory is not
+sorted again on each of the next mints, and drops their cache rows; a
+removed leaf is minted again the next time it is asked for. Leaves are EC P-256
 server certificates generated through `openssl`, with validity capped at
 the smaller of the CA's remaining lifetime and 365 days, well under the
 398 days above which Apple's TLS stack rejects a server certificate. A
 certificate file that turns out unusable at handshake time is invalidated
 from the cache so the next request regenerates it.
 
+Every `openssl` run in the manager, in `SSL.CertificateHelper` and in
+`SSL.LeafCertificateMinter` goes through `SSL.OpenSSL.cmd/2`, which gives
+the program a deadline (15 s; 60 s for generating a CA, whose RSA key
+search is the one slow step) and kills it when the deadline passes,
+returning `:timeout` in place of the exit status. A tenant's mints run one
+at a time, so a run that never ended would stop minting for that tenant.
+The case that made this real is a passphrase-protected CA key:
+`openssl` prints a prompt and waits. The two signing calls therefore pass
+`-passin pass:`, which turns the prompt into a failed read, and the mint
+fails with `{:generation_failed, _}` like any other signing error. Such a
+key is also refused at the door: `SSL.CaUploadValidation` checks an
+uploaded CA before it is stored (the certificate carries `CA:TRUE`; the
+key, when given, is unencrypted, RSA or EC, and the certificate's own).
+The Certificates tab is the only way to upload a CA, so that is where the
+check runs; a row stored before it existed is what the deadline and
+`-passin` are for.
+
 Note what the cache key does not carry: leaves live on disk under the
-signing CA's id, but the key is only `{hostname, tenant_id}`, and the fast
-path never re-reads which CA is active — that check happens inside the
-GenServer, on a miss. Activating, deactivating and deleting a CA therefore
+signing CA's id, but the key is only `{certificate name, tenant_id}`, and
+the fast path never re-reads which CA is active — that check happens in
+the mint, on a miss. Activating, deactivating and deleting a CA therefore
 drop the tenant's entries explicitly, with
 `CertificateManager.invalidate_tenant/1` (a match-delete on the tenant half
 of the key) — from the activation change and from
@@ -325,7 +377,18 @@ Custom-CA mode is deliberately laxer than a CA store. It installs a
 `partial_chain` callback and a `verify_fun` that accept any uploaded
 certificate found anywhere in the presented chain as the trust anchor,
 including a self-signed leaf, which is what makes "upload the server's own
-certificate" work the way a Java truststore does. It also has a sharp
+certificate" work the way a Java truststore does. The peer's own
+certificate is the one case OTP checks no hostname for: with the anchor
+last in the path it validates an empty path under it, and a self-signed
+peer that the `verify_fun` accepts ends validation there, so the
+`valid_peer` event that carries the hostname check never fires. Both
+places therefore ask `peer_anchor_allowed?/2` first: the certificate
+stands as the peer's own only for the host in its row's `pinned_host`
+(set by the extract and import actions, normalised to lower case), or for
+a host its own names cover (`:public_key.pkix_verify_hostname/3` with the
+HTTPS match function), or when the tenant has hostname verification off.
+A CA above the peer is taken as before and the path under it gets OTP's
+own hostname check. It also has a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
 quietly falling back to the system store. Unlike the client identities,
@@ -334,6 +397,34 @@ tenant's `UpstreamCaCertificate` rows from the database and decodes them.
 A failed read is logged and treated as an empty list, so a database
 problem lands in the same state as an empty trust store, and every dial
 for that tenant fails closed.
+
+A pooled connection was verified under the rules in force when it was
+dialled, so a change of the rules retires the tenant's pools
+(`PoolManager.retire_pools/2`, a pool generation bump with the drain
+described under <<applying-pool-settings>>). The settings cache does it
+when a write changes a tenant's `ssl_verification_mode` or
+`ssl_skip_verification_hostnames`: every write of a tenant's settings goes
+through `SettingsCache.put_settings/4`, the save on the node that made it
+and the periodic reload on the others, so each node retires its own pools
+when it learns of the change. A deleted `UpstreamCaCertificate` reaches
+the other nodes no other way, so its notifier
+(`SSL.Notifiers.RetireUpstreamPools`, on `:destroy`) calls
+`PoolManager.retire_pools_everywhere/2`, which also announces the
+retirement on the `pool_manager:retire` PubSub topic for every other
+node's manager to act on. Adding a CA retires nothing. Requests in flight
+finish on the connection they have, up to the drain timeout.
+
+A dial with no tenant has no policy to read and gets the default one:
+`CertificateVerifier.default_ssl_options/1`, the system roots and the
+hostname check, with no client identity. `H2Connector` and
+`WebSocketUpgrade` use it; `H1Connection` adds no tenant options for a nil
+tenant, which leaves OTP's own default of `verify_peer`.
+
+`:ssl.connect` answers an option it refuses with the option's value
+(`{:options, {:key, value}}`), and the options of a dial with a client
+identity carry the decrypted key. The three dial sites pass the error
+through `CertificateVerifier.scrub_connect_error/1`, which replaces the
+value with `:redacted`, before returning it to code that logs the reason.
 
 `get_ssl_options_with_identity/3` adds the upstream client identity when
 one matches the host, as `certs_keys`, and returns the identity's
@@ -399,7 +490,23 @@ dials and fails again.
 
 `SSL.ProxyClientCertificate` stores a public certificate and binds its
 fingerprint to one proxy user. Uniqueness is global, not per tenant, so a
-handshake resolves unambiguously. `SSL.ProxyClientCertStore` is the ETS
+handshake resolves unambiguously. The fingerprint stays its tenant's after
+a delete: the `:destroy` action writes an
+`SSL.ProxyClientCertificateTombstone` (fingerprint, deleting tenant, time)
+in its own transaction, through the change `TombstoneProxyClientCertificate`,
+and `ValidateProxyClientCertificate` refuses to register a fingerprint
+that another tenant holds or has deleted. Whoever has the key keeps
+presenting the certificate, so without the tombstone a second tenant
+could register a deleted certificate and have the first tenant's client
+authenticate into it. Both refusals are the one error
+`certificate_not_registrable`, which names neither the case nor the
+tenant; a fingerprint registered in the caller's own tenant keeps
+`fingerprint_already_registered`. The tombstone table has no tenant key
+and is readable and writable by the system actor only, it survives its
+tenant, and a tenant may register its own deleted certificate again. The
+unique identity remains the backstop for two tenants registering at the
+same moment, where the loser gets the generic uniqueness error.
+`SSL.ProxyClientCertStore` is the ETS
 table the secure ingress reads after every handshake that presented a
 certificate; it is a full reload in the calling process on every write,
 because the cardinality is small and the key is global. Validity and the
@@ -467,7 +574,12 @@ The injection uses exported but undocumented `:ssl` functions. A failure
 in the stages that run before the socket is handed to an `:ssl` connection
 process falls back to a ticketless handshake, logs one warning and latches
 resumption off until the next listener start, so a change in those
-internals costs resumption and never TLS.
+internals costs resumption and never TLS. The latch is set only when the
+socket still answers (`:inet.port/1`). Every one of those stages touches
+the socket, and the handshake pool's fair-share reclaim closes a pending
+socket in exactly that window: a failure on a socket that is gone falls
+back for that connection alone, where it used to switch resumption off for
+the node.
 
 Anti-replay is left off, and 0-RTT early data is never enabled anywhere:
 early data is the only thing a replayed ticket could replay.

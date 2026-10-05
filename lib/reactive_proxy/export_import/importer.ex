@@ -9,10 +9,18 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.RoutingRules.{Overrides, RoutingRule}
   alias ReactiveProxy.Testing.Test, as: TestResource
+  alias ReactiveProxy.Testing.TestMasking
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
+
+  # Largest YAML file that is parsed. The YAML parser holds some forty times a
+  # document's size in memory, and a single-file export inlines bodies of any
+  # size; a larger one has to travel as an archive, whose bodies are files of
+  # their own.
+  @max_yaml_bytes 10 * 1024 * 1024
 
   @modes %{
     "create_only" => :create_only,
@@ -47,6 +55,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
   another: `:create_only` skips every record the tenant already has, and
   `:overwrite_all` resets what the document leaves unstated, so the same file
   produces three different sets of changes.
+
+  Pass `:actor`. The diff of a test shows the values the tenant has stored,
+  and they are masked under the actor's scope (`MaskingAccess.scope/2`)
+  first, like any other read of a test: a caller who may not see the
+  tenant's data unmasked gets the mask token where a stored value is
+  masked. No actor reads masked.
   """
   def validate(data, tenant_id, opts \\ []) do
     with {:ok, parsed} <- parse_input(data),
@@ -93,25 +107,44 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   # Parsing
 
+  # A ZIP starts with a local file header, or with the end-of-directory record
+  # when it holds no entries. Either signature carries control bytes no YAML
+  # document has, so input that starts with one is an archive and nothing
+  # else: a refused archive is reported as such and never handed, megabytes
+  # of it, to the YAML parser.
+  defp parse_input(<<"PK", 3, 4, _::binary>> = data), do: parse_archive(data)
+  defp parse_input(<<"PK", 5, 6, _::binary>> = data), do: parse_archive(data)
+
+  defp parse_input(data) when is_binary(data) and byte_size(data) > @max_yaml_bytes do
+    Logger.warning("Import: YAML file refused, #{byte_size(data)} bytes (max #{@max_yaml_bytes})")
+
+    {:error,
+     [
+       "YAML file too large: at most #{div(@max_yaml_bytes, 1024 * 1024)} MB. " <>
+         "Export as a ZIP archive instead, which carries large bodies as separate files."
+     ]}
+  end
+
   defp parse_input(data) when is_binary(data) do
-    # Try ZIP first, then YAML
-    case Archive.extract_archive(data) do
-      {:ok, contents} ->
-        {:ok, contents |> normalize_archive() |> check_documents()}
+    case YamlElixir.read_from_string(data) do
+      {:ok, parsed} ->
+        {:ok, parsed |> normalize_single() |> check_documents()}
 
-      {:error, _} ->
-        case YamlElixir.read_from_string(data) do
-          {:ok, parsed} ->
-            {:ok, parsed |> normalize_single() |> check_documents()}
-
-          {:error, reason} ->
-            Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
-            {:error, ["Failed to parse input: #{inspect(reason)}"]}
-        end
+      {:error, reason} ->
+        Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
+        {:error, ["Failed to parse input: #{inspect(reason)}"]}
     end
   end
 
   defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+
+  # `Archive.extract_archive/1` logs its own refusals.
+  defp parse_archive(data) do
+    case Archive.extract_archive(data) do
+      {:ok, contents} -> {:ok, contents |> normalize_archive() |> check_documents()}
+      {:error, reason} -> {:error, [reason]}
+    end
+  end
 
   defp normalize_archive(%{meta: meta, settings: settings, rules: rules, tests: tests} = archive) do
     bodies = Map.get(archive, :bodies, %{})
@@ -311,7 +344,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
     warnings = []
 
     # Check tests
-    {test_summary, test_changes, test_errors} = preview_tests(parsed.tests, tenant_id, mode)
+    scope = MaskingAccess.scope(opts[:actor], tenant_id)
+
+    {test_summary, test_changes, test_errors} =
+      preview_tests(parsed.tests, tenant_id, mode, scope)
+
     {rule_summary, rule_changes, rule_errors} = preview_rules(parsed.rules, tenant_id, mode)
 
     settings_summary =
@@ -338,7 +375,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {:ok, preview}
   end
 
-  defp preview_tests(tests, tenant_id, mode) do
+  defp preview_tests(tests, tenant_id, mode, scope) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -380,7 +417,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
             {%{sum | skip: sum.skip + 1}, ch, errs}
 
           existing != nil ->
-            diff = compute_test_diff(test_data, existing, mode)
+            # The diff shows what is stored, so it is taken against the test
+            # as this caller may read it. A file exported masked then
+            # compares equal where its mask tokens stand for stored values.
+            diff = compute_test_diff(test_data, TestMasking.mask(existing, scope), mode, scope)
 
             if map_size(diff) == 0 do
               # No actual changes — skip
@@ -584,7 +624,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     labels: %{}
   }
 
-  defp compute_test_diff(imported_data, existing, mode) do
+  defp compute_test_diff(imported_data, existing, mode, scope) do
     # "name" matters for id-matched records: they can carry a rename,
     # which update mode will apply — the preview must show it
     field_mappings = [
@@ -663,15 +703,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
       end)
 
     diff
-    |> compare_body_field(imported_data, existing, "response", mode)
-    |> compare_body_field(imported_data, existing, "request", mode)
+    |> compare_body_field(imported_data, existing, "response", mode, scope)
+    |> compare_body_field(imported_data, existing, "request", mode, scope)
   end
 
   # Bodies need the storage-aware read (file-stored content lives on disk, not
   # in the *_text_body attribute). Text bodies get a content diff; binary
   # bodies are only compared for equality and summarized (size + hash) —
   # rendering raw bytes as a diff is useless.
-  defp compare_body_field(diff, imported_data, existing, section, mode) do
+  defp compare_body_field(diff, imported_data, existing, section, mode, scope) do
     key = if section == "response", do: "body", else: "request_body"
     side = if section == "response", do: :response, else: :request
 
@@ -680,10 +720,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
       # the file behind it. Saying "unchanged" here was the preview's worst
       # lie: the row it marked green was the one about to lose its body.
       nil ->
-        compare_field(diff, key, nil, existing_body(existing, side), unstated_body(mode))
+        compare_field(diff, key, nil, existing_body(existing, side, scope), unstated_body(mode))
 
       imported_body ->
-        existing_body = existing_body(existing, side)
+        existing_body = existing_body(existing, side, scope)
 
         if binary_body?(imported_data, section, imported_body, existing_body) do
           if imported_body == existing_body do
@@ -700,8 +740,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp existing_body(existing, side) do
-    case Exporter.effective_body(existing, side) do
+  # `scope` reaches a body stored in a file, which `TestMasking.mask/2`
+  # cannot: it is masked as a body download is.
+  defp existing_body(existing, side, scope) do
+    case Exporter.effective_body(existing, side, scope) do
       {_kind, body} -> body
       nil -> nil
     end

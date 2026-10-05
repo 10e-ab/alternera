@@ -204,6 +204,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       assert decoded == headers
     end
 
+    # The peer's value is the most its decoder will keep, not what our
+    # encoder has to keep for it: a table is memory on our side of every
+    # connection, so it stops at a ceiling of our own.
+    test "the encoder's table stops at 64 KiB however much the peer allows" do
+      huge = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 4_000_000_000})
+
+      assert huge.encoder.protocol_max_table_size == 65_536
+      assert huge.encoder.max_table_size == 65_536
+
+      # What it encodes with that table decodes on the peer's side: the
+      # block opens with the size update to 64 KiB, which a decoder that
+      # offered more accepts.
+      peer = H2HpackCodecPair.new(1_048_576, @default_table)
+      headers = [{":method", "GET"}, {"x-tenant", "beta"}]
+      {:ok, block, _huge} = H2HpackCodecPair.encode(huge, headers)
+      assert {:ok, ^headers, _} = H2HpackCodecPair.decode(peer, block)
+
+      # A size inside the ceiling is taken as it is.
+      modest = H2HpackCodecPair.apply_settings(pair(), %{header_table_size: 8_192})
+      assert modest.encoder.protocol_max_table_size == 8_192
+    end
+
     test "does NOT resize the decoder (peer header_table_size bounds our encoder only)" do
       # The peer's SETTINGS_HEADER_TABLE_SIZE constrains what WE encode; our
       # decoder's max is what WE advertised (4096). Shrinking the decoder here
@@ -231,6 +253,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HpackCodecPairTest do
       {:ok, _d1, our_side} = H2HpackCodecPair.decode(our_side, block1)
       assert {:ok, decoded2, _} = H2HpackCodecPair.decode(our_side, block2)
       assert decoded2 == seed
+    end
+  end
+
+  describe "decode/2 — header list size" do
+    # RFC 9113 §6.5.2: name length + value length + 32 per field.
+    defp list_size(headers),
+      do: Enum.reduce(headers, 0, fn {k, v}, acc -> acc + byte_size(k) + byte_size(v) + 32 end)
+
+    test "the limit is 64 KiB, as on the HTTP/1.1 head" do
+      assert H2HpackCodecPair.max_header_list_size() == 65_536
+    end
+
+    test "a list at the limit decodes, in order" do
+      filler = for n <- 1..15, do: {"x-filler-#{n}", String.duplicate("v", 4_000)}
+      room = H2HpackCodecPair.max_header_list_size() - list_size(filler) - 32 - 6
+      headers = filler ++ [{"x-last", String.duplicate("z", room)}]
+      assert list_size(headers) == H2HpackCodecPair.max_header_list_size()
+
+      {:ok, block, _} = H2HpackCodecPair.encode(pair(), headers)
+
+      assert {:ok, ^headers, _state} = H2HpackCodecPair.decode(pair(), block)
+    end
+
+    test "a list one byte over the limit is refused" do
+      filler = for n <- 1..15, do: {"x-filler-#{n}", String.duplicate("v", 4_000)}
+      room = H2HpackCodecPair.max_header_list_size() - list_size(filler) - 32 - 6
+      headers = filler ++ [{"x-last", String.duplicate("z", room + 1)}]
+
+      {:ok, block, _} = H2HpackCodecPair.encode(pair(), headers)
+
+      assert {:error, {:header_list_too_large, 65_536}} =
+               H2HpackCodecPair.decode(pair(), block)
+    end
+
+    test "a small block that repeats one field past the limit is refused" do
+      # The encoder turns every repeat into a one-byte reference, so the
+      # block stays small while the list it stands for does not.
+      headers = List.duplicate({"x-repeated", String.duplicate("v", 3_000)}, 30)
+
+      {:ok, block, _} = H2HpackCodecPair.encode(pair(), headers)
+      assert byte_size(block) < 4_096
+
+      assert {:error, {:header_list_too_large, 65_536}} =
+               H2HpackCodecPair.decode(pair(), block)
+    end
+
+    test "error_code/1 tells the two failures apart" do
+      assert H2HpackCodecPair.error_code({:header_list_too_large, 65_536}) == 0xB
+      assert H2HpackCodecPair.error_code({:protocol_error, :invalid_huffman_encoding}) == 0x9
     end
   end
 end

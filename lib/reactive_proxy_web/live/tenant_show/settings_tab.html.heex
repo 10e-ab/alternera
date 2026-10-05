@@ -974,11 +974,17 @@
                   name="form[body_match_max_bytes]"
                   value={@form_data["body_match_max_bytes"]}
                   min="1"
+                  max={Defaults.body_match_max_bytes_ceiling()}
                   step="1"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either. Default 65,536 (64&nbsp;KiB), minimum 1; an empty box writes the default back.
+                <p
+                  id="tenant-settings-body-match-max-bytes-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+                >
+                  The largest request body the proxy reads before matching, in order to evaluate a body condition. It limits nothing else, and it is only used while Allow body matching is on. A larger body (a Content-Length over the cap, or a chunked or compressed body that grows past it) is not matched on its content: body conditions do not match for that request, which is matched on the rest of its head and forwarded. Nothing is truncated or refused, and recording is not affected. Over HTTP/2, a body without a Content-Length header is not read for matching either. Default 65,536 (64&nbsp;KiB), minimum 1, maximum {format_integer(
+                    Defaults.body_match_max_bytes_ceiling()
+                  )} ({div(Defaults.body_match_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), because the body is held in memory before the request is forwarded; an empty box writes the default back.
                 </p>
               </div>
 
@@ -995,10 +1001,14 @@
                   name="form[body_inspect_max_bytes]"
                   value={@form_data["body_inspect_max_bytes"]}
                   min="0"
+                  max={Defaults.body_inspect_max_bytes_ceiling()}
                   step="1024"
                   class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                 />
-                <div class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1">
+                <div
+                  id="tenant-settings-body-inspect-max-bytes-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1 space-y-1"
+                >
                   <p>
                     Does not affect body conditions; those use the body matching cap above. This cap limits four things, and it is also the cap for body transformations:
                   </p>
@@ -1015,7 +1025,9 @@
                     </li>
                   </ul>
                   <p>
-                    Default 1,048,576 (1&nbsp;MiB); an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
+                    Default 1,048,576 (1&nbsp;MiB), maximum {format_integer(
+                      Defaults.body_inspect_max_bytes_ceiling()
+                    )} ({div(Defaults.body_inspect_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), which keeps the buffer below the HTTP/2 per-stream window; an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
                   </p>
                 </div>
               </div>
@@ -1420,8 +1432,30 @@
               />
             </div>
 
+            <div>
+              <label class="flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="tenant-settings-websocket-close-on-recording-stop"
+                  name="form[websocket_close_on_recording_stop]"
+                  value="true"
+                  checked={@form_data["websocket_close_on_recording_stop"] == "true"}
+                  class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                />
+                <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Close a WebSocket session when its recording stops
+                </span>
+              </label>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
+                When a frame cannot be parsed, or compressed data inflates past the recorder's limit, recording of that session stops. On: the session is closed. Off (default): it continues unrecorded and the session row shows why.
+              </p>
+            </div>
+
             <%= if @error do %>
-              <div class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
+              <div
+                id="edit-proxy-form-error"
+                class="rounded-md bg-red-50 dark:bg-red-900/20 p-3"
+              >
                 <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
               </div>
             <% end %>
@@ -1587,16 +1621,24 @@
             </p>
           </:item>
           <:item label="Body matching cap">
-            <.reactive_badge color="blue" variant="small">
-              {format_bytes(@tenant.body_match_max_bytes || 65_536)}
+            <.reactive_badge
+              id="tenant-settings-body-match-cap-value"
+              color="blue"
+              variant="small"
+            >
+              {format_bytes(body_match_cap_in_force(@tenant))}
             </.reactive_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Largest request body read before matching, for body conditions only.
             </p>
           </:item>
           <:item label="Body inspection cap">
-            <.reactive_badge color="blue" variant="small">
-              {format_bytes(@tenant.body_inspect_max_bytes || 1_048_576)}
+            <.reactive_badge
+              id="tenant-settings-body-inspect-cap-value"
+              color="blue"
+              variant="small"
+            >
+              {format_bytes(body_inspect_cap_in_force(@tenant))}
             </.reactive_badge>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Bodies read for assertions after a test has matched, and response bodies recorded on bridged exchanges. Not used for body conditions.
@@ -1677,6 +1719,18 @@
                 </span>
               <% end %>
             <% end %>
+          </:item>
+          <:item label="WebSocket recording stop">
+            <span id="tenant-settings-websocket-recording-stop-summary">
+              <.reactive_badge
+                color={if @tenant.websocket_close_on_recording_stop, do: "yellow", else: "gray"}
+                variant="small"
+              >
+                {if @tenant.websocket_close_on_recording_stop,
+                  do: "Session is closed",
+                  else: "Session continues unrecorded"}
+              </.reactive_badge>
+            </span>
           </:item>
         </.reactive_detail_list>
       <% end %>

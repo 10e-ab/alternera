@@ -296,6 +296,26 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
     end
   end
 
+  describe "create_test/4 - URL filters come from a request header" do
+    # The compiled-pattern cache is never evicted, so a pattern a client
+    # chooses must not go into it.
+    test "a filter is not kept in the regex cache", %{tenant: tenant} do
+      exchange = create_exchange(tenant, %{url: "https://api.example.com/api/users"})
+      include = "/api/users(#{System.unique_integer([:positive])})?"
+      exclude = "never#{System.unique_integer([:positive])}"
+
+      assert {:ok, _test} =
+               AutoMockCreator.create_test(exchange.id, "session-1", tenant.id,
+                 include_url: include,
+                 exclude_url: exclude
+               )
+
+      for pattern <- [include, exclude] do
+        assert :ets.lookup(:routing_rules_cache, {:regex, pattern, ""}) == []
+      end
+    end
+  end
+
   describe "create_test/4 - spy creation" do
     test "creates a spy with assertions when types includes :spy", %{tenant: tenant} do
       exchange =

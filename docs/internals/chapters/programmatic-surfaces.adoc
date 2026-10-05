@@ -345,7 +345,20 @@ session must stick to one node.
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
   the file format and migrates older exports forward. The exporter covers
   tests, rules and settings only; certificate material is deliberately
-  excluded. Both mount `Plugs.AuthorizeTenant`, which answers through
+  excluded. Input that starts with a ZIP signature is an archive and is
+  never tried as YAML. `ExportImport.Archive` reads its directory with
+  `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
+  of declared size before inflating anything, then inflates each entry
+  itself with `:zlib.safeInflate/2` and the entry's declared size as the
+  ceiling, because `:zip.unzip/2` inflates whatever the data expands to.
+  An entry that is encrypted, uses a method other than stored or deflate,
+  or fails its CRC-32 refuses the whole archive. The YAML parser holds
+  some forty times a document's size in memory, so what reaches it is
+  bounded too: `Importer` refuses a YAML file over 10 MB without parsing
+  it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
+  `settings.yaml`, anything under `rules/` or `tests/`) declared over 1 MB.
+  The exporter keeps those entries small, since a text body over 64 KB and
+  every binary body go to `bodies/`. Both mount `Plugs.AuthorizeTenant`, which answers through
   `TenantAccess` like the webhook above and then refuses a disabled
   tenant: the `:tenant_api` pipeline authenticates the key but says
   nothing about which tenant it may act in, and the importer reads and

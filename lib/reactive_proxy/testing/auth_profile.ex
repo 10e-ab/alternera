@@ -1,13 +1,15 @@
 defmodule ReactiveProxy.Testing.AuthProfile do
   @moduledoc """
   Host-bound authorization profile for automatically attaching credentials to
-  outbound test/probe/replay requests based on the target hostname.
+  outbound test/probe/replay requests based on the target URL's host, scheme
+  and port.
 
   A profile binds a `host_pattern` (exact hostname or `*.suffix` wildcard) to
   a grant type (`:oauth2_client_credentials`, `:oauth2_password`,
   `:oauth2_refresh_token`, or `:static_token`). At send time, the host matcher
   (`ReactiveProxy.Testing.AuthHostMatcher`) looks up the best-matching enabled
-  profile for a given hostname, and the token cache
+  profile for a given URL (https only unless `allow_http`; one port, the
+  scheme default when `port` is nil), and the token cache
   (`ReactiveProxy.Testing.AuthTokenCache`) ensures a valid access token (or
   the managed static token) is available, then the header writer injects it
   into the `Authorization` header.
@@ -67,6 +69,8 @@ defmodule ReactiveProxy.Testing.AuthProfile do
         :scope,
         :client_auth_method,
         :header_prefix,
+        :port,
+        :allow_http,
         :enabled
       ]
 
@@ -144,6 +148,8 @@ defmodule ReactiveProxy.Testing.AuthProfile do
         :scope,
         :client_auth_method,
         :header_prefix,
+        :port,
+        :allow_http,
         :enabled
       ]
 
@@ -430,6 +436,21 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       public? true
 
       description "Exact hostname or *.suffix wildcard this profile applies to (stored lowercased)"
+    end
+
+    attribute :port, :integer do
+      public? true
+      constraints min: 1, max: 65_535
+
+      description "Port the profile applies to; empty means the scheme's default (443)"
+    end
+
+    attribute :allow_http, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Also send the token over plain http (for a local or test upstream); off by default, so the token only travels over https"
     end
 
     attribute :grant_type, :atom do

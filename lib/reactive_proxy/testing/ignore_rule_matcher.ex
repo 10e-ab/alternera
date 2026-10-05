@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
   """
 
+  alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
 
   require Logger
@@ -1097,7 +1098,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
         is_binary(pattern_config["regex"]) and pattern_config["regex"] != "" ->
           case Regex.compile(pattern_config["regex"]) do
             {:ok, regex} ->
-              Regex.match?(regex, content)
+              RegexCache.match_compiled?(regex, content)
 
             {:error, reason} ->
               Logger.warning(
@@ -1147,8 +1148,9 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
 
       # Wildcard matching
       String.contains?(pattern_normalized, "*") ->
-        wildcard_to_regex(pattern_normalized)
-        |> Regex.match?(field_normalized)
+        pattern_normalized
+        |> wildcard_to_regex()
+        |> RegexCache.match_compiled?(field_normalized)
 
       true ->
         false
@@ -1232,7 +1234,7 @@ defmodule ReactiveProxy.Testing.IgnoreRuleMatcher do
           |> String.replace("\\*", ".*")
           |> then(&Regex.compile!("^#{&1}$"))
 
-        Regex.match?(regex, header_lower)
+        RegexCache.match_compiled?(regex, header_lower)
       else
         # Exact match
         pattern_lower == header_lower

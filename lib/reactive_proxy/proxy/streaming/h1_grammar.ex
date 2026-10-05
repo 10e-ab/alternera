@@ -235,6 +235,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
   defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
 
+  # RFC 1035 §2.3.4: a name is at most 253 octets on the wire form clients
+  # write (255 with the length octets).
+  @max_connect_host_bytes 253
+
+  @doc """
+  True when `host` is something a `CONNECT` authority may name: a DNS name
+  (letters, digits, `-`, `.` and `_`, with at least one that is not a dot) or
+  an IP literal. An IPv6 literal is given with its brackets already removed.
+
+  The host of a `CONNECT` is dialed, resolved and minted a certificate for,
+  and every one of those converts it with `String.to_charlist/1`, which
+  raises on bytes that are not valid UTF-8. Anything outside this grammar is
+  also a name no resolver answers, so the doors refuse it with `400` instead
+  of handing it on. An internationalised name arrives in its `xn--` form and
+  passes; a raw non-ASCII one, whitespace, a control character, a wildcard,
+  userinfo, a path and a zone id (`fe80::1%eth0`) do not.
+  """
+  @spec connect_host?(term) :: boolean
+  def connect_host?(host)
+      when is_binary(host) and byte_size(host) in 1..@max_connect_host_bytes do
+    cond do
+      dns_name?(host) -> true
+      ipv6_chars?(host) -> match?({:ok, _}, :inet.parse_ipv6strict_address(to_charlist(host)))
+      true -> false
+    end
+  end
+
+  def connect_host?(_), do: false
+
+  defp dns_name?(host), do: dns_name?(host, false)
+
+  defp dns_name?(<<>>, label_char?), do: label_char?
+  defp dns_name?(<<?., rest::binary>>, label_char?), do: dns_name?(rest, label_char?)
+
+  defp dns_name?(<<c, rest::binary>>, _label_char?)
+       when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?- or c == ?_,
+       do: dns_name?(rest, true)
+
+  defp dns_name?(_, _label_char?), do: false
+
+  # ASCII only, so the charlist conversion in `connect_host?/1` cannot raise.
+  defp ipv6_chars?(<<>>), do: true
+
+  defp ipv6_chars?(<<c, rest::binary>>)
+       when c in ?0..?9 or c in ?a..?f or c in ?A..?F or c == ?: or c == ?.,
+       do: ipv6_chars?(rest)
+
+  defp ipv6_chars?(_), do: false
+
   @doc """
   Returns the `HTTP-version` token of a raw request line, or `nil`.
 
@@ -257,6 +306,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   end
 
   def version_token(_), do: nil
+
+  @doc """
+  Returns the request-target of a raw request line as the client wrote it,
+  or `nil` when the line does not have three components.
+
+  RAW for the same reason as `version_token/1`: `:erlang.decode_packet`
+  hands an `http(s)://` target back in pieces and every other form in a
+  shape of its own, so the parsed view cannot say what form was sent.
+  """
+  @spec request_target(term) :: binary | nil
+  def request_target(raw_request_line) when is_binary(raw_request_line) do
+    raw_request_line
+    |> String.trim_trailing("\n")
+    |> String.trim_trailing("\r")
+    |> :binary.split(" ", [:global])
+    |> case do
+      [_method, target, _version] -> target
+      _ -> nil
+    end
+  end
+
+  def request_target(_), do: nil
+
+  @doc """
+  Whether a request-target is in a form the doors serve: origin-form, `*`
+  (which is `OPTIONS` only, checked elsewhere), or absolute-form with an
+  `http://` or `https://` scheme.
+
+  The forwarder reads the authority of an absolute-form target for those two
+  schemes only, spelled the way it recognises them. A target in any other
+  form (`ws://host/x`, `HTTP://host/x`, `host:80`, `x`) carries no authority
+  it can see: it would be routed, matched and recorded by `Host` and reach
+  the upstream verbatim, naming whatever host the client chose. On the
+  reverse door that is also what the pinned-site check would miss.
+  `CONNECT`'s authority-form is not judged here: the reverse door refuses
+  the method first, and the forward door takes a `CONNECT` elsewhere.
+  """
+  @spec served_request_target?(term) :: boolean
+  def served_request_target?("/" <> _), do: true
+  def served_request_target?("*"), do: true
+  def served_request_target?("http://" <> _), do: true
+  def served_request_target?("https://" <> _), do: true
+  def served_request_target?(_), do: false
 
   @doc """
   True when `ext` is a valid RFC 9112 §7.1.1 chunk extension list.

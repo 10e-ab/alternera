@@ -834,11 +834,11 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       on_exit(fn -> AuthHostMatcher.invalidate(tenant.id) end)
 
       # Positive control: matches when the feature is on.
-      assert {:ok, _} = AuthHostMatcher.match(tenant.id, "api.example.com")
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant.id, "https://api.example.com/")
 
       # Fully gated: the runtime applies no profile at all when disabled.
       with_feature_disabled(:auth_profiles, fn ->
-        assert :nomatch = AuthHostMatcher.match(tenant.id, "api.example.com")
+        assert :nomatch = AuthHostMatcher.match_url(tenant.id, "https://api.example.com/")
       end)
     end
   end
@@ -1308,7 +1308,7 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
       name: "Site #{System.unique_integer([:positive])}",
       hostnames: ["site-#{System.unique_integer([:positive])}.example.com"],
       upstream_scheme: :http,
-      upstream_host: "10.0.0.9",
+      upstream_host: "origin.example",
       upstream_port: 8080
     }
   end

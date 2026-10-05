@@ -154,7 +154,11 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
       grant_type: :oauth2_client_credentials,
       token_url: "http://idp.invalid/token",
       client_id: "demo",
-      client_secret: "s3cret"
+      client_secret: "s3cret",
+      # TestServer is plain http on a random port; a profile's token otherwise
+      # goes only to https on the default port.
+      allow_http: true,
+      port: URI.parse(TestServer.url("/")).port
     }
 
     profile =
@@ -461,16 +465,17 @@ defmodule ReactiveProxy.SystemTest.ProbeHostAuthTest do
   end
 
   test "s14: exact pattern beats wildcard on the live node's matcher", %{tenant: tenant} do
+    port = URI.parse(TestServer.url("/")).port
     exact = create_profile(tenant, %{host_pattern: "api.demo.test"})
     wildcard = create_profile(tenant, %{host_pattern: "*.demo.test"})
 
-    assert {:ok, matched_exact} = rpc!(AuthHostMatcher, :match, [tenant.id, "api.demo.test"])
+    assert {:ok, matched_exact} = rpc!(AuthHostMatcher, :match_url, [tenant.id, "http://api.demo.test:#{port}/"])
     assert matched_exact.id == exact.id
 
-    assert {:ok, matched_wild} = rpc!(AuthHostMatcher, :match, [tenant.id, "other.demo.test"])
+    assert {:ok, matched_wild} = rpc!(AuthHostMatcher, :match_url, [tenant.id, "http://other.demo.test:#{port}/"])
     assert matched_wild.id == wildcard.id
 
-    assert :nomatch = rpc!(AuthHostMatcher, :match, [tenant.id, "unrelated.example"])
+    assert :nomatch = rpc!(AuthHostMatcher, :match_url, [tenant.id, "http://unrelated.example:#{port}/"])
   end
 
   # ── environment helpers (scenario 12) ─────────────────────────────────────

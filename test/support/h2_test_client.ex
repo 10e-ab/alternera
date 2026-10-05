@@ -108,7 +108,8 @@ defmodule ReactiveProxy.H2TestClient do
   @doc """
   Spawns `H2HolderCodec.handle_connection/2` on the server end of a fresh
   loopback pair, transfers socket ownership to it, and completes the
-  SETTINGS exchange. Returns the client `conn`.
+  SETTINGS exchange. Returns the client `conn`; `conn.codec` is the codec's
+  pid, for a test that hands it a message of its own.
 
   `opts` are merged over the defaults (`tenant_id`, loopback `client_ip`,
   `upstream_scheme: :http`, a 10s idle timeout, and `auth_info:
@@ -154,6 +155,7 @@ defmodule ReactiveProxy.H2TestClient do
 
     conn = %{
       sock: test_sock,
+      codec: codec_pid,
       router: H2FrameRouter.new(),
       pending: [],
       hpack: H2HpackCodecPair.new(4096, 4096)

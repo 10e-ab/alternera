@@ -18,9 +18,20 @@ defmodule ReactiveProxy.BodyPatterns do
   untouched for that pattern, which the caller's warning text says out loud
   because a silently skipped pattern is data on disk or on screen that the
   operator believes is hidden.
+
+  A pattern that compiles but runs past the match limit on a body is the
+  other way round. The body is whatever a client or an upstream sent, so the
+  sender decides whether the pattern finishes, and a pattern that did not
+  finish has hidden nothing: the whole body is given up. `substitute/4`
+  returns the token in its place, `remove/3` returns `""`, and
+  `any_match?/3` answers that the body holds masked data. Matching goes
+  through `ReactiveProxy.RegexCache`, because `Regex.replace/3` reports a
+  match that ran past the limit as a body with nothing to replace.
   """
 
   require Logger
+
+  alias ReactiveProxy.RegexCache
 
   @doc """
   Substitute every match of every pattern in `body` with `token`.
@@ -52,7 +63,14 @@ defmodule ReactiveProxy.BodyPatterns do
     Enum.reduce(patterns, body, fn pattern, acc ->
       case compile(pattern) do
         {:ok, regex} ->
-          Regex.replace(regex, acc, "")
+          case RegexCache.replace(regex, acc, "") do
+            {:ok, removed} ->
+              removed
+
+            {:error, reason} ->
+              warn_withheld(pattern, reason, byte_size(acc))
+              ""
+          end
 
         {:error, reason} ->
           warn(invalid_pattern_warning, pattern, reason)
@@ -73,7 +91,14 @@ defmodule ReactiveProxy.BodyPatterns do
     Enum.any?(patterns, fn pattern ->
       case compile(pattern) do
         {:ok, regex} ->
-          Regex.match?(regex, body)
+          case RegexCache.run_compiled(regex, body) do
+            {:ok, matched?} ->
+              matched?
+
+            {:error, reason} ->
+              warn_withheld(pattern, reason, byte_size(body))
+              true
+          end
 
         {:error, reason} ->
           warn(invalid_pattern_warning, pattern, reason)
@@ -87,7 +112,14 @@ defmodule ReactiveProxy.BodyPatterns do
   defp substitute_one(body, pattern, token, warning) when is_binary(pattern) do
     case compile(pattern) do
       {:ok, regex} ->
-        Regex.replace(regex, body, &replace_match(&1, token))
+        case RegexCache.replace(regex, body, &replace_match(&1, token)) do
+          {:ok, substituted} ->
+            substituted
+
+          {:error, reason} ->
+            warn_withheld(pattern, reason, byte_size(body))
+            token
+        end
 
       {:error, reason} ->
         warn(warning, pattern, reason)
@@ -118,6 +150,13 @@ defmodule ReactiveProxy.BodyPatterns do
 
   defp compile(pattern) when is_binary(pattern), do: Regex.compile(pattern)
   defp compile(_pattern), do: {:error, :not_a_string}
+
+  defp warn_withheld(pattern, reason, size) do
+    Logger.warning(
+      "[BodyPatterns] pattern did not finish on a #{size}-byte body (#{inspect(reason)}); " <>
+        "the whole body is withheld. pattern=#{inspect(pattern)}"
+    )
+  end
 
   defp warn(warning, pattern, reason) do
     Logger.warning("#{warning} pattern=#{inspect(pattern)}, reason=#{inspect(reason)}")

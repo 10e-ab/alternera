@@ -562,9 +562,12 @@
                   <.icon name="hero-clock" class="w-4 h-4 mr-2 text-gray-500 dark:text-gray-300" />
                   <span>History</span>
                 </button>
-                <%= if test.type == :probe do %>
+                <%!-- A manual run spends the credentials of a matching auth
+                     profile, so it needs the role that creates tests. --%>
+                <%= if test.type == :probe and @can_create_test do %>
                   <button
                     type="button"
+                    id={"run-probe-#{test.id}"}
                     data-no-expand
                     phx-click="run_probe"
                     phx-target={@myself}

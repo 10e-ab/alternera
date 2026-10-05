@@ -226,6 +226,12 @@ may not exclude everything it masks: the card lists such patterns under
 the body patterns, and tenant admins get a notification, until the list
 is edited and saved.
 
+A pattern is given a fixed amount of work per body. One that needs more
+on some body — nested repetition such as `(a+)+` is the usual cause —
+has hidden nothing there, so that whole body is shown as the mask value,
+stored as `[REDACTED]` when it is a redaction pattern, and left out of
+search. The log names the pattern.
+
 **Data Redaction Settings** has the same three lists behind **Enable
 permanent data redaction**. While the switch is off the lists are
 locked, **Load Defaults** is disabled and the card says so; the shipped
@@ -250,7 +256,21 @@ subdomains. The **Large Payload File Storage** card lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
-instead of being truncated at that size. Fields:
+instead of being truncated at that size.
+
+**Close a WebSocket session when its recording stops**, the checkbox
+below the host list on the **Proxy Settings** card (off by default),
+decides what happens to a WebSocket session when its recording stops: a
+malformed frame, or compressed data that inflates past the recorder's
+ceiling.
+Off, the proxy keeps relaying the session and the rest of it goes
+unrecorded; the session row names the reason under **Recording Stopped**
+(see [WebSocket sessions](monitor-tabs.md#websocket-sessions)). On, the
+proxy closes the session at that point, so nothing is relayed that was
+not recorded; the client sees the connection close. The card shows the
+choice as **WebSocket recording stop**. Over the API and the MCP tool
+`update_tenant_recording` the field is
+`websocket_close_on_recording_stop`. Fields:
 [Recording](reference-settings.md#recording).
 
 ## Protocol
@@ -276,8 +296,8 @@ moments, and changing one does not change the other.
 |---------|---------|----------------|
 | **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [routing rule](writing-rules.md#body-conditions), is evaluated at all |
 | **Allow body transformations** | off | Whether a routing rule's [body transformations](writing-rules.md#body-transformations) are applied |
-| **Body matching cap (bytes)** | 65,536 (64 KiB), minimum 1 | The request body read *before* rules are applied and a test is chosen, to evaluate a body condition. Nothing else |
-| **Body inspection cap (bytes)** | 1,048,576 (1 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a rule transforms. Not body conditions |
+| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* rules are applied and a test is chosen, to evaluate a body condition. Nothing else |
+| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a rule transforms. Not body conditions |
 
 **Allow body matching** is off by default. While it is off no request
 body is held back for matching: a body condition never holds, so a rule
@@ -318,7 +338,11 @@ body conditions do not match for that request, which is matched on the
 rest of its head and forwarded. Nothing is truncated or refused, and
 recording is not affected. Over HTTP/2 a body without a `Content-Length`
 header is not read for matching either. Emptying the box writes the
-default back.
+default back. The cap cannot exceed 1,048,576 bytes (1 MiB), because
+the body is held in memory before the request is forwarded; a larger
+value is refused when you save. A value stored before this maximum
+existed is treated as 1 MiB: the box and the card show 1 MiB, and the
+next save of the card stores it.
 
 **Body inspection cap (bytes)** has nothing to do with body conditions.
 It limits four things:
@@ -335,6 +359,12 @@ It limits four things:
 
 Emptying the box writes the default back. A value of 0 or less does not
 turn the cap off: the inline storage threshold is used in its place.
+The cap cannot exceed 2,097,152 bytes (2 MiB): the buffer has to stay
+below the HTTP/2 per-stream window of about 4 MiB, or the upstream
+stalls before the buffer can fill. A larger value is refused when you
+save. A value stored before this maximum existed is treated as 2 MiB:
+the box and the card show 2 MiB, and the next save of the card stores
+it.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All
@@ -484,6 +514,20 @@ second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
 [Connection quota](reference-settings.md#connection-quota).
 
+A connection meets two limits of the installation before the tenant's
+quota, and the forward proxy answers both with `503 Service Unavailable
+- Too many connections from your IP`. One source address may hold at
+most 1,000 open connections (`REACTIVE_PROXY_MAX_CONNECTIONS_PER_IP`).
+And connections that have not authenticated yet may fill at most half of
+the installation's connection limit
+(`REACTIVE_PROXY_MAX_TOTAL_CONNECTIONS`): below that half nothing is
+held back, and once it is full each address is admitted only while it
+holds less than its share of it, so a few addresses cannot keep everyone
+else out. An address that is registered for a proxy user is not held to
+a share. A reverse site can carry a cap of its own on top of the
+tenant's quota: see "Capping a site's connections" under
+[Sites](reverse-proxy.md#sites).
+
 ## Testing
 
 [**Testing & Auto-Mock**](app:/tenants/{tenant}?tenants_tab=settings)
@@ -497,7 +541,10 @@ time only; `set-cookie` by default, because a recorded one would hand a
 captured session to whoever hits the mock. Spies keep every header. The
 three **Auto-Mock Headers** switches, all on by default, allow the
 `REACTIVE-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` request headers;
-a switched-off operation is skipped, not refused.
+a switched-off operation is skipped, not refused. They are the tenant's
+half of the permission: the headers also need a
+[proxy user](members-and-proxy-users.md#creating-a-proxy-user) with
+**Test-control headers** switched on.
 
 **Staleness Diff Ignore Rules** and **Assertion Ignore Rules** are the
 tenant-wide versions of the per-test rules on

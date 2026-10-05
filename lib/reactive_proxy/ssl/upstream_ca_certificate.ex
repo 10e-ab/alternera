@@ -10,7 +10,10 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
     domain: ReactiveProxy.SSL,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    # Deleting a CA removes trust that pooled upstream connections were
+    # verified under; the notifier retires the tenant's pools.
+    notifiers: [ReactiveProxy.SSL.Notifiers.RetireUpstreamPools]
 
   postgres do
     table "upstream_ca_certificates"
@@ -33,6 +36,7 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
       :id,
       :name,
       :description,
+      :pinned_host,
       :subject,
       :issuer,
       :valid_from,
@@ -64,6 +68,7 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
         :tenant_id,
         :name,
         :description,
+        :pinned_host,
         :cert_pem,
         :subject,
         :issuer,
@@ -74,6 +79,8 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
         :key_type,
         :key_size
       ]
+
+      change ReactiveProxy.SSL.UpstreamCaCertificate.Changes.NormalizePinnedHost
     end
 
     update :update do
@@ -136,6 +143,16 @@ defmodule ReactiveProxy.SSL.UpstreamCaCertificate do
     attribute :description, :string do
       allow_nil? true
       public? true
+    end
+
+    attribute :pinned_host, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 255
+
+      description "The host this certificate is accepted for when it is the upstream's own " <>
+                    "certificate rather than a CA; empty means it is accepted as a peer " <>
+                    "certificate only for a host its own names cover."
     end
 
     attribute :cert_pem, :string do

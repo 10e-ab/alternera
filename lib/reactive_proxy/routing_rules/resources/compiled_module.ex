@@ -108,8 +108,15 @@ defmodule ReactiveProxy.RoutingRules.CompiledModule do
       authorize_if relates_to_actor_via([:tenant, :memberships, :user])
     end
 
-    # Only tenant admins can create/delete compiled modules
-    policy action_type([:create, :destroy]) do
+    # `beam_bytecode` is loaded and run by the node, so whoever can create a
+    # row can run code on it. Creation is system-only (the bypass above); no
+    # tenant role is admitted, whatever its rank.
+    policy action_type(:create) do
+      forbid_if always()
+    end
+
+    # Only tenant admins can delete compiled modules
+    policy action_type(:destroy) do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(

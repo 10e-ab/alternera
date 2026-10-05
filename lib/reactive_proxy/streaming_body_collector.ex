@@ -50,7 +50,8 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     :max_body_size,
     :inline_threshold,
     decompression_enabled: true,
-    # Flag to track when collection was stopped at inline threshold
+    # Collection stopped: at the inline threshold, or because a br/zstd chunk
+    # decoded past the decode ceiling. Later chunks are counted, not stored.
     truncated_at_inline_threshold: false
   ]
 
@@ -229,12 +230,20 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     original_chunk_size = byte_size(chunk)
     new_original_size = collector.original_size + original_chunk_size
 
-    # Decompress chunk if we have a zlib stream
-    {decompressed_chunk, collector} = maybe_decompress_chunk(collector, chunk)
-
     # Update original_size in collector
     collector = %{collector | original_size: new_original_size}
 
+    # Decompress chunk if we have a zlib stream
+    case maybe_decompress_chunk(collector, chunk) do
+      {:capped, collector} ->
+        {:stop_collecting, :decompressed_too_large, collector}
+
+      {decompressed_chunk, collector} ->
+        add_decompressed_chunk(collector, decompressed_chunk)
+    end
+  end
+
+  defp add_decompressed_chunk(collector, decompressed_chunk) do
     chunk_size = byte_size(decompressed_chunk)
     new_total_size = collector.current_size + chunk_size
 
@@ -267,12 +276,27 @@ defmodule ReactiveProxy.StreamingBodyCollector do
     {chunk, collector}
   end
 
-  # Brotli and zstd decompression via Compression module streaming API
+  # Brotli and zstd decompression via Compression module streaming API.
+  # Capped: a few bytes of either decode to megabytes, so one network chunk
+  # is never decoded past the decode ceiling. A chunk that reaches it ends
+  # the collection — what it decoded to is dropped and later chunks are
+  # only counted.
   defp maybe_decompress_chunk(%{z_stream: {encoding, _} = state} = collector, chunk)
        when encoding in [:brotli, :zstd] do
-    case Compression.streaming_decompress_chunk(state, chunk) do
+    ceiling = Defaults.max_decompressed_body_bytes()
+
+    case Compression.streaming_decompress_chunk_capped(state, chunk, ceiling) do
       {:ok, decompressed, new_state} ->
         {decompressed, %{collector | z_stream: new_state}}
+
+      {:capped, _decoded_prefix, new_state} ->
+        Logger.warning(
+          "[COLLECTOR] #{encoding} chunk of #{byte_size(chunk)} B decodes past the " <>
+            "#{ceiling}-byte decode ceiling, stopping collection"
+        )
+
+        _ = Compression.streaming_decompress_finish(new_state)
+        {:capped, %{collector | z_stream: nil, truncated_at_inline_threshold: true}}
 
       {:error, reason} ->
         Logger.warning(

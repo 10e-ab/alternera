@@ -68,6 +68,8 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertion do
 
   @behaviour ReactiveProxy.Testing.Assertions.Assertion
 
+  alias ReactiveProxy.RegexCache
+
   # The assertion builder and the response_* evaluators spell the negated
   # presence check "not_exists" and the regex check "matches_regex"; this
   # module historically used "absent" and "matches". Both spellings are
@@ -174,7 +176,7 @@ defmodule ReactiveProxy.Testing.Assertions.RequestHeaderAssertion do
       {_name, actual_value} ->
         case Regex.compile(pattern) do
           {:ok, regex} ->
-            if Regex.match?(regex, actual_value) do
+            if RegexCache.match_compiled?(regex, actual_value) do
               {:ok, "Header '#{header_name}' matches pattern '#{pattern}'"}
             else
               {:error,

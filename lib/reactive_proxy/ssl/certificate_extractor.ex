@@ -8,6 +8,9 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.SsrfProtection
+  alias ReactiveProxy.Proxy.Streaming.SelfLoopGuard
+
   @doc """
   Extract certificate information from PEM-encoded certificate data.
 
@@ -89,7 +92,36 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   # messages it sends us arrive before `:ssl.connect/4` returns.
   # `:ssl.peercert/1` stays as the fallback for a handshake that carried no
   # certificate message at all, such as a resumed session.
+  #
+  # The host and port are whatever a user typed, and the dial leaves from
+  # the application host, so it passes the guards every upstream dial
+  # passes: not one of the proxy's own listeners, and not an internal
+  # address unless the host is allowlisted. The connect goes to the
+  # addresses the SSRF guard checked; the name stays in SNI.
   defp connect_and_get_cert(host, port, timeout) do
+    with :ok <- refuse_self_loop(host, port),
+         {:ok, targets} <- permitted_targets(host, port) do
+      do_connect_and_get_cert(host, targets, port, timeout)
+    end
+  end
+
+  defp refuse_self_loop(host, port) do
+    if SelfLoopGuard.points_to_self?(host, port),
+      do: {:error, {:not_permitted, :self_loop}},
+      else: :ok
+  end
+
+  defp permitted_targets(host, port) do
+    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
+    case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
+      {:ok, targets} -> {:ok, targets}
+      {:error, :dns_resolution_failed} -> {:error, :nxdomain}
+      {:error, reason} -> {:error, {:not_permitted, reason}}
+    end
+  end
+
+  defp do_connect_and_get_cert(host, targets, port, timeout) do
     host_charlist = String.to_charlist(host)
     ref = make_ref()
 
@@ -107,7 +139,9 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
       ]
     ]
 
-    case :ssl.connect(host_charlist, port, ssl_opts, timeout) do
+    connect = fn target, time_left -> :ssl.connect(target, port, ssl_opts, time_left) end
+
+    case SsrfProtection.dial(targets, timeout, connect) do
       {:ok, socket} ->
         result =
           case take_captured_cert(ref) do
@@ -460,6 +494,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   end
 
   # Format connection errors for user display
+  defp format_connection_error({:not_permitted, _reason}), do: "Destination not permitted"
   defp format_connection_error(:nxdomain), do: "Host not found (DNS resolution failed)"
   defp format_connection_error(:timeout), do: "Connection timeout"
   defp format_connection_error(:econnrefused), do: "Connection refused"

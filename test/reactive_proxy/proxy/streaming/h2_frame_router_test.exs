@@ -163,6 +163,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
 
       assert {:error, :header_block_too_large} = H2FrameRouter.feed(H2FrameRouter.new(), bin)
     end
+
+    test "a header block of more frames than the cap is an error, however small they are" do
+      # An empty CONTINUATION adds no bytes, so the size cap never sees it.
+      empties = fn count ->
+        1..count
+        |> Enum.map(fn _ -> frame(@continuation, 0, 1, <<>>) end)
+        |> IO.iodata_to_binary()
+      end
+
+      flood = frame(@headers, 0, 1, <<0x82>>) <> empties.(300)
+      assert {:error, :header_block_too_large} = H2FrameRouter.feed(H2FrameRouter.new(), flood)
+
+      # A block split into many frames, under the cap, is still reassembled.
+      split =
+        frame(@headers, 0, 1, <<0x82>>) <>
+          empties.(100) <> frame(@continuation, @flag_end_headers, 1, <<0x83>>)
+
+      assert {:ok, [{:headers, 1, false, true, <<0x82, 0x83>>}], _router} =
+               H2FrameRouter.feed(H2FrameRouter.new(), split)
+    end
+  end
+
+  # The byte and frame caps bound how much a header block holds, not how long
+  # it stays open: every CONTINUATION is socket activity, so a peer that sends
+  # one inside each idle timeout kept its block, and its connection, for 256
+  # idle timeouts. The clock is the third argument of `feed/3`.
+  describe "an open header block has a deadline" do
+    test "a block still open 30 seconds after its first frame is refused" do
+      {:ok, [], router} =
+        H2FrameRouter.feed(H2FrameRouter.new(), frame(@headers, 0, 1, <<0x82>>), 0)
+
+      # Inside the deadline a CONTINUATION is taken, and does not extend it.
+      {:ok, [], router} = H2FrameRouter.feed(router, frame(@continuation, 0, 1, <<>>), 29_000)
+
+      assert {:error, :header_block_timeout} =
+               H2FrameRouter.feed(router, frame(@continuation, 0, 1, <<>>), 30_001)
+
+      # Ending the block does not excuse it either.
+      assert {:error, :header_block_timeout} =
+               H2FrameRouter.feed(
+                 router,
+                 frame(@continuation, @flag_end_headers, 1, <<0x83>>),
+                 30_001
+               )
+    end
+
+    test "a block that ends inside the deadline is reassembled" do
+      {:ok, [], router} =
+        H2FrameRouter.feed(H2FrameRouter.new(), frame(@headers, 0, 1, <<0x82>>), 0)
+
+      assert {:ok, [{:headers, 1, false, true, <<0x82, 0x83>>}], _router} =
+               H2FrameRouter.feed(
+                 router,
+                 frame(@continuation, @flag_end_headers, 1, <<0x83>>),
+                 30_000
+               )
+    end
+
+    test "the next block starts its own deadline" do
+      first =
+        frame(@headers, 0, 1, <<0x82>>) <> frame(@continuation, @flag_end_headers, 1, <<0x83>>)
+
+      {:ok, [_headers], router} = H2FrameRouter.feed(H2FrameRouter.new(), first, 0)
+      {:ok, [], router} = H2FrameRouter.feed(router, frame(@headers, 0, 3, <<0x82>>), 100_000)
+
+      assert {:ok, [{:headers, 3, false, true, <<0x82, 0x83>>}], _router} =
+               H2FrameRouter.feed(
+                 router,
+                 frame(@continuation, @flag_end_headers, 3, <<0x83>>),
+                 120_000
+               )
+    end
   end
 
   describe "encode_headers_with_continuation/4" do

@@ -442,10 +442,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   ## ── drain semantics ──────────────────────────────────────────────────
 
+  # A drained response with bytes still in `recv_buffer` means the upstream
+  # sent past the response boundary. The pool serializes one request per
+  # checkout, so nothing legitimate can be there: on reuse `do_read_headers`
+  # would parse those bytes as the next request's response head. The chunked
+  # path and `mark_response_bodyless/1` flag this themselves; checking the
+  # buffer here covers every framing mode (content-length and
+  # `Content-Length: 0` did not) and any added later.
   @spec confirm_drain(t()) :: :ok | :discard | {:error, :not_drained}
   def confirm_drain(%__MODULE__{drained?: false}), do: {:error, :not_drained}
   def confirm_drain(%__MODULE__{discard?: true}), do: :discard
-  def confirm_drain(%__MODULE__{}), do: :ok
+  def confirm_drain(%__MODULE__{recv_buffer: <<>>}), do: :ok
+
+  def confirm_drain(%__MODULE__{} = conn) do
+    Logger.warning(
+      "[H1Connection] #{byte_size(conn.recv_buffer)} bytes past the response boundary from " <>
+        "#{conn.host}:#{conn.port} — discarding the connection instead of pooling it"
+    )
+
+    :discard
+  end
 
   ## ── lifecycle ────────────────────────────────────────────────────────
 
@@ -725,37 +741,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # the CONNECT tunnel does — otherwise a request to a private/loopback/cloud-
       # metadata address would be forwarded unchecked.
       #
-      # Exception (feature 026): reverse-proxy connections dial the site's
-      # operator-configured `fixed_upstream` (validated at ingress admission,
-      # NOT client-controlled), and reverse sites legitimately front internal/
-      # private origins — so the client-SSRF guard does not apply. This flag is
-      # part of the H1 pool key (see H1ConnectionPool), so a forward request can
-      # never reuse a reverse-trusted pooled connection. The self-loop guard
-      # above still applies.
-      if Keyword.get(opts, :reverse_trusted?, false) do
-        connect_by_scheme(scheme, host, port, timeout, opts)
-      else
-        ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      # A reverse-proxy connection dials the site's `fixed_upstream`, which a
+      # tenant admin typed, not the client. It gets the guard's reverse check
+      # (`SsrfProtection.resolve_reverse_upstream/3`): loopback and private
+      # upstreams are for the allowlist to admit, and a link-local or metadata
+      # address is refused even there. `reverse_trusted?` is part of the H1
+      # pool key (see H1ConnectionPool), so a forward request never reuses a
+      # connection that was dialed under the reverse check. The self-loop
+      # guard above applies to both.
+      #
+      # The dial goes to the addresses the guard checked (`targets`), never
+      # to a second lookup of the name; `host` stays the name for SNI,
+      # certificate verification and logging.
+      ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
 
-        case SsrfProtection.validate_connection(host, port, allowlist: ssrf_allowlist) do
-          :ok ->
-            connect_by_scheme(scheme, host, port, timeout, opts)
+      checked =
+        if Keyword.get(opts, :reverse_trusted?, false),
+          do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: ssrf_allowlist),
+          else: SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist)
 
-          {:error, reason} ->
-            Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
-            {:error, {:ssrf_blocked, reason}}
-        end
+      case checked do
+        {:ok, targets} ->
+          connect_by_scheme(scheme, host, targets, port, timeout, opts)
+
+        {:error, reason} ->
+          Logger.warning("[H1Connection] SSRF block #{host}:#{port}: #{inspect(reason)}")
+          {:error, {:ssrf_blocked, reason}}
       end
     end
   end
 
-  defp connect_by_scheme(:http, host, port, timeout, _opts), do: connect_tcp(host, port, timeout)
+  defp connect_by_scheme(:http, _host, targets, port, timeout, _opts),
+    do: connect_tcp(targets, port, timeout)
 
-  defp connect_by_scheme(:https, host, port, timeout, opts) do
+  defp connect_by_scheme(:https, host, targets, port, timeout, opts) do
     tenant_id = Keyword.get(opts, :tenant_id)
     explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
     expected_fp = Keyword.get(opts, :client_identity_fp)
-    connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
+    connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
   end
 
   # Socket options for every upstream dial, plain and TLS alike. They belong
@@ -797,10 +820,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     {:nodelay, true}
   ]
 
-  defp connect_tcp(host, port, timeout) do
+  defp connect_tcp(targets, port, timeout) do
     started = System.monotonic_time(:microsecond)
 
-    case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
+    case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
       {:ok, socket} ->
         {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started, <<>>}
 
@@ -837,8 +860,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # dead holder's slot is RECLAIMED by the waiters themselves: a caller that
   # finds the gate saturated sweeps rows whose pid is no longer alive before
   # sleeping (≤ cap rows, microseconds, and only paid under contention).
+  #
+  # The cap is node-wide because the supervisor it protects is. How the slots
+  # are DIVIDED is per tenant, and only while tenants compete for them. Each
+  # slot row carries its holder's tenant, and a caller that has to wait
+  # stamps its tenant in a second table on every retry. A caller takes a free
+  # slot unconditionally unless another tenant's stamp is fresh; then it
+  # takes one only while its tenant holds no more than its share, the cap
+  # divided by the tenants that hold or want slots. So a tenant alone gets
+  # the whole cap, and a tenant whose dials sit in handshakes that never
+  # complete cannot keep taking every slot that frees while another tenant
+  # waits. A handshake in flight is never taken back: the first dial of a
+  # tenant that arrives at a full gate still waits for one to end. The stamp
+  # is a timestamp, not a count, so a waiter killed mid-wait leaves nothing
+  # behind: its tenant stops counting as waiting when the stamp goes stale.
   @tls_gate_table :tls_connect_gate_slots
+  @tls_gate_waiting_table :tls_connect_gate_waiting
   @tls_gate_retry_sleep_ms 15
+  # A waiter restamps every retry sleep; a stamp older than a few of those
+  # is a tenant that is no longer waiting.
+  @tls_gate_waiting_fresh_ms 100
 
   @doc """
   Create the gate's slot table. Called once from `Application.start/2`
@@ -846,8 +887,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   owned by the long-lived application starter — before any traffic dials.
   """
   def init_tls_gate do
-    if :ets.whereis(@tls_gate_table) == :undefined do
-      :ets.new(@tls_gate_table, [
+    for table <- [@tls_gate_table, @tls_gate_waiting_table],
+        :ets.whereis(table) == :undefined do
+      :ets.new(table, [
         :named_table,
         :set,
         :public,
@@ -887,11 +929,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # rescue spanning `fun.()` would swallow an ArgumentError raised by
   # `:ssl.connect` itself and re-dial the same half-consumed socket ungated,
   # blaming a nonexistent boot-ordering problem.
+  #
+  # `tenant` is whose dial this is, for the tenant share; `nil` is a tenant
+  # of its own.
   @doc false
-  def with_tls_connect_gate(fun) do
+  def with_tls_connect_gate(fun, tenant \\ nil) do
     deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
 
-    case acquire_tls_gate(tls_connect_gate_max(), deadline) do
+    case acquire_tls_gate(tls_connect_gate_max(), deadline, tenant) do
       :acquired ->
         try do
           fun.()
@@ -907,18 +952,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  defp acquire_tls_gate(max, deadline) do
+  defp acquire_tls_gate(max, deadline, tenant) do
     # Claim optimistically, then check: the insert makes this process's
     # claim visible before the size read, so concurrent claimers can
     # over-count (and back off) but never under-count past the cap.
-    :ets.insert(@tls_gate_table, {self(), System.monotonic_time(:millisecond)})
+    now = System.monotonic_time(:millisecond)
+    :ets.insert(@tls_gate_table, {self(), now, tenant})
     count = :ets.info(@tls_gate_table, :size)
 
     cond do
-      count <= max ->
+      count <= max and within_tenant_share?(tenant, max, now) ->
         :acquired
 
-      System.monotonic_time(:millisecond) >= deadline ->
+      now >= deadline ->
         :ets.delete(@tls_gate_table, self())
 
         :telemetry.execute(
@@ -936,9 +982,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
       true ->
         :ets.delete(@tls_gate_table, self())
+        stamp_tenant_waiting(tenant, now)
         reclaim_dead_gate_slots()
         Process.sleep(@tls_gate_retry_sleep_ms)
-        acquire_tls_gate(max, deadline)
+        acquire_tls_gate(max, deadline, tenant)
     end
   rescue
     ArgumentError ->
@@ -947,6 +994,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # against herds, not a correctness boundary.
       Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
       :ungated
+  end
+
+  # The tenant share (see the gate's header). With no other tenant waiting
+  # this is one select over a table that holds a row per tenant that ever
+  # waited, and the answer is yes.
+  defp within_tenant_share?(tenant, max, now) do
+    case other_tenants_waiting(tenant, now) do
+      [] ->
+        true
+
+      others ->
+        holding = :ets.select(@tls_gate_table, [{{:_, :_, :"$1"}, [], [:"$1"]}])
+        tenants = length(Enum.uniq([tenant | others] ++ holding))
+        share = max(div(max + tenants - 1, tenants), 1)
+        Enum.count(holding, &(&1 == tenant)) <= share
+    end
+  end
+
+  # The waiting table can be missing where the slot table is not: a node
+  # that loaded this code without restarting created only the slot table.
+  # The gate then runs as it did before the share existed, node-wide only.
+  defp other_tenants_waiting(tenant, now) do
+    fresh_from = now - @tls_gate_waiting_fresh_ms
+
+    :ets.select(@tls_gate_waiting_table, [
+      {{:"$1", :"$2"}, [{:"/=", :"$1", {:const, tenant}}, {:>=, :"$2", fresh_from}], [:"$1"]}
+    ])
+  rescue
+    ArgumentError -> []
+  end
+
+  defp stamp_tenant_waiting(tenant, now) do
+    :ets.insert(@tls_gate_waiting_table, {tenant, now})
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   defp release_tls_gate_slot do
@@ -981,10 +1064,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   #
   # Public (`@doc false`) so the unit tests can hand it a stale snapshot.
   @doc false
-  @spec reclaim_dead_gate_slots([{pid(), integer()}]) :: non_neg_integer()
+  @spec reclaim_dead_gate_slots([tuple()]) :: non_neg_integer()
   def reclaim_dead_gate_slots(rows \\ :ets.tab2list(@tls_gate_table)) do
     reclaimed =
-      Enum.count(rows, fn {pid, _claimed_at} ->
+      Enum.count(rows, fn row ->
+        pid = elem(row, 0)
         not Process.alive?(pid) and :ets.take(@tls_gate_table, pid) != []
       end)
 
@@ -998,7 +1082,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     reclaimed
   end
 
-  defp connect_tls(host, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
+  defp connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
     base_opts = [
       :binary,
       {:active, false},
@@ -1042,10 +1126,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
         # or TLS failure the TCP socket is closed, never leaked.
         started = System.monotonic_time(:microsecond)
 
-        case :gen_tcp.connect(String.to_charlist(host), port, @tcp_connect_opts, timeout) do
+        case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
-            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp)
+            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id)
 
           {:error, reason} ->
             {:error, {:connect_failed, reason}}
@@ -1076,12 +1160,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   # connect timeout. Gate wait is excluded: it is bounded separately by
   # tls_connect_gate_wait_ms, and a caller that waited for a slot still
   # deserves a real handshake window.
-  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp) do
+  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id) do
     tls_timeout = timeout - div(tcp_us, 1000)
 
     gated =
       if tls_timeout > 0 do
-        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end)
+        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end, tenant_id)
       else
         {:error, :timeout}
       end
@@ -1100,7 +1184,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
       {:error, reason} ->
         _ = :gen_tcp.close(tcp_socket)
-        classify_tls_connect_error(reason, host, expected_fp)
+
+        reason
+        |> CertificateVerifier.scrub_connect_error()
+        |> classify_tls_connect_error(host, expected_fp)
     end
   end
 
@@ -1400,7 +1487,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
                 rest
               end
 
-            {:ok, status, version, parse_headers(headers_bin)}
+            # The raw head is relayed to the client verbatim, so a line this
+            # side reads one way and the client another is a framing split:
+            # a folded line is a header of its own here and a continuation
+            # of the line above to a client that honours obs-fold. The rules
+            # are the request side's (`Http1Head.invalid_field_line?/1`).
+            # The values are trimmed of OWS only, not of `String.trim/1`'s
+            # Unicode set: a `Content-Length: 5\u00A0` would otherwise frame
+            # as 5 bytes here while the client reads the raw field its own
+            # way. `Http1Head` owns that rule for both doors and directions.
+            lines = Http1Head.header_lines(headers_bin)
+
+            if Enum.any?(lines, &Http1Head.invalid_field_line?/1) do
+              {:error, {:invalid_response_framing, :invalid_field_line}}
+            else
+              {:ok, status, version, Http1Head.parse_header_lines(lines)}
+            end
 
           err ->
             err
@@ -1411,13 +1513,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
+  # status-code = 3DIGIT (RFC 9112 §4). `Integer.parse/1` read `2000`,
+  # `200x` and `+20` as codes of its own choosing, while the client received
+  # the line as it was written.
   defp parse_status_line(line) do
     case String.split(line, " ", parts: 3) do
-      ["HTTP/" <> version, code | _] ->
-        case Integer.parse(code) do
-          {n, _} -> {:ok, n, version}
-          _ -> {:error, :invalid_status_line}
-        end
+      ["HTTP/" <> version, <<a, b, c>> = code | _]
+      when a in ?0..?9 and b in ?0..?9 and c in ?0..?9 ->
+        {:ok, String.to_integer(code), version}
 
       _ ->
         {:error, :invalid_status_line}
@@ -1443,16 +1546,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  # OWS only, not `String.trim/1`'s Unicode set — a response
-  # `Content-Length: 5\u00A0` would otherwise frame as 5 bytes here while the
-  # client receives the raw field and reads it differently. `Http1Head` owns
-  # that rule for both doors and both directions.
-  defp parse_headers(bin) do
-    bin
-    |> String.split("\r\n", trim: true)
-    |> Http1Head.parse_header_lines()
-  end
-
   defp determine_response_body(status, _headers)
        when status in 100..199
        when status == 204
@@ -1470,6 +1563,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     cl_values = for {k, v} <- headers, k == "content-length", do: v
 
     cond do
+      # Transfer-Encoding overrides Content-Length (RFC 9112 §6.3), and an
+      # intermediary that forwards such a message has to remove the
+      # Content-Length first. This one relays the head as it arrived, so the
+      # client would get both and choose; the request side refuses the pair
+      # with 400, and this is the same refusal.
+      te_values != [] and cl_values != [] -> {:error, :transfer_encoding_and_content_length}
       te_values != [] -> response_te_body_mode(te_values)
       cl_values != [] -> response_cl_body_mode(cl_values)
       true -> {:close_delimited, 0}

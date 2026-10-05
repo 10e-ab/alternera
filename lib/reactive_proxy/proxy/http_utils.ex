@@ -141,22 +141,41 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   def normalize_headers(_), do: %{}
 
   @doc """
-  Parses host:port string into {host, port} tuple.
-  """
-  def parse_host_port(host_string) when is_binary(host_string) do
-    case String.split(host_string, ":") do
-      [host, port_str] ->
-        case Integer.parse(port_str) do
-          {port, ""} -> {host, port}
-          _ -> {host_string, nil}
-        end
+  Parses a `host`, `host:port`, `[v6]` or `[v6]:port` string into
+  `{host, port}`, with `nil` for a port that is absent.
 
-      [host] ->
-        {host, nil}
+  An IPv6 literal comes back without its brackets, the form the forwarder
+  holds a host in and a dial needs. A bare IPv6 literal is a host with no
+  port. A string this cannot take apart (a port that is not a number, a
+  bracket that is not closed) comes back whole as the host. Every colon used
+  to be a separator, so an IPv6 literal matched no clause and raised.
+  """
+  @spec parse_host_port(term()) :: {String.t() | nil, non_neg_integer() | nil}
+  def parse_host_port("[" <> rest = host_string) do
+    case :binary.split(rest, "]") do
+      [address, ""] -> {address, nil}
+      [address, ":" <> port_str] -> with_port(address, port_str, host_string)
+      _ -> {host_string, nil}
+    end
+  end
+
+  def parse_host_port(host_string) when is_binary(host_string) do
+    case :binary.split(host_string, ":", [:global]) do
+      [host] -> {host, nil}
+      [host, port_str] -> with_port(host, port_str, host_string)
+      # More than one colon and no brackets: a bare IPv6 literal, no port.
+      _ -> {host_string, nil}
     end
   end
 
   def parse_host_port(_), do: {nil, nil}
+
+  defp with_port(host, port_str, host_string) do
+    case Integer.parse(port_str) do
+      {port, ""} -> {host, port}
+      _ -> {host_string, nil}
+    end
+  end
 
   @doc """
   Extracts port from request with fallback hierarchy.

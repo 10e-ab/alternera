@@ -195,6 +195,12 @@ attribution — and the tunnels it intercepts are HTTP/1.1 too; on the plain por
 may negotiate HTTP/2 and a client may open cleartext HTTP/2 with prior
 knowledge.
 
+The relay tells the proxy which client each connection carries, and that
+address is recorded as the client's only when the proxy user the relay
+connects as has **Relay client address** switched on
+([proxy users](members-and-proxy-users.md#proxy-users)). Otherwise the
+relay's own address is recorded.
+
 An installation can refuse plain connections altogether with
 `SECURE_INGRESS_PLAINTEXT=deny`: a plain HTTP/1 connection then gets
 `400 Bad Request` with "Plaintext proxy connections are disabled on this
@@ -258,9 +264,13 @@ has one or more of three methods and a rule for combining them:
 | `ip`            | The connection's source address against the addresses listed for the user  |
 | `client_cert`   | A registered certificate presented on the TLS leg                           |
 
-With **Any**, the first method that matches authenticates the
-connection: an allow-listed address needs no header, and a matched
-certificate needs neither header nor address. With **All**, every
+With **Any**, one matching method authenticates the connection: an
+allow-listed address needs no header, and a matched certificate needs
+neither header nor address. A header that is sent is always checked,
+and it decides which proxy user the request belongs to: a client that
+presents one user's password from an address listed for another user
+is that first user, and a password that does not verify gets a 407
+even from a listed address. With **All**, every
 selected method must pass and resolve to the same proxy user: the
 address is checked when the connection opens, the certificate at the
 handshake, and the password on the first request the connection carries.
@@ -307,7 +317,13 @@ there are no `X-Reactive-Proxy-*` headers to look for. A request head of
 more than 100 headers or 8 KiB is refused with
 `431 Request Header Fields Too Large`, a malformed head with
 `400 Bad Request`, and a request body that trickles in below 500 bytes
-per second is cut off. Each client address may hold up to 5,000
+per second is cut off. Over HTTP/2 the proxy advertises a header list
+limit of 64 KiB (`SETTINGS_MAX_HEADER_LIST_SIZE`) and closes a connection
+that sends more with `GOAWAY` (`ENHANCE_YOUR_CALM`). It does the same to
+a connection that cancels more than 1,000 requests in a burst, or more
+than 33 a second after that. An HTTP/2 response that has waited 30
+seconds for the client to open its flow-control window is cancelled with
+`RST_STREAM`; the connection stays open. Each client address may hold up to 5,000
 connections, and the node as a whole the same, with at most 1,000 TLS
 handshakes in flight; a burst beyond that is refused at accept time.
 While the node drains for a restart, a kept-alive connection is closed

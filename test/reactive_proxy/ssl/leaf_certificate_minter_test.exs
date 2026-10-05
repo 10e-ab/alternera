@@ -115,6 +115,21 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinterTest do
     end
   end
 
+  describe "mint/4 with a passphrase-protected CA key" do
+    # `openssl` asks for the passphrase and waits for it; nothing here can
+    # answer, so without a refusal the caller waits forever.
+    @tag :capture_log
+    @tag timeout: 20_000
+    test "fails instead of waiting for a passphrase", %{ca: ca} do
+      assert {:error, {:openssl_failed, :sign_certificate, _status}} =
+               LeafCertificateMinter.mint(
+                 ["locked.acme.example"],
+                 ca.cert_pem,
+                 encrypt_key(ca.key_pem)
+               )
+    end
+  end
+
   describe "mint/4 subject validation" do
     test "rejects subjects that are not usable DNS names", %{ca: ca} do
       invalid = [
@@ -208,6 +223,19 @@ defmodule ReactiveProxy.SSL.LeafCertificateMinterTest do
     assert status == 0, "openssl CA generation failed: #{output}"
 
     %{cert_pem: File.read!(cert_file), key_pem: File.read!(key_file)}
+  end
+
+  defp encrypt_key(key_pem) do
+    dir = Path.join([System.tmp_dir!(), "rp-minter-test", Ash.UUID.generate()])
+    File.mkdir_p!(dir)
+    plain = Path.join(dir, "plain.pem")
+    File.write!(plain, key_pem)
+
+    {encrypted, 0} =
+      System.cmd("openssl", ["pkcs8", "-topk8", "-in", plain, "-passout", "pass:test-passphrase"])
+
+    File.rm_rf!(dir)
+    encrypted
   end
 
   # `openssl` cannot backdate a certificate on 3.3, so the expired CA comes

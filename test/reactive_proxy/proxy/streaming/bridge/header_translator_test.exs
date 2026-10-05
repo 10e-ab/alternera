@@ -686,11 +686,61 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert HeaderTranslator.validate_request(valid_request([{"te", "TRAILERS"}])) == :ok
     end
 
+    test "rejects a field name that is not a token (RFC 9113 §8.2.1)" do
+      # HPACK carries any octets as a name. Written to an HTTP/1.1 upstream
+      # as `name: value`, a name with a space in it is a field line the
+      # upstream may read as another field.
+      for name <- [
+            "transfer-encoding ",
+            "x test",
+            "x\ttest",
+            "x(test)",
+            "x\"y",
+            "x@y",
+            "caf\u00E9"
+          ] do
+        assert HeaderTranslator.validate_request(valid_request([{name, "1"}])) ==
+                 {:error, :invalid_field_name},
+               "#{inspect(name)} must be refused"
+      end
+
+      # Every tchar is still a name.
+      assert HeaderTranslator.validate_request(valid_request([{"x-a_b.c~d!#$%&'*+^`|1", "1"}])) ==
+               :ok
+    end
+
     test "an injecting field NAME is reported as an injection, not as an uppercase letter" do
       # Both rules match `x-evil\r\nInjected`; the security-relevant one wins.
       decoded = valid_request([{"x-evil\r\nInjected", "1"}])
 
       assert HeaderTranslator.validate_request(decoded) == {:error, :invalid_header_value}
+    end
+  end
+
+  describe "field names in trailers and responses" do
+    test "a trailer name that is not a lowercase token is refused" do
+      for name <- ["x checksum", "x-checksum ", "X-Checksum"] do
+        assert HeaderTranslator.validate_trailers([{name, "abc"}]) ==
+                 {:error, :invalid_field_name},
+               "#{inspect(name)} must be refused"
+      end
+
+      assert HeaderTranslator.validate_trailers([{"x-checksum", "abc"}]) == :ok
+    end
+
+    test "an upstream response field whose name is not a token is not relayed" do
+      {200, h1} =
+        HeaderTranslator.response_h2_to_h1([
+          {":status", "200"},
+          {"x-ok", "1"},
+          {"x bad", "2"},
+          {"content-length ", "3"}
+        ])
+
+      assert h1 == [{"x-ok", "1"}]
+
+      h2 = HeaderTranslator.response_h1_to_h2(200, [{"x-ok", "1"}, {"x bad", "2"}])
+      assert h2 == [{":status", "200"}, {"x-ok", "1"}]
     end
   end
 

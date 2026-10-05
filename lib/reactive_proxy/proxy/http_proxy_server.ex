@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.Http2Handler
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.ProxyProtocol
   alias ReactiveProxy.Proxy.SecureIngress
   alias ReactiveProxy.Proxy.TlsInfoExtractor
 
@@ -401,7 +402,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   defp resolve_client_ip(socket) do
     if Application.get_env(:reactive_proxy, :proxy_protocol_enabled, false) do
-      case read_proxy_protocol_header(socket) do
+      case ProxyProtocol.read_header(socket) do
         {:ok, client_ip} ->
           Logger.info("PROXY protocol: Real client IP is #{client_ip}")
           client_ip
@@ -1079,7 +1080,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             route_tls_leg_data(ssl_socket, more, inbound, client_ip, nil)
 
           {:error, :head_too_large} ->
-            ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
+            refuse_oversized_head(ssl_socket, data)
             ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
 
           {:error, _reason} ->
@@ -1173,8 +1174,8 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method) do
     case peek_request_headers(data) do
       {:ok, headers} ->
-        case Authenticator.resolve_password_credentials(headers) do
-          {:ok, user_id} when user_id == entry.proxy_user_id ->
+        case tls_leg_password_check(headers, client_ip, entry) do
+          :ok ->
             dispatch_cert_authenticated(
               ssl_socket,
               data,
@@ -1184,10 +1185,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
               method
             )
 
-          _other ->
+          {:refuse, why} ->
             Logger.warning(
-              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: request " <>
-                "credentials missing or resolving to a different user — 407"
+              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}"
             )
 
             send_unauthenticated_streaming_response(ssl_socket, client_ip)
@@ -1215,6 +1215,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       {:error, _reason} ->
         ProxyHelpers.send_error_response(ssl_socket, 431, "Request Header Fields Too Large")
         ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+    end
+  end
+
+  # The verdict on the request's credentials, and for a refusal the reason
+  # the log line gives. The wire answer is `send_unauthenticated_streaming_response/2`'s:
+  # 429 for a blocked source, 407 otherwise.
+  defp tls_leg_password_check(headers, client_ip, entry) do
+    if credential_check_blocked?(headers, client_ip) do
+      {:refuse,
+       "request credentials from blocked IP #{client_ip} not checked (rate limited) — 429"}
+    else
+      case Authenticator.resolve_password_credentials(headers) do
+        {:ok, user_id} when user_id == entry.proxy_user_id ->
+          :ok
+
+        _other ->
+          {:refuse, "request credentials missing or resolving to a different user — 407"}
+      end
     end
   end
 
@@ -1251,6 +1269,24 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       auth_info,
       %{proxy_leg_tls: true}
     )
+  end
+
+  # The answer to a head that passed `@max_request_head_bytes` before it was
+  # complete, on either leg. `431` is only honest once there are header
+  # fields; when the request line itself never ended inside the cap, the
+  # method or the target is what is oversized, and that is a `400`
+  # (`Http1Head.head_too_large_kind/1`, the split `H1PoolForwarder` and the
+  # reverse door make). The head is read to its end before authentication,
+  # so this loop is where an oversized head now stops, for a client the
+  # address would have authenticated as well.
+  defp refuse_oversized_head(socket, buffer) do
+    case Http1Head.head_too_large_kind(buffer) do
+      :header_fields ->
+        ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
+
+      :request_line ->
+        ProxyHelpers.send_error_response(socket, 400, "Bad Request")
+    end
   end
 
   # ssl-flavored twin of read_more_request_head/2 (the :inet variant).
@@ -1342,10 +1378,15 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             remaining_data: remaining_data,
             connection_id: connection_id,
             client_ip: client_ip,
-            user_id: nil,
+            user_id: Map.get(ip_auth_info, :proxy_user_id),
             # Connection-level attribution from the IP auth above.
             ip_auth_info: ip_auth_info,
-            auth_info: %{},
+            # The same identity goes to the codec, as it does on HTTP/1.1 and
+            # on the TLS leg. Handed an empty map, every exchange of an
+            # address-authenticated connection was anonymous: no proxy user
+            # on the row, no recording opt-out, no pinned rule version, and
+            # the test-control headers refused for want of a proxy user.
+            auth_info: ip_auth_info,
             authenticate_first_headers: is_nil(tenant_id),
             socket_type: :gen_tcp,
             settings_sent: false
@@ -1381,6 +1422,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         {:sync_socket, socket, :gen_tcp}
       )
 
+      # The first bytes of the head are `initial_data`: its one budget starts
+      # here (see `start_plain_head_deadline/0`).
+      start_plain_head_deadline()
       do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts)
     end
   end
@@ -1454,52 +1498,64 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   defp tls_record_prefix?(<<0x16>>), do: true
   defp tls_record_prefix?(_), do: false
 
-  # Resolve tenant_id for streaming dispatch. IP-only first; if that yields
-  # nothing, parse the request head from `initial_data` and retry with headers
-  # (covers Proxy-Authorization tenants). A partial-head case returns
+  # Resolve tenant_id for streaming dispatch from the request head in
+  # `initial_data` and the source address. A partial-head case returns
   # `:incomplete` (the full head wasn't present yet).
   @doc false
   # Resolve the tenant for streaming dispatch and classify the outcome. Three
   # results:
   #   * `{tenant_id, user_id, info}` — authenticated.
   #   * `:unauthenticated` — the FULL request head was present and no tenant
-  #     resolved. Definitive: safe to reject with 407 at the front door.
-  #   * `:incomplete` — the head wasn't fully present in `initial_data`, so a
-  #     `Proxy-Authorization` tenant could not be read yet (IP-only auth also
-  #     missed). NOT definitive — a valid header-authed tenant may still be in
-  #     the unread bytes, so callers MUST NOT 407 this case.
+  #     resolved, or the head carries a credential and the source is over the
+  #     failed-auth threshold, in which case the credential was not verified.
+  #     Definitive: safe to reject at the front door, with the 407 or 429
+  #     `send_unauthenticated_streaming_response/2` picks.
+  #   * `:incomplete` — the head wasn't fully present in `initial_data`, so
+  #     whether the client presents a `Proxy-Authorization` is not known yet.
+  #     NOT definitive — a valid header-authed tenant may still be in the
+  #     unread bytes, so callers MUST NOT 407 this case. The address is not
+  #     consulted either: a presented credential is evaluated before it
+  #     (`Authenticator.authenticate/2`), and authenticating a registered
+  #     address here would serve its user before the credential was read.
   # Exposed for unit testing.
   def authenticate_for_streaming(initial_data, real_client_ip) do
-    # Try IP-only first; on miss, peek headers from `initial_data` and retry.
     # `Authenticator.authenticate/2` expects a header map (not a list), and
-    # `verify_both_auth` is invoked even on IP hits to validate any present
-    # `Proxy-Authorization` header against the bound user — so peeking
-    # headers up-front is the right shape for both `:ip`-only and `:both`-
-    # mode tenants.
+    # reads a present `Proxy-Authorization` before it looks at the address —
+    # so the headers are peeked up-front for every tenant, address-only ones
+    # included.
     case peek_request_headers(initial_data) do
       {:ok, headers} ->
-        case Authenticator.authenticate(headers, real_client_ip) do
-          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
-            {tenant_id, user_id, info}
+        if credential_check_blocked?(headers, real_client_ip) do
+          :unauthenticated
+        else
+          case Authenticator.authenticate(headers, real_client_ip) do
+            {:ok, user_id, %{tenant_id: tenant_id} = info} ->
+              {tenant_id, user_id, info}
 
-          _ ->
-            :unauthenticated
+            _ ->
+              :unauthenticated
+          end
         end
 
       :incomplete ->
-        case Authenticator.authenticate(%{}, real_client_ip) do
-          {:ok, user_id, %{tenant_id: tenant_id} = info} ->
-            {tenant_id, user_id, info}
-
-          _ ->
-            :incomplete
-        end
+        :incomplete
 
       {:error, _reason} = error ->
         # Head exceeded the security limits (too many / oversized headers) —
         # surface it so the dispatcher can refuse with 431 before auth.
         error
     end
+  end
+
+  # A source over the failed-auth threshold does not get the credential it
+  # presents verified: the answer would tell it whether a guess was right,
+  # and every check costs a Bcrypt round or a database read. `CONNECT`
+  # (`process_request/3`) and h2c (`Http2Handler`) refuse in the same order.
+  # Only a request that carries a credential is gated: one without verifies
+  # nothing, and an address-authenticated client may share its address with
+  # the source that failed.
+  defp credential_check_blocked?(headers, client_ip) do
+    Map.has_key?(headers, "proxy-authorization") and AuthRateLimiter.blocked?(client_ip)
   end
 
   @doc """
@@ -1628,16 +1684,19 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         # an IP already over the failure threshold is refused with 429, all
         # other unauthenticated requests record a failure and get 407. Without
         # the `blocked?/1` check the front door could only ever return 407, so a
-        # brute-force source was never rate-limited (Stage 1, Route 2b).
+        # brute-force source was never rate-limited (Stage 1, Route 2b). A
+        # blocked source that presented a credential arrives here with it
+        # unverified (`credential_check_blocked?/2`).
         send_unauthenticated_streaming_response(socket, real_client_ip)
         ProxyHelpers.close_socket(socket)
         :handled
 
       :incomplete ->
-        # Route 2a: the request head wasn't fully present in `initial_data`, so a
-        # Proxy-Authorization tenant couldn't be resolved (IP auth also missed).
-        # Read more of the head from the socket and retry. Bounded by the
-        # head-size cap so a slow or oversized head can't stall or DoS.
+        # Route 2a: the request head wasn't fully present in `initial_data`, so
+        # nothing could be authenticated yet: a Proxy-Authorization may be in
+        # the unread bytes, and it is read before the address is. Read more
+        # of the head from the socket and retry. Bounded by the head-size cap
+        # so a slow or oversized head can't stall or DoS.
         handle_incomplete_streaming_head(socket, initial_data, real_client_ip, opts)
 
       {tenant_id, user_id, auth_info} ->
@@ -1685,7 +1744,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
         end
 
       {:error, :head_too_large} ->
-        ProxyHelpers.send_error_response(socket, 431, "Request Header Fields Too Large")
+        refuse_oversized_head(socket, initial_data)
         ProxyHelpers.close_socket(socket)
         :handled
 
@@ -1708,6 +1767,9 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
          auth_info,
          extra_ctx \\ %{}
        ) do
+    # The head is complete, or the connection would not be here.
+    clear_plain_head_deadline()
+
     # Both streaming H1 entries (plain and the TLS leg) authenticate per
     # request and meet here; the tag lets disabling the tenant close this
     # connection (ConnectionTracker.close_tenant/2).
@@ -1867,18 +1929,58 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   # door's raw recv; `:gen_tcp.recv(socket, 0, _)` blocks for at least one byte
   # or a timeout, so the caller's retry loop always makes progress or terminates.
   defp read_more_request_head(socket, buffer) do
-    if byte_size(buffer) >= @max_request_head_bytes do
-      {:error, :head_too_large}
-    else
-      :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
-      timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    remaining = plain_head_remaining()
 
-      case :gen_tcp.recv(socket, 0, timeout) do
-        {:ok, more} -> {:ok, buffer <> more}
-        {:error, _reason} = error -> error
-      end
+    cond do
+      byte_size(buffer) >= @max_request_head_bytes ->
+        {:error, :head_too_large}
+
+      remaining <= 0 ->
+        {:error, :head_timeout}
+
+      true ->
+        :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+
+        case :gen_tcp.recv(socket, 0, remaining) do
+          {:ok, more} -> {:ok, buffer <> more}
+          {:error, _reason} = error -> error
+        end
     end
   end
+
+  # The plain leg's twin of `start_head_deadline/0`: the first request head
+  # of a connection gets ONE budget, `initial_request_timeout_ms` from the
+  # moment its first bytes are in hand, whichever path reads the rest of it
+  # (the streaming dispatcher's retry loop, or the parse front door a
+  # `CONNECT` takes). A fresh timeout per read let an unauthenticated client
+  # hold its connection by sending a little inside each one. Its own key, so
+  # a TLS leg that follows on this process (a decrypted `CONNECT` tunnel)
+  # never meets a deadline that belonged to the plain head before it.
+  defp start_plain_head_deadline do
+    budget_ms = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    Process.put(:plain_leg_head_deadline, System.monotonic_time(:millisecond) + budget_ms)
+    :ok
+  end
+
+  # Cleared once the first head is complete: the later heads of a keep-alive
+  # connection on the parse path are timed from their own first read.
+  defp clear_plain_head_deadline do
+    Process.delete(:plain_leg_head_deadline)
+    :ok
+  end
+
+  # What is left of the budget; the whole of it when no first head is being
+  # read. May be zero or negative.
+  defp plain_head_remaining do
+    case Process.get(:plain_leg_head_deadline) do
+      nil -> ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+      deadline -> deadline - System.monotonic_time(:millisecond)
+    end
+  end
+
+  # As a `recv` timeout: never negative. Zero makes the read answer
+  # `{:error, :timeout}` at once unless the bytes are already there.
+  defp plain_head_timeout, do: max(plain_head_remaining(), 0)
 
   defp dispatch_after_inbound_check(
          socket,
@@ -2025,6 +2127,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
         Logger.debug("Parsed request: #{inspect(request_data_with_protocol, pretty: true)}")
 
+        clear_plain_head_deadline()
         process_request(socket, request_data_with_protocol, connection_id)
 
       {:error, :timeout} ->
@@ -2122,7 +2225,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           # fragmentation under load. Read more data from the socket and retry.
           # Socket may be in :http_bin mode (set by handle_http1_connection),
           # so switch to :raw to get binary data for concatenation.
-          timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+          timeout = plain_head_timeout()
           :inet.setopts(socket, [{:packet, :raw}])
 
           case :gen_tcp.recv(socket, 0, timeout) do
@@ -2148,7 +2251,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Read HTTP request headers from socket (body reading deferred until after auth)
   defp read_http_request_headers_from_socket(socket, connection_id, client_ip) do
-    timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
+    timeout = plain_head_timeout()
 
     # Increase packet size limit for long URIs (WebSocket requests with many query params)
     :inet.setopts(socket, [{:packet_size, 65_536}])
@@ -2301,7 +2404,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
   end
 
   defp read_headers_acc(socket, headers, connection_id, count, max_count, max_size) do
-    headers_timeout = ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 10_000)
+    # Each header line has its own timeout, inside what is left of the first
+    # head's one budget (the whole budget when this is a later head).
+    headers_timeout =
+      min(ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 10_000), plain_head_timeout())
 
     # Check if we've exceeded the header count limit
     if count >= max_count do
@@ -2982,100 +3088,4 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
 
   # Removed record_connect_response_async and record_connection_failure_async
   # We don't record CONNECT requests/responses anymore since they're just tunnel setup
-
-  # Parse PROXY protocol v1 header
-  # Format: PROXY TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
-  defp read_proxy_protocol_header(socket) do
-    # Read just enough to check for "PROXY " (6 bytes)
-    case :gen_tcp.recv(socket, 6, 100) do
-      {:ok, <<"PROXY ">>} ->
-        # It's a PROXY header, read the rest of the line
-        case read_proxy_line(socket) do
-          {:ok, line} ->
-            parse_proxy_v1_header(line)
-
-          {:error, _} ->
-            {:error, :invalid_proxy_header}
-        end
-
-      {:ok, other} ->
-        # Not a PROXY header, and we have already consumed 6 bytes of whatever
-        # the client actually sent — put them back before anyone else reads.
-        # Dropping them left protocol detection looking at a TLS ClientHello
-        # with its record header missing, which classifies as :http1 and
-        # answers the handshake with a plaintext 400 (the client reports
-        # `{:unsupported_record_type, 72}`); plain H1 lost its method just
-        # as silently.
-        restore_sniffed_bytes(socket, other)
-        Logger.warning("Expected PROXY protocol header but got regular data")
-        {:error, :no_proxy_header}
-
-      {:error, :timeout} ->
-        # Nothing to restore: a byte-counted `recv` that times out leaves the
-        # bytes it did receive in the socket buffer for the next read.
-        {:error, :no_proxy_header}
-
-      {:error, _reason} ->
-        {:error, :no_proxy_header}
-    end
-  end
-
-  # Best-effort: an unrecv only fails on a socket that is already unusable, and
-  # the caller's next read fails with it, so there is nothing to salvage beyond
-  # saying why the connection became unclassifiable.
-  defp restore_sniffed_bytes(socket, bytes) do
-    case :gen_tcp.unrecv(socket, bytes) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "[PROXY protocol] failed to restore #{byte_size(bytes)} sniffed bytes: " <>
-            "#{inspect(reason)} — this connection can no longer be classified"
-        )
-
-        :ok
-    end
-  end
-
-  defp read_proxy_line(socket) do
-    # Read until we find \r\n
-    read_proxy_line_acc(socket, <<>>)
-  end
-
-  defp read_proxy_line_acc(socket, acc) do
-    case :gen_tcp.recv(socket, 1, 1000) do
-      {:ok, <<"\r">>} ->
-        case :gen_tcp.recv(socket, 1, 1000) do
-          {:ok, <<"\n">>} ->
-            {:ok, acc}
-
-          _ ->
-            {:error, :invalid_line_ending}
-        end
-
-      {:ok, byte} ->
-        read_proxy_line_acc(socket, <<acc::binary, byte::binary>>)
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp parse_proxy_v1_header(data) do
-    # Parse: TCP4 <src_ip> <dst_ip> <src_port> <dst_port>\r\n
-    case String.split(data, [" ", "\r\n"], parts: 6) do
-      ["TCP4", src_ip, _dst_ip, _src_port, _dst_port | _] ->
-        Logger.debug("PROXY protocol v1: Client IP #{src_ip}")
-        {:ok, src_ip}
-
-      ["TCP6", src_ip, _dst_ip, _src_port, _dst_port | _] ->
-        Logger.debug("PROXY protocol v1 (IPv6): Client IP #{src_ip}")
-        {:ok, src_ip}
-
-      _ ->
-        Logger.warning("Invalid PROXY protocol header format")
-        {:error, :invalid_proxy_header}
-    end
-  end
 end

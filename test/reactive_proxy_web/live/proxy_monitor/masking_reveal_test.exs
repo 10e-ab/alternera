@@ -1021,6 +1021,124 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     end
   end
 
+  describe "replay modal, sending masked values" do
+    # The modal holds the recorded values of masked rows server-side and sends
+    # them. A viewer who may not see them may still replay them, to where
+    # they were recorded for: the recorded scheme, host and port.
+    setup ctx do
+      body = ~s({"card": "#{@card}", "note": "lunch"})
+
+      with_body =
+        exchange(ctx.tenant, %{
+          method: "POST",
+          request_storage_type: :inline_text,
+          request_text_body: body,
+          request_body_size: byte_size(body),
+          request_content_type: "application/json"
+        })
+
+      {:ok, ex: exchange(ctx.tenant, %{method: "GET"}), with_body: with_body}
+    end
+
+    defp modal(view), do: assigns_of(view, "monitor-replay-modal")
+
+    defp change_form(view, params) do
+      view
+      |> with_target("#monitor-replay-modal")
+      |> render_change("form_changed", Map.merge(%{"mode" => "direct"}, params))
+    end
+
+    defp change_url(view, url), do: change_form(view, %{"_target" => ["url"], "url" => url})
+
+    # Unchecks the rows named: an unchecked row is absent from the form.
+    defp uncheck_headers(view, names) do
+      rows =
+        for {row, index} <- Enum.with_index(modal(view).headers),
+            row.key not in names,
+            into: %{},
+            do:
+              {Integer.to_string(index), %{"enabled" => "true", "key" => row.key, "value" => ""}}
+
+      change_form(view, %{"_target" => ["headers"], "headers" => rows, "url" => modal(view).url})
+    end
+
+    # `{started?, html}`. A send that starts notes how it is routed in
+    # `replay_summary` before the request leaves, and the answer (here an
+    # error at once: the hosts do not resolve) leaves the note alone; a
+    # refused send clears it.
+    defp send_replay(view) do
+      html = view |> with_target("#monitor-replay-modal") |> render_click("send_replay", %{})
+      {modal(view).replay_summary != nil, html}
+    end
+
+    test "a log viewer is refused a replay to another host", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      open_replay(view, ctx.ex)
+      change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
+
+      assert {false, html} = send_replay(view)
+      assert modal(view).response_error =~ "masked"
+      assert html =~ "reveal.example.test"
+      refute html =~ @bearer
+      refute html =~ @param
+    end
+
+    test "nor to the recorded host on another scheme or port", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      open_replay(view, ctx.ex)
+
+      for url <- [
+            "http://reveal.example.test/pay?token=#{@mask}",
+            "https://reveal.example.test:8443/pay?token=#{@mask}"
+          ] do
+        change_url(view, url)
+        assert {false, _html} = send_replay(view)
+      end
+    end
+
+    test "a log viewer replays to the recorded host, on any path", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      open_replay(view, ctx.ex)
+
+      assert {true, _html} = send_replay(view)
+
+      change_url(view, "https://REVEAL.example.test:443/other/path?token=#{@mask}")
+      assert {true, _html} = send_replay(view)
+    end
+
+    test "another host is allowed once no masked value would be sent", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      open_replay(view, ctx.ex)
+
+      # The masked query parameter is taken out of the URL; the masked header
+      # is still checked.
+      change_url(view, "https://elsewhere.example.test/pay?room=shown-param")
+      assert {false, _html} = send_replay(view)
+
+      uncheck_headers(view, ["Authorization"])
+      assert {true, _html} = send_replay(view)
+    end
+
+    test "a body with masked content is not sent to another host", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      open_replay(view, ctx.with_body)
+
+      change_url(view, "https://elsewhere.example.test/pay?room=shown-param")
+      uncheck_headers(view, ["Authorization"])
+
+      assert modal(view).body_lock == :masked
+      assert {false, _html} = send_replay(view)
+    end
+
+    test "a viewer who may see masked values replays anywhere", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      open_replay(view, ctx.with_body)
+      change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
+
+      assert {true, _html} = send_replay(view)
+    end
+  end
+
   describe "replay modal, the response" do
     @resp_bearer "Bearer resp-sekrit"
 

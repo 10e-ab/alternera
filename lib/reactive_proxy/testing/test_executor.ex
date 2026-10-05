@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   }
 
   alias ReactiveProxy.Testing.{
+    ExecutionRedaction,
     MockCompressionCache,
     Test,
     TestExecutionBuffer,
@@ -598,7 +599,9 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         tenant_assertion_ignore_patterns(tenant_id)
       )
 
-    case evaluate_request_assertions(test, request, structure) do
+    evaluated = evaluate_request_assertions(test, request, structure)
+
+    case withhold_credential_values(evaluated, request) do
       {:ok, results} ->
         Logger.debug(
           "[TestExecutor] Mock request assertions passed for test: #{test.name || test.id} (#{length(results)} assertions)"
@@ -617,13 +620,27 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     end
   rescue
     e ->
+      credentials? = ExecutionRedaction.carries_credentials?(request)
+
       Logger.error(
         "[TestExecutor] Mock request assertion evaluation crashed for test " <>
           "#{test.name || test.id} — serving the mock anyway: " <>
-          Exception.format(:error, e, __STACKTRACE__)
+          ExecutionRedaction.format_crash(e, __STACKTRACE__, credentials?)
       )
 
       {true, :error, []}
+  end
+
+  # The assertions ran on the real request. What leaves the evaluation — the
+  # failure log lines, the mock's metadata, the execution row — carries
+  # verdicts only when the request is one that carries credentials: a failing
+  # body assertion reports the body it saw as `actual`.
+  defp withhold_credential_values({verdict, results}, request) do
+    if ExecutionRedaction.carries_credentials?(request) do
+      {verdict, ExecutionRedaction.assertion_results(results)}
+    else
+      {verdict, results}
+    end
   end
 
   # `reason` is whatever the assertion evaluator returned: a string for simple
@@ -806,6 +823,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # variable substitutions without reloading the test resource — the
     # streaming spy path consumes this directly so the hot path doesn't
     # hit Ash.get/2 at HEADERS-arrival time.
+    # `redact_credentials` is the request's mark, copied here because this
+    # map is all that is left of the request when the response arrives: the
+    # codec hands it to `SpyInjection.evaluate/4`, which passes the mark on to
+    # evaluate_assertions_post_response/6.
     {:spy_and_continue,
      %{
        test_id: test.id,
@@ -813,7 +834,8 @@ defmodule ReactiveProxy.Testing.TestExecutor do
        assertions: test.assertions,
        environment_id: Map.get(test, :environment_id),
        tenant_id: tenant_id,
-       request_snapshot: build_request_snapshot(request)
+       request_snapshot: build_request_snapshot(request),
+       redact_credentials: ExecutionRedaction.carries_credentials?(request)
      }}
   end
 
@@ -847,6 +869,11 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   - `response` - The response data map (including status, headers, body, response_time_us)
   - `response_time_us` - The time taken to receive the response
   - `tenant_id` - The tenant ID for multi-tenancy
+  - `opts` - `redact_credentials: true` for a request that carries
+    credentials (an auth-profile token fetch). A `request` that still has the
+    mark on its `auth_info` needs no option. The assertions are evaluated on
+    the real request and response either way; the results returned and
+    logged then hold verdicts without the values that were compared.
 
   ## Returns
 
@@ -857,7 +884,14 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   The caller should handle recording the execution asynchronously to avoid blocking the response.
   """
-  def evaluate_assertions_post_response(test, request, response, response_time_us, tenant_id) do
+  def evaluate_assertions_post_response(
+        test,
+        request,
+        response,
+        response_time_us,
+        tenant_id,
+        opts \\ []
+      ) do
     start_time = System.monotonic_time(:microsecond)
 
     Logger.debug("[TestExecutor] Evaluating assertions for test: #{test.name || test.id}")
@@ -900,6 +934,17 @@ defmodule ReactiveProxy.Testing.TestExecutor do
         variables: variables,
         global_ignore_fields: tenant_assertion_ignore_patterns(tenant_id)
       )
+
+    # Withheld before anything reads the results: the log lines below, the
+    # `reactive-proxy-test-failure-reason` header the codec builds from the
+    # return value, and the execution row all take them from here.
+    assertion_results =
+      if Keyword.get(opts, :redact_credentials, false) or
+           ExecutionRedaction.carries_credentials?(request) do
+        ExecutionRedaction.assertion_results(assertion_results)
+      else
+        assertion_results
+      end
 
     evaluation_duration = System.monotonic_time(:microsecond) - start_time
 
@@ -1641,7 +1686,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   defp build_request_snapshot(request) do
     body = request[:body]
 
-    %{
+    snapshot = %{
       method: request[:method],
       path: request[:path],
       host: request[:host],
@@ -1649,8 +1694,19 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       headers: sanitize_headers(request[:headers] || %{}),
       body: truncate_body_for_snapshot(body),
       body_truncated: is_binary(body) && byte_size(body) > 10_000,
+      body_redacted: false,
       timestamp: DateTime.utc_now()
     }
+
+    # The body of a request that carries credentials is where they are. The
+    # snapshot keeps what identifies the request and says why the body is
+    # missing; `TestExecutionRecorder` reads the same flag to withhold the
+    # rest of the execution's values.
+    if ExecutionRedaction.carries_credentials?(request) do
+      ExecutionRedaction.request_snapshot(snapshot)
+    else
+      snapshot
+    end
   end
 
   defp sanitize_headers(headers) do
