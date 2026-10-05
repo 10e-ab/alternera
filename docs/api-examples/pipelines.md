@@ -211,7 +211,7 @@ section Conditions, lists every type and operator.
 
 | Plugin id       | Settings |
 |-----------------|----------|
-| `rewrite`       | `direction` (`request` or `response`, required) and `rewrites`: on the request a list of `protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`, `rewrite` and `query` rewrites (each naming its `type`), on the response `headers` only |
+| `rewrite`       | `direction` (`request` or `response`, required) and `rewrites`: on the request a list of `protocol`, `rewrite_host`, `rewrite_url` (a `target_url`), `headers`, `path`, `rewrite` and `query` rewrites (each naming its `type`), on the response `headers` only |
 | `transform`     | `direction` (`request` or `response`, required) and `actions`: a list of body actions (`replace`, `append`, `prepend`, `regex_replace`, `json_set`, `json_remove`, `json_merge`) with the fields each reads and no `type` |
 | `configuration` | `retry_policy`, `timeout_ms`, `protocol_preference` |
 

@@ -6,8 +6,8 @@ defmodule ReactiveProxy.Plugins.Rewrite do
       %{"direction" => "request", "rewrites" => [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}]}
 
   On the request a step takes the types `Transform.Head` applies:
-  `protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`,
-  `rewrite` and `query`. On the response it takes `headers` only: a
+  `protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`, `rewrite`
+  and `query`. On the response it takes `headers` only: a
   response has no host, path or query of its own. A body action
   belongs in a Transform step (`Plugins.Transform`).
 
@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   message head as they stand: header names, which must be field names
   (RFC 9110 §5.1 tokens), and a rewritten path, which may carry neither a
   space nor a control character. Either would change where a line of the
-  head ends or what it means to the upstream that reads it. A step stored
+  head ends or what it means to the upstream that reads it. A
+  `rewrite_url` target must be an absolute `http` or `https` URL with a
+  host, for the same reason. A step stored
   before the checks existed is refused when its pipeline is prepared and
   skipped as unavailable. `H1PoolForwarder` applies the same two checks
   when it rebuilds a request.
@@ -39,7 +41,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   @shape %{name: "Rewrite", key: :rewrites, noun: "rewrite"}
 
-  @request_types ~w(protocol rewrite_host rewrite_url url headers path rewrite query)
+  @request_types ~w(protocol rewrite_host rewrite_url headers path rewrite query)
   @response_types ~w(headers)
 
   @doc "The rewrite types a step takes on `direction`."
@@ -114,6 +116,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
       "headers" -> header_name_problem(transformation)
       "path" -> path_problem(value(transformation, "value", :value))
       "rewrite" -> path_problem(value(transformation, "new_path", :new_path))
+      "rewrite_url" -> url_problem(value(transformation, "target_url", :target_url))
       _other -> nil
     end
   end
@@ -149,6 +152,25 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   end
 
   defp path_problem(_path), do: nil
+
+  defp url_problem(url) when is_binary(url) and url != "" do
+    cond do
+      String.match?(url, ~r/[\x00-\x20\x7F]/) ->
+        "URL #{inspect(url)} carries a space or a control character"
+
+      match?(
+        %URI{scheme: scheme, host: host}
+        when scheme in ["http", "https"] and host not in [nil, ""],
+        URI.parse(url)
+      ) ->
+        nil
+
+      true ->
+        "URL #{inspect(url)} is not an absolute http or https URL with a host"
+    end
+  end
+
+  defp url_problem(_url), do: "a URL rewrite needs a target_url"
 
   defp value(transformation, key, atom_key) do
     Map.get(transformation, key) || Map.get(transformation, atom_key)

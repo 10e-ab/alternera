@@ -395,10 +395,12 @@ the Add Step picker offers.
   the direction, the entry's noun and its 1-based position
   (`request rewrite 2: …`, `response action 1: …`). A request
   Rewrite step takes the types `Plugins.Transform.Head` applies
-  (`protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`,
+  (`protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`,
   `rewrite`, `query`), a response one `headers` only; the type is checked
   first, then the entry by `Plugins.Transform.Transformation.changeset/2`,
-  then the head grammar above. A Transform action is refused when it
+  then the head grammar above; a `rewrite_url` target must also be an
+  absolute `http` or `https` URL with a host and no space or control
+  character. A Transform action is refused when it
   carries a `type` and checked by `Plugins.Transform.Body.validate/1`.
   Rewrite exports `request/3` and `response/3`, which run
   `Plugins.Transform.Head`, and its `requirements/1` names `:request` for

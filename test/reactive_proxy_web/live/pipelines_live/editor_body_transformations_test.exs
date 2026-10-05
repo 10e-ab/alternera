@@ -308,6 +308,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       refute has_element?(view, "#pipeline-step-1-body-transformation-cost-note")
     end
 
+    test "is shown once, under the first Transform step with an action", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, %{"request" => [@append], "response" => [@append]})
+
+      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-step-0-body-transformation-cost-note")
+      refute has_element?(view, "#pipeline-step-1-body-transformation-cost-note")
+
+      # Without the first step's action, the second step carries it.
+      view |> element("#pipeline-step-0-remove") |> render_click()
+      assert has_element?(view, "#pipeline-step-0-body-transformation-cost-note")
+    end
+
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

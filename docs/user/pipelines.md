@@ -181,8 +181,9 @@ forwarded:
 |---------------------|-------------------------------------------------------------|
 | Protocol Rewrite    | Target protocol HTTP or HTTPS                               |
 | Host Rewrite        | **Target host**, e.g. `localhost:8089`; one per step        |
+| URL Rewrite         | **Target URL**, e.g. `https://staging.example.com/api/v2`; one per step |
 | Header Manipulation | **Add** and **Modify** (a name and a value per row), **Remove** (a name per row) |
-| Path Transformation | **New path** — the path is replaced by this literal value    |
+| Path Rewrite        | **New path** — the path is replaced by this literal value    |
 | Query Parameters    | Add, modify and remove query parameters, like headers        |
 
 What each one does exactly:
@@ -196,6 +197,14 @@ What each one does exactly:
   that ends in 443 such as 8443, is dialled over HTTPS. Picking it a
   second time in one step is refused at once with "Only one host rewrite
   is allowed per step".
+- **URL Rewrite** sends the request to another URL: its scheme, host,
+  port, path and query replace the request's, and the `Host` header takes
+  the new host (with the port unless it is the scheme's default),
+  keeping the name's casing as the client sent it. The target has to be
+  an absolute `http` or `https` URL with a host and no space or control
+  character, or the pipeline is refused. Picking it a second time in one
+  step is refused at once with "Only one URL rewrite is allowed per
+  step".
 - **Header Manipulation** runs Add, then Remove, then Modify. Add sets
   the header under the exact name you type, so an existing header with
   different casing is left in place next to it. Modify only changes a
@@ -210,10 +219,10 @@ What each one does exactly:
   step cannot change `Content-Length` or `Transfer-Encoding` of a
   request, in any casing: the body is forwarded as the client framed it,
   and such a change is ignored.
-- **Path Transformation** replaces the whole path with the literal you
-  type, adding the leading `/` if it is missing, and keeps the query
-  string. The field's placeholder text shows `$1`, but there are no
-  capture groups: the value is taken as written. It may not contain a
+- **Path Rewrite** replaces the whole path with the literal you type,
+  adding the leading `/` if it is missing, and keeps the query string.
+  There are no capture groups or placeholders: the value is taken as
+  written. It may not contain a
   space or a control character (write `%20` for a space); such a pipeline
   is refused with "carries a space or a control character".
 - **Query Parameters** Add sets a parameter, Remove drops it, and Modify
@@ -236,8 +245,8 @@ remove** body transformation the paths of that side's recorded body,
 such as `$.user.name`. Where a name matches a recorded one, the value
 field shows the recorded value as a hint, masked as the monitor masks it
 for you. Through the API, an MCP
-tool or an import a request Rewrite step can also carry `rewrite_url` (a full
-`target_url`), a `path` transformation with action `prefix`,
+tool or an import a request Rewrite step can also carry a `path` rewrite
+with action `prefix`,
 `strip_prefix` or `rewrite`, and a header `set`, which replaces a header
 case-insensitively.
 

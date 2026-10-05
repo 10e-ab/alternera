@@ -543,6 +543,52 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
       delete_pipeline(tenant.id, pipeline.id, api_key)
     end
 
+    test "rewrites the whole URL", %{tenant: tenant, api_key: api_key} do
+      target = test_server_url("/url-destination?via=rewrite")
+
+      {:ok, pipeline} =
+        create_pipeline(
+          tenant.id,
+          %{
+            name: "Test: Rewrite URL",
+            enabled: true,
+            host_pattern: "^localhost.*$",
+            priority: 1,
+            request_transformations: [%{"type" => "rewrite_url", "target_url" => target}]
+          },
+          api_key
+        )
+
+      wait_for_pipeline_propagation()
+
+      TestServer.add("/url-destination",
+        via: :get,
+        to: fn conn ->
+          [host] = Plug.Conn.get_req_header(conn, "host")
+
+          Plug.Conn.send_resp(
+            conn,
+            200,
+            "path=#{conn.request_path} query=#{conn.query_string} host=#{host}"
+          )
+        end
+      )
+
+      {response, test_id} =
+        SystemTestHelper.make_proxy_request(to: test_server_url("/old-url?page=2"))
+
+      %URI{host: host, port: port} = URI.parse(target)
+      assert response.status == 200
+      assert response.body == "path=/url-destination query=via=rewrite host=#{host}:#{port}"
+
+      exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
+      assert exchange != nil
+      assert exchange.status_code == 200
+      assert exchange.pipelines_applied
+
+      delete_pipeline(tenant.id, pipeline.id, api_key)
+    end
+
     test "rewrites path using legacy format", %{tenant: tenant, api_key: api_key} do
       {:ok, pipeline} =
         create_pipeline(

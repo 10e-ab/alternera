@@ -21,7 +21,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   (`%{request: [...], response: [...]}`, offered as completions for a JSON
   field), `name_hints` (`PipelinesLive.NameHints`: the source exchange's
   header and query parameter names, offered as completions for a name, with
-  their masked values shown as a value's placeholder) and `notify`.
+  their masked values shown as a value's placeholder), `body_note` (whether
+  this step shows the note on body transformation, true for the first
+  Transform step with an action only) and `notify`.
 
   Every text field reports as it is typed: its own `phx-change` (`change`,
   debounced 300 ms) inside the pipeline editor's form, whose payload names
@@ -69,6 +71,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # field it writes.
   @field_suffixes %{
     "target_host" => "target_host",
+    "target_url" => "target_url",
     "new_path" => "new_path",
     "field" => "field",
     "pattern" => "pattern",
@@ -94,6 +97,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
+      |> assign_new(:body_note, fn -> true end)
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
       # Read on every update: the note under the list follows the tenant
@@ -272,6 +276,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       {:noreply, assign(socket, :local_error, "Only one host rewrite is allowed per step")}
     else
       changed(socket, list ++ [new_row("host")])
+    end
+  end
+
+  defp add(socket, "url")
+       when socket.assigns.plugin == "rewrite" and socket.assigns.side == "request" do
+    list = transformations(socket.assigns)
+
+    if Enum.any?(list, &(&1["type"] == "rewrite_url")) do
+      {:noreply, assign(socket, :local_error, "Only one URL rewrite is allowed per step")}
+    else
+      changed(socket, list ++ [new_row("url")])
     end
   end
 
@@ -478,6 +493,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # The transformation a new row of each type starts as.
   defp new_row("protocol"), do: %{"type" => "protocol", "target_protocol" => "https"}
   defp new_row("host"), do: %{"type" => "rewrite_host", "target_host" => ""}
+  defp new_row("url"), do: %{"type" => "rewrite_url", "target_url" => ""}
   defp new_row("path"), do: %{"type" => "rewrite", "new_path" => ""}
   defp new_row("query"), do: %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
 
@@ -497,8 +513,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     [
       {"Protocol Rewrite", "protocol"},
       {"Host Rewrite", "host"},
+      {"URL Rewrite", "url"},
       {"Header Manipulation", "headers"},
-      {"Path Transformation", "path"},
+      {"Path Rewrite", "path"},
       {"Query Parameters", "query"}
     ]
   end
@@ -532,6 +549,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp row_label(%{}), do: row_label(nil)
   defp row_label("protocol"), do: "Protocol Rewrite"
   defp row_label("rewrite_host"), do: "Host Rewrite"
+  defp row_label("rewrite_url"), do: "URL Rewrite"
   defp row_label("headers"), do: "Headers"
   defp row_label("rewrite"), do: "Path Rewrite"
   defp row_label("query"), do: "Query Parameters"
@@ -643,6 +661,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       </div>
 
       <.body_transformation_note
+        :if={@body_note}
         id_prefix={@prefix}
         side={@side}
         transformations={@rows}
@@ -748,6 +767,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     """
   end
 
+  defp row_fields(%{transformation: %{"type" => "rewrite_url"}} = assigns) do
+    ~H"""
+    <.text_field
+      id_prefix={@id_prefix}
+      suffix="target_url"
+      value={@transformation["target_url"] || ""}
+      target={@target}
+      class={@input_class}
+      aria-label="Target URL"
+      placeholder="Target URL (e.g., https://staging.example.com/api/v2)"
+    />
+    <p id={"#{@id_prefix}-target_url-hint"} class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      Sends the request to this URL: its scheme, host, port, path and query replace the
+      request's, and the Host header follows.
+    </p>
+    """
+  end
+
   defp row_fields(%{transformation: %{"type" => "rewrite"}} = assigns) do
     ~H"""
     <.text_field
@@ -757,8 +794,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       target={@target}
       class={@input_class}
       aria-label="New path"
-      placeholder="New path (e.g., /api/v2$1)"
+      placeholder="New path (e.g., /api/v2/orders)"
     />
+    <p id={"#{@id_prefix}-new_path-hint"} class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      Replaces the whole path with this value as written; the query string is kept.
+    </p>
     """
   end
 

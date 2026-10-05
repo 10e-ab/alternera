@@ -239,6 +239,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
              )
     end
 
+    test "a URL Rewrite sends the preview to the target URL; Path Rewrite explains itself",
+         ctx do
+      {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id)
+
+      add_transformation(view, 0, "request", "url")
+      assert has_element?(view, "#pipeline-step-0-request-0-target_url-hint")
+
+      type_into(
+        view,
+        "pipeline-step-0-request-0-target_url",
+        "https://staging.example.test/v2?x=1"
+      )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-url[data-changed='true']",
+               "https://staging.example.test/v2?x=1"
+             )
+
+      add_transformation(view, 0, "request", "path")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-0-request-1-new_path-hint",
+               "query string is kept"
+             )
+
+      refute render(view) =~ "$1"
+    end
+
     test "a JSON field offers the source exchange's JSON paths of its side", ctx do
       {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id, "transform")
 

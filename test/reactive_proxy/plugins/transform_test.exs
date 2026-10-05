@@ -73,8 +73,27 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
   describe "Rewrite types" do
     test "on the request: every head type Transform.Head applies" do
-      for type <- ~w(protocol rewrite_host rewrite_url url headers path rewrite query) do
+      for type <- ~w(protocol rewrite_host headers path rewrite query) do
         assert {:ok, _} = Rewrite.init(request([%{"type" => type}])), type
+      end
+
+      url = %{"type" => "rewrite_url", "target_url" => "https://staging.example.com/v2"}
+      assert {:ok, _} = Rewrite.init(request([url]))
+
+      assert {:error, [message]} = Rewrite.init(request([%{"type" => "url"}]))
+      assert message =~ ~s{"url" is not a rewrite on the request}
+    end
+
+    test "a URL rewrite needs an absolute http(s) URL with a host" do
+      for {target, expected} <- [
+            {nil, "a URL rewrite needs a target_url"},
+            {"/v2/orders", "is not an absolute http or https URL with a host"},
+            {"ftp://files.example.com/x", "is not an absolute http or https URL with a host"},
+            {"https://example.com/a b", "carries a space or a control character"}
+          ] do
+        rewrite = %{"type" => "rewrite_url", "target_url" => target}
+        assert {:error, [message]} = Rewrite.init(request([rewrite])), inspect(target)
+        assert message =~ expected
       end
     end
 

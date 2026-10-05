@@ -91,9 +91,6 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     dispatch_transformation(data, transformation_type, transformation, type)
   end
 
-  defp dispatch_transformation(data, "url", transformation, _type),
-    do: apply_url_transformations(data, transformation)
-
   defp dispatch_transformation(data, "headers", transformation, type),
     do: apply_header_transformations(data, transformation, type)
 
@@ -107,6 +104,9 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     do: apply_query_transformations(data, transformation)
 
   defp dispatch_transformation(data, "rewrite_host", transformation, _type),
+    do: apply_url_transformations(data, transformation)
+
+  defp dispatch_transformation(data, "rewrite_url", transformation, _type),
     do: apply_url_transformations(data, transformation)
 
   defp dispatch_transformation(data, "protocol", transformation, _type),
@@ -242,26 +242,30 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   defp https_port?(port) when port > 8000, do: rem(port, 1000) == 443
   defp https_port?(_port), do: false
 
+  # Sends the request to another URL: scheme, host, port, path and query all
+  # come from `target_url`, and the Host header follows the host (with the
+  # port unless it is the scheme's default), replacing the client's in
+  # whatever case it was sent. `Plugins.Rewrite` refuses a target that is
+  # not an absolute http(s) URL with a host, so one that reaches here is.
   defp rewrite_url(request, target_url) do
     uri = URI.parse(target_url)
+    scheme = uri.scheme || "http"
+    default_port? = uri.port == URI.default_port(scheme)
+    host_value = if default_port?, do: uri.host, else: "#{uri.host}:#{uri.port}"
 
-    request
-    |> Map.put(:url, target_url)
-    |> Map.put(:scheme, uri.scheme || "http")
-    |> Map.put(:host, uri.host)
-    |> Map.put(:port, uri.port)
-    |> Map.put(:path, uri.path || "/")
-    |> Map.put(:query_string, uri.query)
-    |> update_in([:headers], fn headers ->
-      host_with_port =
-        if uri.port && uri.port not in [80, 443] do
-          "#{uri.host}:#{uri.port}"
-        else
-          uri.host
-        end
+    updated_request =
+      request
+      |> Map.put(:scheme, scheme)
+      |> Map.put(:host, host_value)
+      |> Map.put(:port, uri.port)
+      |> Map.put(:path, if(uri.path in [nil, ""], do: "/", else: uri.path))
+      |> Map.put(:query_string, uri.query)
+      |> Map.put(
+        :headers,
+        put_header_preserving_case(request[:headers] || %{}, "Host", host_value)
+      )
 
-      Map.put(headers || %{}, "Host", host_with_port)
-    end)
+    Map.put(updated_request, :url, HttpUtils.build_url(updated_request))
   end
 
   # Header Transformations

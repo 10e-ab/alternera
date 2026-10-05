@@ -64,6 +64,50 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
       assert result.headers["Host"] == "backend.internal"
     end
 
+    test "a URL rewrite takes scheme, host, port, path and query from the target" do
+      request = %{
+        url: "http://api.example.com:80/orders?page=2",
+        scheme: "http",
+        host: "api.example.com",
+        port: 80,
+        path: "/orders",
+        query_string: "page=2",
+        headers: %{"host" => "api.example.com", "accept" => "*/*"}
+      }
+
+      rewrite = %{
+        "type" => "rewrite_url",
+        "target_url" => "https://staging.example.com:8443/v2/orders?x=1"
+      }
+
+      result =
+        Transform.Head.apply_request_transformations(request, [
+          %{request_transformations: [rewrite]}
+        ])
+
+      assert result.url == "https://staging.example.com:8443/v2/orders?x=1"
+      assert result.scheme == "https"
+      assert result.port == 8443
+      assert result.path == "/v2/orders"
+      assert result.query_string == "x=1"
+      # The client's lowercase `host` key is replaced in place, never doubled.
+      assert result.headers == %{"host" => "staging.example.com:8443", "accept" => "*/*"}
+    end
+
+    test "a URL rewrite to the scheme's default port leaves the port out of Host" do
+      request = %{url: "http://a.example/x", host: "a.example", headers: %{"Host" => "a.example"}}
+      rewrite = %{"type" => "rewrite_url", "target_url" => "https://b.example"}
+
+      result =
+        Transform.Head.apply_request_transformations(request, [
+          %{request_transformations: [rewrite]}
+        ])
+
+      assert result.url == "https://b.example/"
+      assert result.path == "/"
+      assert result.headers == %{"Host" => "b.example"}
+    end
+
     test "host rewrite replaces the existing host header in place, preserving its case" do
       # Real inbound HTTP/1.1 requests carry a lowercase "host" header. The
       # rewrite must replace its VALUE without (a) leaving a duplicate key that

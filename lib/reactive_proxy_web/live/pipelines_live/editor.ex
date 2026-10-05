@@ -1056,6 +1056,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The one step that carries the note on what body transformation costs
+  # (or that it is off): the first Transform step with an action. The note
+  # is the same for every Transform step, so it is shown once.
+  defp body_note_index(steps) do
+    Enum.find_index(steps, fn step ->
+      step.plugin == "transform" and
+        match?([_ | _], (step.settings || %{})["actions"])
+    end)
+  end
+
   # The ordered step list with the Add step picker. A step whose plugin is
   # installed and licensed mounts that plugin's editor; any other stored step
   # is shown read-only with a note, and can only be moved or removed.
@@ -1072,6 +1082,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assigns
       |> assign(:available, Plugins.available())
       |> assign(:last, length(assigns.steps) - 1)
+      |> assign(:body_note_index, body_note_index(assigns.steps))
 
     ~H"""
     <div id="pipeline-steps">
@@ -1166,6 +1177,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 read_only={@read_only}
                 json_paths={@json_paths}
                 name_hints={@name_hints}
+                body_note={index == @body_note_index}
                 notify={@myself}
               />
             <% {:unlicensed, plugin} -> %>
