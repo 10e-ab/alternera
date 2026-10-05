@@ -43,6 +43,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> form("[phx-change='change_http_time_range']", %{"time_range" => "custom"})
       |> render_change()
 
+      # The default dates arrive with the URL patch the parent LiveView makes
+      # (`handle_params`); rendering before it lands reads empty fields.
+      assert_patch(view)
+
       html = render(view)
       assert html =~ ~r/name="date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="date_to"\s+[^>]*value="[^"]+"/
