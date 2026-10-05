@@ -53,30 +53,30 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
             %{headers: %{modify: %{"content-length" => "0"}}},
             %{headers: %{set: %{"Content-Length" => "7"}}}
           ] do
-        assert ResponsePipelineTransforms.apply(@framed, [rule(transformations)]) == @framed
+        assert ResponsePipelineTransforms.apply(@framed, [pipeline(transformations)]) == @framed
       end
 
       unframed = [{"Content-Type", "text/html"}]
-      rules = [rule(%{headers: %{set: %{"content-length" => "7"}}})]
+      pipelines = [pipeline(%{headers: %{set: %{"content-length" => "7"}}})]
 
-      assert ResponsePipelineTransforms.apply(unframed, rules) == unframed
+      assert ResponsePipelineTransforms.apply(unframed, pipelines) == unframed
     end
 
     test "a step cannot add or remove Transfer-Encoding" do
-      rules = [rule(%{headers: %{set: %{"transfer-encoding" => "chunked"}}})]
-      assert ResponsePipelineTransforms.apply(@framed, rules) == @framed
+      pipelines = [pipeline(%{headers: %{set: %{"transfer-encoding" => "chunked"}}})]
+      assert ResponsePipelineTransforms.apply(@framed, pipelines) == @framed
 
       chunked = [{"Transfer-Encoding", "chunked"}]
-      rules = [rule(%{headers: %{remove: ["transfer-encoding"]}})]
-      assert ResponsePipelineTransforms.apply(chunked, rules) == chunked
+      pipelines = [pipeline(%{headers: %{remove: ["transfer-encoding"]}})]
+      assert ResponsePipelineTransforms.apply(chunked, pipelines) == chunked
     end
 
     test "what the same step does to other headers still applies" do
-      rules = [
-        rule(%{headers: %{remove: ["content-length"], set: %{"x-injected" => "yes"}}})
+      pipelines = [
+        pipeline(%{headers: %{remove: ["content-length"], set: %{"x-injected" => "yes"}}})
       ]
 
-      assert ResponsePipelineTransforms.apply(@framed, rules) ==
+      assert ResponsePipelineTransforms.apply(@framed, pipelines) ==
                @framed ++ [{"x-injected", "yes"}]
     end
   end

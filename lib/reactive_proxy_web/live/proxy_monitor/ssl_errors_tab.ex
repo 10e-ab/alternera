@@ -18,12 +18,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxy.SSL.CertificateExtractor
   alias ReactiveProxy.SSL.UpstreamCaCertificate
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
-  alias ReactiveProxyWeb.PipelineWriteAccess
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "ssl_errors_expanded"

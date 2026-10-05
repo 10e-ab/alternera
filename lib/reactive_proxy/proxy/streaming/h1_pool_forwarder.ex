@@ -2276,7 +2276,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         is_nil(original) and Map.has_key?(acc, key) ->
           Logger.warning(
             "[H1PoolForwarder] rule added framing header #{key}; ignored (framing is " <>
-              "derived from the original request and cannot be rule-mutated)"
+              "derived from the original request and cannot be changed by a pipeline)"
           )
 
           Map.delete(acc, key)
@@ -2292,7 +2292,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               else
                 Logger.warning(
                   "[H1PoolForwarder] rule mutated framing header #{key}; restored original " <>
-                    "value (framing cannot be rule-mutated)"
+                    "value (framing cannot be changed by a pipeline)"
                 )
 
                 Map.put(acc, key, original)
@@ -2301,7 +2301,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             :error ->
               Logger.warning(
                 "[H1PoolForwarder] rule removed framing header #{key}; restored original " <>
-                  "value (framing cannot be rule-mutated)"
+                  "value (framing cannot be changed by a pipeline)"
               )
 
               Map.put(acc, key, original)
@@ -2318,7 +2318,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       if lower in @framing_headers and name != lower do
         Logger.warning(
           "[H1PoolForwarder] rule wrote framing header #{name}; ignored (framing is " <>
-            "derived from the original request and cannot be rule-mutated)"
+            "derived from the original request and cannot be changed by a pipeline)"
         )
 
         Map.delete(acc, key)
@@ -2409,7 +2409,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Re-serialise a `[{name, value}]` list to an HTTP/1.1 header block
   # (each line is `Name: value\r\n`, block ends with `\r\n`).
   #
-  # `reject_forbidden_octets/1`: these lists carry rule-mutated (and for the
+  # `reject_forbidden_octets/1`: these lists carry pipeline-changed (and for the
   # mock/spy builders, operator-configured) values interpolated straight into
   # wire bytes — a CR/LF-bearing value would be a header-injection /
   # response-splitting primitive on the shared keep-alive connection. Mirrors

@@ -1247,6 +1247,18 @@
       "size": null,
       "source": "updated_at",
       "type": "utc_datetime_usec"
+    },
+    {
+      "allow_nil?": false,
+      "default": "false",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "websocket_close_on_recording_stop",
+      "type": "boolean"
     }
   ],
   "base_filter": null,

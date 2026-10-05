@@ -1514,7 +1514,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # An exchange whose bodies carry credentials has them redacted field by
   # field (`CredentialRedaction`); a rewritten copy would carry them in the
   # clear, so none is kept.
-  defp rewritten_bodies(_rule_meta, %{redact_credentials: true}), do: nil
+  defp rewritten_bodies(_pipeline_meta, %{redact_credentials: true}), do: nil
 
   defp rewritten_bodies(pipeline_meta, _ctx) do
     case Map.get(pipeline_meta, :rewritten_bodies) do
