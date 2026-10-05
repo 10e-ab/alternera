@@ -677,8 +677,8 @@ and websock_adapter, Absinthe and ash_graphql, ash_json_api and Ash,
 ash_authentication, Phoenix and LiveView, Ecto and Postgrex. Every library is
 at or past its last fix version except Mint, which was on 1.10.1 (fixed:
 DEP-1). The findings below are what the same classes found in this code. Each
-fix landed with a test that failed before it; the four marked as decisions
-are open.
+fix landed with a test that failed before it. DEC-1 to DEC-4 were questions
+of policy rather than defects, and were settled before they were fixed.
 
 | ID | Status | Finding and fix |
 |---|---|---|
@@ -708,20 +708,10 @@ are open.
 | LV-4 | **FIXED** | Rule executions were read unmasked by the monitor's and search page's rule-execution dialog and the rules page's executions tab; their URLs carry the request's query. `Preparations.MaskExecutionUrls` masks a user's read. Pinned by `routing_rules/rule_execution_masking_test.exs`. |
 | LV-5 | **FIXED** | The Connections tab took proxy-user names from a raw join, past `ProxyUser`'s read policy, so a `log_viewer` saw the roster. Names now come from the proxy users the viewer may read. Pinned by `proxy_monitor/connections_tab_proxy_user_name_test.exs`. |
 | LV-6 | **FIXED** | The last tenant admin could demote themselves, leaving the tenant with nobody to manage it. Own demotion and own disabling are refused on the resource, for the members tab and MCP alike. Pinned by `user_tenant_membership_create_policy_test.exs`. |
-
-**Open, each a decision:**
-
-- A tenant admin can re-enable a tenant a super admin disabled (`:disabled` is a
-  `Tenant :update` field, and `PATCH /tenants/:id/basic` is documented as the way
-  to re-enable). If disabling is meant to be the super admin's, the field has to
-  leave the tenant admins' update.
-- `TOKEN_SIGNING_SECRET` is checked for presence only; a short or empty value
-  is accepted. Refusing one at boot stops an installation that runs with one.
-- The session cookie has no `secure` flag, no `max_age` and is not encrypted;
-  sign-out is a `GET`; signing out does not end the user's other open pages.
-- The CSP allows `unsafe-inline` and `unsafe-eval` (inline scripts in the root
-  layout, inline `onclick` handlers, the Alpine build), so it is no backstop
-  against injected script.
+| DEC-1 | **FIXED** | A tenant admin could re-enable a tenant a super admin had disabled: `disabled` was an ordinary `Tenant :update` field, and `PATCH /tenants/:id/basic` was documented as the way back. Only a super admin may now change it, through Ash (`changing_attributes([:disabled])` is forbidden past the bypasses), MCP's `update_tenant_basic` and `PUT /api/system/tenants/:id`; restoring a tenant version leaves the flag alone. Pinned by `json_api/disabled_tenant_test.exs`, `mcp/settings_tools_test.exs`, `system_controller_update_tenant_licensing_test.exs` and `live/version_history_test.exs`. |
+| DEC-2 | **FIXED, with a residual** | `TOKEN_SIGNING_SECRET` was checked for presence only. A blank one now stops a production boot; one shorter than 32 bytes logs a warning and raises the installation notification `system:token_signing_secret:short` (`Accounts.SigningSecretCheck`). **Residual:** a short secret still boots; refusing it is announced for a later release, so installations running with one get a release to rotate. Pinned by `accounts/signing_secret_check_test.exs`. |
+| DEC-3 | **FIXED, with a residual** | The session cookie was signed but not encrypted, so the session token in it could be read and used as a bearer token; it had no `max_age` and no `secure` flag. It is now encrypted, lasts 14 days and is `secure` in production (`:secure_session_cookie`). Sign-out was already `DELETE /sign-out` (the `GET` is a confirmation page). **Residual:** signing out does not close the user's other open pages. Pinned by `session_cookie_test.exs`. |
+| DEC-4 | **FIXED** | The CSP allowed `'unsafe-inline'` and `'unsafe-eval'` scripts and any `ws:`/`wss:` origin, so it was no backstop against injected script. `PutCspHeaders` now draws a nonce per request and allows neither: the root layout's two inline scripts and LiveDashboard's and the Oban dashboard's carry the nonce; the inline `onclick` handlers became `JS` commands, a form and a listener; Alpine runs on its CSP build (`@alpinejs/csp` 3.14.9), so every directive is a dotted path and the rest moved into the components; `connect-src` is `'self'`. Pinned by `security/csp_headers_test.exs` (which also refuses a new inline handler or a non-path Alpine expression) and `live/tenant_show/proxy_users_tab_ip_claim_test.exs`. |
 
 **Checked, not changed:** the Observatory's triggers are open to every user by
 design (decision 027), and installation-wide node metrics are shown to every
