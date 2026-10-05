@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.Search.TreeLevel do
         recording_mode={@recording_mode}
         probes_enabled={@probes_enabled}
         can_create_test={@can_create_test}
+        can_create_pipeline={@can_create_pipeline}
         search_mode={@search_mode}
       />
     </div>

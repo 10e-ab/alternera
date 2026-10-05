@@ -20,7 +20,7 @@ defmodule ReactiveProxyWeb.SystemControllerTest do
   alias ReactiveProxy.SettingsCache
 
   @tenant_id_endpoints [
-    "/api/system/invalidate-routing-rules-cache",
+    "/api/system/invalidate-pipelines-cache",
     "/api/system/invalidate-tests-cache",
     "/api/system/invalidate-all-caches",
     "/api/system/invalidate-settings-cache",

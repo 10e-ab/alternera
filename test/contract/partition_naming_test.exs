@@ -211,7 +211,7 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
 
     test "returns nil for table types without file storage" do
       period = Period.new(:day, ~D[2026-03-16])
-      assert nil == Naming.storage_path(:rule_executions, @tenant_id, period)
+      assert nil == Naming.storage_path(:pipeline_executions, @tenant_id, period)
     end
   end
 
@@ -265,9 +265,9 @@ defmodule ReactiveProxy.Contract.PartitionNamingTest do
 
     test "parses month partition for different table types" do
       assert {:ok, parsed} =
-               Naming.parse_partition_name("rule_exec_tenant_88db662f_m202603")
+               Naming.parse_partition_name("pipeline_exec_tenant_88db662f_m202603")
 
-      assert parsed.table_type == :rule_executions
+      assert parsed.table_type == :pipeline_executions
       assert parsed.period.interval == :month
     end
   end

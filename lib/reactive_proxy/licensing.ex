@@ -63,7 +63,8 @@ defmodule ReactiveProxy.Licensing do
     super_admin_bypass
     multi_user
     multi_tenant
-    compiled_rules
+    compiled_pipelines
+    compiled_tests
     compiled_proxy_users
     protocol_bridging
     rate_limiting
@@ -79,7 +80,7 @@ defmodule ReactiveProxy.Licensing do
     version_history
     auth_profiles
     advanced_retention
-    rule_overrides
+    configuration_plugin
     masking_access
   )a
 
@@ -147,10 +148,12 @@ defmodule ReactiveProxy.Licensing do
       "Lets a super admin act inside any tenant without holding a membership there.",
     multi_user: "More than one user account per installation, with per-tenant API keys.",
     multi_tenant: "More than one tenant per installation, each with its own members and traffic.",
-    compiled_rules:
-      "Compiles routing rules, mocks and spies into native modules so matching runs without interpretation.",
+    compiled_pipelines:
+      "Compiles pipelines into native modules so matching runs without interpretation.",
+    compiled_tests:
+      "Compiles mocks and spies into native modules so matching runs without interpretation.",
     compiled_proxy_users:
-      "Pins one proxy user to a compiled rule, mock or spy version other than the tenant's active one.",
+      "Pins one proxy user to a compiled pipeline, mock or spy version other than the tenant's active one.",
     protocol_bridging:
       "Restricts which HTTP/1.1 and HTTP/2 bridges a tenant allows; bridging itself needs no licence.",
     rate_limiting:
@@ -161,20 +164,20 @@ defmodule ReactiveProxy.Licensing do
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
-    variables: "Named values substituted into rules, mocks and tests at run time.",
+    variables: "Named values substituted into mocks, spies and auth profiles at run time.",
     reverse_proxy:
       "Reverse proxy: the proxy answers for a public hostname in front of an upstream and records the requests that arrive for it.",
     secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",
     secure_relay:
       "The companion relay that carries clients to the proxy over a single TLS channel.",
     version_history:
-      "Keeps every version of a rule and a test and lets an earlier one be restored.",
+      "Keeps every version of a pipeline and a test and lets an earlier one be restored.",
     auth_profiles:
       "Stored credentials the proxy attaches to upstream requests on the client's behalf.",
     advanced_retention:
       "Per-table retention periods, a daily or monthly partition interval and the cleanup cadence.",
-    rule_overrides:
-      "Lets a routing rule replace the tenant's retry policy, read timeout and upstream protocol for the requests it matches.",
+    configuration_plugin:
+      "The Configuration plugin: a pipeline step that replaces the tenant's retry policy, read timeout and upstream protocol for the requests the pipeline matches.",
     masking_access:
       "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks."
   }
@@ -441,7 +444,7 @@ defmodule ReactiveProxy.Licensing do
   (enabled on the free tier). Either default can be overridden individually via
   config for mid-tier or per-feature licensing.
 
-      config :reactive_proxy, :features, %{compiled_rules: true}
+      config :reactive_proxy, :features, %{compiled_pipelines: true}
 
   ⚠️ Do NOT call this from a supervisor `init/1` — supervisor inits re-run
   on every restart, so a licensing check there sits on the data plane's

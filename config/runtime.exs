@@ -338,7 +338,7 @@ if config_env() != :test do
     plugins: [
       {Oban.Plugins.Cron,
        crontab: [
-         # Run data cleanup every hour (websocket, rule executions, etc. - NOT http_exchanges)
+         # Run data cleanup every hour (websocket, pipeline executions, etc. - NOT http_exchanges)
          {"0 * * * *", ReactiveProxy.Workers.DataCleanupWorker},
          # Run partition maintenance every 3 hours (creates future partitions, moves misrouted rows)
          {"0 */3 * * *", ReactiveProxy.Workers.PartitionMaintenanceWorker},
@@ -677,8 +677,8 @@ config :reactive_proxy, :retention,
   max_weeks: env_int_or.("RETENTION_MAX_WEEKS", 12),
   default_weeks: retention_default,
   websocket_default_weeks: env_int_or.("WEBSOCKET_RETENTION_DEFAULT_WEEKS", retention_default),
-  rule_executions_default_weeks:
-    env_int_or.("RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS", retention_default),
+  pipeline_executions_default_weeks:
+    env_int_or.("PIPELINE_EXECUTIONS_RETENTION_DEFAULT_WEEKS", retention_default),
   test_executions_default_weeks:
     env_int_or.("TEST_EXECUTIONS_RETENTION_DEFAULT_WEEKS", retention_default),
   passthrough_stats_default_weeks:

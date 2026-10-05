@@ -770,4 +770,26 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       assert ResponseDiffer.request_body(%{request_text_body: nil}) == nil
     end
   end
+
+  describe "diff_bodies/3" do
+    test "JSON is pretty-printed before the line diff" do
+      diff = ResponseDiffer.diff_bodies(~s({"a":1,"b":2}), ~s({"a":1,"b":3}), "application/json")
+      lines = String.split(diff, "\n")
+      assert ~s(-   "b": 2) in lines
+      assert ~s(+   "b": 3) in lines
+      assert ~s(    "a": 1,) in lines
+    end
+
+    test "text is diffed by line, and an unknown type that is UTF-8 counts as text" do
+      assert ResponseDiffer.diff_bodies("one\ntwo", "one\nthree", "text/plain") ==
+               "  one\n- two\n+ three"
+
+      assert ResponseDiffer.diff_bodies("x", "y", nil) == "- x\n+ y"
+    end
+
+    test "unchanged bodies have no change lines; binary content is summarised" do
+      refute ResponseDiffer.diff_bodies("same", "same", "text/plain") =~ ~r/^[+-] /m
+      assert ResponseDiffer.diff_bodies(<<0, 255>>, <<1, 255>>, nil) =~ "Binary content changed"
+    end
+  end
 end

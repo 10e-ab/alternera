@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
-  # Response body transformations of routing rules on the H1 codec: with the
+  # Response body transformations of pipelines on the H1 codec: with the
   # tenant's `body_transformations_enabled` on, the upstream response a rule
   # with a response `body` transformation fired for is held, rewritten
   # (`BodyRewrite`) and sent with a Content-Length.
@@ -10,12 +10,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.SettingsCache
 
   @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
@@ -51,8 +50,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   defp path_condition(path),
     do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
 
-  defp create_rule(tenant, conditions, transformations) do
-    insert_routing_rule(%{
+  defp create_pipeline(tenant, conditions, transformations) do
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -63,9 +62,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       response_transformations: transformations
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
   defp start_upstream(response) do
@@ -173,14 +172,113 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     end
   end
 
+  # Pipeline executions are written from an unlinked Task through the
+  # `:traffic_repo` app env, which the test config points at the sandboxed
+  # `Repo` (`Pipelines.Engine.traffic_repo/0`).
+  defp await_execution_steps(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.Repo.query(
+        "SELECT summary, success FROM pipeline_executions WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[%{"steps" => steps}, success]]}} ->
+        {steps, success}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_execution_steps(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no pipeline execution recorded: #{inspect(other)}")
+    end
+  end
+
+  # The response head runs after the engine built the execution data, in
+  # the forwarder's own process; its outcomes are folded into the step they
+  # belong to (`Pipelines.StepOutcomes`).
+  test "a step's response-head outcome is recorded on the pipeline execution", %{tenant: tenant} do
+    create_pipeline(tenant, [path_condition("/orders")], [
+      %{"type" => "headers", "set" => %{"X-Rewritten" => "yes"}}
+    ])
+
+    {head, _body} = exchange(tenant, upstream_response(~s({"a":1})))
+    assert head =~ ~r/\r\nx-rewritten: yes/i
+
+    {[step], success} = await_execution_steps(tenant.id)
+    assert step["plugin"] == "response_transform"
+    assert %{"outcome" => "applied"} = step["response"]
+    assert success
+  end
+
+  defp create_request_pipeline(tenant, transformations) do
+    insert_pipeline(%{
+      tenant_id: tenant.id,
+      name: "head #{System.unique_integer([:positive])}",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      conditions: [path_condition("/orders")],
+      request_transformations: transformations
+    })
+
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+  end
+
+  defp await_exchange_head(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT request_headers, original_request FROM http_exchanges WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[headers, original]]}} ->
+        {headers, original}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_exchange_head(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange: #{inspect(other)}")
+    end
+  end
+
+  # The exchange records its head as forwarded; a pipeline that changed it
+  # leaves the head as the client sent it in `original_request`.
+  test "a request a pipeline changed keeps its original head", %{tenant: tenant} do
+    create_request_pipeline(tenant, [%{"type" => "headers", "set" => %{"X-Added" => "1"}}])
+
+    exchange(tenant, upstream_response(~s({"a":1})))
+
+    {headers, original} = await_exchange_head(tenant.id)
+
+    assert Enum.any?(headers, fn {name, value} ->
+             String.downcase(name) == "x-added" and value == "1"
+           end)
+
+    assert %{"method" => "GET", "url" => url, "headers" => original_headers} = original
+    assert url =~ "/orders"
+    refute Enum.any?(original_headers, fn {name, _} -> String.downcase(name) == "x-added" end)
+  end
+
+  test "a request no pipeline changed has no original head", %{tenant: tenant} do
+    exchange(tenant, upstream_response(~s({"a":1})))
+    assert {_headers, nil} = await_exchange_head(tenant.id)
+  end
+
   test "body transformations off: the response streams untouched", %{tenant: tenant} do
-    create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
 
     assert {_head, ~s({"a":1})} = exchange(tenant, upstream_response(~s({"a":1})))
   end
 
   test "a JSON transformation is sent with a new Content-Length", %{tenant: tenant} do
-    create_rule(tenant, [path_condition("/orders")], [
+    create_pipeline(tenant, [path_condition("/orders")], [
       body_op("json_set", %{"field" => "b", "value" => "2"})
     ])
 
@@ -203,7 +301,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   end
 
   test "a chunked, gzip response is decoded, rewritten and compressed again", %{tenant: tenant} do
-    create_rule(tenant, [path_condition("/orders")], [
+    create_pipeline(tenant, [path_condition("/orders")], [
       body_op("regex_replace", %{"pattern" => "secret", "replacement" => "*****"})
     ])
 
@@ -224,7 +322,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   end
 
   test "a body over the cap goes through untouched", %{tenant: tenant} do
-    create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
     tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
     big = String.duplicate("x", 64)
 
@@ -235,7 +333,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   end
 
   test "an event stream is not held", %{tenant: tenant} do
-    create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
     tenant = allow_transformations(tenant)
 
     {_head, body} =

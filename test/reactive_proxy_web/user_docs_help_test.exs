@@ -25,8 +25,8 @@ defmodule ReactiveProxyWeb.UserDocs.HelpTest do
   test "path/1 and title/1" do
     assert Help.path(:masking) == "/docs/recording#masking"
     assert Help.title(:masking) == "Masking"
-    assert Help.path(:rules) == "/docs/writing-rules"
-    assert Help.title(:rules) == "Writing rules"
+    assert Help.path(:pipelines) == "/docs/pipelines"
+    assert Help.title(:pipelines) == "Pipelines"
   end
 
   test "help_link/1 renders a navigate link with the topic's path and title" do
@@ -43,7 +43,7 @@ defmodule ReactiveProxyWeb.UserDocs.HelpTest do
   end
 
   test "help_link/1 with a label shows the text" do
-    html = render_component(&HelpLink.help_link/1, topic: :rules, label: "Docs")
+    html = render_component(&HelpLink.help_link/1, topic: :pipelines, label: "Docs")
     assert html =~ ">Docs</span>"
   end
 end

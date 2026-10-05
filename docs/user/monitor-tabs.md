@@ -425,7 +425,7 @@ The cards, top to bottom:
   Acquire**, **Client TLS Handshake**, **Upstream TLS Handshake** and
   **Reverse Proxy Handshake** with p95 (the last two only when they had
   samples); a **Samples** row, the **Worst minute P95**, and the
-  **Authentication**, **Routing Rules** and **Test Matching** stages under
+  **Authentication**, **Pipelines** and **Test Matching** stages under
   **Stage overhead**. Request counts are exact. Timings are computed from
   at most 10,000 samples per minute for each figure, taken across the
   whole minute, so under heavy traffic the percentiles are estimates and

@@ -1,0 +1,189 @@
+defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
+
+  # Rule shape mirrors what the translators receive in `:applied_pipelines`:
+  # maps with a `:response_transformations` list, already filtered to those
+  # carrying non-empty transformations (Transform.Head reads
+  # `rule.response_transformations`). The tests describe one header
+  # transformation as `%{headers: %{set: …, remove: …}}`; this builds the
+  # stored list form from it.
+  defp rule(%{headers: header_ops}) do
+    transformation = Map.put(header_ops, :type, "headers")
+
+    %{
+      id: "pipeline",
+      steps:
+        Runner.prepare([
+          %{
+            "plugin" => "response_transform",
+            "settings" => %{"transformations" => [transformation]}
+          }
+        ])
+    }
+  end
+
+  describe "apply/2 — no-rules passthrough" do
+    test "empty rule list returns the header list verbatim" do
+      headers = [
+        {"Content-Type", "text/html"},
+        {"Set-Cookie", "a=1"},
+        {"Set-Cookie", "b=2"}
+      ]
+
+      assert ResponsePipelineTransforms.apply(headers, []) == headers
+    end
+  end
+
+  # Finding H1-8 of `docs/PROXY_SECURITY_REVIEW.md`. The body is relayed with
+  # the framing the upstream's head announced, so a step that changed
+  # `Content-Length` or `Transfer-Encoding` in the head the client gets made
+  # the two disagree. The request side pins the same two fields.
+  describe "apply/2 — framing headers are not a step's to change" do
+    @framed [
+      {"Content-Type", "text/html"},
+      {"Content-Length", "42"}
+    ]
+
+    test "a step cannot remove, change or add Content-Length" do
+      for transformations <- [
+            %{headers: %{remove: ["content-length"]}},
+            %{headers: %{modify: %{"content-length" => "0"}}},
+            %{headers: %{set: %{"Content-Length" => "7"}}}
+          ] do
+        assert ResponsePipelineTransforms.apply(@framed, [rule(transformations)]) == @framed
+      end
+
+      unframed = [{"Content-Type", "text/html"}]
+      rules = [rule(%{headers: %{set: %{"content-length" => "7"}}})]
+
+      assert ResponsePipelineTransforms.apply(unframed, rules) == unframed
+    end
+
+    test "a step cannot add or remove Transfer-Encoding" do
+      rules = [rule(%{headers: %{set: %{"transfer-encoding" => "chunked"}}})]
+      assert ResponsePipelineTransforms.apply(@framed, rules) == @framed
+
+      chunked = [{"Transfer-Encoding", "chunked"}]
+      rules = [rule(%{headers: %{remove: ["transfer-encoding"]}})]
+      assert ResponsePipelineTransforms.apply(chunked, rules) == chunked
+    end
+
+    test "what the same step does to other headers still applies" do
+      rules = [
+        rule(%{headers: %{remove: ["content-length"], set: %{"x-injected" => "yes"}}})
+      ]
+
+      assert ResponsePipelineTransforms.apply(@framed, rules) ==
+               @framed ++ [{"x-injected", "yes"}]
+    end
+  end
+
+  describe "apply/2 — duplicate preservation" do
+    test "duplicate Set-Cookie headers survive a rule touching another header" do
+      headers = [
+        {"Set-Cookie", "session=abc; Path=/"},
+        {"Set-Cookie", "theme=dark; Path=/"},
+        {"Content-Type", "text/html"}
+      ]
+
+      rules = [rule(%{headers: %{set: %{"x-injected" => "yes"}}})]
+
+      result = ResponsePipelineTransforms.apply(headers, rules)
+
+      # Both Set-Cookie instances preserved verbatim, in order; the added
+      # header is appended at the end (downcased, as the transformer map
+      # round-trip produces).
+      assert result == [
+               {"Set-Cookie", "session=abc; Path=/"},
+               {"Set-Cookie", "theme=dark; Path=/"},
+               {"Content-Type", "text/html"},
+               {"x-injected", "yes"}
+             ]
+    end
+
+    test "a rule changing a duplicated header updates the FIRST occurrence only" do
+      headers = [
+        {"Set-Cookie", "a=1"},
+        {"Set-Cookie", "b=2"}
+      ]
+
+      rules = [rule(%{headers: %{modify: %{"set-cookie" => "rewritten=1"}}})]
+
+      result = ResponsePipelineTransforms.apply(headers, rules)
+
+      # The transformer saw the first-wins value ("a=1") and changed it; the
+      # second instance must NOT be collapsed away.
+      assert result == [
+               {"Set-Cookie", "rewritten=1"},
+               {"Set-Cookie", "b=2"}
+             ]
+    end
+  end
+
+  describe "apply/2 — casing preservation" do
+    test "original header-name casing is preserved for untouched and changed keys" do
+      headers = [
+        {"Content-Type", "text/html"},
+        {"X-Custom-CASING", "keep-me"}
+      ]
+
+      # Rule names a header by a different casing than the wire form.
+      rules = [rule(%{headers: %{modify: %{"CONTENT-TYPE" => "application/json"}}})]
+
+      result = ResponsePipelineTransforms.apply(headers, rules)
+
+      assert result == [
+               {"Content-Type", "application/json"},
+               {"X-Custom-CASING", "keep-me"}
+             ]
+    end
+  end
+
+  describe "apply/2 — only changed keys adopted" do
+    test "untouched headers pass through verbatim; changed/removed/added applied" do
+      headers = [
+        {"Content-Type", "text/html"},
+        {"Cache-Control", "no-store"},
+        {"X-Remove-Me", "gone-1"},
+        {"X-Remove-Me", "gone-2"},
+        {"ETag", "\"abc\""}
+      ]
+
+      rules = [
+        rule(%{
+          headers: %{
+            set: %{"cache-control" => "max-age=60"},
+            remove: ["x-remove-me"],
+            add: %{"x-added" => "new"}
+          }
+        })
+      ]
+
+      result = ResponsePipelineTransforms.apply(headers, rules)
+
+      assert result == [
+               {"Content-Type", "text/html"},
+               {"Cache-Control", "max-age=60"},
+               {"ETag", "\"abc\""},
+               {"x-added", "new"}
+             ]
+    end
+
+    test "a rule setting a header to its existing value leaves the list untouched" do
+      headers = [
+        {"Content-Type", "text/html"},
+        {"Set-Cookie", "a=1"},
+        {"Set-Cookie", "b=2"}
+      ]
+
+      rules = [rule(%{headers: %{set: %{"content-type" => "text/html"}}})]
+
+      # Value unchanged → key is not "changed" → originals (duplicates and
+      # casing included) pass through verbatim.
+      assert ResponsePipelineTransforms.apply(headers, rules) == headers
+    end
+  end
+end

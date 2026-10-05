@@ -39,8 +39,8 @@ defmodule ReactiveProxy.TenantDeletionFixtures do
   defp blocker_row(:tests, _n, now, _later),
     do: {"tests", %{"type" => "mock", "inserted_at" => now, "updated_at" => now}}
 
-  defp blocker_row(:routing_rules, n, now, _later) do
-    {"routing_rules",
+  defp blocker_row(:pipelines, n, now, _later) do
+    {"pipelines",
      %{
        "id" => Ecto.UUID.dump!(Ecto.UUID.generate()),
        "name" => "rule-#{n}",

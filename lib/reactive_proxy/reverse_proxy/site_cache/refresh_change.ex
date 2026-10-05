@@ -8,7 +8,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache.RefreshChange do
   Runs in an `after_transaction` hook (not `after_action`) so the reload
   happens after the write commits — the SiteCache loader reads from
   another process, and refreshing mid-transaction would read uncommitted
-  data (mirrors `ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange`).
+  data (mirrors `ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange`).
   The hook still runs before the Ash action returns, satisfying the
   local-node cache-coherence contract
   (specs/026-reverse-proxy-support/contracts/reverse_sites_api.md).

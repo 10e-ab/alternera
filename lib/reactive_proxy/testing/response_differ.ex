@@ -285,6 +285,31 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   def request_body(_), do: nil
 
+  @doc """
+  The diff of two bodies of one content type, in the format the staleness
+  review shows (`"  "` / `"- "` / `"+ "` line prefixes, JSON pretty-printed
+  before the line diff, a hash-and-size summary for binary content). The
+  pipeline editor's preview diffs a body before and after its steps with it.
+  A content type that names neither JSON nor text is treated as text when
+  both bodies are valid UTF-8.
+  """
+  @spec diff_bodies(binary() | nil, binary() | nil, String.t() | nil) :: String.t()
+  def diff_bodies(old_body, new_body, content_type) do
+    cond do
+      json?(content_type) ->
+        diff_json(old_body, new_body)
+
+      text?(content_type) ->
+        diff_text(old_body, new_body)
+
+      String.valid?(old_body || "") and String.valid?(new_body || "") ->
+        diff_text(old_body, new_body)
+
+      true ->
+        diff_binary(old_body, new_body)
+    end
+  end
+
   # Private helper functions
 
   # BodyStorage enforces storage-root containment; the column is API-writable

@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.Search.ResultCache
@@ -37,7 +38,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.TestWriteAccess
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers
-  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
+
+  import ReactiveProxyWeb.Components.PipelineExecutionComponents,
+    only: [pipeline_execution_details: 1]
+
   import ReactiveProxyWeb.Components.TimelineChart
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -262,12 +266,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:mask_query_params, mask_query_params)
       |> assign(:recording_mode, recording_mode)
       |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
-      |> assign_test_write_access(current_user, tenant_id)
+      |> assign_write_access(current_user, tenant_id)
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
       |> assign(:memory_usage, format_memory(get_memory()))
-      |> assign(:rule_executions_modal, nil)
+      |> assign(:pipeline_executions_modal, nil)
       |> assign(:type_cache, %{})
       |> assign(:browser_tab_id, browser_tab_id)
       |> assign(:result_cache_key, ResultCache.key(current_user, tenant_id, browser_tab_id))
@@ -1243,34 +1247,34 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, push_navigate(socket, to: "/monitor?" <> URI.encode_query(params))}
   end
 
-  # Opens the rule-executions modal for an exchange (Applied Routing Rules "Show")
-  def handle_event("show_rule_executions", %{"exchange-id" => exchange_id}, socket) do
+  # Opens the pipeline-executions modal for an exchange (Applied Pipelines "Show")
+  def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:current_tenant_id]
 
     if current_user && tenant_id do
-      case load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+      case load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
         {:ok, executions} ->
           {:noreply,
-           assign(socket, :rule_executions_modal, %{
+           assign(socket, :pipeline_executions_modal, %{
              exchange_id: exchange_id,
              executions: executions
            })}
 
         {:error, error} ->
           Logger.error(
-            "Failed to load rule executions for exchange #{exchange_id}: #{inspect(error)}"
+            "Failed to load pipeline executions for exchange #{exchange_id}: #{inspect(error)}"
           )
 
-          {:noreply, notify_error(socket, "Failed to load rule executions")}
+          {:noreply, notify_error(socket, "Failed to load pipeline executions")}
       end
     else
       {:noreply, notify_error(socket, "No tenant associated with current user")}
     end
   end
 
-  def handle_event("close_rule_executions_modal", _params, socket) do
-    {:noreply, assign(socket, :rule_executions_modal, nil)}
+  def handle_event("close_pipeline_executions_modal", _params, socket) do
+    {:noreply, assign(socket, :pipeline_executions_modal, nil)}
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
@@ -1292,6 +1296,12 @@ defmodule ReactiveProxyWeb.SearchLive do
       Logger.warning("[SearchLive] Refused create_probe: probes feature is disabled")
       {:noreply, notify_error(socket, "Probes are not enabled")}
     end
+  end
+
+  # Handle create_pipeline - opens the pipeline editor on a pipeline seeded
+  # from this exchange
+  def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
+    {:noreply, open_pipeline_editor(socket, request_id)}
   end
 
   # A file-stored body, masked unless the viewer may see the recorded
@@ -3461,12 +3471,38 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
+  # The row menu opens the pipeline editor on a pipeline seeded from this
+  # exchange, and creates nothing — the same route the monitor's HTTP tab
+  # takes. Writing a pipeline needs the tenant admin role, read again here:
+  # the menu leaves the item out for everyone else, and that stops nobody
+  # from pushing the event.
+  defp open_pipeline_editor(socket, request_id) do
+    %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        return_to = socket.assigns[:current_uri] || ~p"/search"
+
+        push_navigate(socket,
+          to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+        )
+
+      access ->
+        PipelineWriteAccess.log_refusal("SearchLive create_pipeline", user, tenant_id, access)
+
+        socket
+        |> assign(:can_create_pipeline, false)
+        |> notify_error(PipelineWriteAccess.refusal_message(access, "create pipelines"))
+    end
+  end
+
   # Computed at mount and on a tenant change, never per render.
-  defp assign_test_write_access(socket, user, tenant_id) do
-    assign(
-      socket,
-      :can_create_test,
-      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
+  defp assign_write_access(socket, user, tenant_id) do
+    socket
+    |> assign(:can_create_test, TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)))
+    |> assign(
+      :can_create_pipeline,
+      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
     )
   end
 
@@ -4571,7 +4607,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  # Every producer of an `?exchange_id=` link (rule executions, test
+  # Every producer of an `?exchange_id=` link (pipeline executions, test
   # executions, the Observatory, the monitor's scan-cap notice) means the HTTP
   # page, so the bare alias selects that type even on a URL that still carries
   # another `search_type` from a previous visit.
@@ -5837,7 +5873,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             # The permission is the viewer's in this tenant, and nothing
             # peeked at carries over to another tenant's data.
             |> MaskingReveal.assign_masking(user, tenant.id)
-            |> assign_test_write_access(user, tenant.id)
+            |> assign_write_access(user, tenant.id)
             |> assign(:recording_mode, recording_mode)
             |> assign(
               :result_cache_key,
@@ -6704,6 +6740,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   attr :recording_mode, :atom, default: :record_all
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
+  attr :can_create_pipeline, :boolean, default: false
   attr :search_mode, :string, default: "simple"
 
   def search_tree_nodes(assigns) do
@@ -6774,6 +6811,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}
               can_create_test={@can_create_test}
+              can_create_pipeline={@can_create_pipeline}
               search_mode={@search_mode}
             />
           </div>
@@ -6825,6 +6863,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 recording_mode={@recording_mode}
                 probes_enabled={@probes_enabled}
                 can_create_test={@can_create_test}
+                can_create_pipeline={@can_create_pipeline}
                 return_to={return_to}
               />
             </div>
@@ -6878,16 +6917,16 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
   defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
 
-  # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
-  # with the routing rule loaded for display in the rule-executions modal.
-  defp load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
-    # `rule_executions` is partitioned: `exchange_id` alone cannot prune and is
+  # Loads all pipeline executions recorded for a given HTTP exchange (typically 1-3),
+  # with the pipeline loaded for display in the pipeline-executions modal.
+  defp load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
+    # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its
     # exchange, so the exchange's own id is the floor.
-    ReactiveProxy.RoutingRules.RuleExecution
+    ReactiveProxy.Pipelines.PipelineExecution
     |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
     |> Ash.Query.filter(exchange_id == ^exchange_id)
-    |> Ash.Query.load(:routing_rule)
+    |> Ash.Query.load(:pipeline)
     |> Ash.Query.sort(inserted_at: :asc)
     |> Ash.read(actor: current_user, tenant: tenant_id)
   end

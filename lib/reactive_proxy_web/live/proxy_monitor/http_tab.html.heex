@@ -670,6 +670,7 @@
         return_to={@return_to}
         probes_enabled={@probes_enabled}
         can_create_test={@can_create_test}
+        can_create_pipeline={@can_create_pipeline}
         target={@myself}
         expanded_rows={@expanded_rows}
         group_toggle_event="toggle_details_group"
@@ -719,27 +720,27 @@
     />
   </div>
 
-  <%!-- Rule executions modal --%>
+  <%!-- Pipeline executions modal --%>
   <.reactive_modal
-    :if={@rule_executions_modal}
-    id="http-rule-executions-modal"
-    title="Rule Executions"
+    :if={@pipeline_executions_modal}
+    id="http-pipeline-executions-modal"
+    title="Pipeline Executions"
     size="3xl"
-    on_cancel="close_rule_executions_modal"
+    on_cancel="close_pipeline_executions_modal"
     on_cancel_target={@myself}
   >
     <:body>
-      <%= if Enum.empty?(@rule_executions_modal.executions) do %>
+      <%= if Enum.empty?(@pipeline_executions_modal.executions) do %>
         <p class="text-sm text-gray-500 dark:text-gray-300">
-          No rule executions found for this exchange.
+          No pipeline executions found for this exchange.
         </p>
       <% else %>
         <div class="space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
           <div
-            :for={execution <- @rule_executions_modal.executions}
+            :for={execution <- @pipeline_executions_modal.executions}
             class="pt-6 first:pt-0"
           >
-            <.rule_execution_details
+            <.pipeline_execution_details
               execution={execution}
               timezone={@timezone}
               return_to={@return_to}
@@ -750,18 +751,18 @@
       <% end %>
     </:body>
     <:actions>
-      <% edit_rule_execution =
-        Enum.find(@rule_executions_modal.executions, & &1.routing_rule) %>
+      <% edit_pipeline_execution =
+        Enum.find(@pipeline_executions_modal.executions, & &1.pipeline) %>
       <.link
-        :if={edit_rule_execution}
-        navigate={"/routing-rules/#{edit_rule_execution.routing_rule.id}/edit" <> if(@return_to, do: "?return_to=#{URI.encode_www_form(@return_to)}", else: "")}
+        :if={edit_pipeline_execution}
+        navigate={"/pipelines/#{edit_pipeline_execution.pipeline.id}/edit" <> if(@return_to, do: "?return_to=#{URI.encode_www_form(@return_to)}", else: "")}
         class="w-full inline-flex justify-center items-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm"
       >
-        <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Rule
+        <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline
       </.link>
       <button
         type="button"
-        phx-click="close_rule_executions_modal"
+        phx-click="close_pipeline_executions_modal"
         phx-target={@myself}
         class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
       >

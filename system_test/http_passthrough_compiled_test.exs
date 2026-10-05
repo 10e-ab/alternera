@@ -94,7 +94,7 @@ defmodule ReactiveProxy.SystemTest.HttpPassthroughCompiledTest do
 
   # Compile rules and activate compiled mode for tenant
   defp compile_and_activate(tenant_id) do
-    case SystemTestHelper.compile_and_activate_rules(tenant_id) do
+    case SystemTestHelper.compile_and_activate_pipelines(tenant_id) do
       {:ok, %{"version" => version}} ->
         Logger.info("Tenant #{tenant_id} is now in compiled mode (version: #{version})")
         {:ok, version}

@@ -12,12 +12,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.H2TestClient
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
 
   defmodule EchoPlug do
@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   end
 
   defp with_feature(enabled?, fun) do
-    Licensing.put_test_override(:features, %{rule_overrides: enabled?})
+    Licensing.put_test_override(:features, %{configuration_plugin: enabled?})
 
     try do
       fun.()
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   test "a matched rule's timeout_ms bounds the request-body idle window" do
     tenant = create_tenant()
 
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "short body window",
       host_pattern: "*",
@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
       metadata: %{"timeout_ms" => 1_000}
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
 
     upstream_port = H2TestClient.start_bandit(EchoPlug)
 

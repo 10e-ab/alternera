@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Testing.TestsCompilerTest do
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.RoutingRules.RulesCompiler
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestsCompiler
 
@@ -879,7 +879,7 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
     end
   end
 
-  describe "RulesCompiler with long strings" do
+  describe "Pipelines.Compiler with long strings" do
     test "rule with long condition values compiles" do
       rule = %{
         "id" => Ecto.UUID.generate(),
@@ -899,7 +899,7 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
         "response_transformations" => []
       }
 
-      assert {:ok, result} = RulesCompiler.compile_rules(@tenant_id, [rule], version: 1)
+      assert {:ok, result} = Pipelines.Compiler.compile_pipelines(@tenant_id, [rule], version: 1)
       refute result.source =~ "<> ..."
     end
   end

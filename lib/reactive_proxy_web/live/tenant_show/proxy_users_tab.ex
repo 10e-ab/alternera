@@ -12,8 +12,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
 
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
   alias ReactiveProxyWeb.Live.Shared.{CompiledVersions, Pagination}
@@ -45,8 +45,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:ip_error, nil)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
-      |> assign(:rule_available_versions, [])
-      |> assign(:rule_active_version, nil)
+      |> assign(:pipeline_available_versions, [])
+      |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
 
@@ -972,8 +972,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           {%{}, %{}}
       end
 
-    {rule_available_versions, rule_active_version} =
-      case ReactiveProxy.RoutingRules.get_compilation_status_by_tenant(tenant_id,
+    {pipeline_available_versions, pipeline_active_version} =
+      case ReactiveProxy.Pipelines.get_compilation_status_by_tenant(tenant_id,
              actor: ReactiveProxy.SystemActor.new(),
              tenant: tenant_id
            ) do
@@ -988,15 +988,15 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     |> assign(:available_versions, available_versions)
     |> assign(:active_versions, active_versions)
     |> assign(
-      :rule_available_versions,
-      CompiledVersions.recent(rule_available_versions, nil, limit)
+      :pipeline_available_versions,
+      CompiledVersions.recent(pipeline_available_versions, nil, limit)
     )
-    |> assign(:rule_active_version, rule_active_version)
+    |> assign(:pipeline_active_version, pipeline_active_version)
   end
 
-  # Each proxy-user row renders a mock/spy/rule <select> with one <option> per
+  # Each proxy-user row renders a mock/spy/pipeline <select> with one <option> per
   # available version, so the version list is multiplied by the row count here in
-  # a way it is not on the rules or tests pages. Retention bounds it (see
+  # a way it is not on the pipelines or tests pages. Retention bounds it (see
   # `CompiledVersions`); a tenant that turns pruning off gets every version on
   # every row, which is what turning it off asks for.
   # Options for one row's select: the capped list, plus this row's pinned
@@ -1047,7 +1047,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :relay_client_address,
         :mock_version,
         :spy_version,
-        :rule_version
+        :compiled_pipelines_version
       ])
       |> Ash.Query.load(ip_addresses: Ash.Query.select(ProxyIpAddress, [:id, :ip_address]))
       # Registered-certificate indicator (029): ids only — cheap, and the
@@ -1118,7 +1118,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   # Map version type string to the corresponding proxy user attribute
   defp version_type_to_attr("mock"), do: :mock_version
   defp version_type_to_attr("spy"), do: :spy_version
-  defp version_type_to_attr("rule"), do: :rule_version
+  defp version_type_to_attr("pipeline"), do: :compiled_pipelines_version
 
   # Persist the version update and refresh caches/modules on success
   defp apply_user_version_update(
@@ -1154,8 +1154,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
        when not is_integer(version) or version <= 0,
        do: :ok
 
-  defp eagerly_load_version_module("rule", tenant_id, version) do
-    RoutingRulesRuntime.load_module(tenant_id, version)
+  defp eagerly_load_version_module("pipeline", tenant_id, version) do
+    PipelinesRuntime.load_module(tenant_id, version)
   end
 
   defp eagerly_load_version_module(type, tenant_id, version) do
@@ -1189,7 +1189,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         # unselected "Tenant Default" reported success and wrote nothing.
         :mock_version,
         :spy_version,
-        :rule_version
+        :compiled_pipelines_version
       ])
 
     case Ash.read_one(query, actor: current_user, tenant: tenant_id) do
@@ -1531,13 +1531,14 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   # render agrees with `lapsed_version_pins/2`.
   defp has_any_versions?(false, _available_versions, _rule_available_versions), do: false
 
-  defp has_any_versions?(true, available_versions, rule_available_versions)
+  defp has_any_versions?(true, available_versions, pipeline_available_versions)
        when is_map(available_versions) do
     Enum.any?(available_versions, fn {_type, versions} -> versions != [] end) or
-      rule_available_versions != []
+      pipeline_available_versions != []
   end
 
-  defp has_any_versions?(true, _, rule_available_versions), do: rule_available_versions != []
+  defp has_any_versions?(true, _, pipeline_available_versions),
+    do: pipeline_available_versions != []
 
   defp assign_compiled_versions_licensed(socket) do
     assign(
@@ -1558,7 +1559,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     for {type, label, attr} <- [
           {"mock", "Mock", :mock_version},
           {"spy", "Spy", :spy_version},
-          {"rule", "Rule", :rule_version}
+          {"pipeline", "Pipeline", :compiled_pipelines_version}
         ],
         version = Map.get(user, attr),
         not is_nil(version) do

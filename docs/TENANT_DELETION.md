@@ -16,7 +16,7 @@ its count — until all of these hold:
 |---|---|
 | Tenant is **disabled** | Forces the "are you sure" step. Disabling only sets the flag, whichever way it is done — the admin UI, MCP (`update_tenant_basic`), the JSON:API or a plain Ash update: the tenant's API keys and proxy users keep their own enabled state and are refused through the tenant for as long as it is disabled. The API keys still have to be **deleted** (they remain blockers); the proxy users go with the tenant. |
 | No **other members** | Every organization member except the acting super admin has been removed. Your own membership is deleted with the tenant. |
-| No **environments, variables, tests, routing rules, scenarios, saved searches, auth profiles** | User-authored content. Delete (or export) it first. |
+| No **environments, variables, tests, pipelines, scenarios, saved searches, auth profiles** | User-authored content. Delete (or export) it first. |
 | No **API keys** of the tenant, and no key of any user whose *default tenant* is this one | Operator-issued credentials. Delete them or change their default tenant. |
 | No **CA certificates, server certificates, upstream CA / client certificates, proxy client certificates** | Key material is removed deliberately, never as a side effect. Deactivate and delete them first. |
 | No **reverse sites** | Live ingress configuration. |
@@ -31,18 +31,18 @@ owns:
   tenant; deleting the tenant is the decision to discard that history;
 * all recorded traffic: HTTP exchanges, inbound/outbound connections,
   WebSocket sessions and messages, certificate errors, passthrough stats,
-  performance snapshots, rule and test executions. The tenant's partitions
+  performance snapshots, pipeline and test executions. The tenant's partitions
   are dropped and its rows in the global default partitions deleted;
 * memberships, notifications, rate-limit counters/events, compiled
-  rule/test modules and compilation status, test-update candidates, scenario
+  pipeline/test modules and compilation status, test-update candidates, scenario
   executions, cleanup stats, reverse-site hostnames;
-* paper-trail version rows of the tenant's rules, tests and of the tenant
+* paper-trail version rows of the tenant's pipelines, tests and of the tenant
   itself (no destroy version is written);
 * files on disk: body storage (`<body_storage_dir>/tenants/<id>` and the
   legacy `<body_storage_dir>/<id>`) and leftover SSL material under
   `<ssl base dir>/tenants/<id>` (`priv/ssl/tenants/<id>` by default; see
   `docs/STORAGE_CONFIGURATION.md`);
-* per-node caches (settings, auth, rate limits, rules, tests, certificates,
+* per-node caches (settings, auth, rate limits, pipelines, tests, certificates,
   reverse sites) and pending Oban jobs carrying the tenant id.
 
 Never touched: user accounts (only their membership goes), Observatory targets,

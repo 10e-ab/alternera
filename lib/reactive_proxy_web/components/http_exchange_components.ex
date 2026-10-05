@@ -63,6 +63,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     doc:
       "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Create Mock, Create Spy and Create Probe items render only when true"
 
+  attr :can_create_pipeline, :boolean,
+    default: false,
+    doc:
+      "Whether the viewer may write pipelines (ReactiveProxyWeb.PipelineWriteAccess); the Create Pipeline item renders only when true"
+
   attr :target, :any,
     default: nil,
     doc: "Target for phx-click events (e.g., @myself for LiveComponent)"
@@ -155,6 +160,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           >
             <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
             <span>Create Probe</span>
+          </button>
+
+          <%!-- A pipeline acts on the request, so an exchange without a
+                response is as good a source as a completed one. --%>
+          <button
+            :if={@can_create_pipeline && Map.get(@exchange, :url)}
+            type="button"
+            phx-click="create_pipeline"
+            phx-value-request_id={@exchange.id}
+            phx-target={@target}
+            class="rp-menu-item"
+          >
+            <.icon name="hero-share" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+            <span>Create Pipeline</span>
           </button>
         </div>
 
@@ -308,6 +327,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :return_to, :string, default: nil
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
+  attr :can_create_pipeline, :boolean, default: false
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
@@ -462,12 +482,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col :let={exchange} label="Size" class="hidden xl:block w-36">
         <.body_sizes exchange={exchange} />
       </:col>
-      <:col :let={exchange} label="Rules" class="hidden xl:flex w-24">
-        <.rules_applied_badge
-          rules_applied={Map.get(exchange, :rules_applied, false)}
-          rule_mode={Map.get(exchange, :rule_evaluation_mode)}
-          rule_time={Map.get(exchange, :rule_evaluation_time_us)}
-          rule_version={Map.get(exchange, :compiled_rules_version)}
+      <:col :let={exchange} label="Pipelines" class="hidden xl:flex w-24">
+        <.pipelines_applied_badge
+          pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
+          pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}
+          pipeline_time={Map.get(exchange, :pipeline_evaluation_time_us)}
+          compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
         />
       </:col>
@@ -499,6 +519,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           return_to={@return_to}
           probes_enabled={@probes_enabled}
           can_create_test={@can_create_test}
+          can_create_pipeline={@can_create_pipeline}
           target={@target}
           group_toggle_event={@group_toggle_event}
           group_toggle_target={@group_toggle_target}
@@ -533,6 +554,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_filter_buttons, :boolean, default: true
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
+  attr :can_create_pipeline, :boolean, default: false
 
   attr :target, :any,
     default: nil,
@@ -813,74 +835,72 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             return_to={@return_to}
           />
 
-          <!-- Applied Rules Section with Metrics -->
-          <% rules_applied = Map.get(@full_exchange, :rules_applied, false)
-          applied_rules_info = get_applied_rules_info(@full_exchange, @tenant_id)
+          <!-- Applied Pipelines Section with Metrics -->
+          <% pipelines_applied = Map.get(@full_exchange, :pipelines_applied, false)
+          applied_pipelines_info = get_applied_pipelines_info(@full_exchange, @tenant_id)
 
-          # Get rule evaluation metrics
-          rule_mode =
-            case Map.get(@full_exchange, :rule_evaluation_mode) do
+          # Get pipeline evaluation metrics
+          pipeline_mode =
+            case Map.get(@full_exchange, :pipeline_evaluation_mode) do
               %Ash.NotLoaded{} -> nil
               nil -> nil
-              mode -> mode
+              mode -> normalize_pipeline_mode(mode)
             end
 
-          rule_time =
-            case Map.get(@full_exchange, :rule_evaluation_time_us) do
+          pipeline_time =
+            case Map.get(@full_exchange, :pipeline_evaluation_time_us) do
               %Ash.NotLoaded{} -> nil
               nil -> nil
               time -> time
             end
 
-          rule_version =
-            case Map.get(@full_exchange, :compiled_rules_version) do
+          compiled_pipelines_version =
+            case Map.get(@full_exchange, :compiled_pipelines_version) do
               %Ash.NotLoaded{} -> nil
               nil -> nil
               version -> version
             end
 
-          show_rules = rules_applied && not Enum.empty?(applied_rules_info) %>
+          show_rules = pipelines_applied && not Enum.empty?(applied_pipelines_info) %>
           <%= if show_rules do %>
             <div>
               <div class="flex items-center gap-4 mb-1">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Applied Routing Rules:
+                  Applied Pipelines:
                 </span>
-                <%= if rule_mode do %>
+                <%= if pipeline_mode do %>
                   <div class="flex items-center gap-3 text-xs">
                     <span class={[
                       "px-2 py-0.5 rounded-full font-medium",
-                      rule_mode == :compiled &&
+                      pipeline_mode == :compiled &&
                         "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
-                      rule_mode == :interpreted &&
+                      pipeline_mode == :interpreted &&
                         "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
                     ]}>
-                      {if is_atom(rule_mode),
-                        do: rule_mode |> to_string() |> String.upcase(),
-                        else: "UNKNOWN"}
+                      {pipeline_mode |> pipeline_mode_label() |> String.upcase()}
                     </span>
-                    <%!-- Same quantity as the table's Rules badge and as the
+                    <%!-- Same quantity as the table's Pipelines badge and as the
                           executions view's Execution Time: the whole engine
                           window for this request. Labelled here because a
                           bare duration next to a mode badge reads as
                           "matching time" and invites comparing it with the
-                          per-rule number. --%>
-                    <%= if rule_time do %>
+                          per-pipeline number. --%>
+                    <%= if pipeline_time do %>
                       <span class="text-gray-500 dark:text-gray-300">
-                        {format_evaluation_time(rule_time)} total rule engine time
+                        {format_evaluation_time(pipeline_time)} total pipeline engine time
                       </span>
                     <% end %>
-                    <%= if rule_version do %>
+                    <%= if compiled_pipelines_version do %>
                       <span class="text-gray-500 dark:text-gray-300">
-                        v{rule_version}
+                        v{compiled_pipelines_version}
                       </span>
                     <% end %>
                   </div>
                 <% end %>
                 <button
                   type="button"
-                  id={"show-rule-executions-#{@full_exchange.id}"}
-                  phx-click="show_rule_executions"
+                  id={"show-pipeline-executions-#{@full_exchange.id}"}
+                  phx-click="show_pipeline_executions"
                   phx-value-exchange-id={@full_exchange.id}
                   phx-target={@target}
                   data-no-expand
@@ -891,7 +911,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
               <div class="mt-1">
                 <ul class="space-y-2">
-                  <%= for rule_info <- applied_rules_info do %>
+                  <%= for rule_info <- applied_pipelines_info do %>
                     <li>
                       <div class="flex items-center gap-2">
                         <.icon
@@ -910,7 +930,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       </div>
                       <div :if={rule_info.id} class="mt-0.5 ml-5">
                         <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
-                          Rule ID:
+                          Pipeline ID:
                         </span>
                         <div class="mt-0.5 flex items-center gap-2">
                           <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
@@ -919,10 +939,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                           <button
                             type="button"
                             phx-hook="CopyContent"
-                            id={"copy-rule-id-expanded-#{rule_info.id}-#{@full_exchange.id}"}
+                            id={"copy-pipeline-id-expanded-#{rule_info.id}-#{@full_exchange.id}"}
                             data-copy-text={rule_info.id}
                             class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                            title="Copy rule ID to clipboard"
+                            title="Copy pipeline ID to clipboard"
                           >
                             <.icon name="hero-clipboard-document" class="w-3 h-3" />
                           </button>
@@ -930,9 +950,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                 frozen at insert time: data-return-to-current
                                 refreshes return_to at click time. --%>
                           <.link
-                            navigate={
-                              build_edit_link("/routing-rules/#{rule_info.id}/edit", @return_to)
-                            }
+                            navigate={build_edit_link("/pipelines/#{rule_info.id}/edit", @return_to)}
                             data-return-to-current
                             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                           >
@@ -1029,7 +1047,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               peek_ref={@peek && http_peek_ref(@full_exchange, "query_param")}
             />
 
-            <%!-- With a body a rule rewrote, an "As sent" / "After rules"
+            <%!-- With a body a pipeline rewrote, an "As sent" / "After pipelines"
                   switch; otherwise the plain body. --%>
             <.exchange_body_versions
               exchange={@full_exchange}
@@ -1055,6 +1073,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               recording_mode={@recording_mode}
               probes_enabled={@probes_enabled}
               can_create_test={@can_create_test}
+              can_create_pipeline={@can_create_pipeline}
               id_prefix="detail"
               target={@target}
             />
@@ -2025,42 +2044,42 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp get_row_id_for_expand(%{id: id}), do: id
   defp get_row_id_for_expand(_), do: nil
 
-  defp get_applied_rule_ids(%{applied_rule_ids: %Ash.NotLoaded{}}), do: []
-  defp get_applied_rule_ids(%{applied_rule_ids: ids}) when is_list(ids), do: ids
-  defp get_applied_rule_ids(_exchange), do: []
+  defp get_applied_pipeline_ids(%{applied_pipeline_ids: %Ash.NotLoaded{}}), do: []
+  defp get_applied_pipeline_ids(%{applied_pipeline_ids: ids}) when is_list(ids), do: ids
+  defp get_applied_pipeline_ids(_exchange), do: []
 
-  defp get_applied_rules_info(exchange, tenant_id) do
-    rule_ids = get_applied_rule_ids(exchange)
+  defp get_applied_pipelines_info(exchange, tenant_id) do
+    rule_ids = get_applied_pipeline_ids(exchange)
     # Get tenant_id from exchange if not provided
     tenant_id = tenant_id || Map.get(exchange, :tenant_id)
-    Enum.map(rule_ids, &fetch_rule_info(&1, tenant_id))
+    Enum.map(rule_ids, &fetch_pipeline_info(&1, tenant_id))
   end
 
-  defp fetch_rule_info(rule_id, tenant_id) do
+  defp fetch_pipeline_info(pipeline_id, tenant_id) do
     # Shared TTL cache (tenant-scoped key) to avoid repeated DB queries when
-    # rendering exchange details; TTL bounds staleness after a rule is renamed.
-    cache_key = {:rule_info, tenant_id, rule_id}
+    # rendering exchange details; TTL bounds staleness after a pipeline is renamed.
+    cache_key = {:pipeline_info, tenant_id, pipeline_id}
 
     case RecordCache.get(cache_key) do
       {:ok, rule_info} ->
         rule_info
 
       :miss ->
-        case ReactiveProxy.RoutingRules.get_rule(rule_id,
+        case ReactiveProxy.Pipelines.get_pipeline(pipeline_id,
                actor: ReactiveProxy.SystemActor.new(),
                tenant: tenant_id
              ) do
-          {:ok, rule} ->
-            rule_info = %{id: rule_id, name: rule.name, description: rule.description}
+          {:ok, pipeline} ->
+            rule_info = %{id: pipeline_id, name: pipeline.name, description: pipeline.description}
             RecordCache.put(cache_key, rule_info, Defaults.monitor_record_cache_ttl_ms())
 
           {:error, error} ->
-            # Log warning for deleted/missing rule, show fallback in UI
+            # Log warning for deleted/missing pipeline, show fallback in UI
             Logger.warning(
-              "Rule not found when loading exchange details: rule_id=#{rule_id}, error=#{inspect(error)}"
+              "Pipeline not found when loading exchange details: pipeline_id=#{pipeline_id}, error=#{inspect(error)}"
             )
 
-            %{id: nil, name: "Rule #{String.slice(rule_id, 0, 8)}...", description: nil}
+            %{id: nil, name: "Pipeline #{String.slice(pipeline_id, 0, 8)}...", description: nil}
         end
     end
   end
@@ -2103,56 +2122,57 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp has_response_body?(_), do: false
 
   @doc """
-  Renders a badge indicating whether routing rules were applied to the exchange.
+  Renders a badge indicating whether pipelines were applied to the exchange.
   """
-  attr :rules_applied, :boolean, required: true
-  attr :rule_mode, :atom, default: nil
-  attr :rule_time, :integer, default: nil
-  attr :rule_version, :integer, default: nil
+  attr :pipelines_applied, :boolean, required: true
+  attr :pipeline_mode, :atom, default: nil
+  attr :pipeline_time, :integer, default: nil
+  attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
 
-  def rules_applied_badge(assigns) do
+  def pipelines_applied_badge(assigns) do
     ~H"""
-    <%= if @rules_applied do %>
+    <%= if @pipelines_applied do %>
       <div class="flex items-center gap-1 text-xs">
         <%!-- The empty JS command makes this link the closest phx-click
              binding, so clicking it no longer bubbles into the row's
              toggle_expand (data-no-expand only guards client-side mode). --%>
         <.link
-          navigate={"/routing-rules?rules_tab=executions&rules_exchange_id=#{@exchange_id}"}
+          navigate={"/pipelines?pipelines_tab=executions&pipelines_exchange_id=#{@exchange_id}"}
           data-no-expand="true"
           phx-click={%JS{}}
           class={[
             "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
-            @rule_mode == :compiled &&
+            @pipeline_mode == :compiled &&
               "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800",
-            @rule_mode == :interpreted &&
+            @pipeline_mode == :interpreted &&
               "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 hover:bg-blue-200 dark:hover:bg-blue-800",
-            @rule_mode == nil &&
+            @pipeline_mode == nil &&
               "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800"
           ]}
-          title={rule_mode_title(@rule_mode, @rule_version)}
+          title={pipeline_mode_title(@pipeline_mode, @compiled_pipelines_version)}
         >
           <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
-          <span :if={@rule_time}>{format_evaluation_time(@rule_time)}</span>
+          <span :if={@pipeline_time}>{format_evaluation_time(@pipeline_time)}</span>
         </.link>
       </div>
     <% end %>
     """
   end
 
-  # Tooltip for the table badge. `rule_evaluation_time_us` is the TOTAL rule
-  # engine cost for the request — host check, rule-list lookup (interpreted
+  # Tooltip for the table badge. `pipeline_evaluation_time_us` is the TOTAL pipeline
+  # engine cost for the request — host check, pipeline-list lookup (interpreted
   # only), mode resolution and evaluation. The executions view breaks that
   # down further.
-  defp rule_mode_title(mode, version) do
+  defp pipeline_mode_title(mode, version) do
+    mode = normalize_pipeline_mode(mode)
     parts = []
 
     # Handle Ash.NotLoaded and other non-atom values gracefully
     parts =
       case mode do
         mode when is_atom(mode) and not is_nil(mode) ->
-          ["Mode: #{mode |> to_string() |> String.capitalize()}" | parts]
+          ["Mode: #{pipeline_mode_label(mode)}" | parts]
 
         _ ->
           parts
@@ -2162,12 +2182,41 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     parts =
       [
-        "Total rule engine time for this request (host check, rule lookup, " <>
+        "Total pipeline engine time for this request (host check, pipeline lookup, " <>
           "evaluation and transformations)"
         | parts
       ]
 
     parts |> Enum.reverse() |> Enum.join(" · ")
+  end
+
+  @doc """
+  An exchange's `pipeline_evaluation_mode` in one vocabulary. Exchanges
+  recorded before pipelines replaced routing rules carry `:no_host_rules`;
+  newer ones `:no_host_pipelines`. Both mean that no pipeline names the
+  request's host, and both read as `:no_host_pipelines`. A mode that arrives
+  as a string (a JSON round trip) becomes its atom when it is a known one.
+  """
+  @spec normalize_pipeline_mode(term()) :: atom() | nil
+  def normalize_pipeline_mode(mode) when mode in [:no_host_rules, "no_host_rules"],
+    do: :no_host_pipelines
+
+  def normalize_pipeline_mode(mode)
+      when mode in ["compiled", "interpreted", "interpreted_cached", "no_host_pipelines"],
+      do: String.to_existing_atom(mode)
+
+  def normalize_pipeline_mode(mode) when is_atom(mode), do: mode
+  def normalize_pipeline_mode(_mode), do: nil
+
+  @doc "The label of a pipeline evaluation mode (`normalize_pipeline_mode/1` first)."
+  @spec pipeline_mode_label(term()) :: String.t()
+  def pipeline_mode_label(mode) do
+    case normalize_pipeline_mode(mode) do
+      :no_host_pipelines -> "No pipeline for this host"
+      :interpreted_cached -> "Interpreted (cached)"
+      nil -> "Unknown"
+      other -> other |> to_string() |> String.capitalize()
+    end
   end
 
   @doc """
@@ -2544,7 +2593,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               <%!-- Execution timing. This showed the execution slice alone,
                     labelled "Evaluation time", which hid the cost of matching
                     — and matching can be the larger half. The parts are shown
-                    with the total, mirroring the rule engine line above. --%>
+                    with the total, mirroring the pipeline engine line above. --%>
               <TestExecutionComponents.timing_line execution={@test_execution} />
             </div>
           <% end %>

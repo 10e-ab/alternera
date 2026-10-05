@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
                )
 
       for pattern <- [include, exclude] do
-        assert :ets.lookup(:routing_rules_cache, {:regex, pattern, ""}) == []
+        assert :ets.lookup(:pipelines_cache, {:regex, pattern, ""}) == []
       end
     end
   end

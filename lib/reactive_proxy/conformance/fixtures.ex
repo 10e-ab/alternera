@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Conformance.Fixtures do
     * an enabled **mock or spy** whose conditions can match a corpus
       request answers it from the tenant instead of the upstream, so the
       suite scores our test fixtures rather than our parser;
-    * an enabled **routing rule** that matches makes the forwarder rebuild
+    * an enabled **pipeline** that matches makes the forwarder rebuild
       the head from its parsed view, which erases exactly the
       lenient-parse findings the differential suites exist to measure.
 
@@ -117,14 +117,14 @@ defmodule ReactiveProxy.Conformance.Fixtures do
   time to exactly that misreading.
 
   A warning, not a refusal, and read-only: the operator may know the mocks
-  and rules cannot match this corpus, and suites must not disable state
+  and pipelines cannot match this corpus, and suites must not disable state
   the operator turned on. Restoring a snapshot after a crashed run is the
   worse failure mode — it ratchets settings back to whatever was true when
   the snapshot was taken.
   """
   @spec warn_interfering_state(api(), (String.t() -> term())) :: :ok
   def warn_interfering_state(api, log) do
-    warn_enabled_rules(api, log)
+    warn_enabled_pipelines(api, log)
     warn_enabled_mocks(api, log)
     warn_upstream_protocol_steering(api, log)
     :ok
@@ -187,14 +187,14 @@ defmodule ReactiveProxy.Conformance.Fixtures do
 
   defp allowed_warning(_), do: []
 
-  defp warn_enabled_rules(api, log) do
-    path = "/tenants/#{api.tenant_id}/routing-rules?filter[enabled]=true&page[limit]=100"
+  defp warn_enabled_pipelines(api, log) do
+    path = "/tenants/#{api.tenant_id}/pipelines?filter[enabled]=true&page[limit]=100"
 
     case json_api(api, :get, path) do
       {:ok, 200, %{"data" => [_ | _] = rules}} ->
         log.(
-          "[#{api.tag}] WARNING: #{length(rules)} enabled routing rule(s) in tenant " <>
-            "#{api.tenant_id} (#{names(rules)}) — a rule that matches a corpus request " <>
+          "[#{api.tag}] WARNING: #{length(rules)} enabled pipeline(s) in tenant " <>
+            "#{api.tenant_id} (#{names(rules)}) — a pipeline that matches a corpus request " <>
             "re-serialises its head, which hides the lenient-parse findings"
         )
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxy.Conformance.Fixtures do
         :ok
 
       other ->
-        log_unreadable(api, "routing rules", other)
+        log_unreadable(api, "pipelines", other)
     end
   end
 

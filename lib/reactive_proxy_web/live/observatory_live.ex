@@ -5582,7 +5582,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "h2_acquire" => "H2: Connection Acquire",
     "ssl_handshake" => "Upstream TLS Handshake",
     "authentication" => "Authentication",
-    "routing_rules" => "Routing Rules",
+    "pipelines" => "Pipelines",
     "test_matching" => "Test Matching",
     "ws_upgrade" => "WebSocket Upgrade",
     # Historical only — emitters deleted in features 024/033
@@ -5603,7 +5603,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   @timing_key_order ~w(
     total_request checkout h2_acquire ssl_handshake
-    authentication routing_rules test_matching ws_upgrade
+    authentication pipelines test_matching ws_upgrade
     total_request_h1 total_request_h2
     connect_http1 connect_http2 request_http1 request_http2
     cert_lookup_ets

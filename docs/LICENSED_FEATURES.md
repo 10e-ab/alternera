@@ -97,7 +97,8 @@ Every feature falls into one of three categories:
 | `super_admin_bypass` | Fully gated | Cross-tenant "god mode", denied at Ash authz + routes + JSON:API | Super-admin demoted to a normal tenant admin |
 | `multi_user` | Fully gated | User-record *creation* (Ash `create` policy) | Single-user install; can't invite/create users |
 | `multi_tenant` | Mostly controls | Tenant switcher, switch action, member CRUD, search-share flag; plus membership list truncated to 1 | Pinned to one org; engine runs single-tenant |
-| `compiled_rules` | Control only | *Compiling* rules/tests into versioned modules; evaluation is free | Rules & mocks/spies run, always interpreted |
+| `compiled_pipelines` | Control only | *Compiling* pipelines into versioned modules (`CompilationSupervisor.compile_tenant/2`, MCP activation, Pipelines page controls); evaluation is free | Pipelines run, always interpreted |
+| `compiled_tests` | Control only | The Tests page's compile and activate controls for mocks and spies; evaluation is free | Mocks and spies run, always interpreted |
 | `compiled_proxy_users` | Control only | Per-proxy-user version-pinning dropdowns | Proxy users work; can't pin per-user versions |
 | `protocol_bridging` | Control only | The bridging *restriction policy* dropdown | Unlimited bridging (`:any`); can't restrict pairs |
 | `rate_limiting` | Config only | The Settings rate-limit card; enforcement engine is ungated | Can't configure → stays at disabled default |
@@ -110,10 +111,10 @@ Every feature falls into one of three categories:
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/reactive_proxy/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
-| `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and rules across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
+| `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
-| `rule_overrides` | Config surface + runtime | A routing rule's configuration overrides (`retry_policy`, `timeout_ms`, `protocol_preference` in its `metadata`): writing them and applying them on the request path | Rules match and transform as before; the editor shows the override fields disabled; stored overrides (from a licensed period, an import or the API) are kept but never applied |
+| `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
 
 ## Per-feature detail
@@ -205,31 +206,62 @@ thing; managing more than one of them is.
 - `lib/reactive_proxy_web/live/tenant_show/users_tab.ex` — member CRUD events
 - `lib/reactive_proxy_web/live/search/advanced_search_tab.ex` — `shared` flag forced false (control only)
 
-### `compiled_rules` — Control only
+### `compiled_pipelines` — Control only
 
-Gates *compiling* routing rules and mock/spy tests into persisted, versioned
-compiled modules. Does **not** gate rule/test evaluation. The runtime evaluator
-(`routing_rules/rule_evaluator.ex`) runs in compiled-or-interpreted mode with no
-license check; rules and mocks/spies still evaluate and apply on free tier via the
-interpreted path.
+Gates *compiling* pipelines into persisted, versioned compiled modules
+(`ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`) and activating one. Does
+**not** gate evaluation: `Pipelines.Evaluator` runs in compiled or interpreted
+mode with no licence check, and pipelines still match and apply on the free
+tier via the interpreted path.
 
-**Free tier:** Rules and mock/spy tests run, but always interpreted. Cannot build
-or activate compiled versions; compile controls hidden.
+**Free tier:** Pipelines run, always interpreted. Cannot compile or activate a
+compiled version; the compilation bar on the Pipelines page is hidden unless a
+version is still active, and switching back to interpreted mode stays open.
+Deleting a stored version needs the feature on both the Pipelines and the
+Tests page.
 
 **Enforcement:**
-- `lib/reactive_proxy_web/live/tests_live.ex` — compile-action handlers
-- `lib/reactive_proxy_web/live/tests_live.html.heex` — Compilation Controls bar hidden
-- `lib/reactive_proxy_web/live/routing_rules_live/index.ex` — compile permission ANDs the feature
+- `lib/reactive_proxy/pipelines/compilation_supervisor.ex` —
+  `compile_tenant/2` returns `{:error, :feature_not_enabled}` without the
+  feature; every compile path (Pipelines page, MCP `compile_pipelines`, test
+  controller) goes through it
+- `lib/reactive_proxy/mcp/pipelines_tools.ex` —
+  `ensure_compiled_pipelines_enabled!/1` on `activate_compiled_pipelines` with
+  a version (activating `null` and `deactivate_compiled_pipelines` stay open)
+- `lib/reactive_proxy_web/live/pipelines_live/index.ex` —
+  `has_compile_permission?/2` ANDs the feature with the role;
+  `set_active_version` refuses a non-nil version and `delete_version` refuses
+  outright
+
+### `compiled_tests` — Control only
+
+Gates *compiling* mocks and spies into versioned modules and activating one,
+on the Tests page. Does **not** gate evaluation: mocks and spies match and
+answer on the free tier via the interpreted path. The gate lives only in the
+LiveView; `ReactiveProxy.Testing` has no licence check of its own.
+
+**Free tier:** Mocks and spies run, always interpreted. The compile panel is
+hidden unless a compiled version is still active; disabling compiled mode and
+activating no version stay open.
+
+**Enforcement:**
+- `lib/reactive_proxy_web/live/tests_live.ex` — `compiled_tests_licensed?/0`
+  on `submit_compile`, enabling `toggle_compiled_enabled`, a non-nil
+  `set_active_version`, `delete_version`, `download_source` and the compile
+  modal
+- `lib/reactive_proxy_web/live/tests_live.html.heex` — Compilation Controls
+  panel hidden (`show_compile_panel?/2`)
 
 ### `compiled_proxy_users` — Control only
 
 Gates only the per-proxy-user version-pinning selectors (assigning a specific
-compiled mock/spy/rule version to an individual proxy user). Proxy-user CRUD is
-ungated, and the per-user version attributes (`mock_version`, `spy_version`,
-`rule_version`) are honored at runtime unconditionally.
+compiled mock, spy or pipeline version to an individual proxy user). Proxy-user
+CRUD is ungated, and the per-user version attributes (`mock_version`,
+`spy_version`, `compiled_pipelines_version`) are honored at runtime
+unconditionally.
 
 **Redundancy note:** the dropdown only appears when compiled versions exist, and
-those can only be created via `compiled_rules`. With no compiled versions there is
+those can only be created via `compiled_pipelines` or `compiled_tests`. With no compiled versions there is
 nothing to pin regardless, so this gate is largely secondary.
 
 **Free tier:** Proxy users work normally; per-user compiled-version dropdowns
@@ -465,14 +497,14 @@ no inbound traffic is recorded.
 ### `version_history` — Read-gated (UI + MCP + JSON:API)
 
 Gates **reading** the paper-trail version history for tenant settings, tests, and
-routing rules (all three are AshPaperTrail `*.Version` resources). Recording is
+pipelines (all three are AshPaperTrail `*.Version` resources). Recording is
 never gated — the paper trail keeps writing on free tier, and moving to free
 never destroys history — but *viewing* it is licensed across every read surface:
 the UI viewers, the MCP version tools, and the JSON:API version endpoints.
 
 Only **reads** are gated. The version *writes* AshPaperTrail performs on every
 parent change are explicitly bypassed in the resource policy — otherwise gating
-would make every Test/Rule/Tenant create/update fail on the free tier (the parent
+would make every Test/Pipeline/Tenant create/update fail on the free tier (the parent
 change can't persist its version row). See
 `ReactiveProxy.PaperTrail.VersionJsonApi` (the `bypass action_type([:create,
 :update, :destroy])` before the read policy).
@@ -480,10 +512,10 @@ change can't persist its version row). See
 **Free tier:**
 - **UI:** the Tenant admin **History** tab is hidden; the "Version history"
   buttons/panels in the test editor, the tests list (tree + table + row menu), and
-  the routing-rule editor are hidden; the standalone `/tests/:id/history` route
+  the pipeline editor are hidden; the standalone `/tests/:id/history` route
   redirects to `/tests`. Config **Export/Import** stays free — it lives on the
   Configuration tab, not behind this gate.
-- **MCP:** `list_test_versions`, `list_rule_versions`, `list_settings_versions`,
+- **MCP:** `list_test_versions`, `list_pipeline_versions`, `list_settings_versions`,
   and `compare_versions` return `feature_not_licensed`. The export/import MCP tools
   stay free.
 - **JSON:API:** the version endpoints filter to an empty result set (Ash filters
@@ -491,8 +523,8 @@ change can't persist its version row). See
   `TestUpdateCandidate` read gates); a get-by-id 404s.
 
 **JSON:API surface (pro only, added with this gate):**
-`Test.Version` and `RoutingRule.Version` are exposed as
-`GET /api/tenants/:tenant_id/test-versions[/:id]` and `…/rule-versions[/:id]`.
+`Test.Version` and `Pipeline.Version` are exposed as
+`GET /api/tenants/:tenant_id/test-versions[/:id]` and `…/pipeline-versions[/:id]`.
 These are **multitenant** version resources, so tenancy scopes reads to the
 request tenant automatically. `Tenant.Version` (settings history) is deliberately
 **not** exposed over JSON:API — it is a global resource and would need an explicit
@@ -506,7 +538,7 @@ via the UI and the (gated) MCP tool only.
     {FeatureEnabled, feature: :version_history}`) and the write bypass; wired via
     `version_extensions`/`mixin` in the `paper_trail` blocks of
     `lib/reactive_proxy/testing/test.ex` and
-    `lib/reactive_proxy/routing_rules/routing_rule.ex`
+    `lib/reactive_proxy/pipelines/pipeline.ex`
   - `lib/reactive_proxy/mcp/version_tools.ex` — the four version-read tools gate on
     `version_history_licensed?/0`
 - UI (defense in depth):
@@ -517,7 +549,7 @@ via the UI and the (gated) MCP tool only.
   - `lib/reactive_proxy_web/live/tests_live.{ex,html.heex}` — the `:history` route
     handler (redirects) + the history modal render
   - `lib/reactive_proxy_web/live/tests_live/editor.html.heex` and
-    `lib/reactive_proxy_web/live/routing_rules_live/editor.ex` — editor toggles +
+    `lib/reactive_proxy_web/live/pipelines_live/editor.ex` — editor toggles +
     panels
 - Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
   (`describe "version_history"`) — read blocked when off, readable when on, and
@@ -572,7 +604,7 @@ is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
 **Pro:** per-table retention overrides, non-week partition intervals
 (day/month), and a tunable `cleanup_interval_hours`.
 
-`compiled_versions_to_keep` (compiled rule/mock/spy versions kept per kind by
+`compiled_versions_to_keep` (compiled pipeline/mock/spy versions kept per kind by
 `DataCleanupWorker` → `CompiledVersionPruner`; the active and any
 proxy-user-pinned versions are always kept; 0 = keep all) is a storage cap and
 is **not** gated.
@@ -603,49 +635,48 @@ that table (keep forever), and nothing else removes its rows.
 - Regression tests: `test/reactive_proxy/licensing_enforcement_test.exs`
   (`describe "advanced_retention"`).
 
-### `rule_overrides` — Config surface + runtime
+### `configuration_plugin` — Config surface + runtime
 
-Gates a routing rule's *configuration overrides*: the three `metadata` keys
-`RoutingRules.Overrides` reads — `retry_policy` (disabled | safe | idempotent |
-all_methods), `timeout_ms` (1000–600000) and `protocol_preference` (http1 |
-http2) — which replace the tenant's `retry_policy`, `read_timeout_ms` and
-`outbound_protocol_preference` for the requests the rule matches. Rules
-themselves (matching, request and response transformations) stay free.
+Gates the Configuration plugin (`ReactiveProxy.Plugins.Configuration`, id
+`configuration`): a pipeline step whose settings, read by
+`Plugins.Configuration.Overrides`, are `retry_policy` (disabled | safe |
+idempotent | all_methods), `timeout_ms` (1000–600000) and
+`protocol_preference` (http1 | http2). They replace the tenant's
+`retry_policy`, `read_timeout_ms` and `outbound_protocol_preference` for the
+requests the pipeline matches. Pipelines themselves (matching and the
+Transform plugin) stay free.
 
-**Free tier:** the editor shows the three fields disabled with the reason; a
-rule that already carries overrides keeps them through a save (hidden inputs)
-and can drop them, but cannot introduce or change one. Whatever is stored is
-inert on the request path: both evaluators hand the forwarders `%{}`.
+**Free tier:** `Plugins.available/0` leaves Configuration out, so the editor's
+Add step picker does not offer it. A stored Configuration step is shown
+read-only with a note and can be removed but not edited. On the request path
+`Pipelines.Runner` skips it as `:unlicensed`, so the forwarders get no
+directives from it.
 
-**Pro:** the fields are editable; the evaluators hand the forwarders the
-per-key first-match merge of the matched rules' overrides and the forwarders
-apply them per request.
+**Licensed:** the step is editable; the runner calls it, each step's values
+become directives, `Runner.merge_directives/1` merges them earliest first
+across the matched pipelines, and the forwarders apply the result per request.
 
 **Enforcement:**
-- Data layer: `lib/reactive_proxy/routing_rules/changes/validate_overrides.ex`
-  on the rule resource's `create`, `update` and `update_internal` actions —
-  canonicalises the vocabulary, refuses unreadable values, and refuses a write
-  that introduces or changes an override without the feature (keeping or
-  removing one stays allowed, so a downgraded install is never locked into a
-  licensed override). Covers the editor, JSON:API and MCP `create_rule` /
-  `update_rule`.
-- Import: `lib/reactive_proxy/export_import/importer.ex` — `import_rule_metadata/1`
-  strips the override keys with a warning when unlicensed, so the rest of the
-  rule lands (same treatment as `Tenant.strip_unlicensed_settings/1`).
-- Runtime: `lib/reactive_proxy/routing_rules/overrides.ex` — `effective/1` is
-  the one place the merged set reaches the request (`RuleEvaluator` attaches it
-  as `rule_overrides`), and it returns `%{}` when the feature is off; the
-  licence is consulted only when a matched rule actually carries an override.
-  The forwarders (`H1PoolForwarder`, `H2HolderCodec`) read only that set.
-- UI: `lib/reactive_proxy_web/live/routing_rules_live/editor.ex`
-  (`configuration_overrides/1`, disabled fields + reason) and `index.ex`
-  (`rule_metadata_badges/1`, badges muted with the reason). Rule-execution rows
-  record `overrides_unlicensed` instead of `overrides` while the feature is off.
-- Regression tests: `test/reactive_proxy/routing_rules/overrides_test.exs`,
-  `overrides_validation_test.exs`, and the forwarder-level
+- Data layer: `lib/reactive_proxy/pipelines/changes/validate_steps.ex` on
+  every write that changes `steps` (editor, JSON:API, MCP `create_pipeline` /
+  `update_pipeline`, import) — refuses a gated step without the feature unless
+  an identical step is already stored, so a downgraded install can keep or
+  remove one but not add or change one.
+- Import: `lib/reactive_proxy/export_import/importer.ex` drops unlicensed
+  steps and the preview warns about each (`unlicensed_step_warnings/1`).
+- Runtime: `lib/reactive_proxy/pipelines/runner.ex` — `Plugins.licensed?/1`
+  is checked per step in every phase; an unlicensed step is recorded as
+  `:unlicensed` in the execution's `summary.steps`. The forwarders
+  (`H1PoolForwarder`, `H2HolderCodec`) read only the merged directives.
+- UI: `lib/reactive_proxy_web/live/pipelines_live/editor.ex` (read-only
+  unlicensed step) and `index.ex` (`pipeline_steps_badges/1`, a step that is
+  not applied says so).
+- Regression tests: `test/reactive_proxy/pipelines/steps_validation_test.exs`,
+  `test/reactive_proxy/pipelines/runner_test.exs`,
+  `test/reactive_proxy/plugins/configuration/overrides_test.exs`, and the
+  forwarder-level
   `test/reactive_proxy/proxy/streaming/h1_pool_forwarder_overrides_test.exs` /
-  `h2_holder_codec_overrides_test.exs` (each override with the feature on and
-  off).
+  `h2_holder_codec_overrides_test.exs`.
 
 ### `masking_access` — Config surface + read path
 
@@ -694,14 +725,15 @@ code before relying on this — enforcement drifts.
 > start, so it was never one of the 12 audited features. It is listed as properly
 > blocked below; verify against code as with the rest.
 
-> **`rule_overrides` postdates this audit.** It landed 2026-09-12 with
-> data-layer enforcement from the start: `Changes.ValidateOverrides` runs on
-> every `RoutingRule` create and update (editor, JSON:API, MCP, importer), so an
-> override cannot be introduced or changed without the feature, and
-> `Overrides.effective/1` returns `%{}` on the request path, so a stored override
-> is never applied. Covered by
-> `test/reactive_proxy/routing_rules/overrides_validation_test.exs` and the
-> forwarder override tests; verify against code as with the rest.
+> **`configuration_plugin` postdates this audit.** It landed 2026-09-12 as
+> `rule_overrides` (now `configuration_plugin`) with data-layer enforcement from
+> the start. Today `Pipelines.Changes.ValidateSteps` runs on every pipeline
+> write that changes `steps` (editor, JSON:API, MCP, importer), so a
+> Configuration step cannot be added or changed without the feature, and
+> `Pipelines.Runner` skips a stored one as `:unlicensed`. Covered by
+> `test/reactive_proxy/pipelines/steps_validation_test.exs`,
+> `test/reactive_proxy/pipelines/runner_test.exs` and the forwarder override
+> tests; verify against code as with the rest.
 
 > **`version_history` is read-gated at the data/tool layer.** Version-history
 > *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
@@ -721,7 +753,7 @@ code before relying on this — enforcement drifts.
 | `scheduled_probes` | Oban worker gate blocks cron cleanly (manual execution intentionally free) |
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
 | `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
-| `rule_overrides` | `ValidateOverrides` change on every `RoutingRule` create/update (all write paths, runs under `authorize?: false` too) + `Overrides.effective/1` empties the set on the request path |
+| `configuration_plugin` | `ValidateSteps` change on every `Pipeline` write that changes `steps` (all write paths, runs under `authorize?: false` too) + `Pipelines.Runner` skips the step as `:unlicensed` on the request path |
 
 ### Leaks found by the audit (now fixed)
 
@@ -730,7 +762,7 @@ code before relying on this — enforcement drifts.
 | 1 | `multi_tenant` | MCP `add_tenant_member` / `update_member_role` / `remove_tenant_member` ran with `authorize?: false` and no license check; MCP `switch_tenant` ungated (HTTP path *was* gated). No `FeatureEnabled` policy on `UserTenantMembership`. | HIGH |
 | 2 | `test_staleness` | Two visible "Check Staleness" buttons (guarded only by `type == :mock`); `check_staleness` handler ungated → `CaseClauseError` on free tier; apply/dismiss candidate handlers ungated; no data-layer gate on `TestUpdateCandidate`. | HIGH |
 | 3 | `rate_limiting` | MCP `update_tenant_rate_limits` ungated; `PATCH /api/system/tenants/:id` uses `authorize?: false` and accepted rate-limit fields — reachable by any User API key. | HIGH |
-| 4 | `compiled_rules` | MCP `compile_rules` / `set_active_rule_version` / `deactivate_rules` ungated; `CompilationSupervisor.compile_tenant` choke point had no check. | MEDIUM |
+| 4 | `compiled_rules` (now `compiled_pipelines` and `compiled_tests`) | MCP `compile_rules` / `set_active_rule_version` / `deactivate_rules` ungated; `CompilationSupervisor.compile_tenant` choke point had no check. | MEDIUM |
 | 5 | `compiled_proxy_users` | LiveView `update_user_version` handler ungated (the version-pin MCP tools don't expose those fields, so no MCP vector). | MEDIUM |
 | 6 | `protocol_bridging` | MCP `update_tenant_protocol`, `PATCH /api/system/tenants/:id`, and Ash `:update_protocol` all accepted the policy field with no license check. | LOW (only lets a free user *restrict* their own bridging) |
 
@@ -744,8 +776,8 @@ and asserts the enforcing path denies the operation, with a positive control).
 **Design rule: reverting to the free-tier default is always allowed.** Every
 gate only blocks moves *away from* the free-tier default. Moves *back to* it —
 `rate_limit_enabled: false`, `protocol_bridging: :any`, clearing a proxy-user
-version pin (nil), removing a tenant member, deactivating compiled rules /
-`set_active_rule_version(null)`, disabling compiled tests — stay open with the
+version pin (nil), removing a tenant member, deactivating compiled pipelines /
+`activate_compiled_pipelines(null)`, disabling compiled tests — stay open with the
 feature off, so a downgraded install is never locked into licensed settings it
 can no longer change. "Free-tier default" = the Ash attribute default (every
 install starts there); the comparison lives in
@@ -795,10 +827,11 @@ skip Ash policies (both only gate non-default values, per the revert rule):
   `remove_tenant_member` stays open.
 
 **Choke-point / return-shape fixes**
-- `CompilationSupervisor.compile_tenant/2` gates on `:compiled_rules` at the one
-  choke point every compile path funnels through; MCP `set_active_rule_version`
-  gets an explicit guard when activating a version (activating `null` — back to
-  interpreted — and `deactivate_rules` stay open).
+- `CompilationSupervisor.compile_tenant/2` gates on `:compiled_pipelines` at the
+  one choke point every compile path funnels through; MCP
+  `activate_compiled_pipelines` gets an explicit guard when activating a version
+  (activating `null` — back to interpreted — and `deactivate_compiled_pipelines`
+  stay open).
 - `TestStalenessChecker.perform/1` now returns `{:ok, %{skipped: true}}` instead
   of a bare `:ok` on free tier (fixes the manual-button `CaseClauseError`).
 
@@ -842,7 +875,7 @@ tools) that Ash policies cannot cover.
    Mitigated by the revert rule: setting `rate_limit_enabled: false` (and
    nil-ing thresholds) stays allowed on free tier through every surface.
 2. **`compiled_proxy_users` is effectively redundant.** It hides dropdowns that can
-   only be populated by `compiled_rules`; with no compiled versions there is
+   only be populated by `compiled_pipelines` or `compiled_tests`; with no compiled versions there is
    nothing to pin.
 3. **`:features` config key is shared** by both `ReactiveProxy.Licensing` overrides
    and the unrelated `ReactiveProxy.Features` toggle module — a namespace collision

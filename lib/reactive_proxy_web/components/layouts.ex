@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.Layouts do
   attr :active_section, :atom,
     default: nil,
     doc: """
-    Which nav item to highlight — :monitor, :search, :tests, :rules,
+    Which nav item to highlight — :monitor, :search, :tests, :pipelines,
     :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
@@ -239,12 +239,12 @@ defmodule ReactiveProxyWeb.Layouts do
           shortcut="G T"
         />
         <.nav_link
-          navigate={"/routing-rules" <> nav_query(@current_uri)}
-          active={@active_section == :rules}
+          navigate={"/pipelines" <> nav_query(@current_uri)}
+          active={@active_section == :pipelines}
           icon="hero-share"
-          label="Rules"
+          label="Pipelines"
           label_class="hidden md:inline"
-          shortcut="G R"
+          shortcut="G P"
         />
         <%= if ReactiveProxy.Features.observatory_enabled?() do %>
           <.nav_link

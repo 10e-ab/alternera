@@ -182,11 +182,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   #     address.
   defp authenticate_presented_credential(headers, ip_auth_result) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _rule_version,
-       _methods, _match} = credential ->
+      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version,
+       _compiled_pipelines_version, _methods, _match} = credential ->
         case ip_auth_result do
           {:ok, ^proxy_user_id, ip, _methods_match, _tenant_id, _display_name, _mock_version,
-           _spy_version, _rule_version} ->
+           _spy_version, _compiled_pipelines_version} ->
             own_address_auth(credential, ip)
 
           _ ->
@@ -201,8 +201,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   # Both the credential and the address belong to this user, so every
   # method but a client certificate has passed.
   defp own_address_auth(
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-          methods, match},
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+          compiled_pipelines_version, methods, match},
          ip
        ) do
     granted = fn method ->
@@ -215,7 +215,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          proxy_user_id: proxy_user_id,
          mock_version: mock_version,
          spy_version: spy_version,
-         rule_version: rule_version
+         compiled_pipelines_version: compiled_pipelines_version
        }}
     end
 
@@ -248,7 +248,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   # selected methods.
   defp handle_ip_auth_result(
          {:ok, proxy_user_id, ip, {methods, match}, tenant_id, display_name, mock_version,
-          spy_version, rule_version},
+          spy_version, compiled_pipelines_version},
          _headers
        ) do
     cond do
@@ -262,7 +262,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            proxy_user_id: proxy_user_id,
            mock_version: mock_version,
            spy_version: spy_version,
-           rule_version: rule_version
+           compiled_pipelines_version: compiled_pipelines_version
          }}
 
       :client_cert in methods ->
@@ -303,8 +303,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   end
 
   defp handle_basic_only_auth(
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-          methods, match},
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+          compiled_pipelines_version, methods, match},
          _ip_auth_result
        ) do
     # Credential verification already required :password in methods; what
@@ -321,7 +321,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            proxy_user_id: proxy_user_id,
            mock_version: mock_version,
            spy_version: spy_version,
-           rule_version: rule_version
+           compiled_pipelines_version: compiled_pipelines_version
          }}
 
       :client_cert in methods ->
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   def ip_matches_user?(client_ip, proxy_user_id) do
     case authenticate_by_ip(client_ip) do
       {:ok, ^proxy_user_id, _ip, _methods_match, _tenant_id, _display_name, _mock_version,
-       _spy_version, _rule_version} ->
+       _spy_version, _pipeline_version} ->
         true
 
       _ ->
@@ -376,8 +376,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   """
   def resolve_password_credentials(headers) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version, _rule_version,
-       _methods, _match} ->
+      {:ok, proxy_user_id, _tenant_id, _display_name, _mock_version, _spy_version,
+       _pipeline_version, _methods, _match} ->
         {:ok, proxy_user_id}
 
       {:error, reason} ->
@@ -402,8 +402,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
   """
   def resolve_credential_identity(headers) do
     case try_basic_auth(headers) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-       methods, match} ->
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+       compiled_pipelines_version, methods, match} ->
         {:ok,
          %{
            proxy_user_id: proxy_user_id,
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
            display_name: display_name,
            mock_version: mock_version,
            spy_version: spy_version,
-           rule_version: rule_version,
+           compiled_pipelines_version: compiled_pipelines_version,
            auth_methods: methods,
            auth_match: match
          }}
@@ -467,7 +467,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          redact_credentials: Map.get(payload, :redact_credentials, false),
          mock_version: nil,
          spy_version: nil,
-         rule_version: nil
+         compiled_pipelines_version: nil
        }}
     else
       _ -> :not_internal
@@ -507,11 +507,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   defp authenticate_with_header(auth_header) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
-         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-          methods, match} <-
+         {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+          compiled_pipelines_version, methods, match} <-
            verify_credentials(credentials) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-       methods, match}
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+       compiled_pipelines_version, methods, match}
     else
       error -> error
     end
@@ -544,8 +544,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     cache_key = {username, hash_for_cache(password)}
 
     case check_cache(cache_key) do
-      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-       methods, match} ->
+      {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+       compiled_pipelines_version, methods, match} ->
         # The cache holds the (expensive) Bcrypt verification, never the
         # user's continued right to authenticate: revocation must take
         # effect immediately, including on nodes whose local cache the
@@ -556,8 +556,8 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           :active ->
             Logger.debug("✓ Auth cache HIT for username: #{username}")
 
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-             methods, match}
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+             compiled_pipelines_version, methods, match}
 
           :inactive ->
             Logger.warning(
@@ -577,27 +577,27 @@ defmodule ReactiveProxy.Proxy.Authenticator do
           # Evicting here would also throw away the Bcrypt work, so recovery
           # would arrive with a thundering herd of re-hashes.
           :unknown ->
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-             methods, match}
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+             compiled_pipelines_version, methods, match}
         end
 
       :miss ->
         Logger.debug("✗ Auth cache MISS for username: #{username} - querying database")
         # Cache miss, verify against database
         case verify_from_database(username, password) do
-          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-           methods, match} ->
+          {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+           compiled_pipelines_version, methods, match} ->
             # Update cache
             update_cache(
               cache_key,
-              {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-               methods, match}
+              {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+               compiled_pipelines_version, methods, match}
             )
 
             Logger.debug("✓ Cached credentials for username: #{username}")
 
-            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-             methods, match}
+            {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+             compiled_pipelines_version, methods, match}
 
           error ->
             error
@@ -670,7 +670,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         # entirely and any password "verified" here, gated only later).
         if password_verified?(proxy_user, password) do
           {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name,
-           proxy_user.mock_version, proxy_user.spy_version, proxy_user.rule_version,
+           proxy_user.mock_version, proxy_user.spy_version, proxy_user.compiled_pipelines_version,
            proxy_user.auth_methods, proxy_user.auth_match}
         else
           Logger.warning("Invalid password for proxy user: #{username}")
@@ -713,11 +713,11 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     case :ets.lookup(ip_table, client_ip) do
       [
         {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
-         spy_version, rule_version, expiry}
+         spy_version, compiled_pipelines_version, expiry}
       ] ->
         if System.monotonic_time(:millisecond) < expiry do
           {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
-           spy_version, rule_version}
+           spy_version, compiled_pipelines_version}
         else
           # Cache expired - refresh and retry
           do_refresh_ip_cache_once()
@@ -738,10 +738,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
     case :ets.lookup(ip_table, client_ip) do
       [
         {^client_ip, proxy_user_id, methods_match, tenant_id, display_name, mock_version,
-         spy_version, rule_version, _}
+         spy_version, compiled_pipelines_version, _}
       ] ->
         {:ok, proxy_user_id, client_ip, methods_match, tenant_id, display_name, mock_version,
-         spy_version, rule_version}
+         spy_version, compiled_pipelines_version}
 
       [] ->
         {:error, :ip_not_authorized}
@@ -872,7 +872,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
         tenant_id: type(ip.tenant_id, Ecto.UUID),
         mock_version: pu.mock_version,
         spy_version: pu.spy_version,
-        rule_version: pu.rule_version
+        compiled_pipelines_version: pu.compiled_pipelines_version
       }
   end
 
@@ -884,7 +884,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       ip_table,
       {ip_data.ip_address, ip_data.proxy_user_id, {methods, match}, ip_data.tenant_id,
        ip_data.proxy_user_display_name, ip_data.mock_version, ip_data.spy_version,
-       ip_data.rule_version, expiry}
+       ip_data.compiled_pipelines_version, expiry}
     )
   end
 
@@ -1022,10 +1022,10 @@ defmodule ReactiveProxy.Proxy.Authenticator do
       [{^cache_key, value, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           case value do
-            {proxy_user_id, tenant_id, display_name, mock_version, spy_version, rule_version,
-             methods, match} ->
+            {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
+             compiled_pipelines_version, methods, match} ->
               {:ok, proxy_user_id, tenant_id, display_name, mock_version, spy_version,
-               rule_version, methods, match}
+               compiled_pipelines_version, methods, match}
 
             _ ->
               # Unknown/older cache format (pre-auth_methods entries lack
@@ -1086,7 +1086,7 @@ defmodule ReactiveProxy.Proxy.Authenticator do
 
   Lets a caller that has just written an allowlist row have it recognised
   immediately, without fabricating an entry: the row decides the proxy user,
-  tenant, display name and the mock/spy/rule versions, exactly as a full refresh
+  tenant, display name and the mock/spy/pipeline versions, exactly as a full refresh
   would (`insert_ip_entry/3`). Addresses are globally unique
   (`ProxyIpAddress.identity :unique_ip`), so at most one row can match.
 

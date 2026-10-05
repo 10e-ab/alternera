@@ -762,7 +762,7 @@ defmodule ReactiveProxy.SettingsCache do
       inbound_http2_max_concurrent_streams: tenant.inbound_http2_max_concurrent_streams,
       # Streaming H1 NimblePool worker count per (host, port, scheme) - nil means use global default of 16
       streaming_h1_pool_size: tenant.streaming_h1_pool_size,
-      # Compiled rule/mock/spy versions kept per kind (0 = all); read by the
+      # Compiled pipeline/mock/spy versions kept per kind (0 = all); read by the
       # version dropdowns on every compilation-status refresh.
       compiled_versions_to_keep: tenant.compiled_versions_to_keep,
       # Upstream connect (TCP/TLS/H2 handshake) timeout - nil means use global default of 10s

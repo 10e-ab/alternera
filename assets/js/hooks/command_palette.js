@@ -302,7 +302,7 @@ export function commandPaletteData() {
           const href = el.getAttribute("href");
           if (!href || href === "#") return false;
           // Same exception as the buttons above: a menu item rendered as a
-          // link (routing rules' "Edit") sits in a menu that is hidden until
+          // link (pipelines' "Edit") sits in a menu that is hidden until
           // clicked, and would otherwise be the one item the palette dropped.
           if (!isVisible(el) && !el.closest("[data-actions-menu]")) return false;
           return !!this._getLinkLabel(el);

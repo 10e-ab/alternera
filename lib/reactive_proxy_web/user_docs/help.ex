@@ -26,8 +26,8 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     admin: {"admin-users-and-tenants", nil},
     tenant: {"tenant-settings", nil},
     admin_user: {"admin-users-and-tenants", "a-users-page"},
-    rules: {"writing-rules", nil},
-    rule_editor: {"writing-rules", "the-rule-editor"},
+    pipelines: {"pipelines", nil},
+    pipeline_editor: {"pipelines", "the-pipeline-editor"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},
@@ -50,9 +50,9 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     # search modes
     search_simple: {"search", "simple-search"},
     search_advanced: {"search", "advanced-search"},
-    # rules tabs
-    rules_list: {"writing-rules", "the-rules-list"},
-    rules_executions: {"writing-rules", "executions"},
+    # pipelines tabs
+    pipelines_list: {"pipelines", "the-pipelines-list"},
+    pipelines_executions: {"pipelines", "executions"},
     # tests tabs
     mocks_spies: {"mocks", nil},
     tests_executions: {"tests", "executions"},

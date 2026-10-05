@@ -2,7 +2,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
   @moduledoc """
   `Archive.create_archive/4`'s `scope` option: a masked archive marks
   `meta.yaml`, masks every test (headers, query params, bodies — including
-  the `bodies/` sidecar), and leaves routing rules and tenant settings
+  the `bodies/` sidecar), and leaves pipelines and tenant settings
   unchanged, since neither holds recorded values. An unmasked archive
   (`scope: :unmasked`, the default) is unaffected.
   """
@@ -15,7 +15,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.Archive
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
       enabled: true
     }
 
-    RoutingRule
+    Pipeline
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
       tenant: tenant.id,
       actor: user
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
     {:ok, unmasked_contents} = Archive.extract_archive(unmasked_zip)
     {:ok, masked_contents} = Archive.extract_archive(masked_zip)
 
-    assert unmasked_contents.rules == masked_contents.rules
+    assert unmasked_contents.pipelines == masked_contents.pipelines
     assert unmasked_contents.settings == masked_contents.settings
   end
 

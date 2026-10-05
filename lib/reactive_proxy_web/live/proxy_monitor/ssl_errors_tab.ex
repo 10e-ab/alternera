@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
-  alias ReactiveProxyWeb.RuleWriteAccess
+  alias ReactiveProxyWeb.PipelineWriteAccess
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
   @expanded_param "ssl_errors_expanded"
@@ -178,11 +178,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     if socket.assigns[:extract_access_key] == key do
       socket
     else
-      access = RuleWriteAccess.check(assigns.current_user, assigns.tenant_id)
+      access = PipelineWriteAccess.check(assigns.current_user, assigns.tenant_id)
 
       socket
       |> assign(:extract_access_key, key)
-      |> assign(:can_extract_certificate, RuleWriteAccess.granted?(access))
+      |> assign(:can_extract_certificate, PipelineWriteAccess.granted?(access))
     end
   end
 
@@ -1009,11 +1009,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
 
   defp notify_extract_cert_error(socket, {:refused, access}, _host, _port) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    RuleWriteAccess.log_refusal("SSLErrorsTab extract_certificate", user, tenant_id, access)
+    PipelineWriteAccess.log_refusal("SSLErrorsTab extract_certificate", user, tenant_id, access)
 
     notify_error(
       socket,
-      RuleWriteAccess.refusal_message(access, "extract a certificate from a host")
+      PipelineWriteAccess.refusal_message(access, "extract a certificate from a host")
     )
   end
 
@@ -1073,7 +1073,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   # item out stops nobody from pushing its event, and a role can change
   # while the page is open.
   defp authorize_extract(user, tenant_id) do
-    case RuleWriteAccess.check(user, tenant_id) do
+    case PipelineWriteAccess.check(user, tenant_id) do
       :granted -> :ok
       access -> {:error, {:refused, access}}
     end

@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Accounts.Changes.InvalidateProxyUserAuthCache do
   only once the write has committed. Clearing inside the transaction leaves a
   window where a concurrent request repopulates the entry from the still-current
   committed row, and the stale entry then outlives the change. Mirrors
-  `ReactiveProxy.RoutingRules.Changes.ClearCacheAfterChange`.
+  `ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange`.
 
   Accepts `field:` naming the attribute holding the proxy user id — `:id` on
   `ProxyUser` itself (the default), `:proxy_user_id` on `ProxyIpAddress`.

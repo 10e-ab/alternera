@@ -125,11 +125,11 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Rules**     | Whether routing rules acted on the exchange, with the evaluation mode and time; the badge opens the exchange's rule executions |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
-then **Size**, **Rules** and **Test**, then **Method**. Column widths can
+then **Size**, **Pipelines** and **Test**, then **Method**. Column widths can
 be dragged and put back with **Reset column widths**.
 
 ### Live updates and pausing
@@ -299,11 +299,11 @@ expanded while still **Pending** spins until the response arrives.
   [termination](#terminated-exchanges), and the inbound and outbound
   connection ids with **Show →** buttons that switch to the
   [Connections](app:/monitor?monitor_tab=connections) tab.
-- **Applied Routing Rules** — the rules that matched, with the
-  evaluation mode (**COMPILED** or **INTERPRETED**), the total rule engine
-  time and the compiled rules version. **Show** opens every rule
-  execution for the exchange; **Edit** opens the rule. See
-  [writing rules](writing-rules.md#executions).
+- **Applied Pipelines** — the pipelines that matched, with the
+  evaluation mode (**COMPILED** or **INTERPRETED**), the total pipeline
+  engine time and the compiled pipelines version. **Show** opens every
+  pipeline execution for the exchange; **Edit** opens the pipeline. See
+  [executions](pipelines.md#executions).
 - **Test Executed** — when a test matched: its name, type, priority and
   result, the request assertions as "N passed, M failed" with expected
   and actual values, the **Test ID** with **Edit**, and the **Execution
@@ -320,12 +320,19 @@ expanded while still **Pending** spins until the response arrives.
 - **Response Content** — **Headers**, **Trailing Headers** and the
   response body.
 
-When a routing rule's [body transformation](writing-rules.md#body-transformations)
-rewrote a body, that body gets an **As sent** / **After rules** switch:
+When a pipeline's [body transformation](pipelines.md#body-transformations)
+rewrote a body, that body gets an **As sent** / **After pipelines** switch:
 **As sent** (shown first) is the body as the client or the upstream sent
-it, **After rules** the body the rules turned it into, masked the same
-way but without a peek button or **Raw**. A body after the rules that
-could not be stored says it could not be read.
+it, **After pipelines** the body the pipelines turned it into, masked the
+same way but without a peek button or **Raw**. A body after the pipelines
+that could not be stored says it could not be read.
+
+The request headers, URL and method are the ones forwarded, after the
+pipelines. When a pipeline changed them, the exchange also keeps the
+request as the client sent it (`original_request`), with its headers
+redacted and masked like the recorded ones; the
+[pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
+starts from it.
 
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
@@ -333,7 +340,11 @@ a row has to be expanded before it is reachable. It offers **Replay**
 the exchange has a status code, **Create Mock** and **Create Spy**, both
 pre-filled from the exchange. The two are offered to a Test Admin or an
 Administrator only
-([who may create a test](tests.md#who-may-create-a-test)).
+([who may create a test](tests.md#who-may-create-a-test)). **Create
+Pipeline** opens the pipeline editor on a pipeline that matches requests
+like this one ([starting from a recorded
+exchange](pipelines.md#starting-from-a-recorded-exchange)); it is
+offered to an Administrator only.
 
 ### Ignoring a host or domain
 
@@ -359,7 +370,7 @@ Retention is set per tenant under the tenant's
 [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab (tenant
 admins), in periods: one value for every table, or with
 `advanced_retention` separately for HTTP exchanges, WebSocket sessions
-and messages, rule executions, test executions, passthrough statistics,
+and messages, pipeline executions, test executions, passthrough statistics,
 certificate errors, performance metrics and inbound and outbound
 connections. The default is 4 weeks, `0` keeps data forever, and the
 installation bounds the range. A cleanup job runs every three hours and
@@ -452,4 +463,4 @@ kept out of recording by scope — ignore the host, or switch the tenant to
 it is stored, whatever its size; a binary message is stored as sent.
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
-[writing rules](writing-rules.md).
+[pipelines](pipelines.md).

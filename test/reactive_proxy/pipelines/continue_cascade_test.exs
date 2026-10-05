@@ -1,0 +1,629 @@
+defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
+  @moduledoc """
+  Tests for the 'continue' parameter that allows pipelines to cascade
+  and apply multiple transformations in sequence.
+  """
+  # Now uses test instance isolation - can run async
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Accounts
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  setup do
+    # Test instance is started by DataCase for async tests
+    # Create a tenant with a unique name
+    {:ok, tenant} =
+      Accounts.Tenant
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          name: "Test Tenant #{System.unique_integer([:positive])}"
+        },
+        authorize?: false
+      )
+      |> Ash.create()
+
+    {:ok, tenant: tenant}
+  end
+
+  describe "continue parameter behavior" do
+    test "single terminal rule (continue: false) stops processing", %{tenant: tenant} do
+      # Create rules
+      {:ok, _rule1} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Terminal Rule",
+            host_pattern: "*.test.com",
+            priority: 10,
+            enabled: true,
+            # Terminal - should stop
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Rule-1" => "applied"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule2} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Should Not Apply",
+            host_pattern: "*.test.com",
+            priority: 20,
+            enabled: true,
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Rule-2" => "applied"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "api.test.com",
+        method: "GET",
+        path: "/test",
+        url: "https://api.test.com/test",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # Only first rule should apply
+      assert length(applied_pipelines) == 1
+      assert hd(applied_pipelines).name == "Terminal Rule"
+
+      # Check transformations
+      assert transformed.headers["X-Rule-1"] == "applied"
+      refute Map.has_key?(transformed.headers, "X-Rule-2")
+    end
+
+    test "continue rules cascade transformations", %{tenant: tenant} do
+      # Create cascading rules
+      {:ok, _rule1} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Global Headers",
+            host_pattern: "*",
+            priority: 10,
+            enabled: true,
+            # Continue to next rule
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Global" => "true", "X-Security" => "enabled"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule2} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "API Version",
+            host_pattern: "api.*.com",
+            priority: 20,
+            enabled: true,
+            # Continue to next rule
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-API-Version" => "v2"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule3} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Specific Backend",
+            host_pattern: "api.test.com",
+            priority: 30,
+            enabled: true,
+            # Terminal rule
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "backend.internal"}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "api.test.com",
+        method: "GET",
+        path: "/users",
+        url: "https://api.test.com/users",
+        headers: %{"Content-Type" => "application/json"},
+        query_string: ""
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # All three rules should apply
+      assert length(applied_pipelines) == 3
+
+      assert Enum.map(applied_pipelines, & &1.name) == [
+               "Global Headers",
+               "API Version",
+               "Specific Backend"
+             ]
+
+      # Check cascaded transformations
+      assert transformed.headers["X-Global"] == "true"
+      assert transformed.headers["X-Security"] == "enabled"
+      assert transformed.headers["X-API-Version"] == "v2"
+      assert transformed.headers["Content-Type"] == "application/json"
+      assert transformed.host == "backend.internal"
+      # The inbound https scheme is preserved across an internal-host rewrite —
+      # rewrite_host no longer downgrades to http for non-443 internal targets
+      # (which previously broke TLS listeners on ports like 8112).
+      assert transformed.url == "https://backend.internal/users"
+    end
+
+    test "all continue rules apply when no terminal rule exists", %{tenant: tenant} do
+      # Create only continue rules
+      {:ok, _rule1} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "First Continue",
+            host_pattern: "*.example.com",
+            priority: 10,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-First" => "1"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule2} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Second Continue",
+            host_pattern: "*.example.com",
+            priority: 20,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Second" => "2"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "www.example.com",
+        method: "GET",
+        path: "/",
+        url: "https://www.example.com/",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # Both continue rules should apply
+      assert length(applied_pipelines) == 2
+      assert transformed.headers["X-First"] == "1"
+      assert transformed.headers["X-Second"] == "2"
+    end
+
+    test "priority order is respected with continue parameter", %{tenant: tenant} do
+      # Create rules with different priorities
+      {:ok, _rule_low} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Low Priority",
+            host_pattern: "*",
+            priority: 100,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Priority" => "low"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule_high} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "High Priority",
+            host_pattern: "*",
+            priority: 1,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Priority" => "high", "X-High" => "true"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule_medium} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Medium Priority",
+            host_pattern: "*",
+            priority: 50,
+            enabled: true,
+            # Terminal
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Priority" => "medium", "X-Medium" => "true"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "test.com",
+        method: "GET",
+        path: "/",
+        url: "https://test.com/",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # Should apply in priority order: high (1), medium (50), stop at medium (terminal)
+      assert length(applied_pipelines) == 2
+      assert Enum.map(applied_pipelines, & &1.name) == ["High Priority", "Medium Priority"]
+
+      # Later transformations override earlier ones for same header
+      # Overridden by medium priority
+      assert transformed.headers["X-Priority"] == "medium"
+      assert transformed.headers["X-High"] == "true"
+      assert transformed.headers["X-Medium"] == "true"
+      refute Map.has_key?(transformed.headers, "X-Low")
+    end
+
+    test "continue parameter with path transformations", %{tenant: tenant} do
+      # Create rules that modify the path sequentially
+      {:ok, _rule1} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Add API Prefix",
+            host_pattern: "*.test.com",
+            priority: 10,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "path", "action" => "prefix", "value" => "/api/v2"}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _rule2} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Rewrite to Backend",
+            host_pattern: "*.test.com",
+            priority: 20,
+            enabled: true,
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "backend.local"}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "api.test.com",
+        method: "GET",
+        path: "/users",
+        url: "https://api.test.com/users",
+        headers: %{},
+        query_string: "page=1"
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # Both rules should apply
+      assert length(applied_pipelines) == 2
+
+      # Check transformations applied in sequence
+      assert transformed.path == "/api/v2/users"
+      assert transformed.host == "backend.local"
+      # URL is rebuilt with transformed components, including query string;
+      # the inbound https scheme is preserved across the internal-host rewrite.
+      assert transformed.url == "https://backend.local/api/v2/users?page=1"
+      # Query string preserved
+      assert transformed.query_string == "page=1"
+    end
+
+    test "execution data tracks cascaded rules", %{tenant: tenant} do
+      # Create cascading rules
+      {:ok, rule1} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "First Rule",
+            host_pattern: "*.test.com",
+            priority: 10,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-First" => "1"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, rule2} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Second Rule",
+            host_pattern: "*.test.com",
+            priority: 20,
+            enabled: true,
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Second" => "2"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Make request
+      request = %{
+        host: "api.test.com",
+        method: "POST",
+        path: "/data",
+        url: "https://api.test.com/data",
+        headers: %{},
+        query_string: "",
+        request_id: "test-#{System.unique_integer([:positive])}"
+      }
+
+      {:ok, _transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      # Check execution data
+      assert length(applied_pipelines) == 2
+
+      first_execution = hd(applied_pipelines).execution_data
+      assert first_execution.pipeline_id == rule1.id
+      assert first_execution.summary.cascaded == true
+      assert first_execution.summary.pipeline_order == 0
+
+      second_execution = List.last(applied_pipelines).execution_data
+      assert second_execution.pipeline_id == rule2.id
+      assert second_execution.summary.cascaded == true
+      assert second_execution.summary.pipeline_order == 1
+    end
+  end
+
+  describe "real-world cascade scenarios" do
+    test "global security headers + specific backend routing", %{tenant: tenant} do
+      # Simulate a common pattern: global security headers for all requests
+      # plus specific backend routing for certain hosts
+
+      {:ok, _global_security} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Global Security Headers",
+            host_pattern: "*",
+            priority: 1,
+            enabled: true,
+            # Apply to all and continue
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{
+                "type" => "headers",
+                "add" => %{
+                  "X-Frame-Options" => "DENY",
+                  "X-Content-Type-Options" => "nosniff",
+                  "X-XSS-Protection" => "1; mode=block"
+                }
+              }
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _api_routing} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "API Backend Routing",
+            host_pattern: "api.myapp.com",
+            priority: 100,
+            enabled: true,
+            # Terminal rule
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "rewrite_host", "target_host" => "api-backend.internal:8080"},
+              %{"type" => "headers", "add" => %{"X-Backend" => "api"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Test API request
+      api_request = %{
+        host: "api.myapp.com",
+        method: "GET",
+        path: "/v1/users",
+        url: "https://api.myapp.com/v1/users",
+        headers: %{"Authorization" => "Bearer token"},
+        query_string: ""
+      }
+
+      {:ok, transformed, applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(api_request, tenant.id)
+
+      assert length(applied_pipelines) == 2
+
+      # Security headers from global rule
+      assert transformed.headers["X-Frame-Options"] == "DENY"
+      assert transformed.headers["X-Content-Type-Options"] == "nosniff"
+      assert transformed.headers["X-XSS-Protection"] == "1; mode=block"
+
+      # Backend routing from specific rule
+      # Note: Port in host is handled differently - host part is separated
+      assert transformed.host == "api-backend.internal" ||
+               transformed.host == "api-backend.internal:8080"
+
+      assert transformed.headers["X-Backend"] == "api"
+
+      # Original headers preserved
+      assert transformed.headers["Authorization"] == "Bearer token"
+    end
+
+    test "catch-all rule with continue: false acts as default", %{tenant: tenant} do
+      # Create specific rule and catch-all
+      {:ok, _specific} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Specific API",
+            host_pattern: "api.example.com",
+            priority: 10,
+            enabled: true,
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Route" => "specific-api"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      {:ok, _catchall} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Catch All Default",
+            host_pattern: "*",
+            # Lowest priority (max allowed)
+            priority: 1000,
+            enabled: true,
+            continue: false,
+            tenant_id: tenant.id,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Route" => "default"}}
+            ]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      # Test specific match
+      specific_request = %{
+        host: "api.example.com",
+        method: "GET",
+        path: "/test",
+        url: "https://api.example.com/test",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, transformed1, applied1} =
+        Pipelines.Engine.apply_pipelines(specific_request, tenant.id)
+
+      assert length(applied1) == 1
+      assert hd(applied1).name == "Specific API"
+      assert transformed1.headers["X-Route"] == "specific-api"
+
+      # Test catch-all match
+      catchall_request = %{
+        host: "random.site.com",
+        method: "GET",
+        path: "/test",
+        url: "https://random.site.com/test",
+        headers: %{},
+        query_string: ""
+      }
+
+      {:ok, transformed2, applied2} =
+        Pipelines.Engine.apply_pipelines(catchall_request, tenant.id)
+
+      assert length(applied2) == 1
+      assert hd(applied2).name == "Catch All Default"
+      assert transformed2.headers["X-Route"] == "default"
+    end
+  end
+end

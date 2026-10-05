@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Proxy.Connect do
   entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
@@ -31,7 +32,6 @@ defmodule ReactiveProxy.Proxy.Connect do
   alias ReactiveProxy.Proxy.TlsHandshakeParser
   alias ReactiveProxy.Proxy.TlsInfoExtractor
   alias ReactiveProxy.RateLimiting.RateLimitChecker
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.Testing.TestExecutor
@@ -353,11 +353,11 @@ defmodule ReactiveProxy.Proxy.Connect do
         false
 
       # BREAKING CHANGE (vs previous behavior): Previously, CONNECT tunnels were only
-      # intercepted when routing rules existed for the host. Now all non-ignored hosts
+      # intercepted when pipelines existed for the host. Now all non-ignored hosts
       # are intercepted so HTTPS exchanges are recorded for record_all tenants.
       # Tenants wanting transparent passthrough should add hosts to ignored_hosts.
       #
-      # Routing rules can still selectively skip recording for specific hosts,
+      # Pipelines can still selectively skip recording for specific hosts,
       # but that happens after interception (requires decrypted traffic to evaluate rules).
       true ->
         not ProxyHelpers.should_ignore_host?(host, tenant_id)
@@ -1782,7 +1782,7 @@ defmodule ReactiveProxy.Proxy.Connect do
                 :proxy_user_id,
                 :inbound_connection_id,
                 # See plaintext path: BFF needs these for the rule engine.
-                :rule_version,
+                :compiled_pipelines_version,
                 :mock_version,
                 :spy_version,
                 # Internal-token replays may opt out of being recorded.
@@ -2825,9 +2825,9 @@ defmodule ReactiveProxy.Proxy.Connect do
 
   def should_record_exchange(_request_data, tenant_id) do
     # First check what evaluation mode we're in
-    case RuleEvaluator.get_evaluation_mode(tenant_id) do
+    case Pipelines.Evaluator.get_evaluation_mode(tenant_id) do
       {:compiled, _module_name, version} ->
-        # We're using compiled rules, check the compiler options
+        # We're using compiled pipelines, check the compiler options
         case get_compiler_options_for_version(tenant_id, version) do
           {:ok, options} ->
             # Record exchanges by default in compiled mode, unless explicitly disabled
@@ -2873,7 +2873,7 @@ defmodule ReactiveProxy.Proxy.Connect do
   end
 
   defp get_compiler_options_for_version(tenant_id, version) do
-    alias ReactiveProxy.RoutingRules.Storage
+    alias ReactiveProxy.Pipelines.Storage
 
     case Storage.get_module(tenant_id, version) do
       {:ok, module_data} when is_map(module_data.metadata) ->

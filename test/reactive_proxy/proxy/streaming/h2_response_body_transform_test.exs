@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   @moduledoc """
-  Response body transformations of routing rules on the H2 codec: with the
+  Response body transformations of pipelines on the H2 codec: with the
   tenant's `body_transformations_enabled` on, the upstream response a rule
   with a response `body` transformation fired for is held, rewritten
   (`BodyRewrite`) and sent with its new length.
@@ -14,12 +14,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   @moduletag :use_traffic_repo
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
-
+  alias ReactiveProxy.Pipelines
   # Answers with the body, headers and status the test put in the request's
   # `x-answer` header (as a term), so each test chooses the upstream response.
   defmodule AnswerPlug do
@@ -77,8 +75,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   defp path_condition(path),
     do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
 
-  defp create_rule(tenant, conditions, transformations) do
-    insert_routing_rule(%{
+  defp create_pipeline(tenant, conditions, transformations) do
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -89,9 +87,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       response_transformations: transformations
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
   defp allow_transformations(tenant, attrs \\ %{}),
@@ -114,13 +112,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     do: Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
 
   test "body transformations off: the response goes through untouched", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
 
     assert {"200", _headers, "hello"} = fetch(ctx, 200, [], "hello")
   end
 
   test "a JSON transformation is sent with its new length", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("json_remove", %{"field" => "secret"})
     ])
 
@@ -134,7 +134,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   end
 
   test "a compressed response is decoded, rewritten and compressed again", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
+
     allow_transformations(ctx.tenant)
 
     {"200", headers, body} =
@@ -145,7 +148,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   end
 
   test "a body over the cap goes through untouched", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
+
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
     big = String.duplicate("x", 64)
 
@@ -153,7 +159,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   end
 
   test "a 206 is not rewritten", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
+
     allow_transformations(ctx.tenant)
 
     assert {"206", _headers, "part"} =

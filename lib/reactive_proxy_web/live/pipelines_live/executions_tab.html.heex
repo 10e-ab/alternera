@@ -1,0 +1,30 @@
+<div id="pipeline-executions-tab" class="space-y-6">
+  <div class="flex justify-end -mb-4">
+    <.help_link topic={:pipelines_executions} />
+  </div>
+  <.pipeline_executions_table
+    stream={@streams.pipeline_executions}
+    expanded_rows={@expanded_rows}
+    body_views={@body_views}
+    timezone={@timezone}
+    tenant_id={@tenant_id}
+    time_range={@pipelines_time_range}
+    date_from={@date_from}
+    date_to={@date_to}
+    page={@pipelines_page}
+    per_page={@executions_per_page}
+    has_next_page={@has_next_page}
+    new_executions_count={@new_executions_count}
+    paused={@paused}
+    pending_updates={@pending_updates}
+    pipelines_filters={@pipelines_filters}
+    filter_errors={@filter_errors}
+    pipelines_active_filter_count={@pipelines_active_filter_count}
+    return_to={@return_to}
+    filters_collapsed={@filters_collapsed}
+    target={@myself}
+    loading={@loading}
+    scan_capped_from={@scan_capped_from}
+    scan_cap_limit={@scan_cap_limit}
+  />
+</div>

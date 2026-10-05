@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   Routing-rule configuration overrides on the HTTP/1.1 forwarder, end to
   end: a rule's `timeout_ms`, `protocol_preference` and `retry_policy`
   change what the forwarder does with the request it matched, and none of
-  them does anything when the `rule_overrides` feature is not licensed.
+  them does anything when the `configuration_plugin` feature is not licensed.
 
   Async: the forwarder runs in a `Task`, which carries the test's `$callers`
   to the private sandbox, and the H1 pool and H2 holder it reaches take on
@@ -15,13 +15,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.H2TestClient
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.BridgePolicy
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.TelemetryHelpers
 
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   end
 
   defp catch_all_rule(tenant_id, metadata) do
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant_id,
       name: "overrides",
       host_pattern: "*",
@@ -112,11 +112,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       metadata: metadata
     })
 
-    RoutingRuleEngine.clear_cache(tenant_id)
+    Pipelines.Engine.clear_cache(tenant_id)
   end
 
   defp with_feature(enabled?, fun) do
-    Licensing.put_test_override(:features, %{rule_overrides: enabled?})
+    Licensing.put_test_override(:features, %{configuration_plugin: enabled?})
 
     try do
       fun.()

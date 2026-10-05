@@ -1,0 +1,164 @@
+defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
+  @moduledoc """
+  `/pipelines/new?from_exchange=<id>` opens the pipeline editor on the
+  pipeline `PipelineFromExchange.seed/2` suggests for that exchange: its
+  name, host pattern, a method and a path condition, and no steps.
+  Nothing exists until the operator saves; the save creates the pipeline
+  and goes back to `return_to`. An exchange that cannot be loaded leaves a
+  flash and a blank form, and a member who may not write pipelines is
+  refused as on plain `/pipelines/new`.
+
+  What the seed contains is pinned by `pipeline_from_exchange_test.exs`;
+  this pins that the editor shows it and saves it.
+  """
+
+  # async: false — the module-level Logger overrides below are process-global.
+  use ReactiveProxyWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.ListFixtures
+  alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  @notify_timeout 5_000
+
+  setup do
+    # The test env runs at `level: :none`.
+    for module <- [ReactiveProxyWeb.PipelineWriteAccess, ReactiveProxyWeb.PipelinesLive.Index] do
+      Logger.put_module_level(module, :warning)
+      on_exit(fn -> Logger.delete_module_level(module) end)
+    end
+
+    tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
+
+    exchange =
+      ListFixtures.create_http_exchange(tenant, %{
+        method: "POST",
+        url: "https://Seed.Example.test/orders/7?debug=1"
+      })
+
+    {:ok, tenant: tenant, exchange: exchange}
+  end
+
+  defp sign_in(conn, tenant, role), do: log_in_user(conn, MaskingFixtures.member(tenant, role))
+
+  defp pipelines(tenant), do: Ash.read!(Pipeline, tenant: tenant.id, authorize?: false)
+
+  # The layout renders flashes as client-side toasts, so they never appear in
+  # the server-rendered markup. Read the assign instead.
+  defp flash_error(view) do
+    view.pid
+    |> :sys.get_state()
+    |> then(& &1.socket.assigns.flash)
+    |> Phoenix.Flash.get(:error)
+  end
+
+  defp new_path(exchange_id, return_to \\ nil) do
+    query =
+      [{"from_exchange", exchange_id}] ++ if(return_to, do: [{"return_to", return_to}], else: [])
+
+    "/pipelines/new?" <> URI.encode_query(query)
+  end
+
+  describe "a tenant admin" do
+    setup %{conn: conn, tenant: tenant} do
+      {:ok, conn: sign_in(conn, tenant, "tenant_admin")}
+    end
+
+    test "gets the editor seeded from the exchange", ctx do
+      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
+
+      assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+      assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
+      assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
+
+      assert has_element?(view, "#pipeline-condition-item_0[data-condition-type='method']")
+
+      assert has_element?(
+               view,
+               "#pipeline-condition-item_0 input[name='method_condition_item_0'][value='POST'][checked]"
+             )
+
+      assert has_element?(view, "#pipeline-condition-item_1[data-condition-type='path']")
+      assert has_element?(view, "#pipeline-condition-item_1-pattern[value='/orders/7']")
+
+      assert has_element?(
+               view,
+               "#pipeline-condition-item_1-operator option[value='equals'][selected]"
+             )
+
+      # No step is seeded: the operator adds the ones the pipeline should run.
+      refute has_element?(view, "#pipeline-step-0")
+      assert has_element?(view, "#pipeline-steps-empty")
+
+      assert pipelines(ctx.tenant) == []
+    end
+
+    test "creates the seeded pipeline on save and goes back to return_to", ctx do
+      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/monitor?http_page=2"))
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+
+      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
+      assert msg == "Pipeline created successfully"
+      assert_redirect(view, "/monitor?http_page=2")
+
+      assert [pipeline] = pipelines(ctx.tenant)
+      assert pipeline.name == "POST seed.example.test/orders/7"
+      assert pipeline.host_pattern == "seed.example.test"
+      assert pipeline.enabled
+
+      assert pipeline.conditions == [
+               %{"type" => "method", "value" => "POST"},
+               %{"type" => "path", "pattern" => "/orders/7", "operator" => "equals"}
+             ]
+
+      assert pipeline.steps == []
+    end
+
+    test "goes back to return_to on Cancel", ctx do
+      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/search?url=x"))
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+
+      assert_redirect(view, "/search?url=x")
+      assert pipelines(ctx.tenant) == []
+    end
+
+    test "gets a flash and a blank form for an exchange that does not exist", ctx do
+      log =
+        capture_log(fn ->
+          {:ok, view, _html} = live(ctx.conn, new_path(Ecto.UUID.generate()))
+
+          assert flash_error(view) == "Request not found."
+          assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+          refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
+          refute has_element?(view, "#pipeline-condition-item_0")
+          assert has_element?(view, "#pipeline-steps-empty")
+        end)
+
+      assert log =~ "[PipelinesLive] Failed to load exchange"
+      assert pipelines(ctx.tenant) == []
+    end
+  end
+
+  for role <- ["log_viewer", "test_admin"] do
+    describe "a #{role}" do
+      setup %{conn: conn, tenant: tenant} do
+        {:ok, conn: sign_in(conn, tenant, unquote(role))}
+      end
+
+      test "is sent back to the list", ctx do
+        {result, log} = with_log(fn -> live(ctx.conn, new_path(ctx.exchange.id)) end)
+
+        assert {:error, {:live_redirect, %{to: "/pipelines", flash: flash}}} = result
+        assert flash["error"] == "You don't have permission to create pipelines"
+        assert log =~ "/pipelines/new refused"
+        assert pipelines(ctx.tenant) == []
+      end
+    end
+  end
+end

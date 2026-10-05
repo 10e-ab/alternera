@@ -18,7 +18,7 @@ defmodule StreamBufferLoadTest do
 
   require Logger
 
-  @stream_types [:http_exchanges, :websocket_messages, :certificate_errors, :rule_executions, :passthrough_stats]
+  @stream_types [:http_exchanges, :websocket_messages, :certificate_errors, :pipeline_executions, :passthrough_stats]
   @target_msg_per_sec 1000
   @num_subscribers 5
   @duration_seconds 60

@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Testing.RegexConditionLimitTest do
   @moduledoc """
-  A test's or a rule's regex is the tenant's and the value it is matched
+  A test's or a pipeline's regex is the tenant's and the value it is matched
   against is the client's. A match that runs past the limit is no match, and
   it is reported: under `Regex.match?/2` it was also no match, 120 ms later
   and without a word.
@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Testing.RegexConditionLimitTest do
 
   import ExUnit.CaptureLog
 
-  alias ReactiveProxy.Proxy.RoutingRuleMatcher
+  alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.Assertions.RequestHeaderAssertion
   alias ReactiveProxy.Testing.ConditionEvaluator
@@ -46,9 +46,9 @@ defmodule ReactiveProxy.Testing.RegexConditionLimitTest do
              ConditionEvaluator.evaluate_condition(condition, %{headers: %{"x-id" => "xaaa"}})
   end
 
-  test "a rule's wildcard host pattern" do
-    refute RoutingRuleMatcher.host_pattern_matches?("*.example.com", "evil.test")
-    assert RoutingRuleMatcher.host_pattern_matches?("*.example.com", "api.example.com")
+  test "a pipeline's wildcard host pattern" do
+    refute Matcher.host_pattern_matches?("*.example.com", "evil.test")
+    assert Matcher.host_pattern_matches?("*.example.com", "api.example.com")
   end
 
   test "a request header assertion" do

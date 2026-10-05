@@ -274,7 +274,7 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
-  Whether `tenant_id` has enabled routing-rule body transformations.
+  Whether `tenant_id` has enabled pipeline body transformations.
 
   Operator setting (`body_transformations_enabled`): when true, a rule that
   rewrites a request or response body is applied — the body is buffered up

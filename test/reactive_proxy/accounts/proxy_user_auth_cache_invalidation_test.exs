@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Accounts.ProxyUserAuthCacheInvalidationTest do
 
   # The exact shape Authenticator writes for a basic-auth hit —
   # {proxy_user_id, tenant_id, display_name, mock_version, spy_version,
-  # rule_version, auth_methods, auth_match}. Seeding a shorter tuple would
+  # compiled_pipelines_version, auth_methods, auth_match}. Seeding a shorter tuple would
   # still be cleared by the match spec, so these tests would pass even if
   # the 8-tuple clause were dropped from invalidate_proxy_user_cache/1 —
   # the very regression that would silently restore the five-minute

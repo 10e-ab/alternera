@@ -256,7 +256,7 @@ on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
 1000]` ms, `config :reactive_proxy, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
 row for the length of an outage. `ConnectionRecorder`,
-`CertificateErrorRecorder`, rule executions and an exchange that falls
+`CertificateErrorRecorder`, pipeline executions and an exchange that falls
 back from the buffer run off a spawned writer and take the whole ladder.
 Two callers deliberately take none of it and attempt exactly once, because
 they run where sleeping costs someone else: an exchange carrying a
@@ -656,7 +656,7 @@ and in each test's own entry. `Exporter.effective_body/3` passes a
 file-stored body through `BodyEgress`; one that cannot be decompressed
 while the tenant has body patterns is left out of the archive, its
 `body_ref` kept without a `bodies/` entry, which the importer already
-reads as a body that is absent. Rules and settings hold nothing masking
+reads as a body that is absent. Pipelines and settings hold nothing masking
 covers and are exported the same for everyone. A marked document does
 not hold the values, so on import the token means "keep the stored
 value" whoever imports: `Importer` sets the changeset context
@@ -1014,8 +1014,9 @@ belonged to instead of failing. `tls_session_resumed` is stamped on both
 the inbound and the outbound row, because resumption is a property of each
 leg separately.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
-* Rule executions are written after the exchange row, into their own
-  partitioned table.
+* Pipeline executions are written after the exchange row, one row per
+  applied pipeline, into the partitioned `pipeline_executions` table
+  (<<interception>>).
 * `PassthroughStatsCollector` aggregates tunnel statistics in ETS and
   flushes periodically; hourly and daily rollups run in an Oban worker so
   they happen once per cluster rather than once per node.

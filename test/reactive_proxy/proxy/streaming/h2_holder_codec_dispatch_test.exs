@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   Two layers of coverage:
 
     * **Unit tests** (run by default) — the pure dispatch glue
-      (`build_rule_request/2`, `run_test_executor/3`).
+      (`build_pipeline_request/2`, `run_test_executor/3`).
 
     * **Integration tests** (tagged `:integration`) — drive
       `handle_connection/2` end to end over a loopback socket pair against a
@@ -37,19 +37,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
   @moduletag :use_traffic_repo
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   import ReactiveProxy.TestHelpers,
     only: [assert_eventually: 1, create_proxy_user: 1, create_proxy_user: 2, create_tenant: 0]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
-  describe "rule_request shape (unit)" do
-    test "build_rule_request/2 constructs a proxy-rule request from decoded H2 headers" do
+  describe "pipeline_request shape (unit)" do
+    test "build_pipeline_request/2 constructs a proxy-rule request from decoded H2 headers" do
       decoded = [
         {":method", "POST"},
         {":scheme", "https"},
@@ -61,7 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
       state = %{tenant_id: "tenant-A", client_ip: "203.0.113.5"}
 
-      req = H2HolderCodec.build_rule_request(state, decoded)
+      req = H2HolderCodec.build_pipeline_request(state, decoded)
 
       assert req.method == "POST"
       assert req.scheme == "https"
@@ -80,7 +79,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
       assert req.body == <<>>
     end
 
-    test "build_rule_request/2 defaults port from scheme when :authority omits port" do
+    test "build_pipeline_request/2 defaults port from scheme when :authority omits port" do
       decoded = [
         {":method", "GET"},
         {":scheme", "https"},
@@ -88,14 +87,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         {":path", "/"}
       ]
 
-      req = H2HolderCodec.build_rule_request(%{tenant_id: "t", client_ip: nil}, decoded)
+      req = H2HolderCodec.build_pipeline_request(%{tenant_id: "t", client_ip: nil}, decoded)
       assert req.port == 443
 
       http_decoded =
         decoded
         |> List.keyreplace(":scheme", 0, {":scheme", "http"})
 
-      req2 = H2HolderCodec.build_rule_request(%{tenant_id: "t", client_ip: nil}, http_decoded)
+      req2 = H2HolderCodec.build_pipeline_request(%{tenant_id: "t", client_ip: nil}, http_decoded)
       assert req2.port == 80
     end
 
@@ -173,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
 
   defp create_header_rule(tenant, header, value, opts \\ []) do
     rule =
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: tenant.id,
         name: "inject #{header}",
         host_pattern: "127.0.0.1",
@@ -184,9 +183,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecDispatchTest do
         request_transformations: [%{"type" => "headers", "add" => %{header => value}}]
       })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
     rule
   end
 

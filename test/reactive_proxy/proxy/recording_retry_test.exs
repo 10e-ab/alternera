@@ -549,7 +549,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
   describe "salvage_direct/2" do
     # The same row-by-row policy for a writer with no buffer table behind it
-    # (RoutingRuleEngine's rule executions). What differs is only what a
+    # (Pipelines.Engine's pipeline executions). What differs is only what a
     # failure means: there is no next tick, so the row is lost either way.
 
     setup do
@@ -589,7 +589,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
 
       ctx =
         ctx(insert: insert, now_ms: 0)
-        |> Map.put(:row_subject, fn _id -> "rule execution for exchange abc" end)
+        |> Map.put(:row_subject, fn _id -> "pipeline execution for exchange abc" end)
         |> Map.delete(:discard)
 
       log =
@@ -597,7 +597,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
           assert RecordingRetry.salvage_direct([{:bad, %{id: :bad}, nil}], ctx) == 0
         end)
 
-      assert log =~ "rule execution for exchange abc was permanently rejected"
+      assert log =~ "pipeline execution for exchange abc was permanently rejected"
     end
   end
 

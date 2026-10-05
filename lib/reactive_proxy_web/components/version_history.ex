@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   @moduledoc """
   Reusable LiveComponent for viewing version history of any PaperTrail-tracked resource.
 
-  Works with Test.Version, RoutingRule.Version, and Tenant.Version.
+  Works with Test.Version, Pipeline.Version, and Tenant.Version.
 
   ## Usage
 

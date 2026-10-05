@@ -167,7 +167,7 @@ config :reactive_proxy, ReactiveProxy.SearchRepo,
 # dictionary override could not reach either.
 config :reactive_proxy, :search_repo, ReactiveProxy.Repo
 
-# Same escape hatch for rule-execution writes, which `RoutingRuleEngine` sends
+# Same escape hatch for pipeline-execution writes, which `Pipelines.Engine` sends
 # to TrafficRepo from a `Task` — the assertions that read them back run on the
 # main Repo's sandbox connection and cannot see TrafficRepo's transaction.
 config :reactive_proxy, :traffic_repo, ReactiveProxy.Repo

@@ -81,7 +81,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
 
   describe "API key tenant isolation - routing rules" do
     test "can list own tenant's routing rules", %{tenant1: tenant1, api_key: api_key} do
-      url = "#{@base_url}/api/tenants/#{tenant1.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines"
 
       response = Req.get!(url, headers: auth_headers(api_key))
 
@@ -90,7 +90,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
     end
 
     test "cannot list other tenant's routing rules", %{tenant2: tenant2, api_key: api_key} do
-      url = "#{@base_url}/api/tenants/#{tenant2.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant2.id}/pipelines"
 
       response = Req.get(url, headers: auth_headers(api_key))
 
@@ -105,13 +105,13 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
     end
 
     test "cannot create routing rule in other tenant", %{tenant2: tenant2, api_key: api_key} do
-      url = "#{@base_url}/api/tenants/#{tenant2.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant2.id}/pipelines"
 
       response =
         Req.post(url,
           json: %{
             data: %{
-              type: "routing_rule",
+              type: "pipeline",
               attributes: %{
                 name: "Unauthorized Rule",
                 host_pattern: "^unauthorized\\.example\\.com$",
@@ -352,7 +352,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
   describe "non-existent resource access" do
     test "accessing non-existent tenant returns 403 or 404", %{api_key: api_key} do
       fake_tenant_id = "00000000-0000-0000-0000-000000000000"
-      url = "#{@base_url}/api/tenants/#{fake_tenant_id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{fake_tenant_id}/pipelines"
 
       response = Req.get(url, headers: auth_headers(api_key))
 
@@ -371,7 +371,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       api_key: api_key
     } do
       fake_rule_id = "00000000-0000-0000-0000-000000000000"
-      url = "#{@base_url}/api/tenants/#{tenant1.id}/routing-rules/#{fake_rule_id}"
+      url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines/#{fake_rule_id}"
 
       response = Req.get(url, headers: auth_headers(api_key))
 
@@ -395,14 +395,14 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       tenant1: tenant1,
       api_key: api_key
     } do
-      base_url = "#{@base_url}/api/tenants/#{tenant1.id}/routing-rules"
+      base_url = "#{@base_url}/api/tenants/#{tenant1.id}/pipelines"
 
       # CREATE
       create_response =
         Req.post!(base_url,
           json: %{
             data: %{
-              type: "routing_rule",
+              type: "pipeline",
               attributes: %{
                 name: "CRUD Auth Test Rule #{:rand.uniform(10000)}",
                 host_pattern: "^crud-auth-test\\.example\\.com$",
@@ -418,11 +418,11 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       assert create_response.status in [200, 201],
              "CREATE failed: #{inspect(create_response.body)}"
 
-      rule_id = get_in(create_response.body, ["data", "id"])
-      assert rule_id != nil
+      pipeline_id = get_in(create_response.body, ["data", "id"])
+      assert pipeline_id != nil
 
       # READ
-      read_url = "#{base_url}/#{rule_id}"
+      read_url = "#{base_url}/#{pipeline_id}"
       read_response = Req.get!(read_url, headers: auth_headers(api_key))
       assert read_response.status == 200, "READ failed"
 
@@ -431,8 +431,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
         Req.patch!(read_url,
           json: %{
             data: %{
-              type: "routing_rule",
-              id: rule_id,
+              type: "pipeline",
+              id: pipeline_id,
               attributes: %{
                 name: "Updated CRUD Auth Test Rule"
               }
@@ -459,14 +459,14 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
       tenant2: tenant2,
       api_key: api_key
     } do
-      base_url = "#{@base_url}/api/tenants/#{tenant2.id}/routing-rules"
+      base_url = "#{@base_url}/api/tenants/#{tenant2.id}/pipelines"
 
       # Attempt CREATE - should fail
       create_response =
         Req.post(base_url,
           json: %{
             data: %{
-              type: "routing_rule",
+              type: "pipeline",
               attributes: %{
                 name: "Unauthorized CRUD Test",
                 host_pattern: "^unauthorized\\.example\\.com$",

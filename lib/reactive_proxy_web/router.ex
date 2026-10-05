@@ -185,8 +185,8 @@ defmodule ReactiveProxyWeb.Router do
     get "/all", ExportController, :export_all_browser
     get "/tests", ExportController, :export_tests_browser
     get "/tests/:id", ExportController, :export_test_browser
-    get "/rules", ExportController, :export_rules_browser
-    get "/rules/:id", ExportController, :export_rule_browser
+    get "/pipelines", ExportController, :export_pipelines_browser
+    get "/pipelines/:id", ExportController, :export_pipeline_browser
     get "/settings", ExportController, :export_settings_browser
   end
 
@@ -218,10 +218,10 @@ defmodule ReactiveProxyWeb.Router do
       live "/tenants/:id", TenantShowLive, :show
       live "/users/:id", UserShowLive, :show
 
-      # Routing Rules
-      live "/routing-rules", RoutingRulesLive.Index, :index
-      live "/routing-rules/new", RoutingRulesLive.Index, :new
-      live "/routing-rules/:id/edit", RoutingRulesLive.Index, :edit
+      # Pipelines
+      live "/pipelines", PipelinesLive.Index, :index
+      live "/pipelines/new", PipelinesLive.Index, :new
+      live "/pipelines/:id/edit", PipelinesLive.Index, :edit
 
       # Import
       live "/import", ImportLive, :index
@@ -267,18 +267,19 @@ defmodule ReactiveProxyWeb.Router do
         :delete_scenario,
         :run_scenario,
         :list_scenario_executions,
-        # Routing rules tools
-        :list_rules,
-        :get_rule,
-        :create_rule,
-        :update_rule,
-        :delete_rule,
-        :list_rule_executions,
-        # Rule compilation tools
-        :compile_rules,
-        :get_compilation_status,
-        :set_active_rule_version,
-        :deactivate_rules,
+        # Pipelines tools
+        :list_pipelines,
+        :get_pipeline,
+        :create_pipeline,
+        :create_pipeline_from_exchange,
+        :update_pipeline,
+        :delete_pipeline,
+        :list_pipeline_executions,
+        # Pipeline compilation tools
+        :compile_pipelines,
+        :get_pipelines_compilation_status,
+        :activate_compiled_pipelines,
+        :deactivate_compiled_pipelines,
         # Admin tools - User Management
         :search_users,
         :create_user,
@@ -360,7 +361,7 @@ defmodule ReactiveProxyWeb.Router do
         # Observability tools
         :search_websocket_sessions,
         :search_websocket_messages,
-        :search_rule_executions,
+        :search_pipeline_executions,
         :search_certificate_errors,
         :get_passthrough_stats,
         :search_inbound_connections,
@@ -393,11 +394,11 @@ defmodule ReactiveProxyWeb.Router do
         :switch_tenant,
         # Version history & export/import tools
         :list_test_versions,
-        :list_rule_versions,
+        :list_pipeline_versions,
         :list_settings_versions,
         :compare_versions,
         :export_test,
-        :export_rule,
+        :export_pipeline,
         :export_settings,
         :export_all,
         :import_validate,
@@ -465,7 +466,7 @@ defmodule ReactiveProxyWeb.Router do
     patch "/tenants/:id", SystemController, :update_tenant
 
     # Cache invalidation endpoints (used by system tests)
-    post "/invalidate-routing-rules-cache", SystemController, :invalidate_routing_rules_cache
+    post "/invalidate-pipelines-cache", SystemController, :invalidate_pipelines_cache
     post "/invalidate-tests-cache", SystemController, :invalidate_tests_cache
     post "/invalidate-all-caches", SystemController, :invalidate_all_caches
 
@@ -484,8 +485,8 @@ defmodule ReactiveProxyWeb.Router do
     get "/export", ExportController, :export_all
     get "/tests/export", ExportController, :export_tests
     get "/tests/:id/export", ExportController, :export_test
-    get "/rules/export", ExportController, :export_rules
-    get "/rules/:id/export", ExportController, :export_rule
+    get "/pipelines/export", ExportController, :export_pipelines
+    get "/pipelines/:id/export", ExportController, :export_pipeline
     get "/settings/export", ExportController, :export_settings
 
     # Import
@@ -529,12 +530,12 @@ defmodule ReactiveProxyWeb.Router do
     get "/exchanges", TestController, :list_exchanges
     get "/exchanges/:id", TestController, :get_exchange
 
-    # Routing rules compilation & evaluation
-    post "/routing-rules/compile-and-activate", TestController, :compile_and_activate
-    post "/routing-rules/deactivate-compiled", TestController, :deactivate_compiled
-    get "/routing-rules/evaluation-mode", TestController, :get_evaluation_mode
-    get "/routing-rules/compilation-status", TestController, :get_compilation_status
-    get "/routing-rules/engine-stats", TestController, :get_engine_stats
+    # Pipelines compilation & evaluation
+    post "/pipelines/compile-and-activate", TestController, :compile_and_activate
+    post "/pipelines/deactivate-compiled", TestController, :deactivate_compiled
+    get "/pipelines/evaluation-mode", TestController, :get_evaluation_mode
+    get "/pipelines/compilation-status", TestController, :get_compilation_status
+    get "/pipelines/engine-stats", TestController, :get_engine_stats
 
     # Auth & rate limiting
     post "/auth/clear-rate-limit", TestController, :clear_auth_rate_limit
@@ -546,7 +547,7 @@ defmodule ReactiveProxyWeb.Router do
 
     # Other test utilities
     post "/passthrough-stats/flush", TestController, :flush_passthrough_stats
-    get "/rule-executions", TestController, :list_rule_executions
+    get "/pipeline-executions", TestController, :list_pipeline_executions
   end
 
   scope "/api" do

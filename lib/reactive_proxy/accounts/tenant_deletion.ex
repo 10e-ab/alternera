@@ -39,13 +39,13 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Cache, as: PipelinesCache
+  alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Repo
   alias ReactiveProxy.ReverseProxy.SiteCache
-  alias ReactiveProxy.RoutingRules.Cache, as: RulesCache
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
-  alias ReactiveProxy.RoutingRules.Runtime, as: RulesRuntime
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.SSL.CertificateManager
   alias ReactiveProxy.SSL.ClientIdentityStore
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
     :environments,
     :variables,
     :tests,
-    :routing_rules,
+    :pipelines,
     :scenarios,
     :saved_searches,
     :auth_profiles,
@@ -82,7 +82,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
     # Backed by an FK since 20260822112354 (ON DELETE RESTRICT), so Postgres
     # refuses the delete if a rule is created after this count is taken. The
     # count is what turns that into a message naming what to remove.
-    routing_rules: "routing_rules",
+    pipelines: "pipelines",
     scenarios: "scenarios",
     saved_searches: "saved_searches",
     auth_profiles: "auth_profiles",
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
 
   # Tables with tenant_id but no cascading FK that are NOT blockers: purged
   # inside the destroy transaction before the tenant row goes.
-  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats routing_rules_versions tests_versions)
+  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions)
 
   @recording_buffers [
     ReactiveProxy.Proxy.ExchangeBuffer,
@@ -321,12 +321,12 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
       {"rate limits", fn -> RateLimitManager.reset_tenant_all(tenant_id) end},
       {"rule evaluator",
        fn ->
-         RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-         RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-         RuleEvaluator.invalidate_host_no_match_cache(tenant_id)
+         Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+         Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+         Pipelines.Evaluator.invalidate_host_no_match_cache(tenant_id)
        end},
-      {"rules cache", fn -> RulesCache.clear(tenant_id) end},
-      {"rules runtime", fn -> RulesRuntime.unload_module(tenant_id) end},
+      {"pipelines cache", fn -> PipelinesCache.clear(tenant_id) end},
+      {"rules runtime", fn -> PipelinesRuntime.unload_module(tenant_id) end},
       {"tests runtime", fn -> TestsRuntime.unload_module(tenant_id) end},
       {"tests storage", fn -> TestsStorage.invalidate_cache(tenant_id) end},
       {"client identities", fn -> ClientIdentityStore.refresh_tenant(tenant_id) end},

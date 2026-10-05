@@ -1,0 +1,169 @@
+defmodule ReactiveProxy.Plugins.Configuration.Overrides do
+  @moduledoc """
+  Reads the settings of a Configuration step: the three keys that replace
+  a tenant setting for the requests the step's pipeline matches.
+
+  | key                   | values                                         | replaces                                  |
+  |-----------------------|------------------------------------------------|-------------------------------------------|
+  | `retry_policy`        | `disabled`, `safe`, `idempotent`, `all_methods` | the tenant's `retry_policy`               |
+  | `timeout_ms`          | integer, 1000..600000                          | the tenant's `read_timeout_ms`            |
+  | `protocol_preference` | `http1`, `http2`                               | the tenant's `outbound_protocol_preference` |
+
+  This module is the single parser: `Plugins.Configuration.init/1` (every
+  write, the interpreted cache and the compiler) and the step editor read
+  values through it, so a value is read the same way everywhere.
+
+  The first reader of these keys (2025-10) used a different vocabulary:
+  `safe_methods`/`none` for the retry policy and `http2_only`,
+  `http2_preferred`, `http1_only` for the protocol. Values saved then may
+  still carry those strings, so `parse/1` maps them onto today's values;
+  anything it cannot map is reported rather than guessed at.
+
+  Applying the values is gated on the plugin's licence feature
+  (`feature/0`); `Pipelines.Runner` does not run a Configuration step on an
+  installation without it.
+  """
+
+  alias ReactiveProxy.Proxy.Streaming.RetryPolicy
+
+  @feature :configuration_plugin
+
+  # Stored key -> parsed key. Kept as an explicit table so the atoms exist
+  # at compile time and no `String.to_existing_atom/1` is needed on read.
+  @key_atoms %{
+    "retry_policy" => :retry_policy,
+    "timeout_ms" => :timeout_ms,
+    "protocol_preference" => :protocol_preference
+  }
+  # Editor order; also the order invalid entries are reported in.
+  @keys ~w(retry_policy timeout_ms protocol_preference)
+
+  # Today's values are `RetryPolicy`'s own list, so the policies a step may
+  # name and the policies the forwarder honours cannot drift apart.
+  @retry_policies Map.merge(
+                    Map.new(RetryPolicy.policies(), &{Atom.to_string(&1), &1}),
+                    # 2025-10 vocabulary.
+                    %{"none" => :disabled, "safe_methods" => :safe}
+                  )
+
+  @protocols %{
+    "http1" => :http1,
+    "http2" => :http2,
+    # 2025-10 vocabulary, plus the two aliases the editor once wrote.
+    "http1_only" => :http1,
+    "http2_only" => :http2,
+    "http2_preferred" => :http2,
+    "prefer_http2" => :http2
+  }
+
+  # "Use tenant default" spellings that mean "no override" rather than a value.
+  @no_override ["", "auto", "default", "tenant_default"]
+
+  @timeout_min 1_000
+  @timeout_max 600_000
+
+  @typedoc "Parsed overrides. Absent key = use the tenant setting."
+  @type t :: %{
+          optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
+          optional(:timeout_ms) => pos_integer(),
+          optional(:protocol_preference) => :http1 | :http2
+        }
+
+  @typedoc "An override key whose value could not be read: `{key, raw_value}`."
+  @type invalid :: {String.t(), term()}
+
+  @doc "The licence feature that gates the Configuration plugin."
+  @spec feature() :: atom()
+  def feature, do: @feature
+
+  @doc "The settings keys this module owns, as stored (strings)."
+  @spec keys() :: [String.t()]
+  def keys, do: @keys
+
+  @doc "Bounds of `timeout_ms`, inclusive."
+  @spec timeout_bounds() :: {pos_integer(), pos_integer()}
+  def timeout_bounds, do: {@timeout_min, @timeout_max}
+
+  @doc """
+  Reads the three keys out of a Configuration step's settings.
+
+  Keys may be strings or atoms (JSONB rows and the editor use strings; an
+  MCP or API caller may send atoms). Returns the parsed overrides and the
+  list of keys whose value could not be read. An empty or "use tenant
+  default" value is neither an override nor invalid.
+  """
+  @spec parse(map() | nil) :: {t(), [invalid()]}
+  def parse(nil), do: {%{}, []}
+
+  def parse(settings) when is_map(settings) do
+    Enum.reduce(@keys, {%{}, []}, fn key, {overrides, invalid} ->
+      case fetch_key(settings, key) do
+        :absent ->
+          {overrides, invalid}
+
+        {:ok, raw} ->
+          case parse_value(key, raw) do
+            :none -> {overrides, invalid}
+            {:ok, value} -> {Map.put(overrides, Map.fetch!(@key_atoms, key), value), invalid}
+            :error -> {overrides, invalid ++ [{key, raw}]}
+          end
+      end
+    end)
+  end
+
+  def parse(_other), do: {%{}, []}
+
+  @doc "Human-readable rendering of one invalid entry, for logs and badges."
+  @spec describe_invalid(invalid()) :: String.t()
+  def describe_invalid({key, raw}), do: "#{key}=#{inspect(raw)}"
+
+  # -- internals ---------------------------------------------------------------
+
+  defp fetch_key(settings, key) do
+    atom_key = Map.fetch!(@key_atoms, key)
+
+    cond do
+      Map.has_key?(settings, key) -> {:ok, Map.get(settings, key)}
+      Map.has_key?(settings, atom_key) -> {:ok, Map.get(settings, atom_key)}
+      true -> :absent
+    end
+  end
+
+  defp parse_value(_key, nil), do: :none
+
+  defp parse_value(key, raw) when is_atom(raw) and key != "timeout_ms",
+    do: parse_value(key, Atom.to_string(raw))
+
+  defp parse_value("retry_policy", raw) when is_binary(raw), do: lookup(@retry_policies, raw)
+  defp parse_value("protocol_preference", raw) when is_binary(raw), do: lookup(@protocols, raw)
+
+  defp parse_value("timeout_ms", raw) when is_integer(raw) do
+    if raw >= @timeout_min and raw <= @timeout_max, do: {:ok, raw}, else: :error
+  end
+
+  # The same "use the tenant default" spellings as the two lookup keys.
+  defp parse_value("timeout_ms", raw) when is_binary(raw) do
+    normalized = raw |> String.trim() |> String.downcase()
+
+    if normalized in @no_override do
+      :none
+    else
+      case Integer.parse(normalized) do
+        {ms, ""} -> parse_value("timeout_ms", ms)
+        _ -> :error
+      end
+    end
+  end
+
+  defp parse_value(_key, _raw), do: :error
+
+  defp lookup(table, raw) do
+    normalized = raw |> String.trim() |> String.downcase()
+
+    cond do
+      normalized in @no_override -> :none
+      Map.has_key?(table, normalized) -> {:ok, Map.fetch!(table, normalized)}
+      true -> :error
+    end
+  end
+end

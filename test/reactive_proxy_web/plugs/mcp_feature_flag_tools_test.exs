@@ -125,20 +125,20 @@ defmodule ReactiveProxyWeb.Plugs.McpFeatureFlagToolsTest do
 
   describe "available_tools/1" do
     test "drops only the scenario tools, and only while the flag is off" do
-      tools = [:list_tests, :list_scenarios, :run_scenario, :list_rules]
+      tools = [:list_tests, :list_scenarios, :run_scenario, :list_pipelines]
 
       set_feature_flag(:scenarios_enabled, false)
-      assert McpNormalizeInput.available_tools(tools) == [:list_tests, :list_rules]
+      assert McpNormalizeInput.available_tools(tools) == [:list_tests, :list_pipelines]
 
       set_feature_flag(:scenarios_enabled, true)
       assert McpNormalizeInput.available_tools(tools) == tools
     end
 
     test "drops only the Observatory tools, and only while the flag is off" do
-      tools = [:list_tests, :run_load_test, :list_observatory_targets, :list_rules]
+      tools = [:list_tests, :run_load_test, :list_observatory_targets, :list_pipelines]
 
       set_feature_flag(:observatory_enabled, false)
-      assert McpNormalizeInput.available_tools(tools) == [:list_tests, :list_rules]
+      assert McpNormalizeInput.available_tools(tools) == [:list_tests, :list_pipelines]
 
       set_feature_flag(:observatory_enabled, true)
       assert McpNormalizeInput.available_tools(tools) == tools

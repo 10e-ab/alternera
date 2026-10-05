@@ -209,19 +209,19 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :body_inspect_max_bytes, :integer do
-        description "Max request/response body bytes buffered for rule/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill"
+        description "Max request/response body bytes buffered for pipeline/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill"
       end
 
       argument :body_matching_enabled, :boolean do
-        description "Allow a routing rule or a test (mock or spy) to match on the request body. Performance cost: every request whose cheap conditions (method/host/path/headers/query) already satisfy a body-matching rule or test has its body held in memory until matching completes, and the upstream does not see the request until the client has finished sending it. Off by default."
+        description "Allow a pipeline or a test (mock or spy) to match on the request body. Performance cost: every request whose cheap conditions (method/host/path/headers/query) already satisfy a body-matching pipeline or test has its body held in memory until matching completes, and the upstream does not see the request until the client has finished sending it. Off by default."
       end
 
       argument :body_transformations_enabled, :boolean do
-        description "Allow routing rules to rewrite request and response bodies (text replace/append/prepend/regex, JSON set/remove/merge). Expensive: A request or response that a rule with a body transformation applies to is held in memory, up to body_inspect_max_bytes, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange. Uses body_inspect_max_bytes as its cap. A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD/204/304 response or a text/event-stream response is forwarded untouched and the rule execution records that the transformation was skipped. Off by default: body transformations are skipped and every body streams as before; rules still apply their other transformations."
+        description "Allow pipelines to rewrite request and response bodies (text replace/append/prepend/regex, JSON set/remove/merge). Expensive: A request or response that a pipeline with a body transformation applies to is held in memory, up to body_inspect_max_bytes, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange. Uses body_inspect_max_bytes as its cap. A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD/204/304 response or a text/event-stream response is forwarded untouched and the pipeline execution records that the transformation was skipped. Off by default: body transformations are skipped and every body streams as before; pipelines still apply their other transformations."
       end
 
       argument :body_match_max_bytes, :integer do
-        description "Largest request body, in bytes, buffered before applying a routing rule or matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
+        description "Largest request body, in bytes, buffered before applying a pipeline or matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do
@@ -249,10 +249,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update data retention settings (periods in weeks for partition-based cleanup).
 
       Fields: http_exchanges_retention, websocket_sessions_retention,
-      rule_executions_retention, test_executions_retention, passthrough_stats_retention,
+      pipeline_executions_retention, test_executions_retention, passthrough_stats_retention,
       certificate_errors_retention, performance_metrics_retention,
       inbound_connections_retention, outbound_connections_retention, cleanup_interval_hours,
-      compiled_versions_to_keep (compiled rule/mock/spy versions kept per kind by data
+      compiled_versions_to_keep (compiled pipeline/mock/spy versions kept per kind by data
       cleanup; the active and proxy-user-pinned versions are always kept; 0 = keep all).
       """
 
@@ -264,8 +264,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
         description "WebSocket sessions retention (weeks)"
       end
 
-      argument :rule_executions_retention, :integer do
-        description "Rule executions retention (weeks)"
+      argument :pipeline_executions_retention, :integer do
+        description "Pipeline executions retention (weeks)"
       end
 
       argument :test_executions_retention, :integer do
@@ -297,7 +297,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :compiled_versions_to_keep, :integer do
-        description "Compiled rule/mock/spy versions to keep per kind (0 = keep every version)"
+        description "Compiled pipeline/mock/spy versions to keep per kind (0 = keep every version)"
       end
 
       run fn input, context ->

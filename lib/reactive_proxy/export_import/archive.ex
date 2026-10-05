@@ -31,7 +31,7 @@ defmodule ReactiveProxy.ExportImport.Archive do
   Creates a ZIP archive containing all exported resources.
 
   `include_settings: false` leaves `settings.yaml` out — the tests-only and
-  rules-only exports use it, so importing one of those archives cannot touch
+  pipelines-only exports use it, so importing one of those archives cannot touch
   the destination's tenant settings. `meta.yaml`'s `resource_counts` say what
   the archive actually carries, `settings` included (1 or 0).
 
@@ -41,13 +41,13 @@ defmodule ReactiveProxy.ExportImport.Archive do
   `ReactiveProxy.Testing.TestMasking.mask/2`, its file-stored bodies (and any
   binary/oversized body a `bodies/` sidecar file carries) through
   `Exporter.export_test/2`'s own `scope` handling, and `meta.yaml` is marked
-  `"masked" => true` with the mask token in use. Routing rules and tenant
+  `"masked" => true` with the mask token in use. Pipelines and tenant
   settings hold no recorded values, so `scope` never changes them. Under
   `:unmasked` the archive is byte for byte what it was before `scope` existed.
 
   Returns `{:ok, zip_binary}` or `{:error, reason}`.
   """
-  def create_archive(tests, rules, tenant, opts \\ []) do
+  def create_archive(tests, pipelines, tenant, opts \\ []) do
     tenant_name = opts[:tenant_name] || tenant.name
     include_settings = Keyword.get(opts, :include_settings, true)
     scope = Keyword.get(opts, :scope, :unmasked)
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.ExportImport.Archive do
         "source_tenant" => tenant_name,
         "resource_counts" => %{
           "tests" => length(tests),
-          "rules" => length(rules),
+          "pipelines" => length(pipelines),
           "settings" => if(include_settings, do: 1, else: 0)
         }
       }
@@ -81,11 +81,11 @@ defmodule ReactiveProxy.ExportImport.Archive do
     # gets a numbered suffix instead of overwriting the first.
     used = MapSet.new(["meta.yaml", "settings.yaml"])
 
-    # Rules
+    # Pipelines
     {files, used} =
-      Enum.reduce(rules, {files, used}, fn rule, {acc_files, used} ->
-        rule_map = Exporter.export_rule(rule)
-        filename = unique_filename("rules/#{sanitize_filename(rule.name)}.yaml", used)
+      Enum.reduce(pipelines, {files, used}, fn rule, {acc_files, used} ->
+        rule_map = Exporter.export_pipeline(rule)
+        filename = unique_filename("pipelines/#{sanitize_filename(rule.name)}.yaml", used)
         {[{filename, Exporter.to_yaml(rule_map)} | acc_files], MapSet.put(used, filename)}
       end)
 
@@ -120,8 +120,9 @@ defmodule ReactiveProxy.ExportImport.Archive do
   %{
     meta: map,
     settings: map | nil,
-    rules: [map],
+    pipelines: [map],
     tests: [map],
+    routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
   ```
@@ -217,7 +218,7 @@ defmodule ReactiveProxy.ExportImport.Archive do
   defp yaml_entry?("settings.yaml"), do: true
 
   defp yaml_entry?(filename) do
-    (String.starts_with?(filename, "rules/") or String.starts_with?(filename, "tests/")) and
+    (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/")) and
       String.ends_with?(filename, ".yaml")
   end
 
@@ -304,7 +305,7 @@ defmodule ReactiveProxy.ExportImport.Archive do
   end
 
   defp parse_entries(entries) do
-    result = %{meta: nil, settings: nil, rules: [], tests: [], bodies: %{}}
+    result = %{meta: nil, settings: nil, pipelines: [], tests: [], bodies: %{}}
 
     result =
       Enum.reduce(entries, result, fn {filename_charlist, content}, acc ->
@@ -329,8 +330,13 @@ defmodule ReactiveProxy.ExportImport.Archive do
   # its size goes unchecked.
   defp classify_and_parse(filename, content, acc) do
     cond do
-      String.starts_with?(filename, "rules/") and String.ends_with?(filename, ".yaml") ->
-        parse_yaml_into_list(content, acc, :rules)
+      String.starts_with?(filename, "pipelines/") and String.ends_with?(filename, ".yaml") ->
+        parse_yaml_into_list(content, acc, :pipelines)
+
+      # An archive written before pipelines replaced routing rules. The
+      # importer refuses it; its entries are not read.
+      String.starts_with?(filename, "rules/") ->
+        Map.put(acc, :routing_rules?, true)
 
       String.starts_with?(filename, "tests/") and String.ends_with?(filename, ".yaml") ->
         parse_yaml_into_list(content, acc, :tests)

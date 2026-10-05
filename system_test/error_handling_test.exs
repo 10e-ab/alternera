@@ -615,8 +615,8 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
       assert exchange != nil
 
       # The exchange should still track whether rules were evaluated
-      # (rules_applied might be false if no rules matched, but the field should exist)
-      Logger.info("Rules applied for error exchange: #{inspect(exchange.rules_applied)}")
+      # (pipelines_applied might be false if no rules matched, but the field should exist)
+      Logger.info("Rules applied for error exchange: #{inspect(exchange.pipelines_applied)}")
     end
   end
 end

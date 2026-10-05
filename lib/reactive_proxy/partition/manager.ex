@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Partition.Manager do
   - `:http_exchanges` - HTTP request/response pairs (default)
   - `:websocket_sessions` - WebSocket connection sessions
   - `:websocket_messages` - Individual WebSocket messages
-  - `:rule_executions` - Routing rule execution logs
+  - `:pipeline_executions` - Pipeline execution logs
 
   Provides operations for:
   - Creating tenant partitions (LIST by tenant_id)

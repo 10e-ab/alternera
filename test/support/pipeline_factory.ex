@@ -1,0 +1,265 @@
+defmodule ReactiveProxy.PipelineFactory do
+  @moduledoc """
+  Factory functions for creating pipeline test data.
+
+  Builders accept the pre-pipeline attributes `request_transformations`,
+  `response_transformations` and `metadata` (the three configuration
+  override keys) and turn them into `steps` with `steps_from/1`, so a test
+  written for pipelines keeps its intent. `steps` given directly wins.
+  """
+
+  @override_keys ~w(retry_policy timeout_ms protocol_preference)
+
+  @doc """
+  The steps a pipeline with these attributes becomes: a Request Transform
+  step when it has request transformations, a Response Transform step when
+  it has response transformations, then a Configuration step when its
+  metadata carries an override. The same rule the migrations apply.
+  """
+  def steps_from(attrs) do
+    request = attrs[:request_transformations] || []
+    response = attrs[:response_transformations] || []
+
+    overrides =
+      for {key, value} <- attrs[:metadata] || %{},
+          to_string(key) in @override_keys,
+          not is_nil(value),
+          into: %{},
+          do: {to_string(key), value}
+
+    transform =
+      transform_step("request_transform", request) ++
+        transform_step("response_transform", response)
+
+    configuration =
+      if overrides != %{},
+        do: [%{"plugin" => "configuration", "settings" => overrides}],
+        else: []
+
+    transform ++ configuration
+  end
+
+  @doc """
+  `attrs` with any `request_transformations`, `response_transformations`
+  and `metadata` (atom or string keys) replaced by the `steps` they become
+  (`steps_from/1`). Attributes that are already steps-only pass through.
+  """
+  def with_steps(attrs) when is_map(attrs) do
+    old_keys = [:request_transformations, :response_transformations, :metadata]
+    string_keys = Enum.map(old_keys, &Atom.to_string/1)
+
+    if Enum.any?(old_keys ++ string_keys, &Map.has_key?(attrs, &1)) do
+      fetch = fn key -> Map.get(attrs, key, Map.get(attrs, Atom.to_string(key))) end
+
+      steps =
+        steps_from(%{
+          request_transformations: fetch.(:request_transformations),
+          response_transformations: fetch.(:response_transformations),
+          metadata: fetch.(:metadata)
+        })
+
+      steps_key = if Enum.any?(Map.keys(attrs), &is_binary/1), do: "steps", else: :steps
+
+      attrs
+      |> Map.drop(old_keys ++ string_keys)
+      |> Map.put_new(steps_key, steps)
+    else
+      attrs
+    end
+  end
+
+  @doc "The transformations a pipeline's Request Transform step holds (`[]` without one)."
+  def request_transformations(pipeline),
+    do: step_settings(pipeline, "request_transform")["transformations"] || []
+
+  @doc "The transformations a pipeline's Response Transform step holds (`[]` without one)."
+  def response_transformations(pipeline),
+    do: step_settings(pipeline, "response_transform")["transformations"] || []
+
+  @doc "The settings of a pipeline's Configuration step (`%{}` without one)."
+  def configuration_settings(pipeline), do: step_settings(pipeline, "configuration")
+
+  defp transform_step(_plugin, []), do: []
+
+  defp transform_step(plugin, transformations),
+    do: [%{"plugin" => plugin, "settings" => %{"transformations" => transformations}}]
+
+  defp step_settings(pipeline, plugin) do
+    case Enum.find(pipeline.steps || [], &(&1["plugin"] == plugin)) do
+      nil -> %{}
+      step -> step["settings"] || %{}
+    end
+  end
+
+  @doc """
+  Creates a basic pipeline map for testing.
+  """
+  def pipeline_attrs(attrs \\ %{}) do
+    %{
+      tenant_id: attrs[:tenant_id] || Ecto.UUID.generate(),
+      name: attrs[:name] || "Test Pipeline #{System.unique_integer([:positive])}",
+      description: attrs[:description] || "Test pipeline",
+      host_pattern: attrs[:host_pattern] || "test.example.com",
+      priority: attrs[:priority] || 100,
+      enabled: Map.get(attrs, :enabled, true),
+      # Without this, `continue: true` passed by a caller was silently dropped
+      # and every factory rule terminated the cascade.
+      continue: Map.get(attrs, :continue, false),
+      conditions: attrs[:conditions] || [],
+      steps: attrs[:steps] || steps_from(attrs)
+    }
+  end
+
+  @doc """
+  Creates a pipeline with port redirection transformation.
+  """
+  def port_redirect_pipeline_attrs(attrs \\ %{}) do
+    from_host = attrs[:from_host] || "localhost:8082"
+    to_host = attrs[:to_host] || "localhost:8089"
+
+    pipeline_attrs(
+      Map.merge(attrs, %{
+        name: attrs[:name] || "Port redirect rule",
+        host_pattern: from_host,
+        request_transformations: [
+          %{
+            "type" => "rewrite_host",
+            "target_host" => to_host
+          }
+        ]
+      })
+    )
+  end
+
+  @doc """
+  Creates a pipeline with wildcard pattern.
+  """
+  def wildcard_pipeline_attrs(attrs \\ %{}) do
+    pipeline_attrs(
+      Map.merge(attrs, %{
+        name: attrs[:name] || "Wildcard rule",
+        host_pattern: attrs[:host_pattern] || "*.example.com",
+        conditions: [
+          %{
+            "type" => "method",
+            "value" => attrs[:method] || "GET"
+          }
+        ]
+      })
+    )
+  end
+
+  @doc """
+  Creates a pipeline with header manipulation.
+  """
+  def header_manipulation_pipeline_attrs(attrs \\ %{}) do
+    pipeline_attrs(
+      Map.merge(attrs, %{
+        name: attrs[:name] || "Header manipulation rule",
+        request_transformations: [
+          %{
+            "type" => "headers",
+            "add" => Map.get(attrs, :add_headers, %{"X-Custom-Header" => "value"}),
+            "remove" => Map.get(attrs, :remove_headers, ["X-Remove-Me"])
+          }
+        ]
+      })
+    )
+  end
+
+  @doc """
+  Creates a pipeline with path-based conditions.
+  """
+  def path_based_pipeline_attrs(attrs \\ %{}) do
+    pipeline_attrs(
+      Map.merge(attrs, %{
+        name: attrs[:name] || "Path-based rule",
+        conditions: [
+          %{
+            "type" => "path",
+            "pattern" => attrs[:path_pattern] || "/api/v1/*",
+            "operator" => "matches"
+          }
+        ]
+      })
+    )
+  end
+
+  @doc """
+  Creates a pipeline execution record for testing.
+  """
+  def pipeline_execution_attrs(attrs \\ %{}) do
+    %{
+      pipeline_id: attrs[:pipeline_id] || Ecto.UUID.generate(),
+      tenant_id: attrs[:tenant_id] || Ecto.UUID.generate(),
+      # Without this an `exchange_id` passed by a caller was silently dropped,
+      # and every execution was recorded without one.
+      exchange_id: attrs[:exchange_id],
+      request_id: attrs[:request_id] || "req-#{System.unique_integer([:positive])}",
+      method: attrs[:method] || "GET",
+      original_url: attrs[:original_url] || "http://test.example.com/path",
+      transformed_url: attrs[:transformed_url] || "http://backend.example.com/path",
+      conditions_matched: Map.get(attrs, :conditions_matched, true),
+      summary: attrs[:summary] || %{},
+      execution_time_us: attrs[:execution_time_us] || 1500,
+      success: Map.get(attrs, :success, true),
+      error_message: attrs[:error_message]
+    }
+  end
+
+  @doc """
+  Inserts a pipeline directly into the database for testing.
+  """
+  def insert_pipeline(attrs \\ %{}) do
+    attrs
+    |> pipeline_attrs()
+    |> then(fn rule_attrs ->
+      tenant_id = rule_attrs.tenant_id
+
+      ReactiveProxy.Pipelines.Pipeline
+      |> Ash.Changeset.for_create(:create, rule_attrs, authorize?: false, tenant: tenant_id)
+      |> Ash.create!(tenant: tenant_id)
+    end)
+  end
+
+  @doc """
+  Inserts a pipeline execution directly into the database for testing.
+  """
+  def insert_pipeline_execution(attrs \\ %{}) do
+    attrs
+    |> pipeline_execution_attrs()
+    |> then(fn execution_attrs ->
+      tenant_id = execution_attrs.tenant_id
+
+      ReactiveProxy.Pipelines.PipelineExecution
+      |> Ash.Changeset.for_create(:create, execution_attrs, authorize?: false, tenant: tenant_id)
+      |> Ash.create!(tenant: tenant_id)
+    end)
+  end
+
+  @doc """
+  Creates multiple pipelines for priority testing.
+  """
+  def create_priority_test_pipelines(tenant_id) do
+    [
+      insert_pipeline(%{
+        tenant_id: tenant_id,
+        name: "High priority rule",
+        priority: 10,
+        host_pattern: "priority.example.com"
+      }),
+      insert_pipeline(%{
+        tenant_id: tenant_id,
+        name: "Medium priority rule",
+        priority: 50,
+        host_pattern: "priority.example.com"
+      }),
+      insert_pipeline(%{
+        tenant_id: tenant_id,
+        name: "Low priority rule",
+        priority: 100,
+        host_pattern: "priority.example.com"
+      })
+    ]
+  end
+end

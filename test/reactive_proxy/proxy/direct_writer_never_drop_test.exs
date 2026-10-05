@@ -4,9 +4,9 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
   that have no buffer table behind them.
 
   `TestExecutionRecorder.create/1` is reached directly by four call sites that
-  bypass `TestExecutionBuffer`, and `RoutingRuleEngine.save_rule_executions/3`
+  bypass `TestExecutionBuffer`, and `Pipelines.Engine.save_pipeline_executions/3`
   runs inside an unlinked `Task`. Both used to end in a bare `insert_all`: a
-  pool `queue_timeout` raised, and the rows went with it — in the rule-execution
+  pool `queue_timeout` raised, and the rows went with it — in the pipeline-execution
   case taking the whole Task down. Both now retry through
   `RecordingRetry.insert_with_retry/3`, whose ladder is covered in
   `RecordingRetryTest`; what is pinned here is that these two writers use it,
@@ -21,9 +21,9 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 1, assert_eventually: 2]
 
   alias ReactiveProxy.FlakyTrafficRepo
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.RecordingRetry
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.RoutingRuleFactory
   alias ReactiveProxy.Testing.TestExecutionRecorder
   alias ReactiveProxy.TrafficRepo
 
@@ -32,12 +32,12 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     # Module-scoped so other files keep their own level. RecordingRetry is in
     # the list because the lost-row lines are emitted from there now, not from
     # the writer that called it.
-    for mod <- [RecordingRetry, TestExecutionRecorder, RoutingRuleEngine] do
+    for mod <- [RecordingRetry, TestExecutionRecorder, Pipelines.Engine] do
       Logger.put_module_level(mod, :warning)
     end
 
     on_exit(fn ->
-      for mod <- [RecordingRetry, TestExecutionRecorder, RoutingRuleEngine] do
+      for mod <- [RecordingRetry, TestExecutionRecorder, Pipelines.Engine] do
         Logger.delete_module_level(mod)
       end
     end)
@@ -95,35 +95,35 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     end
   end
 
-  describe "RoutingRuleEngine.save_rule_executions/3" do
+  describe "Pipelines.Engine.save_pipeline_executions/3" do
     setup %{tenant: tenant} do
-      rule = RoutingRuleFactory.insert_routing_rule(%{tenant_id: tenant.id})
+      rule = PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
       %{rule: rule, exchange_id: insert_exchange!(tenant.id)}
     end
 
     test "records the executions and broadcasts them", ctx do
-      stream_type = ReactiveProxy.StreamTypes.rule_executions(ctx.tenant.id)
+      stream_type = ReactiveProxy.StreamTypes.pipeline_executions(ctx.tenant.id)
       ReactiveProxy.StreamBuffer.subscribe([stream_type], self(), [])
       on_exit(fn -> ReactiveProxy.StreamBuffer.unsubscribe(self()) end)
 
-      RoutingRuleEngine.save_rule_executions(
+      Pipelines.Engine.save_pipeline_executions(
         [matching_rule(ctx.rule)],
         ctx.exchange_id,
         ctx.tenant.id
       )
 
-      assert_eventually(fn -> assert rule_execution_count(ctx.exchange_id) == 1 end,
+      assert_eventually(fn -> assert pipeline_execution_count(ctx.exchange_id) == 1 end,
         timeout: 5_000
       )
 
       assert_receive {:stream_batch, ^stream_type, batch}, 3_000
-      assert Enum.any?(batch.messages, &match?({:rule_execution, _}, &1))
+      assert Enum.any?(batch.messages, &match?({:pipeline_execution, _}, &1))
     end
 
     test "a transient failure is retried, and the rows still land", ctx do
       with_flaky_traffic_repo(2)
 
-      RoutingRuleEngine.save_rule_executions(
+      Pipelines.Engine.save_pipeline_executions(
         [matching_rule(ctx.rule)],
         ctx.exchange_id,
         ctx.tenant.id
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
 
       # Two pool failures, then the delegate — the shape that used to raise
       # through the Task and take the rows with it.
-      assert_eventually(fn -> assert rule_execution_count(ctx.exchange_id) == 1 end,
+      assert_eventually(fn -> assert pipeline_execution_count(ctx.exchange_id) == 1 end,
         timeout: 5_000
       )
 
@@ -139,24 +139,24 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     end
 
     test "rows that can never be written are reported as lost", ctx do
-      poison = matching_rule(ctx.rule, %{transformations_applied: %{"broken\x85" => true}})
+      poison = matching_rule(ctx.rule, %{summary: %{"broken\x85" => true}})
 
       log =
         capture_log(fn ->
           {:ok, pid} =
-            RoutingRuleEngine.save_rule_executions([poison], ctx.exchange_id, ctx.tenant.id)
+            Pipelines.Engine.save_pipeline_executions([poison], ctx.exchange_id, ctx.tenant.id)
 
-          # save_rule_executions/3 hands back its Task, and the lost-row log is
+          # save_pipeline_executions/3 hands back its Task, and the lost-row log is
           # that Task's last act before it exits — so await the exit instead of
           # sleeping a guess at how long it needs.
           ref = Process.monitor(pid)
           assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 5_000
         end)
 
-      assert log =~ "rule executions for exchange"
+      assert log =~ "pipeline executions for exchange"
       assert log =~ "was permanently rejected"
       assert log =~ "not recorded"
-      assert rule_execution_count(ctx.exchange_id) == 0
+      assert pipeline_execution_count(ctx.exchange_id) == 0
     end
   end
 
@@ -195,13 +195,13 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     execution_data =
       Map.merge(
         %{
-          routing_rule_id: rule.id,
+          pipeline_id: rule.id,
           request_id: "req-#{System.unique_integer([:positive])}",
           method: "GET",
           original_url: "https://api.example.com/x",
           transformed_url: "https://backend.example.com/x",
           conditions_matched: true,
-          transformations_applied: %{},
+          summary: %{},
           execution_time_us: 42,
           success: true,
           error_message: nil
@@ -225,7 +225,7 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
     )
   end
 
-  # An exchange row for the rule executions to reference — the FK is enforced,
+  # An exchange row for the pipeline executions to reference — the FK is enforced,
   # and it must land on the same connection the executions are written through.
   defp insert_exchange!(tenant_id) do
     id = Uniq.UUID.uuid7()
@@ -246,24 +246,24 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
       direction: "forward"
     }
 
-    {1, _} = rule_execution_repo().insert_all("http_exchanges", [record])
+    {1, _} = pipeline_execution_repo().insert_all("http_exchanges", [record])
     id
   end
 
-  # Rule executions are written through the `:traffic_repo` indirection, which
+  # Pipeline executions are written through the `:traffic_repo` indirection, which
   # the test env points at the main Repo so the Task's write lands on a
   # sandboxed connection — a different pool from TrafficRepo, so the rows have
   # to be read back from where they were actually written.
-  defp rule_execution_repo do
+  defp pipeline_execution_repo do
     case Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo) do
       FlakyTrafficRepo -> ReactiveProxy.Repo
       repo -> repo
     end
   end
 
-  defp rule_execution_count(exchange_id) do
-    rule_execution_repo().one(
-      from(r in "rule_executions",
+  defp pipeline_execution_count(exchange_id) do
+    pipeline_execution_repo().one(
+      from(r in "pipeline_executions",
         where: r.exchange_id == type(^exchange_id, :binary_id),
         select: count()
       )

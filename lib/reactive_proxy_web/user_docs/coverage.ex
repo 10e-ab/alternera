@@ -73,7 +73,7 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
 
   @monitor_bar "proxy_monitor_live.html.heex"
   @search_bar "search_live.html.heex"
-  @rules_bar "routing_rules_live/index.html.heex"
+  @pipelines_bar "pipelines_live/index.html.heex"
   @tests_bar "tests_live.html.heex"
   @settings_bar "settings_live.html.heex"
   @admin_bar "admin_live.html.heex"
@@ -162,18 +162,18 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "user_show_live.html.heex"
     ),
     page.(
-      :rules,
-      ReactiveProxyWeb.RoutingRulesLive.Index,
-      "/routing-rules",
-      :rules,
-      "routing_rules_live/index.html.heex"
+      :pipelines,
+      ReactiveProxyWeb.PipelinesLive.Index,
+      "/pipelines",
+      :pipelines,
+      "pipelines_live/index.html.heex"
     ),
     page.(
-      :rule_editor,
-      ReactiveProxyWeb.RoutingRulesLive.Index,
-      "/routing-rules/:id/edit",
-      :rule_editor,
-      "routing_rules_live/editor.ex"
+      :pipeline_editor,
+      ReactiveProxyWeb.PipelinesLive.Index,
+      "/pipelines/:id/edit",
+      :pipeline_editor,
+      "pipelines_live/editor.ex"
     ),
     page.(
       :import_export,
@@ -249,22 +249,22 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "proxy_monitor/metrics_tab_content.html.heex"
     ),
 
-    # ── rules tabs ─────────────────────────────────────────────────────
+    # ── pipelines tabs ──────────────────────────────────────────────────
     tab.(
-      :rules_list,
-      @rules_bar,
-      "rules",
-      "/routing-rules?tab=rules",
-      :rules_list,
-      "routing_rules_live/index.html.heex"
+      :pipelines_list,
+      @pipelines_bar,
+      "pipelines",
+      "/pipelines?tab=pipelines",
+      :pipelines_list,
+      "pipelines_live/index.html.heex"
     ),
     tab.(
-      :rules_executions,
-      @rules_bar,
+      :pipelines_executions,
+      @pipelines_bar,
       "executions",
-      "/routing-rules?tab=executions",
-      :rules_executions,
-      "routing_rules_live/executions_tab.html.heex"
+      "/pipelines?tab=executions",
+      :pipelines_executions,
+      "pipelines_live/executions_tab.html.heex"
     ),
 
     # ── tests tabs ─────────────────────────────────────────────────────

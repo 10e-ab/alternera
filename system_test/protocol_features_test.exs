@@ -122,7 +122,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   describe "Routing rules - URL path conditions" do
     test "rule matches exact path", ctx do
       # Create a rule that matches /exact-path
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "exact-path-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "equals", "value" => "/exact-path-match"}],
@@ -147,7 +147,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id)
       assert exchange != nil
-      assert exchange.rules_applied == true, "#{ctx.protocol_name}: rules_applied should be true"
+      assert exchange.pipelines_applied == true, "#{ctx.protocol_name}: pipelines_applied should be true"
       # Verify inbound protocol (client -> proxy)
       assert exchange.client_protocol == ctx.expected_client_protocol,
              "#{ctx.protocol_name}: client_protocol should be #{ctx.expected_client_protocol}, got #{exchange.client_protocol}"
@@ -159,7 +159,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end
 
     test "rule matches path prefix", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "prefix-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "starts_with", "value" => "/api/v1"}],
@@ -185,7 +185,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end
 
     test "rule matches path regex", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "regex-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "matches", "value" => "^/users/[0-9]+$"}],
@@ -213,7 +213,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
   describe "Routing rules - Method conditions" do
     test "rule matches specific HTTP method", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "method-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [
@@ -258,7 +258,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
   describe "Routing rules - Header conditions" do
     test "rule matches request header presence", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "header-presence-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [
@@ -295,7 +295,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end
 
     test "rule matches request header value", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "header-value-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [
@@ -340,7 +340,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
   describe "Routing rules - Request transformations" do
     test "adds multiple request headers", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "add-headers-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "equals", "value" => "/add-headers"}],
@@ -371,7 +371,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end
 
     test "removes request headers", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "remove-header-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "equals", "value" => "/remove-header"}],
@@ -398,7 +398,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end
 
     test "modifies existing header", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "modify-header-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "equals", "value" => "/modify-header"}],
@@ -427,7 +427,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
 
   describe "Routing rules - Response transformations" do
     test "adds response headers", ctx do
-      rule = create_rule(ctx.tenant.id, %{
+      rule = create_pipeline(ctx.tenant.id, %{
         name: "response-header-rule-#{ctx.protocol}",
         host_pattern: "*",
         conditions: [%{"type" => "path", "operator" => "equals", "value" => "/response-header"}],
@@ -819,15 +819,15 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
     end)
   end
 
-  defp create_rule(tenant_id, attrs) do
+  defp create_pipeline(tenant_id, attrs) do
     {:ok, rule} =
-      ReactiveProxy.RoutingRules.RoutingRule
-      |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, tenant_id))
+      ReactiveProxy.Pipelines.Pipeline
+      |> Ash.Changeset.for_create(:create, attrs |> SystemTestHelper.with_steps() |> Map.put(:tenant_id, tenant_id))
       |> Ash.create(authorize?: false, tenant: tenant_id)
 
     # Invalidate cache on the proxy server via HTTP API
     # This is needed because system tests run in a separate BEAM process
-    SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
+    SystemTestHelper.invalidate_pipelines_cache(tenant_id)
     Process.sleep(100)
 
     rule
@@ -836,7 +836,7 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   defp cleanup_rule(rule) do
     Ash.destroy!(rule, authorize?: false, tenant: rule.tenant_id)
     # Explicitly invalidate cache on the proxy server since destroy happens in separate process
-    SystemTestHelper.invalidate_routing_rules_cache(rule.tenant_id)
+    SystemTestHelper.invalidate_pipelines_cache(rule.tenant_id)
     Process.sleep(50)
     Settings.refresh()
   end
@@ -894,13 +894,13 @@ defmodule ReactiveProxy.SystemTest.ProtocolFeaturesTest do
   @test_name_fragments ~w(http1 h2c mock spy test-)
 
   defp cleanup_test_artifacts(tenant_id) do
-    rules = filter_artifacts_by_name(ReactiveProxy.RoutingRules.RoutingRule, tenant_id, @rule_name_fragments)
+    rules = filter_artifacts_by_name(ReactiveProxy.Pipelines.Pipeline, tenant_id, @rule_name_fragments)
     Enum.each(rules, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
     tests = filter_artifacts_by_name(ReactiveProxy.Testing.Test, tenant_id, @test_name_fragments)
     Enum.each(tests, &Ash.destroy!(&1, authorize?: false, tenant: tenant_id))
 
-    if rules != [], do: SystemTestHelper.invalidate_routing_rules_cache(tenant_id)
+    if rules != [], do: SystemTestHelper.invalidate_pipelines_cache(tenant_id)
     if tests != [], do: SystemTestHelper.invalidate_tests_cache(tenant_id)
 
     Process.sleep(100)

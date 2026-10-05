@@ -11,10 +11,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.TrafficRepo
 
   defmodule AnswerPlug do
@@ -45,7 +44,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
 
     ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite both ways",
       host_pattern: "127.0.0.1",
@@ -57,9 +56,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
       response_transformations: [%{"type" => "body", "action" => "prepend", "value" => "seen "}]
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
 
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
   end

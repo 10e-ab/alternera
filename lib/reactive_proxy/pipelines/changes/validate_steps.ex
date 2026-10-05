@@ -1,0 +1,113 @@
+defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
+  @moduledoc """
+  Checks a pipeline's `steps` on every write (UI, JSON:API, MCP, import).
+
+  Each step must name an installed plugin, and that plugin's `init/1` must
+  accept its settings; an error names the step's position (1-based) and
+  carries the plugin's own message. Steps are stored in their normalized
+  form (`Pipelines.Step.normalize/1`).
+
+  A step whose plugin is licence-gated is refused when the feature is not
+  enabled, unless an identical step is already stored on the pipeline. That
+  keeps a pipeline editable after a licence lapses: its stored gated steps
+  can stay, or be removed, but not be added or changed. The runner never
+  applies them while the feature is off.
+
+  Only a write that changes `steps` is checked, so a pipeline holding a step
+  its plugin no longer accepts stays editable and can be disabled.
+  """
+  use Ash.Resource.Change
+
+  require Logger
+
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
+
+  @impl true
+  def change(changeset, _opts, _context) do
+    case Ash.Changeset.fetch_change(changeset, :steps) do
+      {:ok, steps} -> validate(changeset, steps || [])
+      :error -> changeset
+    end
+  end
+
+  defp validate(changeset, steps) when is_list(steps) do
+    stored = stored_steps(changeset)
+
+    {normalized, errors} =
+      steps
+      |> Enum.with_index(1)
+      |> Enum.reduce({[], []}, fn {step, position}, {kept, errors} ->
+        case check(step, stored) do
+          {:ok, normalized} -> {[normalized | kept], errors}
+          {:error, message} -> {kept, ["step #{position}: #{message}" | errors]}
+        end
+      end)
+
+    case Enum.reverse(errors) do
+      [] ->
+        Ash.Changeset.force_change_attribute(changeset, :steps, Enum.reverse(normalized))
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.join(errors, "; ")}")
+
+        Enum.reduce(errors, changeset, fn message, acc ->
+          Ash.Changeset.add_error(acc, field: :steps, message: message)
+        end)
+    end
+  end
+
+  defp validate(changeset, _steps),
+    do: Ash.Changeset.add_error(changeset, field: :steps, message: "steps must be a list")
+
+  defp check(step, stored) do
+    with {:ok, step} <- normalize(step),
+         {:ok, plugin} <- fetch_plugin(step),
+         :ok <- init(plugin, step),
+         :ok <- licensed(plugin, step, stored) do
+      {:ok, step}
+    end
+  end
+
+  defp normalize(step) do
+    case Step.normalize(step) do
+      {:ok, step} -> {:ok, step}
+      :error -> {:error, "must be an object with a \"plugin\" and optional \"settings\""}
+    end
+  end
+
+  defp fetch_plugin(%{"plugin" => id}) do
+    case Plugins.fetch(id) do
+      {:ok, plugin} -> {:ok, plugin}
+      :error -> {:error, "plugin #{inspect(id)} is not installed"}
+    end
+  end
+
+  defp init(plugin, %{"settings" => settings}) do
+    case plugin.init(settings) do
+      {:ok, _opts} -> :ok
+      {:error, messages} -> {:error, Enum.join(messages, "; ")}
+    end
+  end
+
+  defp licensed(plugin, step, stored) do
+    meta = plugin.__plugin__()
+
+    cond do
+      Plugins.licensed?(plugin) -> :ok
+      step in stored -> :ok
+      true -> {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
+    end
+  end
+
+  defp stored_steps(%{data: %{steps: steps}}) when is_list(steps) do
+    Enum.flat_map(steps, fn step ->
+      case Step.normalize(step) do
+        {:ok, step} -> [step]
+        :error -> []
+      end
+    end)
+  end
+
+  defp stored_steps(_changeset), do: []
+end

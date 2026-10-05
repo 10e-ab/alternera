@@ -2,8 +2,8 @@ defmodule ReactiveProxy.RegexCache do
   @moduledoc """
   Centralized cache for compiled regular expressions.
 
-  Uses the existing `:routing_rules_cache` ETS table (created by
-  `ReactiveProxy.RoutingRules.start_cache/0` at application start).
+  Uses the existing `:pipelines_cache` ETS table (created by
+  `ReactiveProxy.Pipelines.start_cache/0` at application start).
 
   Compiling regex patterns is relatively expensive. This module provides a
   centralized cache to avoid recompiling the same patterns repeatedly.
@@ -42,8 +42,8 @@ defmodule ReactiveProxy.RegexCache do
 
   require Logger
 
-  # Reuse the existing routing rules cache table
-  @table_name :routing_rules_cache
+  # Reuse the existing pipelines cache table
+  @table_name :pipelines_cache
 
   # Match limit to prevent ReDoS attacks.
   # Default Erlang limit is 10,000,000 (~116ms worst case).

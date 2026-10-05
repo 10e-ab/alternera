@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
   `OperationalApiAccess` answers who may act where; this is the glue that
   reads the tenant out of the request and turns a refusal into a response. It
   lived in both controllers, identical apart from the JSON envelope, which is
-  two places to remember when a refusal reason or a parameter rule changes.
+  two places to remember when a refusal reason or a parameter pipeline changes.
 
   Options:
 
@@ -163,7 +163,7 @@ defmodule ReactiveProxyWeb.Plugs.AuthorizeApiTenant do
   # the id the plug judged. `OperationalApiAccess` casts before deciding and
   # `Ecto.UUID.cast/1` downcases, so an upper-cased `tenant_id` was authorized
   # and then handed to the work as it arrived — and a tenant id is an ETS key
-  # there (`:routing_rules_cache`, `RoutingRuleEngine.clear_cache/1`), written
+  # there (`:pipelines_cache`, `Pipelines.Engine.clear_cache/1`), written
   # under the canonical form. The invalidation matched nothing and answered
   # 200, which is the worst shape a stale cache can take.
   defp canonical_tenant(conn, param, tenant_id) do

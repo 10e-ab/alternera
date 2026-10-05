@@ -1,0 +1,381 @@
+defmodule ReactiveProxy.Pipelines.Pipeline do
+  @moduledoc """
+  A pipeline matches traffic and runs an ordered list of steps on it.
+
+  The match is a host pattern and conditions; pipelines are evaluated in
+  priority order (then name), and the first match ends evaluation unless
+  `continue` is set, in which case later pipelines are matched against the
+  request as the earlier ones left it.
+
+  Each step names a plugin (`ReactiveProxy.Plugins`) and carries that
+  plugin's settings (`Pipelines.Step`); `Changes.ValidateSteps` checks them
+  on every write and `Pipelines.Runner` runs them.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Pipelines,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource, AshPaperTrail.Resource],
+    primary_read_warning?: false
+
+  postgres do
+    table "pipelines"
+    repo ReactiveProxy.Repo
+
+    references do
+      # `:restrict`, not `:delete`: pipelines are a DELETION BLOCKER
+      # (ReactiveProxy.Accounts.TenantDeletion) — the operator removes them by
+      # hand first. Until this constraint existed the blocker was a bare
+      # `COUNT` in the destroy transaction, so a pipeline created between the count
+      # and the tenant-row delete survived as an orphan with a dangling
+      # tenant_id. Postgres now refuses that delete instead.
+      reference :tenant, on_delete: :restrict, on_update: :update
+    end
+  end
+
+  json_api do
+    type "pipeline"
+
+    routes do
+      base "/tenants/:tenant_id/pipelines"
+      get :read
+      post :create
+      patch :update
+      delete :destroy
+      index :api_read
+      post :create_from_exchange, route: "/from-exchange"
+    end
+  end
+
+  paper_trail do
+    change_tracking_mode(:changes_only)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+
+    version_extensions(
+      extensions: [AshJsonApi.Resource],
+      authorizers: [Ash.Policy.Authorizer]
+    )
+
+    mixin(
+      {ReactiveProxy.PaperTrail.VersionJsonApi, :build,
+       [[type: "pipeline-version", base: "/tenants/:tenant_id/pipeline-versions"]]}
+    )
+
+    belongs_to_actor(:user, ReactiveProxy.Accounts.User,
+      domain: ReactiveProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
+  end
+
+  actions do
+    defaults []
+
+    create :create do
+      primary? true
+
+      accept [
+        :tenant_id,
+        :name,
+        :description,
+        :host_pattern,
+        :priority,
+        :enabled,
+        :continue,
+        :conditions,
+        :steps,
+        :labels,
+        :source_exchange_id
+      ]
+
+      # Extract and set tenant from route params for API requests
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+
+      change fn changeset, context ->
+        # Only set tenant_id from actor if not already set from accepted input or SetTenantFromRoute
+        existing_tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+        if is_nil(existing_tenant_id) do
+          # Use Map.get to safely access current_tenant_id in case the actor doesn't have it
+          current_tenant_id = context.actor && Map.get(context.actor, :current_tenant_id)
+
+          if current_tenant_id do
+            Ash.Changeset.change_attribute(changeset, :tenant_id, current_tenant_id)
+          else
+            changeset
+          end
+        else
+          changeset
+        end
+      end
+
+      # Clear pipeline cache after creation
+      change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+
+      # Validate conditions and steps (skip if prior validations failed)
+      change {ReactiveProxy.Pipelines.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+        only_when_valid? true
+      end
+    end
+
+    create :create_from_exchange do
+      description """
+      Create a pipeline that matches requests like a recorded exchange: its
+      host as the host pattern, a method and a path condition, and no
+      steps (add them with an update). The exchange needs no response.
+      """
+
+      argument :exchange_id, :uuid do
+        allow_nil? false
+        description "UUID of the HTTP exchange to build the pipeline from"
+      end
+
+      argument :name, :string do
+        description "Name for the pipeline; the request's method and URL when omitted"
+      end
+
+      argument :enabled, :boolean do
+        description "Whether the pipeline is active (default true)"
+      end
+
+      argument :priority, :integer do
+        description "Evaluation order, lower first, 1..1000 (default 100)"
+      end
+
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+      change ReactiveProxy.Pipelines.Changes.SeedFromExchange
+      change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+        only_when_valid? true
+      end
+    end
+
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [priority: :asc, name: :asc])
+      prepare ReactiveProxy.Pipelines.Preparations.SetTenantFromRoute
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
+    end
+
+    read :enabled_by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id) and enabled == true)
+      prepare build(sort: [priority: :asc, name: :asc])
+    end
+
+    read :read do
+      primary? true
+      # Extract and set tenant from route params for API requests
+      prepare ReactiveProxy.Pipelines.Preparations.SetTenantFromRoute
+    end
+
+    update :update do
+      primary? true
+
+      accept [
+        :name,
+        :description,
+        :host_pattern,
+        :priority,
+        :enabled,
+        :continue,
+        :conditions,
+        :steps,
+        :labels
+      ]
+
+      require_atomic? false
+
+      # Extract and set tenant from route params for API requests
+      # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+
+      # Clear pipeline cache after update
+      change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+
+      # Validate conditions and steps (skip if prior validations failed)
+      change {ReactiveProxy.Pipelines.Changes.ValidateConditions, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+        only_when_valid? true
+      end
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+
+      # Extract and set tenant from route params for API requests
+      # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+
+      # Clear pipeline cache after deletion
+      change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+    end
+  end
+
+  policies do
+    # System actor bypass for internal operations (proxy engine, compilation)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Super admins can do anything — but not when using a role-limited API key
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
+      authorize_if always()
+    end
+
+    # Users can only access pipelines in their tenants
+    policy action_type(:read) do
+      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+    end
+
+    # API-key actors need an effective tenant_admin role
+    # (ApiKeyInsufficientRole); session actors need an enabled tenant_admin
+    # membership in the target tenant. (relates_to_actor_via doesn't work for
+    # create — record doesn't exist yet)
+    policy action_type(:create) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+
+    # For update and destroy: API key actors need tenant_admin role; session
+    # actors need an enabled tenant_admin membership. Any other role
+    # (log_viewer, test_admin) may read a pipeline but must not write it.
+    policy action_type([:update, :destroy]) do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and role == :tenant_admin and disabled == false
+                     )
+                   )
+    end
+  end
+
+  validations do
+    # Note: present validation for :name and :host_pattern is not needed
+    # since both attributes have allow_nil? false which already enforces presence
+    validate string_length(:name, min: 1, max: 255)
+    validate string_length(:description, max: 1000)
+    validate string_length(:host_pattern, min: 1, max: 255)
+    validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_primary_key :id
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :description, :string do
+      public? true
+    end
+
+    attribute :host_pattern, :string do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :priority, :integer do
+      allow_nil? false
+      default 100
+      public? true
+    end
+
+    attribute :enabled, :boolean do
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :continue, :boolean do
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    attribute :conditions, {:array, :map} do
+      default []
+      public? true
+    end
+
+    # Ordered steps: %{"plugin" => id, "settings" => map}. See Pipelines.Step.
+    attribute :steps, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+      description "Ordered steps, each a plugin id and that plugin's settings"
+    end
+
+    # Key-value labels for organizing and filtering pipelines
+    attribute :labels, :map do
+      default %{}
+      public? true
+      description "Key-value labels for organizing and filtering pipelines"
+    end
+
+    # The exchange the pipeline was made from (Create Pipeline in the
+    # monitor or Search, the `from-exchange` route, the MCP tool), which the
+    # editor's preview runs against. Not a foreign key: exchanges live in the
+    # partitioned traffic store and retention deletes them, so the id may
+    # name an exchange that is no longer stored. Not exported: an exchange id
+    # means nothing in another tenant or installation.
+    attribute :source_exchange_id, :uuid do
+      public? true
+
+      description "The recorded exchange this pipeline was made from, if any; it may no longer be stored"
+    end
+
+    create_timestamp :inserted_at, public?: true
+    update_timestamp :updated_at, public?: true
+  end
+
+  relationships do
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      attribute_writable? false
+    end
+
+    has_many :pipeline_executions, ReactiveProxy.Pipelines.PipelineExecution
+  end
+
+  calculations do
+    calculate :conditions_count, :integer, expr(length(conditions))
+    calculate :steps_count, :integer, expr(length(steps))
+  end
+
+  identities do
+    identity :unique_name_per_tenant, [:tenant_id, :name]
+  end
+end

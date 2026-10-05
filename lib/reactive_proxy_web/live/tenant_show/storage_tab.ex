@@ -205,7 +205,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
                        :http_exchanges,
                        :websocket_sessions,
                        :websocket_messages,
-                       :rule_executions,
+                       :pipeline_executions,
                        :passthrough_stats,
                        :certificate_errors,
                        :performance_metrics,
@@ -824,7 +824,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     [
       {"http_exchanges", "HTTP Exchanges"},
       {"websocket_sessions", "WebSocket Sessions & Messages"},
-      {"rule_executions", "Rule Executions"},
+      {"pipeline_executions", "Pipeline Executions"},
       {"passthrough_stats", "Passthrough Stats"},
       {"certificate_errors", "Certificate Errors"},
       {"performance_metrics", "Performance Metrics"},

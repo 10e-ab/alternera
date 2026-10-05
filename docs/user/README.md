@@ -118,9 +118,9 @@ Proxy users are managed on the tenant's
 - Only LiveView pages, with their own tab parameter: `/monitor`
   (`monitor_tab`), `/search` (`search_tab` for the mode, `search_type`
   for the traffic type), `/tests` (`tests_tab`),
-  `/routing-rules` (`rules_tab`), `/settings` (`settings_tab`), `/admin`
+  `/pipelines` (`pipelines_tab`), `/settings` (`settings_tab`), `/admin`
   (`admin_tab`), `/tenants/{tenant}` (`tenants_tab`), plus `/tests/new`,
-  `/routing-rules/new` and `/import`; a surface in
+  `/pipelines/new` and `/import`; a surface in
   `Coverage.undocumented/0` (sign-in, setup, change-password, the
   Observatory, Probes, Scenarios) is refused. A gated or
   admin-only target is linked all the same; the prose says who can open

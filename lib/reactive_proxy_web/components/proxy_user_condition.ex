@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.Components.ProxyUserCondition do
   @moduledoc """
-  The value editor of a `proxy_user` match condition, shared by the rule
+  The value editor of a `proxy_user` match condition, shared by the pipeline
   editor and the test editor: a select of the tenant's proxy users whose
   value is the user's id, the thing both matchers compare against the
   request's `auth_info.proxy_user_id`.

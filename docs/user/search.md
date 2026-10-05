@@ -415,7 +415,7 @@ is ignored.
 | **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal). Response time is in milliseconds, whole or fractional (1.5 is 1500 microseconds), and is compared against the stored microsecond value; sizes are whole bytes |
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
-| **Test Executed**, **Rules Applied**    | equals true or false                                 |
+| **Test Executed**, **Pipelines Applied**    | equals true or false                                 |
 | **Outcome**                             | equals, not equals, in, not in — Completed, Client aborted, Upstream aborted, Proxy refused or Proxy error; **Completed** is an exchange with no termination, which every exchange recorded before outcomes were tracked also reads as. Not equals and not in keep the completed exchanges |
 | **Outcome Phase**, **Outcome Reason**   | equals, not equals, in, not in — where a terminated exchange ended (Request body, Awaiting response head, Response body) and the bounded reason the exchange row shows. A completed exchange has neither, so not equals and not in keep it |
 | **Direction**                           | equals or not equals Forward or Reverse              |
@@ -542,7 +542,7 @@ the other view's expansion.
 
 ## Opening one exchange
 
-**View Exchange** on a rule execution or a test execution opens
+**View Exchange** on a pipeline execution or a test execution opens
 [Search](app:/search) with that exchange's id filled in and a **Custom
 Range** of one hour either side of the exchange's own timestamp, and
 runs it on arrival, so the preset range cannot hide an older exchange.

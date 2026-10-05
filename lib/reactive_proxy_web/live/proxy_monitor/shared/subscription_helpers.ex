@@ -52,7 +52,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.SubscriptionHelpers do
   defp stream_for_base(:certificate_errors, tenant_id),
     do: StreamTypes.certificate_errors(tenant_id)
 
-  defp stream_for_base(:rule_executions, tenant_id), do: StreamTypes.rule_executions(tenant_id)
+  defp stream_for_base(:pipeline_executions, tenant_id),
+    do: StreamTypes.pipeline_executions(tenant_id)
 
   defp stream_for_base(:passthrough_stats, tenant_id),
     do: StreamTypes.passthrough_stats(tenant_id)

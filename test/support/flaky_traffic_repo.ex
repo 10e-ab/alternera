@@ -4,7 +4,7 @@ defmodule ReactiveProxy.FlakyTrafficRepo do
   with a pool error and then delegates to the sandboxed `Repo`.
 
   Writers reached from an unlinked `Task` resolve their repo through the
-  `:traffic_repo` app env (see `RoutingRuleEngine.traffic_repo/0`), which makes
+  `:traffic_repo` app env (see `Pipelines.Engine.traffic_repo/0`), which makes
   that indirection the only seam a test has for provoking a transient database
   failure in one. Delegating to `ReactiveProxy.Repo` rather than `TrafficRepo`
   keeps the write on the connection the test env already points that indirection

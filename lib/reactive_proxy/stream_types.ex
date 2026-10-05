@@ -24,7 +24,7 @@ defmodule ReactiveProxy.StreamTypes do
     websocket_sessions
     websocket_messages
     certificate_errors
-    rule_executions
+    pipeline_executions
     test_executions
     passthrough_stats
     rate_limit_stats
@@ -56,9 +56,9 @@ defmodule ReactiveProxy.StreamTypes do
     String.to_atom("certificate_errors_tenant_#{tenant_id_str}")
   end
 
-  @doc "Returns the rule_executions stream atom for a tenant."
-  def rule_executions(tenant_id_str) when is_binary(tenant_id_str) do
-    String.to_atom("rule_executions_tenant_#{tenant_id_str}")
+  @doc "Returns the pipeline_executions stream atom for a tenant."
+  def pipeline_executions(tenant_id_str) when is_binary(tenant_id_str) do
+    String.to_atom("pipeline_executions_tenant_#{tenant_id_str}")
   end
 
   @doc "Returns the test_executions stream atom for a tenant."
@@ -172,7 +172,10 @@ defmodule ReactiveProxy.StreamTypes do
   defp stream_for_base(:websocket_sessions, tenant_id_str), do: websocket_sessions(tenant_id_str)
   defp stream_for_base(:websocket_messages, tenant_id_str), do: websocket_messages(tenant_id_str)
   defp stream_for_base(:certificate_errors, tenant_id_str), do: certificate_errors(tenant_id_str)
-  defp stream_for_base(:rule_executions, tenant_id_str), do: rule_executions(tenant_id_str)
+
+  defp stream_for_base(:pipeline_executions, tenant_id_str),
+    do: pipeline_executions(tenant_id_str)
+
   defp stream_for_base(:test_executions, tenant_id_str), do: test_executions(tenant_id_str)
   defp stream_for_base(:passthrough_stats, tenant_id_str), do: passthrough_stats(tenant_id_str)
   defp stream_for_base(:rate_limit_stats, tenant_id_str), do: rate_limit_stats(tenant_id_str)

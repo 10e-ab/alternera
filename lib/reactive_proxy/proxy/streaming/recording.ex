@@ -76,6 +76,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -1087,7 +1088,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
-    rule_meta = Map.get(ctx, :rule_meta) || %{}
+    pipeline_meta = Map.get(ctx, :pipeline_meta) || %{}
 
     prepared_request =
       %{
@@ -1111,15 +1112,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
         # Rule-engine bookkeeping threaded from the H2 holder via
-        # `ctx.rule_meta`. Without this, streaming-path exchanges
-        # record `rules_applied=false` and nil mode even when the
-        # engine ran. Mirrors `ByteFaithfulForward.stash_rule_meta/3`.
-        routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
-        matching_rules: Map.get(rule_meta, :matching_rules, []),
-        compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
-        rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
-        rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
-        record_execution: Map.get(rule_meta, :record_execution, false),
+        # `ctx.pipeline_meta`. Without this, streaming-path exchanges
+        # record `pipelines_applied=false` and nil mode even when the
+        # engine ran. Mirrors `ByteFaithfulForward.stash_pipeline_meta/3`.
+        pipelines_applied: Map.get(pipeline_meta, :pipelines_applied, false),
+        matching_pipelines: Map.get(pipeline_meta, :matching_pipelines, []),
+        compiled_pipelines_version: Map.get(pipeline_meta, :compiled_pipelines_version),
+        pipeline_evaluation_time_us: Map.get(pipeline_meta, :pipeline_evaluation_time_us),
+        pipeline_evaluation_mode: Map.get(pipeline_meta, :pipeline_evaluation_mode),
+        record_execution: Map.get(pipeline_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
         # Traffic direction (feature 026). Reverse-ingress codecs put
@@ -1159,7 +1160,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # The bodies a rule rewrote, decoded, so the exchange can show the body
       # before and after the rules; the recorder stores them next to the
       # originals (`HttpExchangeRecorder`, `rewritten_bodies`).
-      |> maybe_put(:rewritten_bodies, rewritten_bodies(rule_meta, ctx))
+      |> maybe_put(:rewritten_bodies, rewritten_bodies(pipeline_meta, ctx))
+      # The head as the client sent it, when a pipeline changed it
+      # (`Proxy.OriginalRequest`); its headers redacted as the forwarded
+      # ones are above.
+      |> maybe_put(
+        :original_request,
+        OriginalRequest.for_storage(Map.get(pipeline_meta, :original_request), fn headers ->
+          headers
+          |> DataRedactor.redact_headers(ctx.tenant_id)
+          |> redact_credential_headers(ctx)
+        end)
+      )
 
     response_struct =
       build_response_struct(
@@ -1490,8 +1502,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # clear, so none is kept.
   defp rewritten_bodies(_rule_meta, %{redact_credentials: true}), do: nil
 
-  defp rewritten_bodies(rule_meta, _ctx) do
-    case Map.get(rule_meta, :rewritten_bodies) do
+  defp rewritten_bodies(pipeline_meta, _ctx) do
+    case Map.get(pipeline_meta, :rewritten_bodies) do
       %{} = bodies when map_size(bodies) > 0 -> bodies
       _ -> nil
     end

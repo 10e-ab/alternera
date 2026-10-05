@@ -4,7 +4,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Archive
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   setup do
@@ -25,7 +25,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert {:ok, contents} = Archive.extract_archive(zip_binary)
       assert contents.meta != nil
       assert contents.settings != nil
-      assert length(contents.rules) == 1
+      assert length(contents.pipelines) == 1
       assert length(contents.tests) == 1
     end
 
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert contents.meta["format_version"] == 1
       assert contents.meta["source_tenant"] == tenant.name
       assert contents.meta["resource_counts"]["tests"] == 2
-      assert contents.meta["resource_counts"]["rules"] == 1
+      assert contents.meta["resource_counts"]["pipelines"] == 1
       assert contents.meta["resource_counts"]["settings"] == 1
       assert contents.meta["exported_at"] != nil
     end
@@ -61,14 +61,14 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert length(contents.tests) == 2
-      assert length(contents.rules) == 2
+      assert length(contents.pipelines) == 2
 
       {:ok, entries} = :zip.unzip(zip_binary, [:memory])
       names = Enum.map(entries, fn {name, _} -> to_string(name) end)
       assert "tests/mocks/foo_bar.yaml" in names
       assert "tests/mocks/foo_bar-2.yaml" in names
-      assert "rules/rule_one.yaml" in names
-      assert "rules/rule_one-2.yaml" in names
+      assert "pipelines/rule_one.yaml" in names
+      assert "pipelines/rule_one-2.yaml" in names
     end
 
     test "settings.yaml contains tenant settings", %{tenant: tenant} do
@@ -101,9 +101,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert contents.tests == []
-      assert contents.rules == []
+      assert contents.pipelines == []
       assert contents.meta["resource_counts"]["tests"] == 0
-      assert contents.meta["resource_counts"]["rules"] == 0
+      assert contents.meta["resource_counts"]["pipelines"] == 0
     end
   end
 
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
 
       assert is_map(contents.meta)
       assert is_map(contents.settings)
-      assert is_list(contents.rules)
+      assert is_list(contents.pipelines)
       assert is_list(contents.tests)
       assert is_map(contents.bodies)
     end
@@ -158,7 +158,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
     test "refuses a YAML entry over 1 MB, by name, without parsing it" do
       oversized = "name: big\n# " <> String.duplicate("a", 1024 * 1024)
 
-      for name <- ~w(meta.yaml settings.yaml rules/big.yaml tests/mocks/big.yaml) do
+      for name <- ~w(meta.yaml settings.yaml pipelines/big.yaml tests/mocks/big.yaml) do
         zip = zip!([{~c"meta.yaml", "format_version: 1\n"}, {to_charlist(name), oversized}])
 
         assert {:error, message} = Archive.extract_archive(zip)
@@ -221,7 +221,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       assert exported_test["response"]["status_code"] == 200
       assert exported_test["response"]["body"] == ~s({"token": "abc"})
 
-      [exported_rule] = contents.rules
+      [exported_rule] = contents.pipelines
       assert exported_rule["name"] == "API Redirect"
       assert exported_rule["conditions"] == [%{"type" => "path", "value" => "/api"}]
     end
@@ -272,7 +272,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       enabled: true
     }
 
-    RoutingRule
+    Pipeline
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
       tenant: tenant.id,
       actor: user

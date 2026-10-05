@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
   @retention_fields [
     :http_exchanges_retention,
     :websocket_sessions_retention,
-    :rule_executions_retention,
+    :pipeline_executions_retention,
     :test_executions_retention,
     :passthrough_stats_retention,
     :certificate_errors_retention,
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
   # field to its default stays allowed even without the license).
   @advanced_retention_fields [
     :websocket_sessions_retention,
-    :rule_executions_retention,
+    :pipeline_executions_retention,
     :test_executions_retention,
     :passthrough_stats_retention,
     :certificate_errors_retention,
@@ -310,7 +310,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       require_atomic? false
 
       # `before_action?` so the blocker check runs ONCE, inside the destroy
-      # transaction: memberships and routing rules have no DB backstop, so the
+      # transaction: memberships and pipelines have no DB backstop, so the
       # check that matters is the in-transaction one. Declared before the
       # cascade, its before_action hook is registered first and an added error
       # halts the chain before anything is purged.
@@ -630,7 +630,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
               [fun: &__MODULE__.validate_websocket_sessions_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
-              [fun: &__MODULE__.validate_rule_executions_retention/2]}
+              [fun: &__MODULE__.validate_pipeline_executions_retention/2]}
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_test_executions_retention/2]}
@@ -851,7 +851,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default false
       public? true
 
-      description "Operator setting. When true, a routing rule or a test (mock or spy) may match on the request body: the proxy buffers a request body, up to body_match_max_bytes, before applying rules and matching, for requests whose method, host, path, headers and query already satisfy a rule or test that has a body condition. When false no request body is buffered for matching and body conditions never match."
+      description "Operator setting. When true, a pipeline or a test (mock or spy) may match on the request body: the proxy buffers a request body, up to body_match_max_bytes, before applying pipelines and matching tests, for requests whose method, host, path, headers and query already satisfy a pipeline or test that has a body condition. When false no request body is buffered for matching and body conditions never match."
     end
 
     attribute :body_transformations_enabled, :boolean do
@@ -859,7 +859,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       default false
       public? true
 
-      description "Operator setting. When true, a routing rule may rewrite a request or response body (text replace, append, prepend or regex; JSON set, remove or merge). Expensive: A request or response that a rule with a body transformation applies to is held in memory, up to body_inspect_max_bytes, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange. Uses body_inspect_max_bytes as its only cap. A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD, 204 or 304 response or a text/event-stream response is forwarded untouched and the rule execution records that the transformation was skipped. When false (the default) body transformations in rules are skipped and every body streams as before; rules still apply their other transformations."
+      description "Operator setting. When true, a pipeline may rewrite a request or response body (text replace, append, prepend or regex; JSON set, remove or merge). Expensive: A request or response that a pipeline with a body transformation applies to is held in memory, up to body_inspect_max_bytes, decoded (gzip, deflate, br, zstd), transformed, re-compressed with its original coding and only then sent on with a new Content-Length. The upstream (for a request) or the client (for a response) sees nothing until the whole body has arrived: no streaming, added latency and memory for every such exchange. Uses body_inspect_max_bytes as its only cap. A body over the cap, a coding the proxy cannot decode, a 206 partial response, a HEAD, 204 or 304 response or a text/event-stream response is forwarded untouched and the pipeline execution records that the transformation was skipped. When false (the default) body transformations in pipelines are skipped and every body streams as before; pipelines still apply their other transformations."
     end
 
     attribute :body_match_max_bytes, :integer do
@@ -868,7 +868,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
       constraints min: 1, max: Defaults.body_match_max_bytes_ceiling()
 
-      description "Largest request body, in bytes, the proxy buffers before applying a routing rule or matching a test with a body condition. A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
+      description "Largest request body, in bytes, the proxy buffers before applying a pipeline or matching a test with a body condition. A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
     end
 
     # T109: Bridge operator controls (FR-013).
@@ -957,10 +957,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 0
     end
 
-    attribute :rule_executions_retention, :integer do
-      description "Retention periods for rule executions (0 = keep forever)"
+    attribute :pipeline_executions_retention, :integer do
+      description "Retention periods for pipeline executions (0 = keep forever)"
       allow_nil? false
-      default &Defaults.rule_executions_retention_default/0
+      default &Defaults.pipeline_executions_retention_default/0
       public? true
       constraints min: 0
     end
@@ -1020,11 +1020,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1, max: 168
     end
 
-    # Compiled rule/mock/spy module versions kept per kind by
+    # Compiled pipeline/mock/spy module versions kept per kind by
     # ReactiveProxy.CompiledVersionPruner (DataCleanupWorker). The active
     # version and any version pinned on a proxy user are always kept on top.
     attribute :compiled_versions_to_keep, :integer do
-      description "Compiled rule/mock/spy versions to keep per kind; older ones are pruned by data cleanup (0 = keep every version)"
+      description "Compiled pipeline/mock/spy versions to keep per kind; older ones are pruned by data cleanup (0 = keep every version)"
       allow_nil? false
       default &Defaults.compiled_versions_to_keep/0
       public? true
@@ -1569,9 +1569,9 @@ defmodule ReactiveProxy.Accounts.Tenant do
     end
   end
 
-  # Custom validation function for rule_executions_retention bounds
-  def validate_rule_executions_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :rule_executions_retention) do
+  # Custom validation function for pipeline_executions_retention bounds
+  def validate_pipeline_executions_retention(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :pipeline_executions_retention) do
       nil ->
         :ok
 
@@ -1582,11 +1582,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
         cond do
           value < min ->
             {:error,
-             field: :rule_executions_retention, message: "must be at least #{min} period(s)"}
+             field: :pipeline_executions_retention, message: "must be at least #{min} period(s)"}
 
           value > max ->
             {:error,
-             field: :rule_executions_retention, message: "must be at most #{max} period(s)"}
+             field: :pipeline_executions_retention, message: "must be at most #{max} period(s)"}
 
           true ->
             :ok

@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Forwarder do
           # `inbound_connection_id` is nil and the operator can't join
           # exchanges to inbound TLS metadata / lifetime.
           inbound_connection_id: Map.get(ctx, :inbound_connection_id),
-          # Threaded so the recording path (rule_executions etc.) can
+          # Threaded so the recording path (pipeline_executions etc.) can
           # attribute exchanges to the authenticated proxy user.
           auth_info: Map.get(ctx, :auth_info),
           # Reverse-proxy ingress context (feature 026); nil on the

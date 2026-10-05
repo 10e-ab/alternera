@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Proxy.TrafficQuery do
   @doc """
   Lower `id` bound for rows written *because of* another row.
 
-  A rule execution, a test execution or a snapshot is written at or after the
+  A pipeline execution, a test execution or a snapshot is written at or after the
   exchange it records, and every traffic id is a time-ordered UUIDv7 — so the
   related row's own id is a sound floor for the follow-up row, and it is a
   floor the partitioned table can prune on. That is what makes an

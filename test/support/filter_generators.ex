@@ -689,7 +689,7 @@ defmodule ReactiveProxy.FilterGenerators do
   end
 
   # ---------------------------------------------------------------------------
-  # Rule executions tab
+  # Pipeline executions tab
   # ---------------------------------------------------------------------------
 
   @rule_hosts ~w(orders.example.test billing.example.net)
@@ -703,12 +703,12 @@ defmodule ReactiveProxy.FilterGenerators do
   ]
 
   @doc """
-  Generates the attributes for one rule execution.
+  Generates the attributes for one pipeline execution.
 
-  `rule_index` picks one of the test's routing rules; the rule-name filter
-  matches the rule's name, so a test needs more than one.
+  `rule_index` picks one of the test's pipelines; the pipeline-name filter
+  matches the pipeline's name, so a test needs more than one.
   """
-  def rule_execution_gen(rule_count) do
+  def pipeline_execution_gen(rule_count) do
     gen all(
           rule_index <- integer(0..(rule_count - 1)),
           host <- member_of(@rule_hosts),
@@ -732,17 +732,17 @@ defmodule ReactiveProxy.FilterGenerators do
   end
 
   @doc """
-  The rule names the rule-name filter draws from.
+  The pipeline names the pipeline-name filter draws from.
   """
-  def rule_execution_rule_names, do: ~w(order-router billing-router)
+  def pipeline_execution_pipeline_names, do: ~w(order-router billing-router)
 
   @doc """
-  Generates a rule-execution filter map with 0-3 active fields.
+  Generates a pipeline-execution filter map with 0-3 active fields.
 
   `host` and `path` both match `original_url`, in the query and in the
   predicate alike, so they are interchangeable rather than complementary.
   """
-  def rule_execution_filters_gen do
+  def pipeline_execution_filters_gen do
     gen all(
           fields <-
             uniq_list_of(member_of(rule_filter_fields()), min_length: 0, max_length: 3),
@@ -752,9 +752,9 @@ defmodule ReactiveProxy.FilterGenerators do
     end
   end
 
-  defp rule_filter_fields, do: ~w(rule_name host path status exchange_id)
+  defp rule_filter_fields, do: ~w(pipeline_name host path status exchange_id)
 
-  defp rule_value_gen("rule_name"), do: member_of(rule_execution_rule_names())
+  defp rule_value_gen("pipeline_name"), do: member_of(pipeline_execution_pipeline_names())
   defp rule_value_gen("host"), do: member_of(@rule_hosts)
   defp rule_value_gen("path"), do: member_of(@rule_paths)
   defp rule_value_gen("status"), do: member_of(~w(all success failure))
@@ -767,14 +767,14 @@ defmodule ReactiveProxy.FilterGenerators do
   end
 
   @doc """
-  Encodes rule-execution filters as the routing rules page's query string.
+  Encodes pipeline-execution filters as the pipelines page's query string.
   """
-  def encode_rule_execution_filters(filters) do
-    # `exec_filters_from_params/1` reads them under a `rules_` prefix, so the
-    # executions tab's params cannot collide with the rules list's own.
+  def encode_pipeline_execution_filters(filters) do
+    # `exec_filters_from_params/1` reads them under a `pipelines_` prefix, so the
+    # executions tab's params cannot collide with the pipelines list's own.
     filters
-    |> Enum.map(fn {key, value} -> {"rules_" <> key, value} end)
-    |> Enum.concat([{"rules_tab", "executions"}])
+    |> Enum.map(fn {key, value} -> {"pipelines_" <> key, value} end)
+    |> Enum.concat([{"pipelines_tab", "executions"}])
     |> URI.encode_query()
   end
 

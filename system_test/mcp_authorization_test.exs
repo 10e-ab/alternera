@@ -75,9 +75,9 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
   # MCP Tool Authorization - Rules
   # ============================================================================
 
-  describe "MCP list_rules authorization" do
-    test "list_rules returns only own tenant's rules", %{api_key: api_key} do
-      case mcp_request("tools/call", %{name: "list_rules", arguments: %{}}, api_key) do
+  describe "MCP list_pipelines authorization" do
+    test "list_pipelines returns only own tenant's rules", %{api_key: api_key} do
+      case mcp_request("tools/call", %{name: "list_pipelines", arguments: %{}}, api_key) do
         {:ok, resp} ->
           if resp.status == 200 and is_map(resp.body) do
             # If we get a successful response, verify it's scoped to our tenant
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
 
             if is_map(result) and Map.has_key?(result, "content") do
               # MCP responses have content array
-              Logger.info("MCP list_rules returned successfully")
+              Logger.info("MCP list_pipelines returned successfully")
               assert true
             else
               # Might be an error response, which is also valid for authorization
@@ -156,7 +156,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
 
       case mcp_request(
              "tools/call",
-             %{name: "get_rule", arguments: %{input: %{rule_id: fake_rule_id}}},
+             %{name: "get_pipeline", arguments: %{input: %{pipeline_id: fake_rule_id}}},
              api_key
            ) do
         {:ok, resp} ->
@@ -194,7 +194,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
       case mcp_request(
              "tools/call",
              %{
-               name: "create_rule",
+               name: "create_pipeline",
                arguments: %{
                  input: %{
                    name: "MCP Auth Test Rule",
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
 
   describe "invalid API key MCP authorization" do
     test "MCP tools reject invalid API key" do
-      case mcp_request("tools/call", %{name: "list_rules", arguments: %{}}, "invalid_key") do
+      case mcp_request("tools/call", %{name: "list_pipelines", arguments: %{}}, "invalid_key") do
         {:ok, resp} ->
           assert resp.status in [401, 403],
                  "Expected auth failure for invalid key, got #{resp.status}"
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
             jsonrpc: "2.0",
             id: 1,
             method: "tools/call",
-            params: %{name: "list_rules", arguments: %{}}
+            params: %{name: "list_pipelines", arguments: %{}}
           },
           headers: [
             {"content-type", "application/json"}

@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.SystemControllerUpdateTenantLicensingTest do
         "rate_limit_http_per_second" => 7,
         "protocol_bridging" => "same_only",
         "websocket_sessions_retention" => before.websocket_sessions_retention + 3,
-        "rule_executions_retention" => before.rule_executions_retention + 3,
+        "pipeline_executions_retention" => before.pipeline_executions_retention + 3,
         # Free-tier field in the same call: it must still land.
         "redaction_enabled" => !before.redaction_enabled
       })
@@ -89,7 +89,7 @@ defmodule ReactiveProxyWeb.SystemControllerUpdateTenantLicensingTest do
     assert updated.rate_limit_http_per_second == before.rate_limit_http_per_second
     assert updated.protocol_bridging == before.protocol_bridging
     assert updated.websocket_sessions_retention == before.websocket_sessions_retention
-    assert updated.rule_executions_retention == before.rule_executions_retention
+    assert updated.pipeline_executions_retention == before.pipeline_executions_retention
     assert updated.redaction_enabled == !before.redaction_enabled
   end
 

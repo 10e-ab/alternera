@@ -35,7 +35,7 @@ validity and a 2048-bit key.
 
 Without an active CA there is no error: HTTPS becomes a blind
 passthrough. The tunnel is opened and the bytes flow, but nothing is
-decrypted, recorded or matched against rules, and the passthrough is
+decrypted, recorded or matched against pipelines, and the passthrough is
 counted on the monitor's [Passthrough tab](monitor-tabs.md#passthrough)
 with the reason `no_active_ca`. The tenant page shows an amber banner on
 every tab — "No active CA — HTTPS is 100% passthrough" — and the same
@@ -303,7 +303,7 @@ surfacing as a connection reset on the first request.
   tab.
 - **No identity is presented** (`client_cert_required`). The host
   pattern has to match the hostname the proxy dials, which after a
-  **Host Rewrite** [rule](writing-rules.md#actions) is the rewritten host, not
+  **Host Rewrite** [transformation](pipelines.md#the-transform-plugins) is the rewritten host, not
   the one the client asked for; and the identity has to be active.
 - **"the supplied key_password did not decrypt the private key" for a
   password you are sure of.** Re-encrypt the key with the `openssl

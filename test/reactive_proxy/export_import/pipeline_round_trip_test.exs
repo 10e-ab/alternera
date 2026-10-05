@@ -1,0 +1,136 @@
+defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
+  @moduledoc """
+  A pipeline survives export and import with its match and its steps in
+  order. Import finds the pipeline to update by id first, then by name. On
+  an installation without a step's licence feature that step is dropped,
+  the rest of the pipeline still lands, and the preview says which step
+  goes.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.ExportImport.{Exporter, Importer}
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.TestHelpers
+
+  @request_transform %{
+    "plugin" => "request_transform",
+    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]}
+  }
+  @response_transform %{
+    "plugin" => "response_transform",
+    "settings" => %{"transformations" => [%{"type" => "headers", "remove" => ["Server"]}]}
+  }
+  @configuration %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
+  @conditions [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
+
+  setup do
+    on_exit(fn -> Licensing.delete_test_override(:features) end)
+    %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
+  end
+
+  defp create_pipeline(tenant, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "Round trip",
+          host_pattern: "api\\.example\\.com",
+          priority: 25,
+          continue: true,
+          conditions: @conditions,
+          steps: [@configuration, @request_transform, @response_transform]
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp read_all(tenant), do: Ash.read!(Pipeline, authorize?: false, tenant: tenant.id)
+
+  defp yaml(pipeline), do: pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
+
+  test "export then import keeps the match and the steps in order", %{source: s, target: t} do
+    original = create_pipeline(s, %{})
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(yaml(original), t.id, :create_only)
+
+    assert [imported] = read_all(t)
+
+    assert imported.host_pattern == original.host_pattern
+    assert imported.priority == 25
+    assert imported.continue
+    assert imported.conditions == @conditions
+    assert imported.steps == original.steps
+
+    assert Enum.map(imported.steps, & &1["plugin"]) == [
+             "configuration",
+             "request_transform",
+             "response_transform"
+           ]
+  end
+
+  test "import updates the pipeline with the same id, even after a rename", %{source: s} do
+    original = create_pipeline(s, %{})
+    document = yaml(original)
+
+    {:ok, _} =
+      original
+      |> Ash.Changeset.for_update(:update, %{
+        name: "Renamed",
+        steps: [@request_transform, @response_transform]
+      })
+      |> Ash.update(authorize?: false, tenant: s.id)
+
+    assert {:ok, %{pipelines: %{updated: 1, created: 0}}} =
+             Importer.apply_import(document, s.id, :update_existing)
+
+    assert [updated] = read_all(s)
+    assert updated.id == original.id
+    assert updated.name == "Round trip"
+    assert updated.steps == original.steps
+  end
+
+  test "without an id match, import updates the pipeline with the same name", %{
+    source: s,
+    target: t
+  } do
+    original = create_pipeline(s, %{})
+    existing = create_pipeline(t, %{steps: []})
+    refute existing.id == original.id
+
+    assert {:ok, %{pipelines: %{updated: 1, created: 0}}} =
+             Importer.apply_import(yaml(original), t.id, :update_existing)
+
+    assert [updated] = read_all(t)
+    assert updated.id == existing.id
+    assert updated.steps == original.steps
+  end
+
+  test "without the licence a Configuration step is dropped and the preview says so", %{
+    source: s,
+    target: t
+  } do
+    document = yaml(create_pipeline(s, %{}))
+    Licensing.put_test_override(:features, %{configuration_plugin: false})
+
+    assert {:ok, preview} = Importer.validate(document, t.id)
+    assert preview.valid
+
+    assert Enum.any?(
+             preview.warnings,
+             &(&1 =~ "Round trip" and &1 =~ "configuration step will not be imported")
+           ),
+           inspect(preview.warnings)
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(document, t.id, :create_only)
+
+    assert [imported] = read_all(t)
+    assert imported.steps == [@request_transform, @response_transform]
+  end
+end

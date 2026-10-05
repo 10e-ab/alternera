@@ -1,0 +1,752 @@
+---
+title: Pipelines
+section: Traffic control
+order: 10
+summary: Match requests by host and conditions, then run them through an ordered list of plugin steps before they reach the upstream.
+verified: "0.1.0"
+---
+
+A **pipeline** pairs a host pattern and a set of conditions with an
+ordered list of **steps**. When a request matches, its steps run before
+the request is forwarded, and the steps that work on the response run on
+the upstream's response on the way back. Each step is run by a
+**plugin**: **Request Transform** rewrites the request, **Response
+Transform** the response, and **Configuration** replaces three tenant
+settings for the matched requests. A pipeline never answers a request itself — for that, use a
+[mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
+spy matching, so a pipeline that rewrites the host or path changes what
+a mock sees.
+
+## Walkthrough: add a header for one host
+
+1. Open [**New Pipeline**](app:/pipelines/new). Give it a **Name** and
+   the **Host Pattern** `api.example.com`.
+2. Under **Steps** pick **Request Transform** from **Add step...**. In
+   the step, pick **Header Manipulation** from **Add transformation...**
+   and under **Add headers** press **Add**, then type `X-Env` as the name
+   and `staging` as the value.
+3. **Create Pipeline**, then expand the pipeline in the
+   [list](app:/pipelines?pipelines_tab=pipelines) and check that
+   **Step 1: Request Transform** shows the header.
+4. On a tenant with a compiled version active, compile and activate a
+   new version; interpreted tenants pick the pipeline up on the next
+   request ([compilation status](#compilation-status)).
+5. Press **Test Pipeline** and **Run Test**: **Request Changes** should
+   read `Headers added: X-Env` ([the pipeline tester](#the-pipeline-tester)).
+   The tester runs in the tenant's current mode, which is why it comes
+   after the compile.
+6. Send a real request through the proxy. The exchange's badge in the
+   **Pipelines** column of the monitor's
+   [HTTP](app:/monitor?monitor_tab=http) tab opens the run, which is also
+   listed under [Executions](#executions).
+
+## Pipelines and steps
+
+A pipeline is stored as its match — **Host Pattern**, conditions,
+**Priority**, **Enabled**, **Continue Processing**, labels and a
+description — and a list of steps. Each step names its plugin and holds
+that plugin's settings:
+
+```json
+{"plugin": "transform", "settings": {"request": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
+```
+
+The steps of a matched pipeline run in list order, and each sees the
+request as the steps before it left it. A pipeline without steps matches
+requests and changes nothing.
+
+| Plugin        | Id              | What it does                                                    | Gate                   |
+|---------------|-----------------|-----------------------------------------------------------------|------------------------|
+| Request Transform  | `request_transform`  | Changes the request before it is forwarded | none |
+| Response Transform | `response_transform` | Changes the response before it is returned | none |
+| Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
+
+A plugin checks its settings on every save, in the editor, over the
+JSON:API, through the MCP tools and on import; a step it refuses is
+named by position ("step 2: …") and the pipeline is not saved. A step
+whose plugin fails while a request is processed is recorded as failed
+and the exchange carries on without it.
+
+## Conditions
+
+Every pipeline has a **Host Pattern** (required) and any number of match
+conditions; all must hold. The host pattern is compared
+case-insensitively against the request host without its port:
+
+| Pattern                   | Matches                                    |
+|---------------------------|--------------------------------------------|
+| `api.example.com`         | Exactly that host                          |
+| `*.example.com`           | `*` stands for any run of characters       |
+| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
+| `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
+
+The [editor](app:/pipelines/new) offers eleven condition types under
+**Add condition...**:
+
+| Condition        | What it compares                                                     |
+|------------------|----------------------------------------------------------------------|
+| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged |
+| Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
+| Protocol         | HTTP or HTTPS                                                        |
+| Headers          | A header name, compared case-insensitively; a trailing `*` matches a name prefix |
+| Query Parameters | A query parameter name, exactly                                      |
+| Port             | The request port                                                     |
+| Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex** or **In List** (comma-separated, each entry an exact address) |
+| Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
+| Request Body     | The request body with **Contains**, **Equals** or **Regex** (see [Body conditions](#body-conditions)) |
+| Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
+| Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
+
+Headers and Query Parameters conditions test presence only: the header
+or parameter has to be there, whatever its value. A condition on the
+value itself (`equals` with a `value`) can be written through the API, an
+MCP tool or an import, and the editor keeps it when you save the
+pipeline again. The same channels accept `negate: true` on any condition,
+which inverts it; the pipelines list prefixes such a condition with
+**NOT**. They also accept condition types the editor does not offer:
+`url` (equals, starts_with, contains, regex, wildcard,
+equals_without_query), `boolean` (ssl, has_request_body,
+has_query_params), a list of methods, and the path operator `matches`,
+which takes a wildcard or `^` regex like a host pattern.
+
+`has_request_body` is answered from the request's head, since a pipeline
+runs before the body has arrived: a request has a body when it declares
+one, with a `Content-Length` above zero or a chunked transfer coding on
+HTTP/1.1, and on HTTP/2 when its HEADERS frame does not end the stream and
+does not say `content-length: 0`. A chunked body, or an HTTP/2 one without
+a declared length, counts even if it turns out to be empty. The same
+holds for the condition on a mock or spy.
+
+Conditions see the request as earlier pipelines left it, so a pipeline
+with **Continue Processing** can feed a later one.
+
+### Body conditions
+
+The three body conditions work as they do on a
+[mock or spy](tests.md#body-conditions), and like those they hold only
+while the tenant's **Allow body matching** is on in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
+it is off a pipeline with one never applies, and the editor says so under
+the conditions.
+
+A pipeline runs before the request body has arrived, so the proxy first
+applies the pipelines to the request head. Only when a pipeline whose
+other conditions hold has a body condition does it read the request body
+into memory, up to the tenant's **Body matching cap**, and apply the
+pipelines again with it; mocks and spies are then matched on the same
+body. That request reaches the upstream only after the client has sent
+all of it. Every other request streams as before. A body over the cap,
+or on HTTP/2 one without a `Content-Length` or in a content coding the
+proxy cannot decode, is not read: the pipeline's body conditions do not
+hold for it.
+
+A negated body condition (`negate: true` through the API) holds when the
+body does not match. A pipeline whose only conditions are body conditions
+is refused unless its host pattern names one host: one under `*` or a
+regex host could match every request and have every body read.
+
+## The transform plugins
+
+A **Request Transform** step changes the request before it is forwarded,
+a **Response Transform** step the response before it is returned. Each
+holds one list, `transformations`; its editor has an **Add
+transformation...** picker and a bin per row. A pipeline may hold either,
+both, or several of each, in any order with its other steps.
+**Request transformations** change the request before it is forwarded:
+
+| Transformation      | Fields                                                      |
+|---------------------|-------------------------------------------------------------|
+| Protocol Rewrite    | Target protocol HTTP or HTTPS                               |
+| Host Rewrite        | **Target host**, e.g. `localhost:8089`; one per step        |
+| Header Manipulation | **Add** and **Modify** (a name and a value per row), **Remove** (a name per row) |
+| Path Transformation | **New path** — the path is replaced by this literal value    |
+| Query Parameters    | Add, modify and remove query parameters, like headers        |
+| Body                | See [Body transformations](#body-transformations)            |
+
+What each one does exactly:
+
+- **Protocol Rewrite** sets the scheme. The port is swapped only between
+  the defaults, 80 for HTTP and 443 for HTTPS; any other port stays.
+- **Host Rewrite** replaces the host and port and rewrites the value of
+  the `Host` header, keeping the name's casing as the client sent it. The
+  scheme is kept, with one exception: a target of `localhost`, a
+  `*.internal` or a `*.local` name on port 443, or on a port above 8000
+  that ends in 443 such as 8443, is dialled over HTTPS. Picking it a
+  second time in one step is refused at once with "Only one host rewrite
+  is allowed per step".
+- **Header Manipulation** runs Add, then Remove, then Modify. Add sets
+  the header under the exact name you type, so an existing header with
+  different casing is left in place next to it. Modify only changes a
+  header that is already there, found case-insensitively, and stores it
+  under the name you typed. Remove is case-insensitive. Add and Modify
+  values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
+  seconds), `${method}` and `${path}`; these are the only placeholders
+  pipelines support, and they are not the `{{VAR}}` syntax of
+  [variables](variables-and-auth-profiles.md). A header name has to be a
+  valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
+  colon — or the pipeline is refused with "is not a valid header name". A
+  step cannot change `Content-Length` or `Transfer-Encoding` of a
+  request, in any casing: the body is forwarded as the client framed it,
+  and such a change is ignored.
+- **Path Transformation** replaces the whole path with the literal you
+  type, adding the leading `/` if it is missing, and keeps the query
+  string. The field's placeholder text shows `$1`, but there are no
+  capture groups: the value is taken as written. It may not contain a
+  space or a control character (write `%20` for a space); such a pipeline
+  is refused with "carries a space or a control character".
+- **Query Parameters** Add sets a parameter, Remove drops it, and Modify
+  sets it whether or not it exists — unlike Modify for headers.
+  Placeholders are not substituted in query values.
+
+Header and query manipulations are edited as rows: **Add** under a list
+(add, modify or remove) appends a row,
+the bin removes it. A row without a name is not stored. A name keeps the
+case you type; when a name repeats in **Add** or **Modify** the last row
+wins and the earlier one says so.
+
+The fields take effect as you type (the preview follows a moment after
+you stop). For a pipeline made from an exchange, fields suggest from the
+recorded exchange in a list under the field (arrow keys and Enter, or a
+click): a header name field the headers of that side (the request as the
+client sent it, or the response), a query parameter name field the
+request's parameters, and the JSON field of a **JSON set** or **JSON
+remove** body transformation the paths of that side's recorded body,
+such as `$.user.name`. Where a name matches a recorded one, the value
+field shows the recorded value as a hint, masked as the monitor masks it
+for you. Through the API, an MCP
+tool or an import a Request Transform step can also carry `rewrite_url` (a full
+`target_url`), a `path` transformation with action `prefix`,
+`strip_prefix` or `rewrite`, and a header `set`, which replaces a header
+case-insensitively.
+
+A WebSocket handshake is a request too, and request transformations
+apply to it before the upgrade: a pipeline can add a header to it or send
+it to another host. On a [reverse site](reverse-proxy.md) the WebSocket
+always goes to the site's upstream. Response transformations do not apply
+to a WebSocket.
+
+**Response transformations** offer Header Manipulation, applied to the
+header list as it arrives so duplicate headers such as `Set-Cookie`
+survive, and Body.
+
+### Body transformations
+
+A **Body** transformation, on the request or the response side, rewrites
+the body. A new one starts as **JSON set** when the pipeline was made
+from an exchange whose body on that side is JSON (by its content type),
+and as **Append** otherwise; pick another action from its list.
+
+| Action        | Fields | Effect |
+|---------------|--------|--------|
+| Replace       | Value  | The body becomes the value |
+| Append, Prepend | Value | The value goes after, or before, the body |
+| Regex replace | Pattern, replacement | Every match of the pattern is replaced |
+| JSON set      | Field, value | Sets the field of a JSON object body. The field is a dot path, `user.address.city`, where a number addresses an array element (`items.0.price`); missing (or null) objects along it are created, and a string, number or boolean in the way makes the action skip rather than be replaced. The value is JSON: `42` is a number, `"42"` a string, and text that is not JSON is set as a string |
+| JSON remove   | Field  | Removes the field |
+| JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
+
+Keys keep their order and only what the transformation names changes in
+meaning, but a JSON action writes the whole body again: whitespace goes,
+numbers are written in a canonical form (`1e3` becomes `1.0e3`, `1.50`
+becomes `1.5`) and escaped characters are written out (`é` becomes
+`é`). A key that appears twice in one object stays twice; JSON set
+changes the first one and JSON remove removes both. A JSON action on a
+body that is not a JSON object is skipped, and the other actions of the
+step still run. A step with an action that could never work (a pattern
+that does not compile, a JSON action without a field, a merge value that
+is not an object) is refused when you save it.
+
+Body transformations are applied only while the tenant's **Allow body
+transformations** is on in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
+they are expensive: the request or response is held in memory, up to the
+tenant's **Body inspection cap**, decoded, rewritten, compressed again
+with its own coding and only then sent on with a new `Content-Length`,
+so the upstream or the client gets nothing until the whole body has
+arrived. A body over the cap, or one the step would make larger than the
+cap, one in a coding the proxy cannot decode, a request without a body,
+a 206 partial response, a HEAD, 204 or 304 response and a
+`text/event-stream` response go through untouched. The pipeline's
+[execution](#executions) records whether its body transformations were
+applied, left the body unchanged, or were skipped and why.
+
+Mocks and spies are matched, and the exchange is recorded, on the body as
+the client or the upstream sent it, not as the pipelines left it. The
+exchange keeps the body the pipelines produced as well: on the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab an expanded exchange whose body
+a pipeline rewrote has an **As sent** / **After pipelines** switch above
+that body, and the pipeline's execution shows the two side by side. Both
+are masked like any recorded body.
+
+## The Configuration plugin [pro]
+
+A Configuration step replaces three tenant settings for the requests its
+pipeline matches. It needs the `configuration_plugin` licence feature:
+without it **Add step...** does not offer it, and a Configuration step
+already stored is kept but never applied (see
+[Steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
+It never changes the request; it hands its values to the forwarder.
+
+| Field                     | Setting key           | Values |
+|---------------------------|-----------------------|--------|
+| **Retry Policy**          | `retry_policy`        | `disabled`, `safe`, `idempotent`, `all_methods` |
+| **Timeout (milliseconds)** | `timeout_ms`         | 1000 to 600000 |
+| **Protocol Preference**   | `protocol_preference` | `http1`, `http2` |
+
+**Use Tenant Default**, or an empty timeout, leaves the tenant setting in
+force.
+
+- **Retry Policy** replaces the tenant's retry policy for a request the
+  upstream received but did not answer (a timeout or a dropped connection
+  on the response): **Disabled** never re-sends, **Safe** re-sends GET,
+  HEAD, OPTIONS and TRACE, **Idempotent** adds PUT and DELETE, **All
+  Methods** re-sends anything. A request whose body has already been sent
+  upstream is never re-sent under any policy.
+- **Timeout (milliseconds)** replaces the tenant's read timeout for that
+  request: the wait for the upstream's response head, the gap allowed
+  between response chunks, and the idle window of the request-body floor.
+  On HTTP/2 it bounds the request-body floor and a bridged stream's idle
+  guard only.
+- **Protocol Preference** replaces the tenant's outbound protocol
+  preference: **HTTP/2** sends an HTTP/1.1 request upstream over HTTP/2
+  through the bridge, **HTTP/1.1** keeps or bridges to HTTP/1.1. It never
+  enables a protocol the tenant's allowed outbound protocols exclude, and
+  the tenant's bridging control still applies.
+
+A value the plugin cannot read is refused on save. A stored value it
+cannot read (written by hand, or from an older release) is listed in red
+in the step and ignored until you pick a value. When several
+Configuration steps set the same key — in one pipeline or across a
+continue cascade — the earliest step wins, key by key. A tenant running
+compiled pipelines must recompile before a change takes effect. The
+[Executions](app:/pipelines?pipelines_tab=executions) tab lists the
+overrides each step contributed to a request.
+
+## Order and continue
+
+Pipelines are sorted by **Priority**, lowest number first; pipelines with
+the same priority run in name order. The first pipeline that matches runs
+its steps and, unless it has **Continue Processing** on, ends the
+evaluation. With Continue on, the transformed request is matched against
+the remaining pipelines, and every pipeline that matched is listed on the
+exchange. Response steps run in the same order as the request steps.
+
+```mermaid
+flowchart LR
+  A[Request] --> B{Host matches any pipeline?}
+  B -- no --> F[Forward]
+  B -- yes --> C[Next pipeline by priority]
+  C --> D{Conditions hold?}
+  D -- no --> C
+  D -- yes --> E[Run steps in order]
+  E --> G{Continue?}
+  G -- no --> F
+  G -- yes --> C
+```
+
+### Restoring an earlier version of a pipeline
+
+Every save records a version of the pipeline, and so does clicking the
+Enabled/Disabled toggle in the [list](app:/pipelines?pipelines_tab=pipelines).
+With the `version_history` feature licensed, the editor shows a
+**History** button for an existing pipeline. The **Pipeline History**
+panel lists one row per version with its action, the number of fields it
+changed and its time; expanding a row shows those fields. **Restore this
+version** re-applies only the fields that version changed — the whole
+step list counts as one field — and records the restore as a new
+version. Tick two rows to **Compare Selected**; **Load more...** fetches
+twenty more. Compiled versions are versioned separately — see
+[Compilation status](#compilation-status).
+
+## The pipelines list
+
+The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
+[Pipelines page](app:/pipelines) lists the tenant's pipelines.
+[**New Pipeline**](app:/pipelines/new) opens the editor, **Export**
+downloads `pipelines-export.zip` with one YAML file per pipeline and
+**Import** leads to the [import page](import-export.md#importing). The
+filter panel, which collapses to a bar showing how many filters are
+active, narrows the list by **Name/Description** (a substring of either),
+**Pattern** (a substring of the host pattern), **Status** and
+**Continue**. **Clear** resets those four; label chips have their own
+**Clear all**.
+
+### Grouping and filtering the list
+
+**Tree** is the default view. It groups pipelines by a key you pick: the
+synthetic keys `host` (the host pattern, the default) and `name`, plus
+every label key your pipelines carry. **+ Add level** nests another key
+below; pipelines without the key gather under **(no key)**. **Collapse
+all** folds the tree, and Alt-clicking a chevron folds or opens a whole
+branch. Each group has **Enable all**, **Disable all** and **Delete all**
+buttons; the delete asks for confirmation, and a toast reports the
+outcome. A leaf shows the priority as `P100`, a green or grey status dot,
+the name, the host pattern, a **Continue** badge when set, and inline
+buttons: pause or play to toggle it, a beaker to open the
+[pipeline tester](#the-pipeline-tester), a pencil to edit and a bin to
+delete. The tree always shows every matching pipeline.
+
+Clicking a label in a pipeline's expanded details, in either view, adds a
+`key: value` chip under **Labels:** that narrows the list to pipelines
+carrying it; each further label narrows it more. × on a chip removes that
+one and **Clear all** removes them all.
+
+**Table** shows twenty pipelines per page with **Name / Description**,
+**Pattern**, **Priority**, **Status** — **Enabled** or **Disabled**,
+click to toggle — and **Continue** (**Continue** or **Terminal**). Under
+the name, one badge per step names its plugin in step order; hovering it
+shows the plugin's one-line description of the step's settings, such as
+"1 request transformation" or "retry_policy safe, timeout_ms 30000". A
+step that is not applied is grey and says why: **(not licensed)** or
+**(not installed)**. Every column header sorts; the default order is
+priority ascending.
+
+Expanding a row shows the pipeline's **ID** with a copy button, its
+description, a **Settings:** line with priority, Continue or Terminal and
+Enabled or Disabled, its labels, **Match Conditions** (the host pattern
+first, then one line per condition, `NOT` in front of a negated one), one
+box per step headed **Step N: <plugin>** — a transform step lists its
+transformations, a Configuration step its overrides
+— and its created and updated times in UTC. A header or parameter whose
+name looks like a credential — it contains `auth`, `token`, `secret`,
+`passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
+expanded row also has the **Actions** menu: **Enable**/**Disable**,
+**Test Pipeline**, **Edit**, **Delete**.
+
+### Enabling, disabling and deleting pipelines
+
+One pipeline: the pause or play button on a tree leaf, a click on the
+**Status** badge in the table, or **Enable**/**Disable** and **Delete**
+in the expanded row's **Actions** menu. Many pipelines: **Enable all**,
+**Disable all** and **Delete all** on a tree group, the last after a
+confirmation. Creating, changing and deleting pipelines needs the
+`tenant_admin` role, in the application, over the JSON:API and through
+the MCP tools. Other members read: they see the list and the
+executions, **Test Pipeline** and **Export** work, the row's action is
+**View** and opens the pipeline with every field disabled, and **New
+Pipeline**, **Import** and the enable, disable and delete controls are
+not shown. Deleting a pipeline deletes its rows on the
+[Executions](app:/pipelines?pipelines_tab=executions) tab with it.
+
+The view, grouping, expanded rows, filters, label chips, sort order and
+table page are kept in the URL, so a bookmarked or shared link opens the
+list the same way; a page past the end opens the last one. A disabled
+pipeline is skipped by the interpreted engine at once; a compiled
+version keeps it until recompiled.
+
+## The pipeline tester
+
+**Test Pipeline** opens a modal with a request to run through the engine:
+**Protocol** (HTTP or HTTPS), **Method** (GET, POST, PUT, PATCH or
+DELETE), **Host** (pre-filled with the host pattern), **Path** (the
+pipeline's first path condition, or `/test`), **Query Parameters** and
+**Headers**, one `Name: value` per line, pre-filled with the Host header.
+The client address is always `127.0.0.1`. **Run Test** uses every enabled
+pipeline of the tenant in the tenant's current mode, so an active
+compiled version answers for its compiled pipelines, not for an edit you
+have not recompiled. Nothing is sent upstream.
+
+The result starts with **✓ Pipeline matched and applied** when the
+engine applied the pipeline under test — its host pattern and conditions
+held — whether or not it changed anything, or **⚠ Pipeline did not
+match**. Below are the **Original Request** and the **Transformed
+Request** after every matching pipeline, **Request Changes** (the URL
+change and the headers added, changed or removed, or "The request was
+not changed"), and **Matching Pipelines**: every pipeline that matched,
+in evaluation order, the one under test marked **(this pipeline)**, each
+with its steps' outcomes as on the [Executions](#executions) tab.
+
+## The pipeline editor
+
+[**New Pipeline**](app:/pipelines/new) and **Edit** open the editor at
+`/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Name**
+(unique within the tenant, up to 255 characters), **Description
+(Optional)** (up to 1000), **Host Pattern** (up to 255), **Priority
+(lower = higher priority)** from 1 to 1000 (default 100), **Enabled**,
+**Continue Processing**, **Labels** (key, value, **Add**; a blank key is
+ignored, the bin removes a label) and **Match Conditions**, added from
+**Add condition...**. On the right: **Steps**.
+
+### Starting from a recorded exchange
+
+**Create Pipeline** in an exchange's **Actions** menu, on the
+[HTTP](app:/monitor?monitor_tab=http) tab and in [Search](app:/search),
+opens the editor on a pipeline that matches requests like that one: the
+request's host as the **Host Pattern** (an exact match), a method and a
+path condition (the query string is left out), the method and URL as
+the **Name**, and no steps: add the ones it should run; nothing is created
+until you save, and **Cancel** goes back to where you came from. A
+pipeline works on the request, so an exchange without a response is as
+good a starting point as a finished one. The item is offered to members
+with the `tenant_admin` role only.
+
+The JSON:API (`POST /api/tenants/<tenant>/pipelines/from-exchange`) and
+the MCP tool `create_pipeline_from_exchange` build the same pipeline from
+an exchange id and create it at once; `name`, `enabled` and `priority`
+replace the suggested ones when given.
+
+A pipeline made this way remembers its exchange (`source_exchange_id`).
+The link is not exported, and retention may delete the exchange while
+the pipeline stays.
+
+### Previewing against the recorded exchange
+
+A pipeline that remembers its exchange opens the editor with **Preview
+against the recorded exchange** beside the form (below it on a narrow
+screen), with **View Exchange** and **Refresh**. The preview runs when the
+editor opens and again after every change to the form, the conditions or
+the steps, on the pipeline as it stands in the editor, saved or not. It
+uses the same code live traffic uses and sends, records and saves
+nothing. The exchange is read once; **Refresh** reads it again.
+
+The preview starts from the request as the client sent it. The monitor
+records a request as it was forwarded, after the pipelines; when a
+pipeline changed it, the exchange also keeps the original, and the
+preview runs on that, so a pipeline that already applied to the exchange
+is not previewed on top of its own effect. An exchange recorded before
+this was kept starts from the request as forwarded.
+
+- **Match**: whether the pipeline matches, and the host pattern and each
+  condition with a tick or a cross, so a pipeline that does not match
+  shows which condition fails. Body conditions see the recorded request
+  body.
+- **Request**: the method, URL and headers before and after the steps,
+  each header marked added, removed or changed. The steps run even when
+  the pipeline does not match, so their effect shows while you write it.
+- **Directives**: what Configuration steps would set, such as a timeout.
+- **Request steps**: each step's outcome, as on an
+  [execution](#step-outcomes).
+- **Response**: the recorded status and headers before and after the
+  response steps, or that the exchange has no response.
+- **Bodies**: for a side a body step works on, a line diff of the recorded
+  body before and after the steps, as the
+  [staleness review](staleness.md#body-drift) shows one: JSON pretty-printed first,
+  removed lines in red, added lines in blue, three lines of context around
+  each change, and a size and hash summary for a binary body. **Unchanged**
+  when the steps left it as it was; **Show full bodies** opens both in
+  full. These follow the tenant's [**Allow body
+  transformations**](#body-transformations) and its cap as live traffic
+  does; a body that is off, over the cap, stored compressed or not stored
+  says so instead.
+
+Values are masked as the monitor masks them for you. Members who may
+only read a pipeline can preview it too. When retention has removed the
+exchange, the panel says it is no longer stored.
+
+### Steps
+
+**Add step...** lists the plugins this installation may use; picking one
+appends a step with empty settings. Each step is headed with its
+position and plugin name, has up and down arrows to move it and a bin to
+remove it, and below that shows its plugin's own form: the
+[transform](#the-transform-plugins) list or the
+[Configuration](#the-configuration-plugin) fields. With no steps the
+editor says "No steps. A pipeline without steps matches requests and
+changes nothing."
+
+In a transform step's form, header and query manipulations are rows of
+a name and a value (a name only for **Remove**), described under
+[the transform plugins](#the-transform-plugins).
+
+### Steps whose plugin is not available
+
+A stored step whose plugin is gated and not licensed shows its plugin's
+one-line description and a note that it is not applied; it is kept as it
+is when the pipeline is saved, can be moved or removed, and cannot be
+edited. Saving refuses a new or changed step of such a plugin with "the
+Configuration plugin needs the configuration_plugin licence feature".
+A step naming a plugin that is not installed says so and must be removed
+before the pipeline can be saved.
+
+### Saving
+
+**Create Pipeline** or **Update Pipeline** validates the pipeline — a
+duplicate name, a condition without a type, a step its plugin refuses —
+and shows the problem without saving: a step's problem under that step,
+anything else above the form. A successful save clears the tenant's
+pipeline cache.
+
+## Executions
+
+The [**Executions**](app:/pipelines?pipelines_tab=executions) tab lists
+one row per pipeline that matched a request, with the outcome of each of
+its steps. In interpreted mode every match is recorded, written in the
+background after the request has gone on; a compiled version records
+them only when compiled with **Record pipeline executions**.
+
+### Checking that a pipeline fired
+
+Find the request on the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab: its badge in the
+**Pipelines** column says whether pipelines acted on it and opens its
+rows here, already filtered by **Exchange ID**. No row for a request you
+expected to match means the host pattern or a condition did not hold,
+the pipeline is disabled, or — on a compiled tenant — the active version
+predates the pipeline or was compiled without **Record pipeline
+executions**.
+
+| Column      | Meaning                                                      |
+|-------------|--------------------------------------------------------------|
+| Timestamp, Pipeline, Host, Method, Path | From the original request        |
+| Status      | **Success**, or **Failed** with the error in the tooltip     |
+| Mode        | Interpreted, or compiled with the version number             |
+| Engine time | The whole evaluation's time, repeated on every row of a cascade |
+
+Filters: **Pipeline Name** (a substring of the pipeline's current name),
+**Host** and **Path** (both a substring of the full original URL),
+**Exchange ID** (exact), **Status** (All, Success, Error) and **Time
+Range**, from **Last 5 minutes** to **Last 7 days** plus **Custom
+Range**; the default is **Last 1 hour**. In the three text filters a `|`
+separates alternatives. Rows arrive live, twenty per page; **Pause**
+freezes the window and counts what arrives as **N pending**, **Resume**
+reloads. A banner offers **Go to Page 1** when new rows land while you
+are on a later page. The filters, time range, expanded rows and page are
+kept in the URL; a page past the end opens the last one, and a filter
+change returns to page 1. With text filters set, the scan is capped to
+the most recent rows and a notice names the cap and points to
+[Search](app:/search) for older history; a query that takes longer than
+five seconds is abandoned with a message.
+
+An expanded row shows the **Original URL** and **Transformed URL**, a
+collapsible **Steps** list, the match **Status** (**Conditions Matched**
+or **No Match**), **Result**, when it ran, the method, the **Evaluation
+Mode** badge, **Total Pipeline Engine Time** against **Pipeline
+Evaluation Time**, the execution, exchange and request IDs with copy
+buttons, the pipeline's priority, name and description, and any
+**Execution Error**. **View Exchange** opens the exchange in
+[search](search.md#simple-search) and **Edit Pipeline** opens the editor.
+A pipeline that has since been deleted shows as `Pipeline 1234abcd...`.
+The same details open from the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab and from Search.
+
+### Step outcomes
+
+**Steps** lists each step with its position, its plugin and its outcome,
+the `summary.steps` the execution recorded:
+
+| Outcome       | Meaning |
+|---------------|---------|
+| `applied`     | The plugin ran. Below it, what it recorded: a transform step its **transformations**, a Configuration step its **overrides** |
+| `unlicensed`  | The plugin's gate is not licensed; the step did not run |
+| `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
+| `failed`      | The plugin raised or returned something the engine could not use; the error is shown and the exchange carried on without the step |
+| `skipped`     | The step had nothing to do in that phase, or a body phase skipped the body, with the reason |
+
+A step that also changed the response head shows that outcome on a
+**Response** line beneath it; a failed response step marks the execution
+as failed with its error, unless the request already did.
+
+For a pipeline with body transformations, the list also says per side
+whether they were **applied**, left the body **unchanged** or were
+**skipped** (with the reason), and names any action that was skipped;
+**Show before and after** then reads the exchange and shows its body as
+sent beside the body after the pipelines, masked as on the monitor. An
+exchange that retention has removed is reported as no longer stored.
+
+## A pipeline as the engine sees it
+
+In the default *interpreted* mode the engine keeps each tenant's enabled
+pipelines in an in-memory cache, with every step's settings prepared by
+its plugin once, and walks them in priority order for every request
+whose host matches at least one host pattern. Saving, enabling,
+disabling or deleting a pipeline clears the cache, so a change applies
+to the next request without a restart.
+
+Compiling pipelines and activating a version are gated by the
+`compiled_pipelines` licensing feature; without it the compile controls
+are not shown and a tenant runs on the interpreted matcher, which is the
+default and needs no configuration. A version that was active when a
+licence lapsed keeps serving, and the
+[compilation bar](#after-a-licence-lapse) stays for as long as that
+version is active, reduced to switching back to interpreted. The rest of
+this section describes what compilation adds.
+
+With compiled pipelines the same pipelines become one Elixir module per
+version, named `ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>` (the
+tenant id without hyphens). Each pipeline is a function clause whose head
+carries what can be proved before any code runs — an exact host, an
+explicit port, a path equality or prefix, a single method, and header or
+query equality with a concrete value — and the runtime turns those heads
+into a decision tree, so matching costs about the same whether the first
+pipeline or the last one fires. Everything else — wildcard and regex
+hosts, Contains and Regex operators, client IP, protocol, a header or
+parameter presence check, a negated condition — is checked in the clause
+body by the same code the interpreted matcher runs, so both modes agree
+by construction. Each step's prepared settings are written into the
+module, and its plugin runs them as it does when interpreted. A
+**Continue** cascade is compiled too: a matched pipeline's steps run and
+the remaining pipelines are matched against the transformed request.
+
+## Compilation status [pro]
+
+With the `compiled_pipelines` feature licensed, a tenant admin or super
+admin sees a compilation bar above the
+[list](app:/pipelines?pipelines_tab=pipelines); other members do not see
+it at all. **Compile Pipelines** is disabled while a compile is running
+or while the tenant has no enabled pipeline. It opens **Compilation
+Options**: **Version Name** (optional), **Record pipeline executions**
+(on by default; write Executions rows), **Record HTTP exchanges** (on by
+default; shown as the **Recording** badge, while the streaming forwarders
+record according to the tenant's recording settings regardless) and
+**Enable debug mode** (off by default; it adds two log lines and nothing
+else).
+
+### Compiling a version
+
+Compiling takes the tenant's enabled pipelines and stores a new version
+with its bytecode and source. Nothing changes for live traffic yet: a
+fresh version is inert until it is activated, so compiling is always safe
+to do on a running tenant. A compile is given sixty seconds, and one
+tenant compiles one version at a time ("Compilation already in
+progress").
+
+### Selecting a version
+
+The version picker lists the newest versions up to the tenant's
+`compiled_versions_to_keep` (200 by default), always including the active
+one, plus **None (Use Interpreted)**, which returns the tenant to the
+interpreted matcher. Selecting one does not switch to it — **Activate**
+does. **Source** downloads the generated Elixir for the selected version
+as `pipelines_<tenant>_v<N>.ex` (the first eight characters of the
+tenant id), and the bin deletes it; deleting the active version switches
+the tenant to interpreted first. The cleanup worker prunes versions
+beyond the retention count but never the active one or one pinned to a
+proxy user. Activating is how you roll back too: pick the previous
+version and activate it.
+
+Through MCP, `compile_pipelines` compiles, `activate_compiled_pipelines`
+with a version activates it and with a null version returns to
+interpreted, `deactivate_compiled_pipelines` returns to interpreted, and
+`get_pipelines_compilation_status` lists the versions.
+
+### After a licence lapse
+
+Nothing on the proxy path checks the licence, so a version that was
+active keeps serving. While a version is active the bar stays, with a
+notice in place of **Compile Pipelines**, **Source** and the bin:
+**Activate** appears only with **None (Use Interpreted)** selected. Once
+None is active the bar is gone; stored versions are kept for when the
+licence comes back. Activating or deleting a version is refused with
+"Compiled pipelines are not covered by the current licence. Only None
+(Use Interpreted) can be activated." The MCP tools follow the same rule:
+`deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
+null version stay open, `compile_pipelines` and
+`activate_compiled_pipelines` with a version number do not.
+
+Badges describe the selected version: **Active**, **Metrics** (pipeline
+executions recorded), **Recording**, **Debug** or **No Recording**. Two
+warnings show whichever version is selected: **Last compile failed**
+(hover for the error; the **Last compiled** time keeps showing the last
+success) and **Pipelines changed**, meaning a pipeline was saved or
+deleted after the active version was compiled — that version keeps
+serving the old pipelines until you recompile. Without an active version
+the badge does not appear: interpreted matching uses every pipeline as
+soon as it is saved, so there is nothing to recompile. The badge appears
+as soon as a pipeline changes, including a change made in another
+browser tab, over the API or through an import, without reloading the
+page. On a multi-instance installation another node picks up an
+activation within five minutes, through its own cache, rather than at
+once.
+
+Which version a given client gets can also be pinned per proxy user — see
+[Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).

@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       ReactiveProxy.Proxy.HttpExchange,
       ReactiveProxy.Proxy.WebSocketSession,
       ReactiveProxy.Proxy.WebSocketMessage,
-      ReactiveProxy.RoutingRules.RuleExecution,
+      ReactiveProxy.Pipelines.PipelineExecution,
       ReactiveProxy.Testing.TestExecution,
       ReactiveProxy.Proxy.PassthroughStats,
       ReactiveProxy.Proxy.CertificateError,

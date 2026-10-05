@@ -154,7 +154,7 @@ themselves through `Naming.tenant_uuid!/1`, which raises on anything else.
 
 - **Test-only helpers (14)** — `start_test_instance/*` in `authenticator.ex`,
   `rate_limit_manager.ex`, `settings_cache.ex`, `certificate_manager.ex`,
-  `routing_rule_engine.ex`, `stream_buffer.ex`. Guarded `when is_pid(test_pid)`,
+  `routing_rule_engine.ex` (now `pipelines/engine.ex`), `stream_buffer.ex`. Guarded `when is_pid(test_pid)`,
   id is `:erlang.phash2/1`, callers exist only under `test/`.
 - **Per-tenant stream atoms (13)** — `stream_types.ex`. Input is a tenant uuid
   normalised by `Ecto.UUID.cast!/1`; bounded by rows in `tenants`. Deleting a
@@ -170,10 +170,12 @@ themselves through `Naming.tenant_uuid!/1`, which raises on anything else.
   `operator in ["equals", "starts_with"]`, the XML name regex plus a 128-char cap
   in `transformation.ex`).
 
-Worth knowing, not a vulnerability: `rules_compiler.ex` and `tests_compiler.ex`
-mint a module atom per `(tenant, version)`. That grows with every rule/test
-recompile for the life of the node and is never reclaimed. Purging superseded
-`ReactiveProxy.CompiledRules.Tenant*_v*` modules after activation would bound it.
+Worth knowing, not a vulnerability: `rules_compiler.ex` (now
+`pipelines/compiler.ex`) and `tests_compiler.ex` mint a module atom per
+`(tenant, version)`. That grows with every pipeline/test recompile for the life
+of the node and is never reclaimed. Purging superseded
+`ReactiveProxy.CompiledPipelines.Tenant*_v*` modules after activation would
+bound it.
 
 ### RCE.CodeModule — 1 finding
 

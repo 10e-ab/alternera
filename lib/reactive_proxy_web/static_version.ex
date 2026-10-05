@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.StaticVersion do
 
     * **A reconnect** (`_mounts` above 0) shows a banner with a Reload button and
       nothing else. Reloading under the operator would lose what is on screen —
-      a half-edited rule, an expanded row, a search in progress.
+      a half-edited pipeline, an expanded row, a search in progress.
     * **A live navigation** (a first join that carries `_live_referer`) becomes
       a full page load of the same URL. The operator is leaving the page anyway,
       so nothing is lost, and the new page arrives with the new files.

@@ -59,7 +59,7 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     cleanup_all_tests(@tenant_id, api_key)
 
     {:ok, rule} =
-      create_routing_rule(
+      create_pipeline(
         @tenant_id,
         %{
           name: "streaming-clean header rule",
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     set_body_matching(false)
 
     on_exit(fn ->
-      delete_rule(@tenant_id, rule.id, api_key)
+      delete_pipeline(@tenant_id, rule.id, api_key)
       delete_test(@tenant_id, mock.id, api_key)
       delete_test(@tenant_id, body_mock.id, api_key)
       # The tenant is shared with every other system test file.
@@ -243,13 +243,13 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
   ## Fixture helpers --------------------------------------------------------
 
-  defp create_routing_rule(tenant_id, attrs, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp create_pipeline(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     attrs_with_defaults =
-      Map.merge(%{tenant_id: tenant_id, enabled: true, priority: 1}, attrs)
+      Map.merge(%{tenant_id: tenant_id, enabled: true, priority: 1}, SystemTestHelper.with_steps(attrs))
 
-    body = Jason.encode!(%{data: %{type: "routing_rule", attributes: attrs_with_defaults}})
+    body = Jason.encode!(%{data: %{type: "pipeline", attributes: attrs_with_defaults}})
 
     case Req.post(url, body: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
@@ -290,8 +290,8 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     end
   end
 
-  defp delete_rule(tenant_id, rule_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+  defp delete_pipeline(tenant_id, pipeline_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
     Req.delete(url, headers: auth_headers(api_key))
     :ok
   end
@@ -303,11 +303,11 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
   end
 
   defp cleanup_all_rules(tenant_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
       {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_rule(tenant_id, id, api_key) end)
+        Enum.each(rules, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

@@ -51,10 +51,10 @@ defmodule ReactiveProxyWeb.DocsLiveTest do
       {:ok, view, _html} = live(conn, "/docs")
 
       view
-      |> element("#docs-nav-writing-rules")
+      |> element("#docs-nav-pipelines")
       |> render_click()
 
-      assert_redirect(view, "/docs/writing-rules")
+      assert_redirect(view, "/docs/pipelines")
     end
   end
 

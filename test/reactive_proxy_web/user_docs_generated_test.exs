@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
     test "shows the arguments of a tool with their required flag" do
       page = page!("reference-mcp-tools")
-      assert page.html =~ ~s(<h3 id="create_rule">)
+      assert page.html =~ ~s(<h3 id="create_pipeline">)
       assert page.html =~ code("conditions")
     end
   end

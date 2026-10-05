@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
   `TestContext.HostHeader` is the address the probe connected to, and a
   forward proxy **dials `Host`**. Point the probe at a relay and the proxy
   dials the relay: a loop, by construction, that `Streaming.SelfLoopGuard`
-  does not catch because the port is not ours. A routing rule cannot fix
+  does not catch because the port is not ours. A pipeline cannot fix
   it either — a transforming rule makes the forwarder rebuild the header
   block from its parsed view, which erases the very leniency the suite
   measures.
@@ -969,7 +969,7 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
 
   defp run_probe(api, opts, gateway, paths, log) do
     with :ok <- preflight(opts, gateway, paths, log) do
-      warn_enabled_rules(api, log)
+      warn_enabled_pipelines(api, log)
 
       case execute(opts, gateway, paths, log) do
         {:ok, _raw, _output} = result -> still_healthy(result, opts, gateway, paths, log)
@@ -1145,15 +1145,15 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
   # A rule that matches a probe request makes the forwarder rebuild the
   # head from its parsed view, so every red that depends on verbatim
   # forwarding would quietly turn green. A warning, not a refusal.
-  defp warn_enabled_rules(api, log) do
-    path = "/tenants/#{api.tenant_id}/routing-rules?filter[enabled]=true&page[limit]=100"
+  defp warn_enabled_pipelines(api, log) do
+    path = "/tenants/#{api.tenant_id}/pipelines?filter[enabled]=true&page[limit]=100"
 
     case Fixtures.json_api(api, :get, path) do
       {:ok, 200, %{"data" => rules}} when is_list(rules) and rules != [] ->
         names = Enum.map_join(rules, ", ", &get_in(&1, ["attributes", "name"]))
 
         log.(
-          "[#{api.tag}] WARNING: #{length(rules)} enabled routing rule(s) in tenant " <>
+          "[#{api.tag}] WARNING: #{length(rules)} enabled pipeline(s) in tenant " <>
             "#{api.tenant_id} (#{names}) — a rule that matches a probe request re-serialises " <>
             "its head, which hides the lenient-parse findings"
         )
@@ -1163,12 +1163,12 @@ defmodule ReactiveProxy.Conformance.Http11ProbeRunner do
 
       {:ok, status, body} ->
         Logger.warning(
-          "[Conformance.#{api.tag}] could not list routing rules (#{status}): " <>
+          "[Conformance.#{api.tag}] could not list pipelines (#{status}): " <>
             Fixtures.brief(body)
         )
 
       {:error, message} ->
-        Logger.warning("[Conformance.#{api.tag}] could not list routing rules: #{message}")
+        Logger.warning("[Conformance.#{api.tag}] could not list pipelines: #{message}")
     end
   end
 

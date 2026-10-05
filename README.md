@@ -1,7 +1,7 @@
 # ReactiveProxy
 
 An HTTP proxy that records everything passing through it — then lets you act on
-what it caught: search it, rewrite it with rules, answer it with mocks, turn it
+what it caught: search it, rewrite it with pipelines, answer it with mocks, turn it
 into tests, replay it.
 
 You get queryable history, not a scrolling log. Every exchange, body, timing and
@@ -26,9 +26,11 @@ back-pressure slows traffic instead of shedding it.
 certificate minted from its own CA, so encrypted traffic is recorded in the
 clear. Tunnels can also be passed through blind per configuration.
 
-**Rewrites and answers** traffic with routing rules: transform a request or
-response, short-circuit it with a **mock** so the upstream is never touched, or
-attach a **spy** that observes without changing anything.
+**Rewrites and answers** traffic. A **pipeline** matches requests and runs
+ordered steps on them: transform a request or response, or override the
+tenant's retry policy, timeout or upstream protocol for those requests. A
+**mock** short-circuits a request so the upstream is never touched; a **spy**
+observes without changing anything.
 
 **Turns traffic into tests.** A recorded exchange becomes a test with matching
 conditions and assertions. Tests can be organised into scenarios, run on demand,
@@ -50,7 +52,7 @@ One node opens three kinds of front door, all sharing one database:
 
 A request on the forward door passes through admission control, protocol
 classification, authentication (password, source IP, or client certificate),
-interception (rules, mocks, spies, tests), forwarding, and recording. Each of
+interception (pipelines, mocks, spies, tests), forwarding, and recording. Each of
 those steps has a chapter in the [internals guide](docs/internals/).
 
 ## Quick start
@@ -167,7 +169,7 @@ Several subsystems are dark until switched on: `PROBES_ENABLED`,
 
 An installation without a commercial (PRO) license runs in **Free mode**: a
 single user and no license key needed. The proxy engine itself is not gated —
-recording, rules, mocks, spies, tests, search, the monitor, HTTPS interception
+recording, pipelines, mocks, spies, tests, search, the monitor, HTTPS interception
 and the streaming forwarding path all work.
 
 A license is one signed key string, entered in the web UI: on the first-run
@@ -188,9 +190,9 @@ collection, start at boot, so switching those on needs one restart after the
 key is saved; the page says so.
 
 Some surfaces are licensed. Notably, metrics collection, variables and
-environments, the reverse proxy, host-bound authorization profiles and
-multi-user operation are unavailable in Free mode; rules and tests run
-interpreted rather than compiled. The full table of what each gate blocks —
+environments, the reverse proxy, host-bound authorization profiles, the
+Configuration plugin and multi-user operation are unavailable in Free mode;
+pipelines, mocks and spies run interpreted rather than compiled. The full table of what each gate blocks —
 and what Free mode still gives you in each case — is in
 [docs/LICENSED_FEATURES.md](docs/LICENSED_FEATURES.md), and Free mode itself is
 described in [docs/FREE_MODE.md](docs/FREE_MODE.md).

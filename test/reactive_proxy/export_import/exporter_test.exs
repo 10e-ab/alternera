@@ -4,7 +4,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Exporter
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   setup do
@@ -125,20 +125,20 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
     end
   end
 
-  describe "export_rule/1" do
+  describe "export_pipeline/1" do
     test "exports a rule with correct structure", %{tenant: tenant, user: user} do
       {:ok, rule} = create_rule_resource(tenant, user)
-      result = Exporter.export_rule(rule)
+      result = Exporter.export_pipeline(rule)
 
       assert result["format_version"] == 1
-      assert result["resource_type"] == "routing_rule"
+      assert result["resource_type"] == "pipeline"
       assert result["name"] == rule.name
       assert result["host_pattern"] == "example\\.com"
       assert result["priority"] == 100
       assert result["enabled"] == true
     end
 
-    test "exports conditions and transformations", %{tenant: tenant, user: user} do
+    test "exports conditions and steps", %{tenant: tenant, user: user} do
       conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
       transforms = [%{"type" => "header_add", "name" => "X-Proxied", "value" => "true"}]
 
@@ -148,23 +148,29 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
           request_transformations: transforms
         })
 
-      result = Exporter.export_rule(rule)
+      result = Exporter.export_pipeline(rule)
       assert result["conditions"] == conditions
-      assert result["request_transformations"] == transforms
+
+      assert result["steps"] == [
+               %{
+                 "plugin" => "request_transform",
+                 "settings" => %{"transformations" => transforms}
+               }
+             ]
     end
 
     test "exports rule labels", %{tenant: tenant, user: user} do
       {:ok, rule} = create_rule_resource(tenant, user, %{labels: %{"env" => "staging"}})
-      assert Exporter.export_rule(rule)["labels"] == %{"env" => "staging"}
+      assert Exporter.export_pipeline(rule)["labels"] == %{"env" => "staging"}
     end
 
     test "exported rule YAML is parseable", %{tenant: tenant, user: user} do
       {:ok, rule} = create_rule_resource(tenant, user)
-      yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
+      yaml = rule |> Exporter.export_pipeline() |> Exporter.to_yaml()
 
       assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
       assert parsed["format_version"] == 1
-      assert parsed["resource_type"] == "routing_rule"
+      assert parsed["resource_type"] == "pipeline"
     end
   end
 
@@ -269,7 +275,9 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
     }
 
     TestResource
-    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+    |> Ash.Changeset.for_create(
+      :create,
+      ReactiveProxy.PipelineFactory.with_steps(Map.merge(defaults, attrs)),
       tenant: tenant.id,
       actor: user
     )
@@ -285,8 +293,10 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       enabled: true
     }
 
-    RoutingRule
-    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      ReactiveProxy.PipelineFactory.with_steps(Map.merge(defaults, attrs)),
       tenant: tenant.id,
       actor: user
     )

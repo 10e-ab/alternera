@@ -268,8 +268,8 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "test_executed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :test_executed, operator, value, negate)
 
-  def apply_condition(query, "rules_applied", operator, value, negate),
-    do: FieldOps.apply_boolean_field(query, :rules_applied, operator, value, negate)
+  def apply_condition(query, "pipelines_applied", operator, value, negate),
+    do: FieldOps.apply_boolean_field(query, :pipelines_applied, operator, value, negate)
 
   def apply_condition(query, "test_result", operator, value, negate),
     do: apply_test_result_field(query, operator, value, negate)
@@ -970,7 +970,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "upstream_protocol",
       "test_executed",
       "test_result",
-      "rules_applied",
+      "pipelines_applied",
       "termination",
       "termination_phase",
       "termination_reason",
@@ -1091,11 +1091,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         values: ["success", "failure", "error"],
         label: "Test Result"
       },
-      "rules_applied" => %{
+      "pipelines_applied" => %{
         type: :enum,
         operators: [:eq],
         values: ["true", "false"],
-        label: "Rules Applied"
+        label: "Pipelines Applied"
       },
       "termination" => %{
         type: :enum,

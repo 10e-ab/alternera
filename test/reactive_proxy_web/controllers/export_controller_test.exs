@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Archive
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   setup %{conn: conn} do
@@ -32,7 +32,7 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
       |> Ash.create(tenant: tenant.id)
 
     {:ok, _rule} =
-      RoutingRule
+      Pipeline
       |> Ash.Changeset.for_create(
         :create,
         %{tenant_id: tenant.id, name: "Exported Rule", host_pattern: "example\\.com"},
@@ -54,26 +54,26 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
     contents = conn |> get("/api/tenants/#{tenant.id}/export") |> extract()
 
     assert length(contents.tests) == 1
-    assert length(contents.rules) == 1
+    assert length(contents.pipelines) == 1
     assert contents.settings["resource_type"] == "tenant_settings"
-    assert contents.meta["resource_counts"] == %{"tests" => 1, "rules" => 1, "settings" => 1}
+    assert contents.meta["resource_counts"] == %{"tests" => 1, "pipelines" => 1, "settings" => 1}
   end
 
   test "the tests export carries no settings", %{conn: conn, tenant: tenant} do
     contents = conn |> get("/api/tenants/#{tenant.id}/tests/export") |> extract()
 
     assert length(contents.tests) == 1
-    assert contents.rules == []
+    assert contents.pipelines == []
     assert contents.settings == nil
-    assert contents.meta["resource_counts"] == %{"tests" => 1, "rules" => 0, "settings" => 0}
+    assert contents.meta["resource_counts"] == %{"tests" => 1, "pipelines" => 0, "settings" => 0}
   end
 
   test "the rules export carries no settings", %{conn: conn, tenant: tenant} do
-    contents = conn |> get("/api/tenants/#{tenant.id}/rules/export") |> extract()
+    contents = conn |> get("/api/tenants/#{tenant.id}/pipelines/export") |> extract()
 
     assert contents.tests == []
-    assert length(contents.rules) == 1
+    assert length(contents.pipelines) == 1
     assert contents.settings == nil
-    assert contents.meta["resource_counts"] == %{"tests" => 0, "rules" => 1, "settings" => 0}
+    assert contents.meta["resource_counts"] == %{"tests" => 0, "pipelines" => 1, "settings" => 0}
   end
 end

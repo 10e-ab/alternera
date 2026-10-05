@@ -2,13 +2,13 @@ defmodule ReactiveProxyWeb.Live.Shared.CompiledVersions do
   @moduledoc """
   How many compiled versions a version `<select>` offers.
 
-  Compiled rule/mock/spy versions are pruned to the tenant's
+  Compiled pipeline/mock/spy versions are pruned to the tenant's
   `compiled_versions_to_keep`, so that setting is also what the dropdowns show:
   listing fewer would hide versions the tenant deliberately keeps, and there is
   nothing beyond it left to list. `0` disables pruning — every version is kept,
   so every version is offered.
 
-  Before pruning existed each dropdown carried its own hard cap (100 on the rules
+  Before pruning existed each dropdown carried its own hard cap (100 on the pipelines
   page, 25 per proxy-user row, none on the tests page) to keep an unbounded
   version list from rendering thousands of `<option>`s. Retention is that bound
   now.

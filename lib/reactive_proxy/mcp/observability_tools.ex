@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Mcp.ObservabilityTools do
   @moduledoc """
-  MCP tools for observability: WebSocket sessions/messages, rule executions,
+  MCP tools for observability: WebSocket sessions/messages, pipeline executions,
   certificate errors, passthrough stats, connections, and notifications.
 
   All traffic queries enforce bounded queries via QueryGuards.
@@ -259,17 +259,17 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       end
     end
 
-    # --- Rule Executions ---
+    # --- Pipeline Executions ---
 
-    action :search_rule_executions, :map do
+    action :search_pipeline_executions, :map do
       description """
-      Search rule execution history for the current tenant.
+      Search pipeline execution history for the current tenant.
 
-      REQUIRED: Either execution_id, rule_id, date range, or hours.
+      REQUIRED: Either execution_id, pipeline_id, date range, or hours.
       """
 
       argument :execution_id, :string, description: "Filter by specific execution ID"
-      argument :rule_id, :string, description: "Filter by rule ID"
+      argument :pipeline_id, :string, description: "Filter by pipeline ID"
       argument :success, :boolean, description: "Filter by success status"
 
       argument :method, :string,
@@ -289,20 +289,21 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
       end
 
       run fn input, context ->
-        with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:execution_id, :rule_id]) do
+        with :ok <-
+               QueryGuards.validate_bounded_query(input.arguments, [:execution_id, :pipeline_id]) do
           try do
             {_actor, tenant_id, opts} = extract_context(context)
 
             import Ash.Query
 
             query =
-              ReactiveProxy.RoutingRules.RuleExecution
+              ReactiveProxy.Pipelines.PipelineExecution
               |> filter(tenant_id == ^tenant_id)
               |> sort(id: :desc)
               |> limit(input.arguments[:limit] || 100)
 
             query = apply_id_filter(query, :id, input.arguments[:execution_id])
-            query = apply_id_filter(query, :routing_rule_id, input.arguments[:rule_id])
+            query = apply_id_filter(query, :pipeline_id, input.arguments[:pipeline_id])
             query = apply_contains_filter(query, :method, input.arguments[:method])
             query = apply_contains_filter(query, :original_url, input.arguments[:url])
 
@@ -325,7 +326,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                 from_date,
                 to_date,
                 tenant_id,
-                "rule_executions",
+                "pipeline_executions",
                 filter_count
               )
 
@@ -339,7 +340,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                      Enum.map(execs, fn e ->
                        %{
                          id: e.id,
-                         routing_rule_id: e.routing_rule_id,
+                         pipeline_id: e.pipeline_id,
                          exchange_id: e.exchange_id,
                          request_id: e.request_id,
                          method: e.method,
@@ -355,12 +356,12 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
                  }}
 
               {:error, error} ->
-                Logger.error("Failed to search rule executions: #{inspect(error)}")
-                {:error, "Failed to search rule executions: #{inspect(error)}"}
+                Logger.error("Failed to search pipeline executions: #{inspect(error)}")
+                {:error, "Failed to search pipeline executions: #{inspect(error)}"}
             end
           rescue
             error ->
-              Logger.error("Error in search_rule_executions: #{Exception.message(error)}")
+              Logger.error("Error in search_pipeline_executions: #{Exception.message(error)}")
               {:error, "Error: #{Exception.message(error)}"}
           end
         end
@@ -899,7 +900,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     policy action([
              :search_websocket_sessions,
              :search_websocket_messages,
-             :search_rule_executions,
+             :search_pipeline_executions,
              :search_certificate_errors,
              :get_passthrough_stats,
              :search_inbound_connections,

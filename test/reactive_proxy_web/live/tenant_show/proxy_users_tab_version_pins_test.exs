@@ -19,7 +19,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.RoutingRules.Storage, as: RulesStorage
+  alias ReactiveProxy.Pipelines.Storage, as: PipelinesStorage
   alias ReactiveProxy.Testing.TestsStorage
 
   setup %{conn: conn} do
@@ -27,8 +27,8 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
     admin = create_user(%{current_tenant_id: tenant.id})
     Licensing.put_test_override(:features, %{compiled_proxy_users: true})
 
-    {:ok, _} = RulesStorage.record_successful_compilation(tenant.id, 1, 1)
-    {:ok, _} = RulesStorage.record_successful_compilation(tenant.id, 2, 1)
+    {:ok, _} = PipelinesStorage.record_successful_compilation(tenant.id, 1, 1)
+    {:ok, _} = PipelinesStorage.record_successful_compilation(tenant.id, 2, 1)
 
     for type <- [:mock, :spy], version <- 1..2 do
       {:ok, _} =
@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
     {:ok, view, _html} = live(conn, tab_path(tenant))
     await_row(view, user)
 
-    for type <- ~w(mock spy rule) do
+    for type <- ~w(mock spy pipeline) do
       form = form_id(type, user)
       assert has_element?(view, "form#{form}[phx-change='update_user_version']")
       assert has_element?(view, "#{form} input[name='user-id'][value='#{user.id}']")
@@ -73,7 +73,11 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
     refute has_element?(view, "select[phx-change='update_user_version']")
   end
 
-  for {type, attr} <- [{"mock", :mock_version}, {"spy", :spy_version}, {"rule", :rule_version}] do
+  for {type, attr} <- [
+        {"mock", :mock_version},
+        {"spy", :spy_version},
+        {"pipeline", :compiled_pipelines_version}
+      ] do
     test "pins and clears the #{type} version through the form", %{conn: conn, tenant: tenant} do
       type = unquote(type)
       attr = unquote(attr)
@@ -100,13 +104,13 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabVersionPinsTest do
       # Only the named type on the named row was ever written.
       reloaded = reload(user, tenant)
 
-      for other_attr <- [:mock_version, :spy_version, :rule_version] -- [attr] do
+      for other_attr <- [:mock_version, :spy_version, :compiled_pipelines_version] -- [attr] do
         assert Map.fetch!(reloaded, other_attr) == nil
       end
 
       untouched = reload(other, tenant)
 
-      assert {untouched.mock_version, untouched.spy_version, untouched.rule_version} ==
+      assert {untouched.mock_version, untouched.spy_version, untouched.compiled_pipelines_version} ==
                {nil, nil, nil}
     end
   end

@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.Preparations.MaskApiResults do
     |> mask_field(:url, &DataMasker.mask_url_query(&1, scope))
     |> mask_field(:request_text_body, &DataMasker.mask_body(&1, scope))
     |> mask_field(:response_text_body, &DataMasker.mask_body(&1, scope))
+    |> mask_field(:original_request, &mask_original_request(&1, scope))
   end
 
   defp mask_record(%WebSocketMessage{} = message, scope) do
@@ -61,6 +62,14 @@ defmodule ReactiveProxy.Proxy.Preparations.MaskApiResults do
   end
 
   defp mask_record(other, _scope), do: other
+
+  # The head as the client sent it (`Proxy.OriginalRequest`): its headers
+  # and URL query masked as the recorded ones are.
+  defp mask_original_request(%{} = original, scope) do
+    original
+    |> Map.update("headers", %{}, &DataMasker.mask_headers(&1, scope))
+    |> Map.update("url", nil, &DataMasker.mask_url_query(&1, scope))
+  end
 
   # `%Ash.NotLoaded{}` (a field excluded by a `fields[...]` JSON:API param) is
   # a struct, so it is neither the binary nor the plain-map branch below and

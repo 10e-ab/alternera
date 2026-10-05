@@ -26,13 +26,13 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTabIntervalConversionTest do
     |> form("#edit-retention-policies-form", %{
       "partition_interval" => "day",
       "http_exchanges_retention" => "0",
-      "rule_executions_retention" => "2",
+      "pipeline_executions_retention" => "2",
       "compiled_versions_to_keep" => "7"
     })
     |> render_change()
 
     assert has_element?(view, "input[name='http_exchanges_retention'][value='0']")
-    assert has_element?(view, "input[name='rule_executions_retention'][value='14']")
+    assert has_element?(view, "input[name='pipeline_executions_retention'][value='14']")
     assert has_element?(view, "input[name='compiled_versions_to_keep'][value='7']")
   end
 end

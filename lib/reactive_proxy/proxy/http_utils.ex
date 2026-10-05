@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.HttpUtils do
   @moduledoc """
   Shared HTTP utility functions for URL building, query parsing, and request handling.
-  Consolidates duplicate code patterns across the routing rules system.
+  Consolidates duplicate code patterns across the pipelines system.
   """
 
   @doc """

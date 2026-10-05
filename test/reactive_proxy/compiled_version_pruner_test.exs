@@ -11,20 +11,20 @@ defmodule ReactiveProxy.CompiledVersionPrunerTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.CompiledVersionPruner
-  alias ReactiveProxy.RoutingRules.Storage, as: RulesStorage
+  alias ReactiveProxy.Pipelines.Storage, as: PipelinesStorage
   alias ReactiveProxy.Testing.TestsStorage
   alias ReactiveProxy.Workers.DataCleanupWorker
 
   defp rule_module_name(tenant_id, version),
-    do: "ReactiveProxy.CompiledRules.Tenant#{String.replace(tenant_id, "-", "")}_v#{version}"
+    do: "ReactiveProxy.CompiledPipelines.Tenant#{String.replace(tenant_id, "-", "")}_v#{version}"
 
   defp test_module_name(tenant_id, type, version),
     do: "ReactiveProxy.Compiled#{type}.Tenant#{String.replace(tenant_id, "-", "")}_v#{version}"
 
   defp store_rule_versions(tenant_id, versions) do
     Enum.each(versions, fn v ->
-      :ok = RulesStorage.store_bytecode(tenant_id, v, rule_module_name(tenant_id, v), <<v>>)
-      {:ok, _} = RulesStorage.record_successful_compilation(tenant_id, v, 1)
+      :ok = PipelinesStorage.store_bytecode(tenant_id, v, rule_module_name(tenant_id, v), <<v>>)
+      {:ok, _} = PipelinesStorage.record_successful_compilation(tenant_id, v, 1)
     end)
   end
 
@@ -45,7 +45,7 @@ defmodule ReactiveProxy.CompiledVersionPrunerTest do
   end
 
   defp rule_versions(tenant_id) do
-    {:ok, names} = RulesStorage.list_version_names(tenant_id)
+    {:ok, names} = PipelinesStorage.list_version_names(tenant_id)
     names |> Map.keys() |> Enum.sort()
   end
 
@@ -59,29 +59,29 @@ defmodule ReactiveProxy.CompiledVersionPrunerTest do
     %{tenant: tenant}
   end
 
-  describe "prune_rules/3" do
+  describe "prune_pipelines/3" do
     test "keeps the newest N plus the active and pinned versions", %{tenant: tenant} do
       store_rule_versions(tenant.id, 1..10)
-      {:ok, _} = RulesStorage.set_active_version(tenant.id, 2)
-      create_proxy_user(tenant, %{rule_version: 5})
+      {:ok, _} = PipelinesStorage.set_active_version(tenant.id, 2)
+      create_proxy_user(tenant, %{compiled_pipelines_version: 5})
 
       {:ok, pins} = CompiledVersionPruner.pinned_versions(tenant.id)
       assert pins == %{rules: [5], mock: [], spy: []}
 
-      assert {:ok, 5} = CompiledVersionPruner.prune_rules(tenant.id, 3, pins.rules)
+      assert {:ok, 5} = CompiledVersionPruner.prune_pipelines(tenant.id, 3, pins.rules)
 
       # newest 3 (8, 9, 10) + active 2 + pinned 5
       assert rule_versions(tenant.id) == [2, 5, 8, 9, 10]
 
       # The status row no longer lists the dead versions and the active one is intact.
-      {:ok, status} = RulesStorage.get_compilation_status(tenant.id)
+      {:ok, status} = PipelinesStorage.get_compilation_status(tenant.id)
       assert Enum.sort(status.available_versions) == [2, 5, 8, 9, 10]
       assert status.active_version == 2
     end
 
     test "is a no-op when nothing exceeds N", %{tenant: tenant} do
       store_rule_versions(tenant.id, 1..3)
-      assert {:ok, 0} = CompiledVersionPruner.prune_rules(tenant.id, 3)
+      assert {:ok, 0} = CompiledVersionPruner.prune_pipelines(tenant.id, 3)
       assert rule_versions(tenant.id) == [1, 2, 3]
     end
 
@@ -91,11 +91,13 @@ defmodule ReactiveProxy.CompiledVersionPrunerTest do
       # A compile racing an earlier prune rewrote available_versions from its
       # pre-prune read: versions 7 and 8 have no rows.
       {:ok, _} =
-        RulesStorage.update_compilation_status(tenant.id, %{available_versions: [8, 7, 3, 2, 1]})
+        PipelinesStorage.update_compilation_status(tenant.id, %{
+          available_versions: [8, 7, 3, 2, 1]
+        })
 
-      assert {:ok, 0} = CompiledVersionPruner.prune_rules(tenant.id, 3)
+      assert {:ok, 0} = CompiledVersionPruner.prune_pipelines(tenant.id, 3)
 
-      {:ok, status} = RulesStorage.get_compilation_status(tenant.id)
+      {:ok, status} = PipelinesStorage.get_compilation_status(tenant.id)
       assert Enum.sort(status.available_versions) == [1, 2, 3]
     end
   end

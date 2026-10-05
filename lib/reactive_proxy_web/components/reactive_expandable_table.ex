@@ -55,9 +55,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
       # In your template:
       <.reactive_expandable_table
-        id="rules-table"
-        rows={@streams.rules}
-        row_id={fn rule -> rule.id end}
+        id="pipelines-table"
+        rows={@streams.pipelines}
+        row_id={fn pipeline -> pipeline.id end}
         expanded_ids={@expanded_ids}
         expand_event="toggle_expand"
         expand_target={@myself}
@@ -116,7 +116,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
 
   attr :expanded_title, :string,
     default: nil,
-    doc: "optional title to show in the expanded section header (e.g., 'Rule Execution Details')"
+    doc:
+      "optional title to show in the expanded section header (e.g., 'Pipeline Execution Details')"
 
   attr :row_label, :any,
     default: nil,

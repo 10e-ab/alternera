@@ -833,7 +833,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       proxy_user_id: resolved.proxy_user_id,
       mock_version: resolved.mock_version,
       spy_version: resolved.spy_version,
-      rule_version: resolved.rule_version
+      compiled_pipelines_version: resolved.compiled_pipelines_version
     }
   end
 
@@ -1437,7 +1437,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
   # The dispatch-shaped auth_info the streaming codecs expect, built from
   # whichever identity established this tunnel. Mirrors
   # `HttpProxyServer.dispatch_cert_authenticated/6` for the cert case so an
-  # intercepted request on the TLS leg carries the same rule/mock/spy versions
+  # intercepted request on the TLS leg carries the same pipeline/mock/spy versions
   # as one on the streaming path.
   # Password-authenticated rpsr/1 channel (feature 030): a stamp means the
   # CONNECT carried its own credential, which won over the channel identity
@@ -1465,7 +1465,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      rule_version: entry.rule_version,
+      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id

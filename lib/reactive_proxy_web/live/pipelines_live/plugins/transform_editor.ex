@@ -1,0 +1,1129 @@
+defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
+  @moduledoc """
+  Editor for a Request Transform or Response Transform step's settings
+  (`ReactiveProxy.Plugins.RequestTransform`,
+  `ReactiveProxy.Plugins.ResponseTransform`), mounted by the pipeline editor
+  once per step. Both plugins use it; the step's `plugin` id says which side
+  it edits.
+
+  It edits `settings["transformations"]`, one side's list of
+  transformations in their stored form, and hands every change to the
+  pipeline editor with `PipelinesLive.Editor.notify_step_settings_changed/2`
+  as `%{"transformations" => list}`. Rows are addressed by their position in
+  the list.
+
+  Assigns from the pipeline editor: `id`, `index` (the step's position, which
+  every DOM id and input name here starts from: `pipeline-step-<index>-…`),
+  `plugin`, `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`
+  (`%{request: [...], response: [...]}`, offered as completions for a JSON
+  field), `name_hints` (`PipelinesLive.NameHints`: the source exchange's
+  header and query parameter names, offered as completions for a name, with
+  their masked values shown as a value's placeholder) and `notify`.
+
+  Every text field reports as it is typed: its own `phx-change` (`change`,
+  debounced 300 ms) inside the pipeline editor's form, whose payload names
+  the field that changed in `_target`. A field's value is the text as typed,
+  so the server never rewrites it under the caret. A body row's action
+  select reports through `body_action`, a radio through `update`.
+
+  A headers or query row edits its `add`, `modify` and `remove` as one input
+  row per entry (a name and a value; a name alone for `remove`), added with
+  `entry_add` and removed with `entry_remove`. The rows as typed are kept in
+  `:entries` (`%{row => %{"add" => [{name, value}], "modify" => [...],
+  "remove" => [name]}}`) and the stored value is derived from them on every
+  change: names trimmed, a row without a name left out, the last of two
+  rows with one name kept. The rows as typed are shown for as long as they
+  still derive the stored value; once it was changed elsewhere (a version
+  restore), the rows are rebuilt from it. Keys of a row the editor does not
+  edit (`set`, from the API) are kept as they are.
+
+  Under the list, one note says what a body transformation costs, or that
+  the tenant has body transformations off.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  alias ReactiveProxy.Plugins.Transform
+  alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.PipelinesLive.Editor
+
+  # The body actions in the order the action select offers them, with the
+  # fields each one reads (`Plugins.Transform.Body`).
+  @body_actions [
+    {"replace", "Replace", ["value"]},
+    {"append", "Append", ["value"]},
+    {"prepend", "Prepend", ["value"]},
+    {"regex_replace", "Regex replace", ["pattern", "replacement"]},
+    {"json_set", "JSON set", ["field", "value"]},
+    {"json_remove", "JSON remove", ["field"]},
+    {"json_merge", "JSON merge", ["value"]}
+  ]
+
+  # The last segment of a text field's input name, and the transformation
+  # field it writes.
+  @field_suffixes %{
+    "target_host" => "target_host",
+    "new_path" => "new_path",
+    "field" => "field",
+    "pattern" => "pattern",
+    "replacement" => "replacement",
+    "value" => "value"
+  }
+
+  # The entry lists of a headers or query row: `add` and `modify` are maps
+  # of name to value, `remove` a list of names.
+  @entry_lists ~w(add modify remove)
+  @entry_types ~w(headers query)
+
+  @impl true
+  def update(assigns, socket) do
+    tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
+    plugin = assigns[:plugin] || socket.assigns[:plugin]
+
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign_new(:errors, fn -> [] end)
+      |> assign_new(:read_only, fn -> false end)
+      |> assign_new(:local_error, fn -> nil end)
+      |> assign_new(:entries, fn -> %{} end)
+      |> assign_new(:json_paths, fn -> %{} end)
+      |> assign_new(:json_bodies, fn -> %{} end)
+      |> assign_new(:name_hints, fn -> %{} end)
+      |> assign(:side, side_for(plugin))
+      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
+      # Read on every update: the note under the list follows the tenant
+      # setting, and both reads are settings-cache lookups.
+      |> assign(:body_transformations_enabled, Settings.body_transformations_enabled?(tenant_id))
+      |> assign(:body_inspect_max_bytes, Settings.get_body_inspect_max_bytes(tenant_id))
+
+    {:ok, socket}
+  end
+
+  defp side_for("request_transform"), do: "request"
+  defp side_for("response_transform"), do: "response"
+
+  defp side_for(plugin) do
+    Logger.error(
+      "TransformEditor mounted for plugin #{inspect(plugin)}, which is neither " <>
+        "request_transform nor response_transform; editing it as a request transform"
+    )
+
+    "request"
+  end
+
+  @impl true
+  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
+    Logger.warning(
+      "TransformEditor #{event} refused: the pipeline editor is read-only (#{inspect(params)})"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The "Add transformation..." picker. The change carries the form's
+  # inputs; the picker is named after this step and side.
+  def handle_event("add", params, socket) do
+    case Map.get(params, "#{socket.assigns.prefix}-add-#{socket.assigns.side}") do
+      type when is_binary(type) and type != "" -> add(socket, type)
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # A text field's change, as it is typed. The payload carries the whole
+  # pipeline form; `_target` names the field that changed.
+  def handle_event("change", params, socket) do
+    with {:ok, name} <- changed_input(params, socket.assigns),
+         {:ok, row, field} <- parse_input_name(name, socket.assigns) do
+      typed(socket, row, field, Map.fetch!(params, name))
+    else
+      :error ->
+        Logger.warning("TransformEditor ignored a field change: #{inspect(params)}")
+        {:noreply, socket}
+    end
+  end
+
+  # A radio (the target protocol), whose value is in its phx-value-*.
+  def handle_event("update", %{"row" => row, "field" => field} = params, socket)
+      when field in ["target_protocol"] do
+    value = Map.get(params, "value", "")
+    change_row(socket, row, &Map.put(&1, field, value))
+  end
+
+  # A body row's action select names itself `<prefix>-<side>-<row>-action`:
+  # a change event carries the form's inputs, not phx-value-* attributes, so
+  # `_target` says which row changed.
+  def handle_event("body_action", %{"_target" => [name]} = params, socket)
+      when is_map_key(params, name) do
+    prefix = "#{socket.assigns.prefix}-#{socket.assigns.side}-"
+
+    with true <- String.starts_with?(name, prefix),
+         [row, "action"] <- name |> String.replace_prefix(prefix, "") |> String.split("-") do
+      action = Map.fetch!(params, name)
+      change_row(socket, row, &switch_body_action(&1, action))
+    else
+      _ ->
+        Logger.warning("TransformEditor ignored a body action change: #{inspect(params)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("body_action", params, socket) do
+    Logger.warning("TransformEditor ignored a body action change: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  def handle_event("remove", %{"row" => row}, socket) do
+    list = transformations(socket.assigns.settings)
+
+    case parse_row(row, list) do
+      {:ok, at} -> socket |> shift_entries(at) |> changed(List.delete_at(list, at))
+      :error -> ignore(socket, "remove", row)
+    end
+  end
+
+  # "+ Add" (labelled "Add header" / "Add parameter"): an empty input row at the end of one
+  # entry list. It stores nothing until it has a name.
+  def handle_event("entry_add", %{"row" => row, "list" => list}, socket)
+      when list in @entry_lists do
+    blank = if list == "remove", do: "", else: {"", ""}
+    edit_entries(socket, row, list, fn entries -> {:ok, entries ++ [blank]} end)
+  end
+
+  # An input row's bin: the entry goes, from the screen and the stored value.
+  def handle_event("entry_remove", %{"row" => row, "list" => list, "entry" => entry}, socket)
+      when list in @entry_lists do
+    edit_entries(socket, row, list, fn entries ->
+      with {:ok, at} <- parse_row(entry, entries), do: {:ok, List.delete_at(entries, at)}
+    end)
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning("TransformEditor ignored #{event}: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # The input a change event is about: `_target`, or, without one, the only
+  # field of this step's side among the params.
+  defp changed_input(%{"_target" => [name]} = params, _assigns) when is_map_key(params, name),
+    do: {:ok, name}
+
+  defp changed_input(params, assigns) do
+    case Enum.filter(Map.keys(params), &match?({:ok, _, _}, parse_input_name(&1, assigns))) do
+      [name] -> {:ok, name}
+      _ -> :error
+    end
+  end
+
+  # `<prefix>-<side>-<row>-<suffix>` → {row, field}, for this step's side.
+  # An entry input's suffix is `<list>-<entry>-name` or `<list>-<entry>-value`;
+  # its field is `{:entry, list, entry, part}`.
+  defp parse_input_name(name, %{prefix: prefix, side: side}) when is_binary(name) do
+    with true <- String.starts_with?(name, "#{prefix}-#{side}-"),
+         [row, suffix] <-
+           name |> String.replace_prefix("#{prefix}-#{side}-", "") |> String.split("-", parts: 2),
+         {:ok, field} <- parse_suffix(suffix) do
+      {:ok, row, field}
+    else
+      _ -> :error
+    end
+  end
+
+  defp parse_input_name(_name, _assigns), do: :error
+
+  defp parse_suffix(suffix) do
+    case String.split(suffix, "-") do
+      [list, entry, "name"] when list in @entry_lists ->
+        {:ok, {:entry, list, entry, :name}}
+
+      [list, entry, "value"] when list in ["add", "modify"] ->
+        {:ok, {:entry, list, entry, :value}}
+
+      _ ->
+        Map.fetch(@field_suffixes, suffix)
+    end
+  end
+
+  defp typed(socket, row, {:entry, list, entry, part}, value) when is_binary(value) do
+    edit_entries(socket, row, list, fn entries ->
+      with {:ok, at} <- parse_row(entry, entries),
+           do: {:ok, List.update_at(entries, at, &put_entry_part(&1, part, value))}
+    end)
+  end
+
+  defp typed(socket, row, field, value) when is_binary(value) do
+    change_row(socket, row, &Map.put(&1, field, value))
+  end
+
+  defp typed(socket, row, field, value) do
+    Logger.warning(
+      "TransformEditor ignored #{field} of row #{row}: #{inspect(value)} is not text"
+    )
+
+    {:noreply, socket}
+  end
+
+  defp add(socket, "host") when socket.assigns.side == "request" do
+    list = transformations(socket.assigns.settings)
+
+    if Enum.any?(list, &(&1["type"] == "rewrite_host")) do
+      {:noreply, assign(socket, :local_error, "Only one host rewrite is allowed per step")}
+    else
+      changed(socket, list ++ [new_row("host")])
+    end
+  end
+
+  defp add(socket, type) do
+    side = socket.assigns.side
+
+    if type in Enum.map(types(side), &elem(&1, 1)) do
+      changed(
+        socket,
+        transformations(socket.assigns.settings) ++ [new_row(type, json_body?(socket))]
+      )
+    else
+      Logger.warning(
+        "TransformEditor refused to add a #{side} transformation of type #{inspect(type)}"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  defp change_row(socket, row, fun) do
+    list = transformations(socket.assigns.settings)
+
+    case parse_row(row, list) do
+      {:ok, at} -> changed(socket, List.update_at(list, at, fun))
+      :error -> ignore(socket, "update", row)
+    end
+  end
+
+  defp parse_row(row, list) do
+    case Integer.parse(to_string(row)) do
+      {at, ""} when at >= 0 and at < length(list) -> {:ok, at}
+      _ -> :error
+    end
+  end
+
+  defp ignore(socket, event, row) do
+    Logger.warning("TransformEditor ignored #{event} of row #{inspect(row)}: no such row")
+    {:noreply, socket}
+  end
+
+  # Changes one entry list of a headers or query row: `fun` takes the list's
+  # input rows as shown and answers `{:ok, entries}`, or `:error` for an
+  # entry that is not there. The new rows are kept as typed and the stored
+  # value derived from them.
+  defp edit_entries(socket, row, list, fun) do
+    rows = transformations(socket.assigns.settings)
+
+    with {:ok, at} <- parse_row(row, rows),
+         %{"type" => type} = transformation when type in @entry_types <- Enum.at(rows, at),
+         {:ok, entries} <- fun.(entries_for(socket.assigns.entries, at, list, transformation)) do
+      cache =
+        Map.update(socket.assigns.entries, at, %{list => entries}, &Map.put(&1, list, entries))
+
+      socket
+      |> assign(:entries, cache)
+      |> changed(List.update_at(rows, at, &Map.put(&1, list, derive(list, entries))))
+    else
+      _ -> ignore(socket, "#{list} entry change", row)
+    end
+  end
+
+  defp put_entry_part({_name, value}, :name, name), do: {name, value}
+  defp put_entry_part({name, _value}, :value, value), do: {name, value}
+  defp put_entry_part(_name, :name, name), do: name
+
+  # The input rows of one entry list: as typed while they still derive the
+  # stored value, rebuilt from the stored value otherwise (it was changed
+  # elsewhere, or the row was never typed into).
+  defp entries_for(cache, at, list, transformation) do
+    stored = stored_entries(transformation, list)
+
+    case cache |> Map.get(at, %{}) |> Map.get(list) do
+      entries when is_list(entries) ->
+        if derive(list, entries) == stored, do: entries, else: entries_of(list, stored)
+
+      _ ->
+        entries_of(list, stored)
+    end
+  end
+
+  defp stored_entries(transformation, "remove") do
+    case Map.get(transformation, "remove") do
+      names when is_list(names) -> names
+      _ -> []
+    end
+  end
+
+  defp stored_entries(transformation, list) do
+    case Map.get(transformation, list) do
+      map when is_map(map) -> map
+      _ -> %{}
+    end
+  end
+
+  defp entries_of("remove", names), do: Enum.map(names, &entry_text/1)
+
+  defp entries_of(_list, map),
+    do: Enum.map(map, fn {name, value} -> {entry_text(name), entry_text(value)} end)
+
+  defp entry_text(text) when is_binary(text), do: text
+  defp entry_text(nil), do: ""
+  defp entry_text(value) when is_number(value) or is_atom(value), do: to_string(value)
+  defp entry_text(value), do: inspect(value)
+
+  # The stored value of input rows: names trimmed (never re-cased), a row
+  # without a name left out, the last of two rows with one name kept.
+  defp derive("remove", names) do
+    names |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+  end
+
+  defp derive(_list, entries) do
+    entries
+    |> Enum.flat_map(fn {name, value} ->
+      case String.trim(name) do
+        "" -> []
+        trimmed -> [{trimmed, value}]
+      end
+    end)
+    |> Map.new()
+  end
+
+  # The positions of input rows another row overrides: for `add` and
+  # `modify` an earlier row whose name a later one repeats (the later value
+  # is stored), for `remove` a later row repeating an earlier name.
+  defp duplicate_positions("remove", names) do
+    names
+    |> Enum.with_index()
+    |> Enum.reduce({MapSet.new(), MapSet.new()}, fn {name, at}, {seen, dups} ->
+      case String.trim(name) do
+        "" ->
+          {seen, dups}
+
+        trimmed ->
+          if trimmed in seen,
+            do: {seen, MapSet.put(dups, at)},
+            else: {MapSet.put(seen, trimmed), dups}
+      end
+    end)
+    |> elem(1)
+  end
+
+  defp duplicate_positions(_list, entries) do
+    names = Enum.map(entries, fn {name, _value} -> String.trim(name) end)
+
+    names
+    |> Enum.with_index()
+    |> Enum.filter(fn {name, at} -> name != "" and name in Enum.drop(names, at + 1) end)
+    |> MapSet.new(fn {_name, at} -> at end)
+  end
+
+  # The pipeline editor hears of a change only when the list changed: a
+  # keystroke that leaves the stored value as it was (an input row without
+  # a name yet) does not re-run the preview.
+  defp changed(socket, list) do
+    if list == transformations(socket.assigns.settings) and
+         Map.has_key?(socket.assigns.settings || %{}, "transformations") do
+      {:noreply, assign(socket, :local_error, nil)}
+    else
+      settings = %{"transformations" => list}
+      Editor.notify_step_settings_changed(socket.assigns, settings)
+      {:noreply, socket |> assign(:settings, settings) |> assign(:local_error, nil)}
+    end
+  end
+
+  defp transformations(settings) when is_map(settings) do
+    case Map.get(settings, "transformations") do
+      list when is_list(list) -> list
+      _ -> []
+    end
+  end
+
+  defp transformations(_settings), do: []
+
+  # A removed row takes its input rows with it; the rows after it move up
+  # one.
+  defp shift_entries(socket, removed) do
+    entries =
+      Map.new(Map.delete(socket.assigns.entries, removed), fn
+        {at, lists} when at > removed -> {at - 1, lists}
+        entry -> entry
+      end)
+
+    assign(socket, :entries, entries)
+  end
+
+  # The transformation a new row of each type starts as.
+  defp new_row("protocol"), do: %{"type" => "protocol", "target_protocol" => "https"}
+  defp new_row("host"), do: %{"type" => "rewrite_host", "target_host" => ""}
+  defp new_row("path"), do: %{"type" => "rewrite", "new_path" => ""}
+  defp new_row("query"), do: %{"type" => "query", "add" => %{}, "remove" => [], "modify" => %{}}
+
+  defp new_row("headers"),
+    do: %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
+
+  # A body transformation starts as what is most likely wanted for the
+  # recorded body of this side: JSON set for a JSON body, Append otherwise
+  # (and without a source exchange).
+  defp new_row("body", true),
+    do: %{"type" => "body", "action" => "json_set", "field" => "", "value" => ""}
+
+  defp new_row("body", _json?), do: %{"type" => "body", "action" => "append", "value" => ""}
+  defp new_row(type, _json?), do: new_row(type)
+
+  defp json_body?(socket) do
+    side = if socket.assigns.side == "response", do: :response, else: :request
+    Map.get(socket.assigns[:json_bodies] || %{}, side, false)
+  end
+
+  # The "Add transformation..." picker of each side. A response has no
+  # host, path or query of its own to rewrite.
+  defp types("request") do
+    [
+      {"Protocol Rewrite", "protocol"},
+      {"Host Rewrite", "host"},
+      {"Header Manipulation", "headers"},
+      {"Path Transformation", "path"},
+      {"Query Parameters", "query"},
+      {"Body", "body"}
+    ]
+  end
+
+  defp types("response") do
+    [
+      {"Header Manipulation", "headers"},
+      {"Body", "body"}
+    ]
+  end
+
+  # The label in the picker: a body transformation says what choosing it
+  # costs before it is chosen, as body conditions do.
+  defp picker_label(label, "body"), do: label <> " (holds the body in memory)"
+  defp picker_label(label, _type), do: label
+
+  defp body_actions, do: Enum.map(@body_actions, fn {action, label, _} -> {action, label} end)
+
+  defp body_action_fields(action) do
+    case List.keyfind(@body_actions, action, 0) do
+      {_action, _label, fields} -> fields
+      nil -> ["value"]
+    end
+  end
+
+  # Keeps the fields the new action reads (an empty string for one it did
+  # not have) and drops the rest, so a saved transformation carries only
+  # what its action uses.
+  defp switch_body_action(transformation, action) do
+    fields =
+      Map.new(body_action_fields(action), fn field ->
+        {field, Map.get(transformation, field, "")}
+      end)
+
+    Map.merge(%{"type" => "body", "action" => action}, fields)
+  end
+
+  defp row_label("protocol"), do: "Protocol Rewrite"
+  defp row_label("rewrite_host"), do: "Host Rewrite"
+  defp row_label("headers"), do: "Headers"
+  defp row_label("rewrite"), do: "Path Rewrite"
+  defp row_label("query"), do: "Query Parameters"
+  defp row_label("body"), do: "Body"
+  defp row_label(type), do: type || "Transformation"
+
+  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+
+  @impl true
+  def render(assigns) do
+    side = assigns.side
+    paths = Map.get(assigns.json_paths || %{}, String.to_existing_atom(side), [])
+
+    hints = assigns.name_hints || %{}
+    header_hints = Map.get(hints, String.to_existing_atom(side <> "_headers"), [])
+    query_hints = if side == "request", do: Map.get(hints, :query, []), else: []
+
+    assigns =
+      assigns
+      |> assign(:rows, transformations(assigns.settings))
+      |> assign(:paths_json, if(paths != [], do: Jason.encode!(paths)))
+      |> assign(:name_hints_by_type, %{
+        "headers" => name_hint(header_hints, :ignore_case),
+        "query" => name_hint(query_hints, :exact)
+      })
+      |> assign(:input_class, @input_class)
+
+    ~H"""
+    <div id={@id} data-step-editor={@plugin} data-side={@side} class="space-y-4">
+      <p
+        :if={@local_error}
+        id={"#{@prefix}-local-error"}
+        class="text-xs text-red-600 dark:text-red-400"
+      >
+        {@local_error}
+      </p>
+
+      <div>
+        <div class="flex items-center justify-between mb-2">
+          <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300">
+            {if @side == "request", do: "Request Transformations", else: "Response Transformations"}
+          </h5>
+          <select
+            id={"#{@prefix}-add-#{@side}"}
+            name={"#{@prefix}-add-#{@side}"}
+            phx-change="add"
+            phx-target={@myself}
+            aria-label={"Add #{@side} transformation"}
+            class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="" selected>Add transformation...</option>
+            <option :for={{label, value} <- types(@side)} value={value}>
+              {picker_label(label, value)}
+            </option>
+          </select>
+        </div>
+
+        <p :if={@rows == []} class="text-xs text-gray-500 dark:text-gray-300">None</p>
+
+        <div class="space-y-2">
+          <div
+            :for={{transformation, row} <- Enum.with_index(@rows)}
+            id={"#{@prefix}-#{@side}-#{row}"}
+            class="p-2 bg-gray-50 dark:bg-gray-900/40 rounded"
+          >
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                {row_label(transformation["type"])}
+              </span>
+              <button
+                type="button"
+                id={"#{@prefix}-#{@side}-#{row}-remove"}
+                aria-label="Remove transformation"
+                phx-click="remove"
+                phx-value-row={row}
+                phx-target={@myself}
+                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
+
+            <.row_fields
+              transformation={transformation}
+              side={@side}
+              row={row}
+              entries={@entries}
+              name_hint={Map.get(@name_hints_by_type, transformation["type"])}
+              paths_json={@paths_json}
+              id_prefix={"#{@prefix}-#{@side}-#{row}"}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </div>
+        </div>
+      </div>
+
+      <.body_transformation_note
+        id_prefix={@prefix}
+        side={@side}
+        transformations={@rows}
+        enabled={@body_transformations_enabled}
+        max_bytes={@body_inspect_max_bytes}
+        tenant_id={@tenant_id}
+      />
+
+      <Editor.step_errors index={@index} errors={@errors} />
+    </div>
+    """
+  end
+
+  # One text field of a row: named and identified `<id_prefix>-<suffix>`,
+  # reporting through `change` as it is typed.
+  attr :id_prefix, :string, required: true
+  attr :suffix, :string, required: true
+  attr :value, :string, required: true
+  attr :target, :any, required: true
+  attr :class, :any, required: true
+  attr :textarea, :boolean, default: false
+  attr :rest, :global, include: ~w(autocomplete placeholder rows)
+
+  defp text_field(%{textarea: true} = assigns) do
+    ~H"""
+    <textarea
+      id={"#{@id_prefix}-#{@suffix}"}
+      name={"#{@id_prefix}-#{@suffix}"}
+      phx-change="change"
+      phx-debounce="300"
+      phx-target={@target}
+      class={@class}
+      {@rest}
+    >{@value}</textarea>
+    """
+  end
+
+  defp text_field(assigns) do
+    ~H"""
+    <input
+      type="text"
+      id={"#{@id_prefix}-#{@suffix}"}
+      name={"#{@id_prefix}-#{@suffix}"}
+      phx-change="change"
+      phx-debounce="300"
+      phx-target={@target}
+      value={@value}
+      class={@class}
+      {@rest}
+    />
+    """
+  end
+
+  attr :transformation, :map, required: true
+  attr :side, :string, required: true
+  attr :row, :integer, required: true
+  attr :entries, :map, required: true
+  attr :name_hint, :map, default: nil
+  attr :paths_json, :string, default: nil
+  attr :id_prefix, :string, required: true
+  attr :target, :any, required: true
+  attr :input_class, :string, required: true
+
+  defp row_fields(%{transformation: %{"type" => "protocol"}} = assigns) do
+    ~H"""
+    <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">Target Protocol</div>
+    <div class="flex items-center space-x-2">
+      <label :for={protocol <- ["http", "https"]} class="flex items-center">
+        <input
+          type="radio"
+          id={"#{@id_prefix}-target_protocol-#{protocol}"}
+          name={"#{@id_prefix}-target_protocol"}
+          value={protocol}
+          checked={
+            if protocol == "http",
+              do: @transformation["target_protocol"] == "http",
+              else: @transformation["target_protocol"] != "http"
+          }
+          phx-click="update"
+          phx-value-row={@row}
+          phx-value-field="target_protocol"
+          phx-value-value={protocol}
+          phx-target={@target}
+          class="mr-1"
+        />
+        {String.upcase(protocol)}
+      </label>
+    </div>
+    """
+  end
+
+  defp row_fields(%{transformation: %{"type" => "rewrite_host"}} = assigns) do
+    ~H"""
+    <.text_field
+      id_prefix={@id_prefix}
+      suffix="target_host"
+      value={@transformation["target_host"] || ""}
+      target={@target}
+      class={@input_class}
+      aria-label="Target host"
+      placeholder="Target host (e.g., localhost:8089)"
+    />
+    """
+  end
+
+  defp row_fields(%{transformation: %{"type" => "rewrite"}} = assigns) do
+    ~H"""
+    <.text_field
+      id_prefix={@id_prefix}
+      suffix="new_path"
+      value={@transformation["new_path"] || ""}
+      target={@target}
+      class={@input_class}
+      aria-label="New path"
+      placeholder="New path (e.g., /api/v2$1)"
+    />
+    """
+  end
+
+  defp row_fields(%{transformation: %{"type" => type}} = assigns)
+       when type in @entry_types do
+    %{transformation: transformation, entries: cache, row: row} = assigns
+    noun = if type == "headers", do: "headers", else: "query parameters"
+
+    lists =
+      for {list, label} <- [
+            {"add", "Add #{noun}"},
+            {"modify", "Modify #{noun} (replaces existing values)"},
+            {"remove", "Remove #{noun}"}
+          ] do
+        entries = entries_for(cache, row, list, transformation)
+
+        %{
+          list: list,
+          label: label,
+          entries: entries,
+          duplicates: duplicate_positions(list, entries)
+        }
+      end
+
+    assigns =
+      assign(assigns,
+        lists: lists,
+        thing: if(type == "headers", do: "header", else: "parameter"),
+        hint: assigns.name_hint || name_hint([], :exact)
+      )
+
+    ~H"""
+    <div class="space-y-3">
+      <.entry_list
+        :for={list <- @lists}
+        list={list.list}
+        label={list.label}
+        entries={list.entries}
+        duplicates={list.duplicates}
+        thing={@thing}
+        hint={@hint}
+        row={@row}
+        id_prefix={@id_prefix}
+        target={@target}
+        input_class={@input_class}
+      />
+    </div>
+    """
+  end
+
+  # The inputs of one body transformation row: the action select, then the
+  # fields that action reads. The JSON field offers the source exchange's
+  # JSON paths on this side, when there are any.
+  defp row_fields(%{transformation: %{"type" => "body"}} = assigns) do
+    action = Map.get(assigns.transformation, "action", "replace")
+
+    assigns =
+      assigns
+      |> assign(:action, action)
+      |> assign(:fields, body_action_fields(action))
+
+    ~H"""
+    <div class="space-y-2">
+      <select
+        id={"#{@id_prefix}-action"}
+        name={"#{@id_prefix}-action"}
+        aria-label="Body transformation action"
+        phx-change="body_action"
+        phx-target={@target}
+        class={@input_class}
+      >
+        <option :for={{value, label} <- body_actions()} value={value} selected={value == @action}>
+          {label}
+        </option>
+      </select>
+      <%!-- The JSON paths of the source exchange's body on this side (key
+           names only, never values) are offered by the SuggestInput hook
+           in a list under the input's left edge. The hook builds that list
+           in the empty `-suggestions` container, which LiveView leaves
+           alone. --%>
+      <div :if={"field" in @fields} class="relative">
+        <.text_field
+          id_prefix={@id_prefix}
+          suffix="field"
+          value={Map.get(@transformation, "field", "")}
+          target={@target}
+          class={[@input_class, "font-mono"]}
+          phx-hook={@paths_json && "SuggestInput"}
+          data-suggestions={@paths_json}
+          autocomplete="off"
+          aria-label="JSON field"
+          placeholder="Field (e.g., $.user.name or $.items.0.price)"
+        />
+        <div
+          :if={@paths_json}
+          id={"#{@id_prefix}-field-suggestions"}
+          phx-update="ignore"
+          class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
+        >
+        </div>
+      </div>
+      <.text_field
+        :if={"pattern" in @fields}
+        id_prefix={@id_prefix}
+        suffix="pattern"
+        value={Map.get(@transformation, "pattern", "")}
+        target={@target}
+        class={[@input_class, "font-mono"]}
+        aria-label="Regex pattern"
+        placeholder="Regex pattern (e.g., \bfoo\b)"
+      />
+      <.text_field
+        :if={"replacement" in @fields}
+        id_prefix={@id_prefix}
+        suffix="replacement"
+        value={Map.get(@transformation, "replacement", "")}
+        target={@target}
+        class={[@input_class, "font-mono"]}
+        aria-label="Replacement"
+        placeholder="Replacement (\1 refers to a group)"
+      />
+      <.text_field
+        :if={"value" in @fields}
+        textarea
+        id_prefix={@id_prefix}
+        suffix="value"
+        value={Map.get(@transformation, "value", "")}
+        target={@target}
+        class={[@input_class, "font-mono"]}
+        aria-label={body_value_label(@action)}
+        placeholder={body_value_placeholder(@action)}
+        rows="2"
+      />
+    </div>
+    """
+  end
+
+  defp row_fields(assigns) do
+    ~H"""
+    <div class="text-xs text-gray-500 dark:text-gray-300">
+      This transformation type has no fields here; it can be changed through the API or an import.
+    </div>
+    """
+  end
+
+  # The names a headers or query row offers and the recorded value of each:
+  # `suggestions` the names as the hook reads them (nil without any), and
+  # `values` the masked value by name (header names are matched ignoring
+  # case, query parameter names exactly; only the lookup key is folded).
+  defp name_hint(entries, match) do
+    names = Enum.map(entries, &elem(&1, 0))
+
+    %{
+      suggestions: if(names != [], do: Jason.encode!(names)),
+      values: Map.new(entries, fn {name, value} -> {hint_key(name, match), value} end),
+      match: match
+    }
+  end
+
+  defp hint_key(name, :ignore_case), do: String.downcase(name)
+  defp hint_key(name, :exact), do: name
+
+  defp recorded_value(%{values: values, match: match}, name) do
+    case String.trim(name) do
+      "" -> nil
+      trimmed -> Map.get(values, hint_key(trimmed, match))
+    end
+  end
+
+  # One entry list of a headers or query row: an input row per entry (a
+  # name, a value unless it is `remove`, a bin) and an Add button. Every
+  # id is `<id_prefix>-<list>-<entry>-…`. A name offers the source
+  # exchange's names through the SuggestInput hook, whose list goes in the
+  # empty `-suggestions` container LiveView leaves alone; a value whose name
+  # was recorded shows the recorded value, masked, as its placeholder.
+  attr :list, :string, required: true
+  attr :label, :string, required: true
+  attr :entries, :list, required: true
+  attr :duplicates, :any, required: true
+  attr :thing, :string, required: true
+  attr :hint, :map, required: true
+  attr :row, :integer, required: true
+  attr :id_prefix, :string, required: true
+  attr :target, :any, required: true
+  attr :input_class, :string, required: true
+
+  defp entry_list(assigns) do
+    assigns = assign(assigns, :list_prefix, "#{assigns.id_prefix}-#{assigns.list}")
+
+    ~H"""
+    <div id={"#{@list_prefix}-entries"}>
+      <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">{@label}</div>
+      <div class="space-y-1">
+        <div :for={{entry, at} <- Enum.with_index(@entries)} id={"#{@list_prefix}-#{at}"}>
+          <div class="flex items-center gap-2">
+            <div class="relative flex-1 min-w-0">
+              <.text_field
+                id_prefix={"#{@list_prefix}-#{at}"}
+                suffix="name"
+                value={entry_name(entry)}
+                target={@target}
+                class={[@input_class, "font-mono"]}
+                phx-hook={@hint.suggestions && "SuggestInput"}
+                data-suggestions={@hint.suggestions}
+                autocomplete="off"
+                aria-label={"#{String.capitalize(@thing)} name"}
+                placeholder={"#{String.capitalize(@thing)} name"}
+              />
+              <div
+                :if={@hint.suggestions}
+                id={"#{@list_prefix}-#{at}-name-suggestions"}
+                phx-update="ignore"
+                class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
+              >
+              </div>
+            </div>
+            <div :if={@list != "remove"} class="flex-1 min-w-0">
+              <.text_field
+                id_prefix={"#{@list_prefix}-#{at}"}
+                suffix="value"
+                value={elem(entry, 1)}
+                target={@target}
+                class={[@input_class, "font-mono"]}
+                autocomplete="off"
+                aria-label="Value"
+                placeholder={recorded_value(@hint, elem(entry, 0)) || "Value"}
+              />
+            </div>
+            <button
+              type="button"
+              id={"#{@list_prefix}-#{at}-remove"}
+              aria-label={"Remove #{@thing}"}
+              phx-click="entry_remove"
+              phx-value-row={@row}
+              phx-value-list={@list}
+              phx-value-entry={at}
+              phx-target={@target}
+              class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <p
+            :if={MapSet.member?(@duplicates, at)}
+            id={"#{@list_prefix}-#{at}-duplicate"}
+            class="mt-0.5 text-xs text-amber-700 dark:text-amber-300"
+          >
+            {if @list == "remove",
+              do: "Already listed above.",
+              else: "A later row has the same name; its value is the one used."}
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        id={"#{@list_prefix}-new"}
+        phx-click="entry_add"
+        phx-value-row={@row}
+        phx-value-list={@list}
+        phx-target={@target}
+        aria-label={"Add #{@thing}"}
+        class="mt-1 inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+      >
+        <.icon name="hero-plus" class="h-3 w-3" /> Add
+      </button>
+    </div>
+    """
+  end
+
+  defp entry_name({name, _value}), do: name
+  defp entry_name(name), do: name
+
+  defp body_value_label("replace"), do: "New body"
+  defp body_value_label("append"), do: "Text to append"
+  defp body_value_label("prepend"), do: "Text to prepend"
+  defp body_value_label("json_set"), do: "JSON value"
+  defp body_value_label("json_merge"), do: "JSON object to merge"
+  defp body_value_label(_action), do: "Value"
+
+  defp body_value_placeholder("json_set"),
+    do: ~s(JSON value, e.g. "Ada", 42 or {"a": 1}; text that is not JSON is set as a string)
+
+  defp body_value_placeholder("json_merge"), do: ~s(JSON object, e.g. {"debug": true})
+  defp body_value_placeholder("replace"), do: "The new body"
+  defp body_value_placeholder(_action), do: "Text"
+
+  # The cap as the note shows it: megabytes once it reaches one (the default
+  # 1,048,576 reads "1 MB"), kilobytes below that.
+  defp format_size(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
+    if rem(bytes, 1_048_576) == 0,
+      do: "#{div(bytes, 1_048_576)} MB",
+      else: "#{:erlang.float_to_binary(bytes / 1_048_576, decimals: 1)} MB"
+  end
+
+  defp format_size(bytes) when is_integer(bytes) and rem(bytes, 1024) == 0,
+    do: "#{div(bytes, 1024)} KB"
+
+  defp format_size(bytes) when is_integer(bytes),
+    do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
+
+  @doc """
+  The one note under a Request or Response Transform step's list when the
+  step has a body transformation: that it is skipped while the tenant has
+  body transformations off, or what applying it costs, and which bodies go
+  through untouched, while it is on. Renders nothing without a body
+  transformation. Every DOM id starts with `id_prefix`
+  (`pipeline-step-<index>`); `side` is `"request"` or `"response"`.
+  """
+  attr :id_prefix, :string, required: true
+  attr :side, :string, required: true
+  attr :transformations, :list, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, default: nil
+
+  def body_transformation_note(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :body?,
+        Enum.any?(assigns.transformations, &Transform.Body.body_transformation?/1)
+      )
+
+    ~H"""
+    <div
+      :if={@body? and not @enabled}
+      id={"#{@id_prefix}-body-transformation-off-note"}
+      data-note="body-transformation-off"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body transformations are off for this tenant, so this step's body transformations are skipped; its other transformations still apply.
+          </p>
+          <p>
+            Turn on
+            <.link
+              :if={@tenant_id}
+              id={"#{@id_prefix}-body-transformation-settings-link"}
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body transformations
+            </.link>
+            <span :if={!@tenant_id}>Allow body transformations</span>
+            in the tenant's Proxy Settings to apply them.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div
+      :if={@body? and @enabled}
+      id={"#{@id_prefix}-body-transformation-cost-note"}
+      data-note="body-transformation-cost"
+      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p>
+            To transform a body the proxy holds it in memory, up to the tenant's body inspection cap ({format_size(
+              @max_bytes
+            )}), decodes it, rewrites it and re-compresses it with its original coding before sending it on with a new Content-Length.
+          </p>
+          <p>
+            {if @side == "request", do: "The upstream", else: "The client"} gets nothing until the whole body has arrived, for every exchange this pipeline applies to.
+          </p>
+          <p>
+            Forwarded untouched: a body over the cap, a coding the proxy cannot decode, a request without a body, a 206 partial response, a HEAD, 204 or 304 response, and a text/event-stream response.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+  end
+end

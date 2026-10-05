@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.SSL.EndpointCertificateProvisioner
   alias ReactiveProxy.Telemetry.MetricsAccumulator
   alias ReactiveProxy.Telemetry.PassthroughMetrics
-  alias ReactiveProxy.Telemetry.RoutingRulesHandler
+  alias ReactiveProxy.Telemetry.PipelinesHandler
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsStorage
@@ -77,8 +77,8 @@ defmodule ReactiveProxy.Application do
     # Initialize test matcher no-match cache
     TestMatcher.init_no_match_cache()
 
-    # Initialize routing rules cache (ETS table)
-    ReactiveProxy.RoutingRules.start_cache()
+    # Initialize pipelines cache (ETS table)
+    ReactiveProxy.Pipelines.start_cache()
 
     # Initialize Observatory live output ETS table for streaming test output
     LiveOutput.init()
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Application do
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
       # Task supervisor for background jobs (LiveView search/timeline queries,
-      # async rule-compilation jobs from RoutingRules.CompilationSupervisor)
+      # async rule-compilation jobs from Pipelines.CompilationSupervisor)
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},
       # ProxyMonitor telemetry metrics
       ReactiveProxy.Telemetry.ProxyMonitorMetrics,
@@ -282,7 +282,7 @@ defmodule ReactiveProxy.Application do
 
         # Attach telemetry handlers after supervisor starts
         PassthroughMetrics.attach_handlers()
-        RoutingRulesHandler.setup()
+        PipelinesHandler.setup()
         start_observatory_instance_queue()
         result
 

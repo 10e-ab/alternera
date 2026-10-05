@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
   - :http_exchanges - uses http_exchanges_retention
   - :websocket_sessions - uses websocket_sessions_retention
   - :websocket_messages - uses websocket_sessions_retention (linked to sessions)
-  - :rule_executions - uses rule_executions_retention
+  - :pipeline_executions - uses pipeline_executions_retention
   - :test_executions - uses test_executions_retention
   - :passthrough_stats - uses passthrough_stats_retention
   - :certificate_errors - uses certificate_errors_retention
@@ -169,7 +169,7 @@ defmodule ReactiveProxy.Workers.PartitionCleanupWorker do
     http_exchanges: :http_exchanges,
     websocket_sessions: :websocket_sessions,
     websocket_messages: :websocket_sessions,
-    rule_executions: :rule_executions,
+    pipeline_executions: :pipeline_executions,
     test_executions: :test_executions,
     passthrough_stats: :passthrough_stats,
     certificate_errors: :certificate_errors,

@@ -674,9 +674,9 @@ Any name works: every probe payload that embeds the host inside a
 smuggled request computes its `Content-Length` at run time, so no case
 depends on how long the name is.
 
-Why no `rewrite_host` rule to reach the echo: a transforming rule makes the
-forwarder rebuild the request head from its parsed view, which erases exactly
-the lenient-parse findings this door exists to measure
+Why no pipeline with a `rewrite_host` transformation to reach the echo: a
+transforming pipeline makes the forwarder rebuild the request head from its
+parsed view, which erases exactly the lenient-parse findings this door exists to measure
 ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md) §3).
 
 If a reference will not build on your platform, drop it — the verdict works
@@ -1460,7 +1460,7 @@ contradicts the garden are in that file's summary.
     [F8](CONFORMANCE_FINDINGS.md#f8)'s sibling: F8 was the retry loop, this
     was the loss.
   * ~140 exchanges recorded in the System Test tenant, zero rule
-    executions.
+    executions (now pipeline executions).
   * Ten cases hold a connection open for the full 5-second per-case
     timeout. One or two cases per run occasionally fail to *connect* at
     all shortly afterwards; those are re-run once and the retry is
@@ -1582,7 +1582,7 @@ forward proxy", not as a defect.
 forward proxy **dials `Host`**. Point the probe at the relay and the
 proxy dials the relay — a loop by construction, which
 `Streaming.SelfLoopGuard` does not catch because the port is not ours. A
-routing rule cannot fix it either: a transforming rule makes the
+pipeline cannot fix it either: a transforming pipeline makes the
 forwarder rebuild the header block from its parsed view, which erases the
 leniency the suite exists to measure.
 

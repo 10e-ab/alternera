@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecorderIntegrationTest do
       inbound_connection_id: nil,
       outbound_connection_id: nil,
       raw_request_headers: nil,
-      matching_rules: [],
+      matching_pipelines: [],
       record_execution: false
     }
 

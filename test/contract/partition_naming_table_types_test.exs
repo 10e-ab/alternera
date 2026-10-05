@@ -19,7 +19,7 @@ defmodule ReactiveProxy.Contract.PartitionNamingTableTypesTest do
     http_exchanges: {"http_exchanges", "http_exchanges", "http"},
     websocket_sessions: {"websocket_sessions", "ws_sessions", nil},
     websocket_messages: {"websocket_messages", "ws_messages", "websocket"},
-    rule_executions: {"rule_executions", "rule_exec", nil},
+    pipeline_executions: {"pipeline_executions", "pipeline_exec", nil},
     test_executions: {"test_executions", "test_exec", nil},
     passthrough_stats: {"passthrough_stats", "pass_stats", nil},
     certificate_errors: {"certificate_errors", "cert_errors", nil},

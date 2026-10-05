@@ -1,0 +1,145 @@
+defmodule ReactiveProxy.Pipelines.MatcherPortTest do
+  use ExUnit.Case, async: true
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.HttpUtils
+
+  describe "host matching with ports" do
+    test "matches HTTPS request without explicit port against rule with :443" do
+      rule = %{
+        host_pattern: "erp.local:443",
+        name: "Test Rule with Port 443"
+      }
+
+      request = %{
+        host: "erp.local",
+        scheme: "https",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      # HTTPS defaults to port 443, so this should match
+      assert Pipelines.Matcher.host_matches?(rule, request)
+    end
+
+    test "matches HTTPS request with explicit :443 against rule with :443" do
+      rule = %{
+        host_pattern: "erp.local:443",
+        name: "Test Rule with Port 443"
+      }
+
+      request = %{
+        host: "erp.local",
+        port: 443,
+        scheme: "https",
+        headers: %{"Host" => "erp.local:443"},
+        method: "GET",
+        path: "/test"
+      }
+
+      assert Pipelines.Matcher.host_matches?(rule, request)
+    end
+
+    test "does not match HTTP request against rule with :443" do
+      rule = %{
+        host_pattern: "erp.local:443",
+        name: "Test Rule with Port 443"
+      }
+
+      request = %{
+        host: "erp.local",
+        scheme: "http",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      # HTTP defaults to port 80, not 443
+      refute Pipelines.Matcher.host_matches?(rule, request)
+    end
+
+    test "matches any port when rule has no port specified" do
+      rule = %{
+        host_pattern: "erp.local",
+        name: "Test Rule without Port"
+      }
+
+      request_https = %{
+        host: "erp.local",
+        scheme: "https",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      request_http = %{
+        host: "erp.local",
+        scheme: "http",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      # Both should match since rule doesn't specify port
+      assert Pipelines.Matcher.host_matches?(rule, request_https)
+      assert Pipelines.Matcher.host_matches?(rule, request_http)
+    end
+
+    test "wildcard pattern with port matches correctly" do
+      rule = %{
+        host_pattern: "*.local:443",
+        name: "Wildcard Rule with Port"
+      }
+
+      request_match = %{
+        host: "erp.local",
+        scheme: "https",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      request_no_match = %{
+        host: "erp.local",
+        scheme: "http",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      assert Pipelines.Matcher.host_matches?(rule, request_match)
+      refute Pipelines.Matcher.host_matches?(rule, request_no_match)
+    end
+
+    test "extract_port_from_request returns correct defaults" do
+      https_request = %{
+        scheme: "https",
+        headers: %{"Host" => "example.com"}
+      }
+
+      http_request = %{
+        scheme: "http",
+        headers: %{"Host" => "example.com"}
+      }
+
+      assert HttpUtils.extract_port_from_request(https_request) == 443
+      assert HttpUtils.extract_port_from_request(http_request) == 80
+    end
+
+    test "extract_port_from_request handles explicit ports" do
+      request_with_port = %{
+        port: 8080,
+        scheme: "https",
+        headers: %{"Host" => "example.com"}
+      }
+
+      request_with_host_port = %{
+        scheme: "https",
+        headers: %{"Host" => "example.com:9000"}
+      }
+
+      assert HttpUtils.extract_port_from_request(request_with_port) == 8080
+      assert HttpUtils.extract_port_from_request(request_with_host_port) == 9000
+    end
+  end
+end

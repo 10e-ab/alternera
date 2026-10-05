@@ -77,12 +77,12 @@ defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
 
   describe "revoked (disabled) API key" do
     test "is rejected by MCP endpoint", %{revoked_key: key} do
-      {:ok, response} = mcp_tool_call("list_rules", %{}, key)
+      {:ok, response} = mcp_tool_call("list_pipelines", %{}, key)
       assert response.status == 401
     end
 
-    test "is rejected by JSON API rules endpoint", %{revoked_key: key} do
-      {:ok, response} = json_api_get("/api/routing_rules", key)
+    test "is rejected by JSON API pipelines endpoint", %{revoked_key: key} do
+      {:ok, response} = json_api_get("/api/pipelines", key)
       assert response.status == 401
     end
 
@@ -103,12 +103,12 @@ defmodule ReactiveProxy.SystemTest.RevokedExpiredApiKeysTest do
 
   describe "expired API key" do
     test "is rejected by MCP endpoint", %{expired_key: key} do
-      {:ok, response} = mcp_tool_call("list_rules", %{}, key)
+      {:ok, response} = mcp_tool_call("list_pipelines", %{}, key)
       assert response.status == 401
     end
 
-    test "is rejected by JSON API rules endpoint", %{expired_key: key} do
-      {:ok, response} = json_api_get("/api/routing_rules", key)
+    test "is rejected by JSON API pipelines endpoint", %{expired_key: key} do
+      {:ok, response} = json_api_get("/api/pipelines", key)
       assert response.status == 401
     end
 

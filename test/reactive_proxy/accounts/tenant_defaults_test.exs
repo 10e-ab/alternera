@@ -77,8 +77,8 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
       assert tenant.passthrough_stats_retention ==
                Defaults.passthrough_stats_retention_default()
 
-      assert tenant.rule_executions_retention ==
-               Defaults.rule_executions_retention_default()
+      assert tenant.pipeline_executions_retention ==
+               Defaults.pipeline_executions_retention_default()
     end
 
     test "new tenant gets default recording_mode" do

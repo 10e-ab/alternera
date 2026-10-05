@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
   The tree counterpart to `ReactiveProxyWeb.Components.ReactiveExpandableTable`:
   this owns the branches — grouping, indentation, the expand/collapse toggle,
   the subtree count and the recursion — and nothing about what is being
-  grouped. Rules and tests share every one of those and agree on nothing about
+  grouped. Pipelines and tests share every one of those and agree on nothing about
   a leaf, which is why they each carried a copy of the branch markup before
   this existed.
 
@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
       {:group, %{path:, key:, value:, count:, children:}}
       {kind, item, path}
 
-  The leaf tag is not matched on, so a caller can keep emitting `{:rule, ...}`
+  The leaf tag is not matched on, so a caller can keep emitting `{:pipeline, ...}`
   or `{:test, ...}`; only `:group` is reserved.
 
   The domain markup comes from a `renderer` module, which defines three

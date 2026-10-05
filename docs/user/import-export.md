@@ -2,11 +2,11 @@
 title: Import and export
 section: Programmatic access
 order: 60
-summary: Move tests, rules and tenant settings between tenants and installations as YAML.
+summary: Move tests, pipelines and tenant settings between tenants and installations as YAML.
 verified: "0.1.0"
 ---
 
-Tests, routing rules and tenant settings can leave a tenant as YAML and be
+Tests, pipelines and tenant settings can leave a tenant as YAML and be
 loaded into another. The format is versioned (`format_version: 1`); a
 file without the field is read as version 1, a newer one is refused with
 "Unsupported format version N. This system supports up to version 1."
@@ -16,18 +16,18 @@ What travels:
 | Resource         | Included                                                                                              | Not included                                  |
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | Tests            | Id, name, type, description, priority, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies | Executions, staleness candidates, version history |
-| Routing rules    | Id, name, description, host pattern, priority, enabled, continue flag, conditions, request and response transformations, metadata | Compiled versions, executions                 |
+| Pipelines        | Id, name, description, host pattern, priority, enabled, continue flag, labels, conditions, steps (each step's plugin and settings) | Compiled versions, executions                 |
 | Tenant settings  | Every settings group: recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, connection quota, testing, reverse proxy | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic.
 
-## Walkthrough: copy tests and rules to another tenant
+## Walkthrough: copy tests and pipelines to another tenant
 
 1. In the source tenant press **Export All** on the tenant page's
    [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab, or
    **Export** on the [Tests](app:/tests) or
-   [Rules](app:/routing-rules) page for one kind only. You get a ZIP.
+   [Pipelines](app:/pipelines) page for one kind only. You get a ZIP.
 2. Switch to the target tenant — on another installation, sign in there
    — and open [**Import**](app:/import).
 3. Drop the ZIP and validate it. Under **Include:** untick **Settings**
@@ -37,12 +37,12 @@ profiles, no proxy users or members, and no recorded traffic.
    Ids survive the trip, so a later import updates the same tests
    instead of creating twins.
 5. **Apply Import** and read **Results**: a failed settings group names
-   its reason there, a failed test or rule is only counted and its
+   its reason there, a failed test or pipeline is only counted and its
    reason is in the server log.
 6. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an
-   imported rule or mock is not in the active one.
+   imported pipeline or mock is not in the active one.
 
 ## Exporting
 
@@ -54,10 +54,10 @@ recorded values gets is described under
 | Where                                   | Button / URL                    | Produces                                     |
 |-----------------------------------------|---------------------------------|----------------------------------------------|
 | [Test Management](app:/tests) header    | **Export** (`/export/tests`)    | `tests-export.zip`: every test, plus the settings |
-| [Rules page](app:/routing-rules) header | **Export** (`/export/rules`)    | `rules-export.zip`: every rule, plus the settings |
-| [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, rules and settings |
+| [Pipelines page](app:/pipelines) header | **Export** (`/export/pipelines`) | `pipelines-export.zip`: every pipeline, plus the settings |
+| [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines and settings |
 | Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
-| `/export/tests/<id>`, `/export/rules/<id>` | no button                    | One resource as `test-<name>.yaml` or `rule-<name>.yaml` |
+| `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
 ### A masked export
 
@@ -75,7 +75,7 @@ mask_token: '**********'
 
 A text body stored as a file is masked too; one that is stored
 compressed and cannot be decompressed is left out of the archive, and
-the test imports without that body. Binary bodies, rules and settings
+the test imports without that body. Binary bodies, pipelines and settings
 are exported the same for everyone.
 
 A masked file does not hold the values, so on import the mask token
@@ -93,7 +93,7 @@ means "keep what is stored", whoever imports it:
 To move tests with their recorded values to another tenant or
 installation, export as someone who may see them.
 
-### Exporting another tenant, or a single test or rule
+### Exporting another tenant, or a single test or pipeline
 
 Every URL takes `?tenant_id=` to export another tenant you belong to
 (or any tenant, for a super admin with the `super_admin_bypass` gate);
@@ -105,7 +105,7 @@ for version control:
 ```
 meta.yaml              format version, export time, source tenant, counts
 settings.yaml
-rules/<name>.yaml
+pipelines/<name>.yaml
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
 ```
@@ -113,7 +113,7 @@ bodies/<sha256>.bin
 Names are lower-cased with punctuation replaced for the file names; when
 two resources land on the same name the second gets a numbered suffix
 (`foo_bar-2.yaml`). `settings.yaml` is in every ZIP, the tests-only and
-rules-only ones included, and importing such a ZIP applies those
+pipelines-only ones included, and importing such a ZIP applies those
 settings unless you untick them.
 
 Bodies keep their bytes. A text body up to 64 KiB is inlined in the test's
@@ -134,14 +134,14 @@ out of masking — and rejoined on import.
 
 The same exports are available to API keys under
 `/api/tenants/:tenant_id/export`, `/tests/export`, `/tests/:id/export`,
-`/rules/export`, `/rules/:id/export` and `/settings/export`
+`/pipelines/export`, `/pipelines/:id/export` and `/settings/export`
 ([API keys](api.md#api-keys)); a tenant the key's owner may not act in
 answers `403` "You do not have access to this tenant".
 
 ## Importing
 
 [**Import**](app:/import) on the [Test Management](app:/tests) and
-[Rules page](app:/routing-rules) headers opens `/import`, a three-step
+[Pipelines page](app:/pipelines) headers opens `/import`, a three-step
 page: **1. Upload**, **2. Preview**, **3. Results**. It imports into
 your current tenant; the [tenant page's](app:/tenants/{tenant})
 **Import** button links to it with `?tenant_id=` for another tenant. The
@@ -150,8 +150,8 @@ whoever may open that tenant's page — an enabled member of any role, or a
 super admin with the `super_admin_bypass` gate; anyone else is sent to
 the Tests page with "You do not have access to this tenant" — but the
 writes need the roles the resources demand, and a member who lacks them
-sees the results as **Failed** counts. Rules need `tenant_admin`: for
-anyone else the **Rules** checkbox of the Include row is unticked and
+sees the results as **Failed** counts. Pipelines need `tenant_admin`: for
+anyone else the **Pipelines** checkbox of the Include row is unticked and
 disabled, marked "(needs the tenant admin role)", and the rest of the
 file imports without them. Tests need `test_admin` or `tenant_admin`:
 for a Log Viewer the **Tests** checkbox is unticked and disabled, marked
@@ -169,7 +169,7 @@ inline, so a test whose body takes the file past 10 MB has to travel in a
 ZIP export, where a large body is a file of its own under `bodies/`.
 
 **Validate & Preview** parses the file and shows four tiles — **New**,
-**Changed** and **Unchanged** for tests and rules together, and
+**Changed** and **Unchanged** for tests and pipelines together, and
 **Settings**, 1 when the file carries a settings block — with a
 **Changes** list showing the field-level diff of every update; an update
 whose diff is empty counts as unchanged. The diff shows the value a
@@ -184,13 +184,23 @@ file leaves unstated show as changes to their default or to empty.
 Settings are never diffed:
 a settings block is applied whole. When nothing would change the
 preview says "Everything is up to date. No changes needed." A file that
-cannot be imported — a test or rule without a `name`, a single-file
-export whose `resource_type` is not `test`, `routing_rule` or
+cannot be imported — a test or pipeline without a `name`, a single-file
+export whose `resource_type` is not `test`, `pipeline` or
 `tenant_settings`, or a document that is not a mapping at all — lists
 its errors under "This file cannot be imported" and keeps **Apply
-Import** disabled. **Include:** checkboxes for **Tests**, **Rules** and
+Import** disabled. **Include:** checkboxes for **Tests**, **Pipelines** and
 **Settings** let you leave a group out. Nothing is written until you
 apply.
+
+### Exports from before pipelines
+
+Pipelines replaced routing rules without a compatibility layer, so an
+export written before that change cannot be imported: a single-file
+export with `resource_type: routing_rule`, or a ZIP with a `rules/`
+entry, is refused with "Routing rules were replaced by pipelines; this
+export predates that change and cannot be imported." Recreate those
+pipelines by hand, or import such a ZIP's tests and settings from a copy
+with its `rules/` folder removed.
 
 ### Choosing an import mode
 
@@ -226,17 +236,19 @@ target installation lacks the feature, and the rest of its group still
 lands; the drop is noted only in the server log, not under **Results**.
 
 **Results** shows **Created**, **Updated**, **Skipped** and **Failed** for
-tests and for rules, and for settings **Updated** and **Failed** counted
+tests and for pipelines, and for settings **Updated** and **Failed** counted
 in groups (recording, protocol, rate limits and so on), with each refused
 group's reason listed underneath, such as "connection quota: … must be
 greater than or equal to 1". A resource that fails validation is counted
 and logged without stopping the rest. Imported
-tests and rules are ordinary tests and rules afterwards — a rule still
-has to be compiled where compiled matching is in use, and a mock whose
-body arrived as a reference is stored like any other body. A rule's
-configuration overrides are gated by `rule_overrides`: imported into an
-installation without the feature, the rule lands without them, with a
-line in the server log.
+tests and pipelines are ordinary tests and pipelines afterwards — a
+pipeline still has to be compiled where compiled matching is in use, and
+a mock whose body arrived as a reference is stored like any other body.
+A step whose plugin is gated by a feature this installation lacks — a
+Configuration step without `configuration_plugin` — is dropped on
+import and the rest of the pipeline lands; the preview warns about each
+one: `Pipeline "<name>": its configuration step will not be imported
+because this installation is not licensed for it`.
 
 Over the API the same two steps are `POST
 /api/tenants/:tenant_id/import/validate` and `POST
@@ -253,7 +265,7 @@ when the file is valid and 422, preview included, when it is not; an
 unparseable file or an unsupported version answers 422 with `errors`
 alone, and so does apply for a file the preview would refuse. Apply
 returns the same counts as Results, settings included with its `errors`
-list. The Include checkboxes are the `include_tests`, `include_rules` and
+list. The Include checkboxes are the `include_tests`, `include_pipelines` and
 `include_settings` fields, `true` or `false`, each `true` when omitted so
 the default applies everything in the file; any other value answers
 `400`.

@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
       Count the rows sitting in the current tenant's default (catch-all) partitions.
 
       Returns estimated row counts per table type (http_exchanges, websocket_sessions,
-      rule_executions, etc.) for the tenant's default partitions only, using fast
+      pipeline_executions, etc.) for the tenant's default partitions only, using fast
       pg_class statistics. Rows there are never expired by retention, so a non-zero
       count is worth a look; the whole-table figures are on the Storage tab.
       """

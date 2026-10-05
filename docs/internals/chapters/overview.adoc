@@ -3,7 +3,7 @@
 
 ReactiveProxy is an HTTP proxy that records everything that passes through
 it, per tenant, and lets you act on that traffic: inspect it live, search it
-later, rewrite it with rules, answer it with mocks, assert on it with tests,
+later, rewrite it with pipelines, answer it with mocks, assert on it with tests,
 and replay it. It is one Elixir application with two kinds of network
 surface: the *data plane*, where client traffic enters and leaves, and the
 *control plane*, the web application and its APIs, where people and programs
@@ -134,8 +134,8 @@ In order, on the forward door:
 . *Authentication*. Basic credentials, the source IP, a client certificate,
   or the relay preamble resolve to a proxy user and therefore a tenant. A
   failed attempt is rate-limited per source address.
-. *Interception*. Before the request is forwarded, the tenant's routing
-  rules can rewrite it or short-circuit it, a mock can answer it without
+. *Interception*. Before the request is forwarded, the tenant's pipelines
+  can rewrite it or change how it is forwarded, a mock can answer it without
   touching the upstream, and a spy can observe it. Tests match requests by
   conditions and record assertions.
 . *Forwarding*. The request goes upstream over a pooled HTTP/1.1 connection

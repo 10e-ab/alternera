@@ -21,9 +21,9 @@ are three, each including the one before it:
 
 | Role           | Label             | In short                                                        |
 |----------------|-------------------|-----------------------------------------------------------------|
-| `log_viewer`   | **Log Viewer**    | Reads recorded traffic, rules, tests and the lists              |
+| `log_viewer`   | **Log Viewer**    | Reads recorded traffic, pipelines, tests and the lists          |
 | `test_admin`   | **Test Admin**    | Also creates and edits tests and variables                      |
-| `tenant_admin` | **Administrator** | Also routing rules and the tenant page: settings, members, proxy users, certificates |
+| `tenant_admin` | **Administrator** | Also pipelines and the tenant page: settings, members, proxy users, certificates |
 
 A role is held in two places. A **membership** gives a user account its
 role in a tenant, and an **API key** carries a role of its own, which can
@@ -48,9 +48,9 @@ roles; a dash means the surface does not offer it.
 | Read recorded traffic, search it             | Any             | Any            | Any            |
 | See [masked](recording.md#masking) values as recorded | `tenant_admin`, or **May see masked values** | the same | the same |
 | Replay an exchange                           | Any             | —              | —              |
-| Read routing rules                           | Any             | Any            | Any            |
-| Create, edit and delete routing rules        | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| Compile rules, choose the active version     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Read pipelines                               | Any             | Any            | Any            |
+| Create, edit and delete pipelines            | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
+| Compile pipelines, choose the active version | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Read tests and their executions              | Any             | Any            | Any            |
 | Create, edit and delete tests                | `test_admin`    | `test_admin`   | `test_admin`   |
 | Read variables                               | `tenant_admin`  | Any            | Any            |
@@ -65,7 +65,7 @@ roles; a dash means the surface does not offer it.
 | List members                                 | `tenant_admin`  | `tenant_admin`; anyone reads their own membership | Any |
 | Add members, change a role, remove           | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Create, activate and delete certificates     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| Export rules, tests and settings             | Any             | Any            | Any            |
+| Export pipelines, tests and settings         | Any             | Any            | Any            |
 | Apply an import                              | What each imported resource demands | What each imported resource demands | `tenant_admin` |
 | Acknowledge a notification                   | Any             | Any            | `tenant_admin` |
 | Trigger a data cleanup                       | `tenant_admin`  | —              | `tenant_admin` |
@@ -482,14 +482,14 @@ The client-side configuration — which flags to give `curl` — is on
 
 ## Pinning a version to one proxy user [pro]
 
-A tenant activates one compiled mock version, one spy version and one rule
+A tenant activates one compiled mock version, one spy version and one pipeline
 version, and every request uses them. A proxy user can override any of the
 three for its own traffic, which is what lets one client try a new version
 while everyone else stays on the current one — a canary, or a rollback for
 a single integration.
 
 The row for each [proxy user](app:/tenants/{tenant}?tenants_tab=proxy)
-carries a **Mock:**, **Spy:** and **Rule:** selector, shown only for the
+carries a **Mock:**, **Spy:** and **Pipeline:** selector, shown only for the
 types that actually have compiled versions. Each offers:
 
 | Choice | Effect for this proxy user |

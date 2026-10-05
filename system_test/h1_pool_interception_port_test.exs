@@ -228,7 +228,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     test_id = "h1-pool-rule-#{System.unique_integer([:positive])}"
 
     {:ok, rule} =
-      create_routing_rule(
+      create_pipeline(
         @tenant_id,
         %{
           name: "h1-pool-add-header-rule-#{System.unique_integer([:positive])}",
@@ -244,7 +244,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
         api_key
       )
 
-    on_exit(fn -> delete_routing_rule(@tenant_id, rule.id, api_key) end)
+    on_exit(fn -> delete_pipeline(@tenant_id, rule.id, api_key) end)
     # Wait for the proxy to pick up the new rule.
     Process.sleep(500)
 
@@ -316,7 +316,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
 
     # Rule adds an unrelated header (does NOT touch X-Port-Marker).
     {:ok, rule} =
-      create_routing_rule(
+      create_pipeline(
         @tenant_id,
         %{
           name: "h1-pool-order-rule-#{System.unique_integer([:positive])}",
@@ -350,7 +350,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
       )
 
     on_exit(fn ->
-      delete_routing_rule(@tenant_id, rule.id, api_key)
+      delete_pipeline(@tenant_id, rule.id, api_key)
       delete_test(@tenant_id, mock.id, api_key)
     end)
 
@@ -457,24 +457,24 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
   # Helpers (mirror streaming_mock_url_match_test.exs)
   # ------------------------------------------------------------------
 
-  defp create_routing_rule(tenant_id, attrs, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp create_pipeline(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     body =
       Jason.encode!(%{
         data: %{
-          type: "routing_rule",
-          attributes: Map.put(attrs, :tenant_id, tenant_id)
+          type: "pipeline",
+          attributes: attrs |> SystemTestHelper.with_steps() |> Map.put(:tenant_id, tenant_id)
         }
       })
 
     case Req.post(url, body: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
-        rule_id = get_in(response_body, ["data", "id"])
+        pipeline_id = get_in(response_body, ["data", "id"])
         # Invalidate the routing-rules cache on the proxy via the admin API
         # so the new rule is picked up without waiting for a cache TTL.
-        invalidate_routing_rules_cache(tenant_id, api_key)
-        {:ok, %{id: rule_id}}
+        invalidate_pipelines_cache(tenant_id, api_key)
+        {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
         Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(body)}")
@@ -486,16 +486,16 @@ defmodule ReactiveProxy.SystemTest.H1PoolInterceptionPortTest do
     end
   end
 
-  defp delete_routing_rule(tenant_id, rule_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+  defp delete_pipeline(tenant_id, pipeline_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
     Req.delete(url, headers: auth_headers(api_key))
-    invalidate_routing_rules_cache(tenant_id, api_key)
+    invalidate_pipelines_cache(tenant_id, api_key)
     :ok
   end
 
-  defp invalidate_routing_rules_cache(tenant_id, api_key) do
+  defp invalidate_pipelines_cache(tenant_id, api_key) do
     Req.post(
-      "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/system/invalidate-routing-rules-cache",
+      "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/system/invalidate-pipelines-cache",
       body: Jason.encode!(%{tenant_id: tenant_id}),
       headers: [
         {"authorization", "Bearer #{api_key}"},

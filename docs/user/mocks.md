@@ -52,7 +52,7 @@ Normal 51–150, Low above 150) and **Type** (Mocks or Spies). The table
 shows **Name / Description**, **Type**, **Priority**, **Executions** (how
 often the test matched) and **Status**, which toggles the test when
 clicked. The **Tree** view groups tests by label keys, as the
-[rules list](writing-rules.md#the-rules-list) does.
+[pipelines list](pipelines.md#the-pipelines-list) does.
 
 Expanding a row shows the test's **ID**, labels and **Match
 Conditions**, plus any pending update from the
@@ -80,7 +80,7 @@ request: see [Body conditions](tests.md#body-conditions).
 
 Enabled tests are tried in **Priority** order (lowest number first,
 then creation order) and the first match wins. Matching runs after
-[routing rules](writing-rules.md#order-and-versions), so a rule that
+[pipelines](pipelines.md#order-and-continue), so a pipeline that
 rewrites the host changes what the mock sees. When the tenant has
 compiled tests active, the same conditions are matched by a generated
 module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
@@ -236,8 +236,8 @@ which of the two a `mock,spy` request creates.
 Matching a request against a tenant's tests normally means walking them and
 evaluating conditions one at a time. Compiling turns them into a generated
 Elixir module instead, so the BEAM's own pattern matcher does the work and a
-hundred tests cost about what one does. It is gated by the `compiled_rules`
-licensing feature, the same one that covers compiled routing rules; without
+hundred tests cost about what one does. It is gated by the `compiled_tests`
+licensing feature (compiled pipelines have their own, `compiled_pipelines`); without
 it the compile controls are not shown and a tenant runs interpreted, which
 is the default and needs no setup. A version that was active when a licence lapsed
 keeps serving. While a mock or spy version is active its row stays, with

@@ -53,7 +53,7 @@ defmodule ReactiveProxyWeb.ImportController do
   Apply an import with the specified mode (`create_only` when omitted; an
   unrecognised `import_mode` is a 400).
 
-  `import_mode` decides what happens to a test or rule the file matches (by
+  `import_mode` decides what happens to a test or pipeline the file matches (by
   exported id, then by name); a record the tenant does not have yet is
   created in every mode:
 
@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.ImportController do
     field the file does not state is reset to its default or cleared, bodies
     included.
 
-  `include_tests`, `include_rules` and `include_settings` (`true`/`false`,
+  `include_tests`, `include_pipelines` and `include_settings` (`true`/`false`,
   each defaulting to `true`) pick which parts of the file are applied. The
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
@@ -113,7 +113,7 @@ defmodule ReactiveProxyWeb.ImportController do
 
   @include_params [
     {"include_tests", :include_tests},
-    {"include_rules", :include_rules},
+    {"include_pipelines", :include_pipelines},
     {"include_settings", :include_settings}
   ]
 

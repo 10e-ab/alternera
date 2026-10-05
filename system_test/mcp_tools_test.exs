@@ -241,16 +241,16 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
   # ============================================================================
 
   describe "MCP Rule Compilation Tools" do
-    test "get_compilation_status returns status", %{api_key: api_key} do
-      resp = mcp_call("get_compilation_status", %{}, api_key)
+    test "get_pipelines_compilation_status returns status", %{api_key: api_key} do
+      resp = mcp_call("get_pipelines_compilation_status", %{}, api_key)
       data = assert_mcp_success(resp)
 
       assert is_map(data)
       assert Map.has_key?(data, "status")
     end
 
-    test "deactivate_rules works", %{api_key: api_key} do
-      resp = mcp_call("deactivate_rules", %{}, api_key)
+    test "deactivate_compiled_pipelines works", %{api_key: api_key} do
+      resp = mcp_call("deactivate_compiled_pipelines", %{}, api_key)
       data = assert_mcp_success(resp)
       assert is_map(data)
     end
@@ -420,8 +420,8 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       assert is_list(data["messages"])
     end
 
-    test "search_rule_executions with hours", %{api_key: api_key} do
-      resp = mcp_call("search_rule_executions", %{hours: 24}, api_key)
+    test "search_pipeline_executions with hours", %{api_key: api_key} do
+      resp = mcp_call("search_pipeline_executions", %{hours: 24}, api_key)
       data = assert_mcp_success(resp)
 
       assert is_map(data)
@@ -526,9 +526,9 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       end)
     end
 
-    test "search_rule_executions filters by success", %{api_key: api_key} do
+    test "search_pipeline_executions filters by success", %{api_key: api_key} do
       resp =
-        mcp_call("search_rule_executions", %{hours: 24, success: true}, api_key)
+        mcp_call("search_pipeline_executions", %{hours: 24, success: true}, api_key)
 
       data = assert_mcp_success(resp)
       assert is_list(data["executions"])
@@ -538,9 +538,9 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       end)
     end
 
-    test "search_rule_executions filters by method", %{api_key: api_key} do
+    test "search_pipeline_executions filters by method", %{api_key: api_key} do
       resp =
-        mcp_call("search_rule_executions", %{hours: 24, method: "GET"}, api_key)
+        mcp_call("search_pipeline_executions", %{hours: 24, method: "GET"}, api_key)
 
       data = assert_mcp_success(resp)
       assert is_list(data["executions"])
@@ -781,8 +781,8 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
   # ============================================================================
 
   describe "MCP Existing Tools" do
-    test "list_rules returns rules", %{api_key: api_key} do
-      resp = mcp_call("list_rules", %{}, api_key)
+    test "list_pipelines returns rules", %{api_key: api_key} do
+      resp = mcp_call("list_pipelines", %{}, api_key)
       data = assert_mcp_success(resp)
 
       assert is_map(data)
@@ -1059,8 +1059,8 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
       assert is_list(data["tests"])
     end
 
-    test "list_rules works with string-encoded input", %{api_key: api_key} do
-      resp = mcp_call_string_input("list_rules", %{limit: 5}, api_key)
+    test "list_pipelines works with string-encoded input", %{api_key: api_key} do
+      resp = mcp_call_string_input("list_pipelines", %{limit: 5}, api_key)
       data = assert_mcp_success(resp)
       assert is_list(data["rules"])
     end

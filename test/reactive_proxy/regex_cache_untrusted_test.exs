@@ -24,11 +24,11 @@ defmodule ReactiveProxy.RegexCacheUntrustedTest do
       pattern = "untrusted#{System.unique_integer([:positive])}"
 
       assert {:ok, false} = RegexCache.match_untrusted(pattern, "subject")
-      assert :ets.lookup(:routing_rules_cache, {:regex, pattern, ""}) == []
+      assert :ets.lookup(:pipelines_cache, {:regex, pattern, ""}) == []
 
       # The cached entry point does keep its patterns.
       assert {:ok, _regex} = RegexCache.compile(pattern)
-      assert [{_key, _regex}] = :ets.lookup(:routing_rules_cache, {:regex, pattern, ""})
+      assert [{_key, _regex}] = :ets.lookup(:pipelines_cache, {:regex, pattern, ""})
     end
   end
 end

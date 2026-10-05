@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Search.Timeline do
   dictionary — so timeline queries went to the real `SearchRepo` while the rest
   of the test ran against the sandboxed `Repo`, and only stayed visible because
   `DataCase` checked `SearchRepo` into the sandbox too. Same escape hatch as
-  `RoutingRuleEngine.traffic_repo/0`.
+  `Pipelines.Engine.traffic_repo/0`.
   """
   def repo, do: Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
 

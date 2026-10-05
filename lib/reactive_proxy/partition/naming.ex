@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Partition.Naming do
   - `:http_exchanges` - HTTP request/response pairs
   - `:websocket_sessions` - WebSocket connection sessions
   - `:websocket_messages` - Individual WebSocket messages
-  - `:rule_executions` - Routing rule execution logs
+  - `:pipeline_executions` - Pipeline execution logs
   - `:test_executions` - Test execution logs
   - `:passthrough_stats` - Passthrough statistics
   - `:certificate_errors` - SSL certificate errors
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Partition.Naming do
           :http_exchanges
           | :websocket_sessions
           | :websocket_messages
-          | :rule_executions
+          | :pipeline_executions
           | :test_executions
           | :passthrough_stats
           | :certificate_errors
@@ -61,9 +61,9 @@ defmodule ReactiveProxy.Partition.Naming do
       prefix: "ws_messages",
       storage_subdir: "websocket"
     },
-    rule_executions: %{
-      parent_table: "rule_executions",
-      prefix: "rule_exec",
+    pipeline_executions: %{
+      parent_table: "pipeline_executions",
+      prefix: "pipeline_exec",
       storage_subdir: nil
     },
     test_executions: %{
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Partition.Naming do
     "http_exchanges" => :http_exchanges,
     "ws_sessions" => :websocket_sessions,
     "ws_messages" => :websocket_messages,
-    "rule_exec" => :rule_executions,
+    "pipeline_exec" => :pipeline_executions,
     "test_exec" => :test_executions,
     "pass_stats" => :passthrough_stats,
     "cert_errors" => :certificate_errors,
@@ -160,8 +160,8 @@ defmodule ReactiveProxy.Partition.Naming do
       iex> Naming.table_prefix(:websocket_sessions)
       "ws_sessions"
 
-      iex> Naming.table_prefix(:rule_executions)
-      "rule_exec"
+      iex> Naming.table_prefix(:pipeline_executions)
+      "pipeline_exec"
   """
   @spec table_prefix(table_type()) :: String.t()
   def table_prefix(table_type) when is_atom(table_type) do
@@ -474,7 +474,7 @@ defmodule ReactiveProxy.Partition.Naming do
   @doc """
   Returns the file storage path for a tenant and week for a specific table type.
 
-  Returns nil for table types that don't use file storage (websocket_sessions, rule_executions).
+  Returns nil for table types that don't use file storage (websocket_sessions, pipeline_executions).
 
   ## Examples
 

@@ -143,7 +143,7 @@ Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on — or, after a licence lapse, while a
+With the `compiled_tests` gate on — or, after a licence lapse, while a
 compiled version is still active, when they only
 [switch back](mocks.md#compiled-mocks-and-spies) — two rows above the
 [list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
@@ -374,7 +374,7 @@ response without the header is left alone.
    `Reactive-Proxy-Test-Executed: true`.
 5. To refresh the recordings later, run once with
    `REACTIVE-PROXY-TEST-UPDATE: mock`.
-6. With `compiled_rules`, **Compile Mocks** and **Activate** the version
+6. With `compiled_tests`, **Compile Mocks** and **Activate** the version
    for a large suite ([compiling a version](mocks.md#compiling-a-version));
    remember to recompile after step 5.
 

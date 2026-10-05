@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
-  # Request body transformations of routing rules on the H1 codec: with the
+  # Request body transformations of pipelines on the H1 codec: with the
   # tenant's `body_transformations_enabled` on, the body of a request a rule
   # with a `body` transformation fired for is read, rewritten and forwarded
   # with a new Content-Length (`BodyRewrite`). Tests are matched on the body
@@ -11,12 +11,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
@@ -56,8 +55,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   defp body_condition(needle),
     do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
 
-  defp create_rule(tenant, conditions, transformations) do
-    insert_routing_rule(%{
+  defp create_pipeline(tenant, conditions, transformations) do
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -68,9 +67,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       request_transformations: transformations
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
   defp create_mock(tenant, conditions, response) do
@@ -245,7 +244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     test "the body goes through untouched; the rule's other transformations apply", %{
       tenant: tenant
     } do
-      create_rule(tenant, [path_condition("/orders")], [
+      create_pipeline(tenant, [path_condition("/orders")], [
         %{"type" => "headers", "add" => %{"x-ruled" => "yes"}},
         body_op("append", %{"value" => "!"})
       ])
@@ -261,7 +260,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
   describe "body transformations on" do
     test "a text transformation is forwarded with a new Content-Length", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => " world"})])
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => " world"})
+      ])
 
       tenant = allow_transformations(tenant)
 
@@ -289,7 +290,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "a chunked body is forwarded with a Content-Length instead", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [
+      create_pipeline(tenant, [path_condition("/orders")], [
         body_op("json_set", %{"field" => "kind", "value" => ~s("rewritten")})
       ])
 
@@ -309,7 +310,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "a compressed body is decoded, rewritten and compressed again", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [
+      create_pipeline(tenant, [path_condition("/orders")], [
         body_op("json_remove", %{"field" => "secret"})
       ])
 
@@ -329,7 +330,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "a body over the cap goes through untouched", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
       body = String.duplicate("x", 32)
 
@@ -343,7 +344,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     test "a JSON transformation of a body that is not JSON leaves it as it is", %{
       tenant: tenant
     } do
-      create_rule(tenant, [path_condition("/orders")], [
+      create_pipeline(tenant, [path_condition("/orders")], [
         body_op("json_set", %{"field" => "a", "value" => "1"})
       ])
 
@@ -354,7 +355,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "a request the rule does not match is not read", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant)
 
       assert post(tenant, "/invoices", "hello") == "upstream"
@@ -362,7 +363,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "tests are matched on the body the client sent", %{tenant: tenant} do
-      create_rule(tenant, [path_condition("/orders")], [body_op("replace", %{"value" => "other"})])
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("replace", %{"value" => "other"})
+      ])
 
       create_mock(
         tenant,

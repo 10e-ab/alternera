@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
   alias ReactiveProxy.MaskingAccess
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestMasking
   require Ash.Query
@@ -41,12 +41,12 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
     end
 
-    action :list_rule_versions, :map do
-      description "List version history for a specific routing rule."
+    action :list_pipeline_versions, :map do
+      description "List version history for a specific pipeline."
 
-      argument :rule_id, :uuid do
+      argument :pipeline_id, :uuid do
         allow_nil? false
-        description "UUID of the routing rule"
+        description "UUID of the pipeline"
       end
 
       argument :limit, :integer do
@@ -57,8 +57,8 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       run fn input, context ->
         if version_history_licensed?() do
           list_versions(
-            ReactiveProxy.RoutingRules.RoutingRule.Version,
-            input.arguments.rule_id,
+            ReactiveProxy.Pipelines.Pipeline.Version,
+            input.arguments.pipeline_id,
             context.tenant,
             input.arguments.limit
           )
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
 
       argument :resource_type, :string do
         allow_nil? false
-        description "Resource type: 'test', 'rule', or 'settings'"
+        description "Resource type: 'test', 'pipeline', or 'settings'"
       end
 
       run fn input, context ->
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
           version_module =
             case input.arguments.resource_type do
               "test" -> ReactiveProxy.Testing.Test.Version
-              "rule" -> ReactiveProxy.RoutingRules.RoutingRule.Version
+              "pipeline" -> ReactiveProxy.Pipelines.Pipeline.Version
               "settings" -> ReactiveProxy.Accounts.Tenant.Version
               _ -> nil
             end
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
               context.tenant
             )
           else
-            {:error, "Invalid resource_type. Use 'test', 'rule', or 'settings'."}
+            {:error, "Invalid resource_type. Use 'test', 'pipeline', or 'settings'."}
           end
         else
           version_history_unlicensed()
@@ -164,27 +164,27 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       end
     end
 
-    action :export_rule, :map do
-      description "Export a single routing rule as YAML."
+    action :export_pipeline, :map do
+      description "Export a single pipeline as YAML."
 
-      argument :rule_id, :uuid do
+      argument :pipeline_id, :uuid do
         allow_nil? false
       end
 
       run fn input, context ->
         tenant_id = context.tenant
 
-        case Ash.get(RoutingRule, input.arguments.rule_id,
+        case Ash.get(Pipeline, input.arguments.pipeline_id,
                authorize?: false,
                tenant: tenant_id
              ) do
           {:ok, rule} ->
-            yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
+            yaml = rule |> Exporter.export_pipeline() |> Exporter.to_yaml()
             {:ok, %{yaml: yaml, name: rule.name}}
 
           {:error, error} ->
-            Logger.error("MCP export_rule failed: #{inspect(error)}")
-            {:error, "Rule not found"}
+            Logger.error("MCP export_pipeline failed: #{inspect(error)}")
+            {:error, "Pipeline not found"}
         end
       end
     end
@@ -208,20 +208,20 @@ defmodule ReactiveProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, rules, and settings as a ZIP archive. Returns base64-encoded content."
+      description "Export all tests, pipelines, and settings as a ZIP archive. Returns base64-encoded content."
 
       run fn _input, context ->
         tenant_id = context.tenant
 
         with {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false),
              {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
-             {:ok, rules} <- Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
+             {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant, scope: scope) do
             {:ok, zip_binary} ->
               {:ok,
-               %{data: Base.encode64(zip_binary), tests: length(tests), rules: length(rules)}}
+               %{data: Base.encode64(zip_binary), tests: length(tests), pipelines: length(rules)}}
 
             {:error, reason} ->
               {:error, "Export failed: #{reason}"}
@@ -245,7 +245,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       argument :mode, :string do
         allow_nil? false
 
-        description "What to do with a test or rule the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
+        description "What to do with a test or pipeline the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
 
         default "create_only"
       end
@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
       argument :mode, :string do
         allow_nil? false
 
-        description "What to do with a test or rule the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
+        description "What to do with a test or pipeline the file matches (new records are created in every mode): 'create_only' skips it, 'update_existing' merges only the fields the file states into it, 'overwrite_all' replaces it with the file's version (a field the file does not state is reset to its default or cleared, bodies included)"
 
         default "create_only"
       end
@@ -288,9 +288,9 @@ defmodule ReactiveProxy.Mcp.VersionTools do
         description "Apply the tests the file contains (default true)"
       end
 
-      argument :include_rules, :boolean do
+      argument :include_pipelines, :boolean do
         default true
-        description "Apply the routing rules the file contains (default true)"
+        description "Apply the pipelines the file contains (default true)"
       end
 
       argument :include_settings, :boolean do
@@ -309,7 +309,7 @@ defmodule ReactiveProxy.Mcp.VersionTools do
             Importer.apply_import(data, tenant_id, mode,
               actor: actor,
               include_tests: input.arguments.include_tests,
-              include_rules: input.arguments.include_rules,
+              include_pipelines: input.arguments.include_pipelines,
               include_settings: input.arguments.include_settings
             )
 
@@ -332,11 +332,11 @@ defmodule ReactiveProxy.Mcp.VersionTools do
     # Reads (history, diffs, exports, archive validation): any tenant role.
     policy action([
              :list_test_versions,
-             :list_rule_versions,
+             :list_pipeline_versions,
              :list_settings_versions,
              :compare_versions,
              :export_test,
-             :export_rule,
+             :export_pipeline,
              :export_settings,
              :export_all,
              :import_validate

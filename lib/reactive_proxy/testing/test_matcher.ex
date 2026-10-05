@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @moduledoc """
   Pattern matching logic for tests.
   Handles both header-based and condition-based matching.
-  Reuses patterns from RoutingRuleMatcher for consistency.
+  Reuses patterns from Pipelines.Matcher for consistency.
 
   Supports variable substitution in condition values using `{{VARIABLE}}` syntax.
   Variables are loaded from the test's configured environment (if any) plus global variables.
@@ -19,8 +19,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
 
   require Logger
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.Testing.{ConditionEvaluator, TestsRuntime, VariableSubstitutor}
 
   # Header names for test identification (normalized to uppercase for comparison)
@@ -904,7 +904,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     %{
       type: "proxy_user",
       expected: Map.get(condition, "value"),
-      actual: RoutingRuleMatcher.request_proxy_user_id(request)
+      actual: Pipelines.Matcher.request_proxy_user_id(request)
     }
   end
 

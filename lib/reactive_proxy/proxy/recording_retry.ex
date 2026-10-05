@@ -375,7 +375,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   Both failure classes of `insert_with_retry/3` mean the same thing to an
   operator — this row is gone — so they are reported the same way, from one
   place, rather than re-worded at each writer. `what` names the write
-  ("test execution insert", "insert of 3 rule executions for exchange …").
+  ("test execution insert", "insert of 3 pipeline executions for exchange …").
 
   Never silent: a lost recording row is always error level
   (docs/WS_RECORDER_DROP_RETHINK.md).

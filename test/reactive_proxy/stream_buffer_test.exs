@@ -524,7 +524,7 @@ defmodule ReactiveProxy.StreamBufferTest do
       assert Map.has_key?(stats, :http_exchanges)
       assert Map.has_key?(stats, :websocket_messages)
       assert Map.has_key?(stats, :certificate_errors)
-      assert Map.has_key?(stats, :rule_executions)
+      assert Map.has_key?(stats, :pipeline_executions)
       assert Map.has_key?(stats, :passthrough_stats)
     end
 

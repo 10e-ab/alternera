@@ -1,0 +1,697 @@
+defmodule ReactiveProxy.Pipelines.Engine do
+  @moduledoc """
+  Evaluates pipelines for incoming proxy requests and writes their
+  execution rows. Evaluation runs in the caller's process; the GenServer
+  only invalidates the pipeline cache on pipeline changes and keeps statistics.
+  """
+
+  use GenServer
+  require Logger
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.RecordingRetry
+  alias ReactiveProxy.Proxy.RecordingTasks
+  alias ReactiveProxy.TrafficRepo
+
+  # Default server name
+  @default_server __MODULE__
+
+  # Process dictionary key for test isolation
+  @pdict_server_key :pipelines_engine_server
+
+  # Client API
+
+  @doc """
+  How this process reaches its engine: the registered name of the
+  application-wide singleton, or — inside a test that called
+  `start_test_instance/1` — the pid of that test's own instance. Either is a
+  valid `GenServer` destination.
+  """
+  def server_name do
+    Process.get(@pdict_server_key, @default_server)
+  end
+
+  @doc """
+  Starts a test-specific instance of the Pipelines.Engine.
+
+  This creates an isolated GenServer instance for async tests, using the shared
+  ETS tables (which use tenant-scoped keys) but with its own process and state.
+
+  The caller's process dictionary is updated to use this instance for all
+  subsequent calls to server_name/0.
+
+  ## Example
+
+      setup do
+        {:ok, pid} = Pipelines.Engine.start_test_instance(self())
+        on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+        :ok
+      end
+  """
+  def start_test_instance(test_pid) when is_pid(test_pid) do
+    # Started WITHOUT a registered name — the pid is the identity. A hashed
+    # per-test name minted an atom per test and could collide with a live
+    # instance, failing the setup with `{:error, {:already_started, _}}`.
+    result = GenServer.start_link(__MODULE__, test_mode: true, test_pid: test_pid)
+
+    case result do
+      {:ok, gen_server_pid} ->
+        # Point the calling process at this instance for every later
+        # server_name/0, and let the instance reach the test's sandbox.
+        Process.put(@pdict_server_key, gen_server_pid)
+
+        try do
+          Sandbox.allow(ReactiveProxy.Repo, test_pid, gen_server_pid)
+          Sandbox.allow(ReactiveProxy.TrafficRepo, test_pid, gen_server_pid)
+        rescue
+          _ -> :ok
+        end
+
+      _ ->
+        :ok
+    end
+
+    result
+  end
+
+  @doc """
+  Starts the pipeline engine.
+  """
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @doc """
+  Applies pipelines to a request for a given tenant, in the caller's
+  process. Returns `{:ok, request, applied_pipelines}`; `applied_pipelines` is `[]`
+  when nothing matched.
+
+  Fast path: checks if any rule's host_pattern matches this host before evaluating.
+  This avoids rule evaluation for hosts that don't match any rule's host_pattern.
+  """
+  def apply_pipelines(request, tenant_id, opts \\ []) do
+    host = request[:host]
+    start_time = System.monotonic_time(:microsecond)
+
+    # Fast path: check if ANY rule has a host_pattern that matches this host
+    # This is checked directly via ETS (concurrent read)
+    case Pipelines.Evaluator.has_pipelines_for_host?(tenant_id, host) do
+      :no_pipelines ->
+        # Fast path: no rule's host_pattern matches - skip evaluation entirely
+        evaluation_time = System.monotonic_time(:microsecond) - start_time
+
+        tracked_request =
+          Map.merge(request, %{
+            compiled_pipelines_version: nil,
+            pipeline_evaluation_time_us: evaluation_time,
+            pipeline_evaluation_mode: :no_host_pipelines,
+            record_execution: true
+          })
+
+        {:ok, tracked_request, []}
+
+      _has_rules_or_not_cached ->
+        # There are rules for this host - evaluate directly
+        # HTTP/2 pools have their own backpressure (queue wait, retry logic)
+        # so we don't need admission control here
+        do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+    end
+  end
+
+  @doc """
+  Applies pipelines and returns an explicit `ForwardingDecision` per
+  contract `specs/021-implement-a-byte/contracts/internal-modules.md` §
+  RuleEngine. Used by the byte-faithful forwarding path (FR-013) to detect
+  whether rules left the request untouched.
+
+  Returns one of:
+    - `{:unchanged, tracked_request, applied_pipelines}` — no rules matched or
+      rules were read-only. `tracked_request` carries the engine's
+      bookkeeping (`:pipeline_evaluation_mode`, `:pipeline_evaluation_time_us`,
+      `:compiled_pipelines_version`, `:record_execution`) even when no rule
+      mutation happened, so the recorder can still surface "engine ran in
+      mode X". `applied_pipelines` is `[]` in this case.
+    - `{:transformed, transformed_request, applied_pipelines}` — rules
+      mutated the request. `applied_pipelines` is the list of rules that
+      fired (used by the recorder to populate `applied_pipeline_ids`).
+
+  A rule never answers a request itself — no transformation produces a
+  response; serving without an upstream is what mocks are for.
+  """
+  @spec apply_with_decision(map, term, keyword()) ::
+          {:unchanged, map, [map]} | {:transformed, map, [map]}
+  def apply_with_decision(request, tenant_id, opts \\ []) do
+    case apply_pipelines(request, tenant_id, opts) do
+      {:ok, transformed, applied_pipelines}
+      when applied_pipelines == [] ->
+        {:unchanged, transformed, []}
+
+      {:ok, transformed, applied_pipelines} ->
+        if transformed_equivalent?(transformed, request) do
+          {:unchanged, transformed, applied_pipelines}
+        else
+          {:transformed, transformed, applied_pipelines}
+        end
+    end
+  end
+
+  # The engine annotates `transformed` with bookkeeping fields
+  # (`:pipeline_evaluation_mode`, `:pipeline_evaluation_time_us`, etc.) that the
+  # original `request` doesn't have, so `transformed == request` is
+  # almost never true even when no semantically-meaningful change
+  # happened. Compare only the fields the wire form is derived from.
+  @pipeline_meta_fields [
+    :compiled_pipelines_version,
+    :pipeline_evaluation_time_us,
+    :pipeline_evaluation_mode,
+    :record_execution,
+    :pipelines_applied,
+    :matching_pipelines,
+    :directives
+  ]
+
+  defp transformed_equivalent?(transformed, request) do
+    Map.drop(transformed, @pipeline_meta_fields) == Map.drop(request, @pipeline_meta_fields)
+  end
+
+  # Direct rule evaluation without GenServer serialization
+  # This is the hot path - must be fast and concurrent
+  defp do_apply_pipelines_direct(request, tenant_id, start_time, opts) do
+    metadata = %{
+      tenant_id: tenant_id,
+      request_method: request[:method],
+      request_host: request[:host]
+    }
+
+    # Emit telemetry start event
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :apply, :start],
+      %{system_time: System.system_time()},
+      metadata
+    )
+
+    # Only the interpreted path consumes this rule list — compiled evaluation
+    # matches against rules baked into the module. Resolving the mode first
+    # (an ETS read) lets compiled requests skip the fetch entirely, including
+    # the DB read + compile_pipeline/1 pass on a cache miss.
+    rules =
+      if interpreted?(tenant_id, opts) do
+        cache_start = System.monotonic_time(:microsecond)
+        {rules, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
+        cache_duration = System.monotonic_time(:microsecond) - cache_start
+
+        # Emit cache telemetry
+        :telemetry.execute(
+          [:reactive_proxy, :pipelines, :cache, if(cache_hit?, do: :hit, else: :miss)],
+          %{duration: cache_duration, pipelines_count: length(rules)},
+          metadata
+        )
+
+        # Update cache stats via cast (non-blocking)
+        GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
+
+        rules
+      end
+
+    # Find matching rules and apply transformations
+    case process_request_direct(request, rules, tenant_id, start_time, opts) do
+      {:ok, transformed_request, applied_pipelines} ->
+        # Calculate total duration
+        total_duration = System.monotonic_time(:microsecond) - start_time
+
+        # Emit telemetry stop event
+        :telemetry.execute(
+          [:reactive_proxy, :pipelines, :apply, :stop],
+          %{
+            duration: total_duration,
+            pipelines_matched: length(applied_pipelines),
+            transformed: request != transformed_request
+          },
+          Map.put(metadata, :pipeline_ids, Enum.map(applied_pipelines, & &1.id))
+        )
+
+        # Update stats via cast (non-blocking)
+        GenServer.cast(server_name(), {:update_request_stats, applied_pipelines != []})
+
+        {:ok, transformed_request, applied_pipelines}
+    end
+  end
+
+  # Whether this request will be evaluated by the interpreted matcher, and so
+  # actually needs the tenant's rule list. Mode resolution is a cached ETS
+  # read; Pipelines.Evaluator.evaluate/4 resolves it again (another cached read) and
+  # remains the authority — a mode change racing between the two calls only
+  # means an unnecessary fetch or a nil list, and evaluate_interpreted/4 falls
+  # back to loading the rules itself when handed nil.
+  defp interpreted?(tenant_id, opts) do
+    Pipelines.Evaluator.get_evaluation_mode(
+      tenant_id,
+      Keyword.get(opts, :compiled_version_override)
+    ) ==
+      :interpreted
+  end
+
+  # Get rules directly from ETS cache without GenServer
+  # Returns {rules, cache_hit?}
+  defp get_tenant_pipelines_direct(tenant_id) do
+    case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
+      [{{^tenant_id, :pipelines}, rules}] ->
+        # Cache hit
+        {rules, true}
+
+      [] ->
+        # Cache miss - fetch and cache rules
+        # Use GenServer cast to avoid blocking, but do the fetch inline for this request
+        rules = fetch_pipelines_inline(tenant_id)
+        # Cache for future requests (this is safe - duplicate inserts just overwrite)
+        prepared = Enum.map(rules, &compile_pipeline/1)
+        :ets.insert(:pipelines_cache, {{tenant_id, :pipelines}, prepared})
+        {prepared, false}
+    end
+  end
+
+  # Fetch rules inline (called on cache miss)
+  defp fetch_pipelines_inline(tenant_id) do
+    case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, rules} ->
+        rules
+
+      {:error, error} ->
+        Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
+        []
+
+      rules when is_list(rules) ->
+        rules
+    end
+  end
+
+  # Evaluate and attach the execution data the recorder writes.
+  defp process_request_direct(request, rules, tenant_id, start_time, opts) do
+    case Pipelines.Evaluator.evaluate(request, tenant_id, rules, opts) do
+      {:ok, evaluated_request, applied_pipelines} ->
+        execution_time_us = System.monotonic_time(:microsecond) - start_time
+
+        {transformed_request, applied_rules_with_execution} =
+          with_execution_data(
+            evaluated_request,
+            applied_pipelines,
+            request,
+            tenant_id,
+            execution_time_us
+          )
+
+        {:ok, transformed_request, applied_rules_with_execution}
+    end
+  end
+
+  @doc """
+  Clears the cache for a specific tenant or all tenants.
+  """
+  def clear_cache(tenant_id \\ :all) do
+    GenServer.cast(server_name(), {:clear_cache, tenant_id})
+  end
+
+  @doc """
+  Gets statistics about rule processing.
+  """
+  def get_stats do
+    GenServer.call(server_name(), :get_stats)
+  end
+
+  # Server Callbacks
+
+  @impl true
+  def init(opts) do
+    test_mode = Keyword.get(opts, :test_mode, false)
+
+    state = %{
+      stats: %{
+        requests_processed: 0,
+        pipelines_applied: 0,
+        cache_hits: 0,
+        cache_misses: 0,
+        errors: 0
+      },
+      # Track test mode for conditional behavior
+      test_mode: test_mode
+    }
+
+    # In test mode, skip the PubSub subscription
+    unless test_mode do
+      # Subscribe to pipeline changes for cache invalidation
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:changes")
+
+      Logger.info("Pipelines.Engine started")
+    end
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call(:get_stats, _from, state) do
+    {:reply, state.stats, state}
+  end
+
+  @impl true
+  def handle_cast({:clear_cache, tenant_id}, state) do
+    Pipelines.clear_cache(tenant_id)
+    {:noreply, state}
+  end
+
+  # Non-blocking stats update for cache hits/misses
+  @impl true
+  def handle_cast({:update_cache_stats, cache_hit?}, state) do
+    new_state = update_cache_stats(state, cache_hit?)
+    {:noreply, new_state}
+  end
+
+  # Non-blocking stats update for request processing
+  @impl true
+  def handle_cast({:update_request_stats, pipelines_applied?}, state) do
+    state = update_in(state.stats.requests_processed, &(&1 + 1))
+
+    state =
+      if pipelines_applied?, do: update_in(state.stats.pipelines_applied, &(&1 + 1)), else: state
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:pipeline_changed, tenant_id}, state) do
+    Logger.debug("Pipeline changed for tenant #{tenant_id}, invalidating cache")
+
+    # Clear ETS cache for this tenant (both key formats)
+    :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+    :ets.delete(:pipelines_cache, tenant_id)
+
+    # Clear compiled pattern cache for this tenant using select_delete for better performance
+    # Match spec: delete all entries where key is {:pattern, tenant_id, _}
+    match_spec = [
+      {{{:pattern, :"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+    ]
+
+    :ets.select_delete(:pipelines_cache, match_spec)
+
+    # Invalidate host pipelines cache for this tenant
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+
+    # Emit telemetry event for cache invalidation
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :cache, :invalidated],
+      %{tenant_id: tenant_id},
+      %{reason: :pipeline_changed}
+    )
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_info({:pipelines_deleted, tenant_id}, state) do
+    Logger.debug("All pipelines deleted for tenant #{tenant_id}, clearing cache")
+
+    # Clear everything for this tenant
+    :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+    :ets.match_delete(:pipelines_cache, {{:pattern, tenant_id, :_}, :_})
+
+    # Invalidate host pipelines cache for this tenant
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :cache, :invalidated],
+      %{tenant_id: tenant_id},
+      %{reason: :pipelines_deleted}
+    )
+
+    {:noreply, state}
+  end
+
+  # Private Functions
+
+  # One cache entry: the pipeline as a map, its host pattern compiled, and its
+  # steps prepared once (`Runner.prepare/2`, which logs any step that cannot
+  # run) so the interpreted request path never re-reads stored settings.
+  defp compile_pipeline(pipeline) do
+    pipeline
+    |> Map.from_struct()
+    |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
+    |> Map.update!(
+      :steps,
+      &Runner.prepare(&1, %{
+        tenant_id: pipeline.tenant_id,
+        pipeline_id: pipeline.id,
+        pipeline_name: pipeline.name
+      })
+    )
+  end
+
+  # The changed request and, per applied pipeline, the execution row the
+  # recorder writes. One implementation behind both entry points.
+  #
+  # `execution_time_us` is the whole engine window (host check, pipeline-list
+  # lookup when interpreted, mode resolution, evaluation), not just the
+  # evaluation `Pipelines.Evaluator` timed; it replaces
+  # `pipeline_evaluation_time_us` on the request because that is what the
+  # monitor shows per exchange. It is repeated on every row of a cascade.
+  #
+  # `summary.steps` is one entry per step: its plugin, its outcome
+  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`) and the
+  # plugin's own summary. A failed step makes the row `success: false` and
+  # puts the first failure in `error_message`.
+  defp with_execution_data(
+         evaluated_request,
+         applied_pipelines,
+         request,
+         tenant_id,
+         execution_time_us
+       ) do
+    transformed_request =
+      Map.put(evaluated_request, :pipeline_evaluation_time_us, execution_time_us)
+
+    evaluation_time_us = evaluated_request[:pipeline_evaluation_time_us]
+    evaluation_mode = evaluated_request[:pipeline_evaluation_mode]
+
+    applied_pipelines_with_execution =
+      Enum.with_index(applied_pipelines, fn pipeline, index ->
+        outcomes = Map.get(pipeline, :step_outcomes, [])
+        failure = Enum.find(outcomes, &(&1.outcome == :failed))
+
+        summary = %{
+          steps: Enum.map(outcomes, &step_summary/1),
+          cascaded: length(applied_pipelines) > 1,
+          pipeline_order: index,
+          engine_time_us: execution_time_us,
+          evaluation_time_us: evaluation_time_us,
+          evaluation_mode: evaluation_mode,
+          compiled_pipelines_version: transformed_request[:compiled_pipelines_version]
+        }
+
+        execution_data = %{
+          pipeline_id: pipeline.id,
+          tenant_id: tenant_id,
+          request_id: request[:request_id],
+          method: request[:method],
+          original_url: build_url(request),
+          transformed_url: build_url(transformed_request),
+          conditions_matched: true,
+          summary: summary,
+          execution_time_us: execution_time_us,
+          success: is_nil(failure),
+          error_message: failure && "step #{failure.plugin}: #{failure.error}"
+        }
+
+        Map.put(pipeline, :execution_data, execution_data)
+      end)
+
+    {transformed_request, applied_pipelines_with_execution}
+  end
+
+  defp step_summary(outcome) do
+    base = %{plugin: outcome.plugin, outcome: outcome.outcome, summary: outcome.summary}
+    if outcome.error, do: Map.put(base, :error, outcome.error), else: base
+  end
+
+  defp build_url(request) do
+    HttpUtils.build_url(request)
+  end
+
+  defp update_cache_stats(state, true = _cache_hit?) do
+    update_in(state.stats.cache_hits, &(&1 + 1))
+  end
+
+  defp update_cache_stats(state, false = _cache_hit?) do
+    update_in(state.stats.cache_misses, &(&1 + 1))
+  end
+
+  @doc """
+  Saves pipeline executions after an exchange has been created, so they
+  carry its id. One bulk insert per exchange.
+  """
+  # Hands back `RecordingTasks.start/1`'s `{:ok, pid}` — same shape as
+  # `HttpExchangeRecorder.record_failed_exchange_async/6` — so the write can be
+  # awaited. Every production caller ignores it; tests monitor it instead of
+  # sleeping a guess at how long the unlinked Task needs.
+  def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id)
+      when is_list(matching_pipelines) do
+    RecordingTasks.start(fn ->
+      bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id)
+    end)
+  end
+
+  def save_pipeline_executions(_, _, _), do: :ok
+
+  defp bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id) do
+    now = DateTime.utc_now()
+
+    # Build all execution records, skipping pipelines without execution_data
+    {db_records, broadcast_records} =
+      matching_pipelines
+      |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.unzip()
+
+    if db_records != [] do
+      insert_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id)
+    end
+  end
+
+  # Runs inside the unlinked Task above, so retrying with backoff blocks
+  # nothing. Before this the bare insert_all raised a pool `queue_timeout`
+  # straight through the Task, and every pipeline execution for the exchange
+  # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
+  defp insert_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id) do
+    case RecordingRetry.insert_with_retry("pipeline_executions", db_records, repo: traffic_repo()) do
+      # Any {:ok, _} means the rows are in the table: insert_with_retry/3 counts
+      # a conflict-skipped row as durable, so a replay is a no-op and not a
+      # loss. The broadcast is still owed either way.
+      {:ok, _count} ->
+        Enum.each(broadcast_records, &broadcast_pipeline_execution(&1, tenant_id))
+
+      # One row the database — or the client-side encoder — will never accept
+      # must not take its batchmates with it. The buffered writers salvage a
+      # poison batch row by row (RecordingRetry.handle_failed_batch/4); a
+      # direct writer owes the same guarantee, and an exchange that matched
+      # several rules routinely sends several rows.
+      {:error, :poison, error} ->
+        salvage_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id, error)
+
+      {:error, class, error} ->
+        log_lost_pipeline_executions(length(db_records), exchange_id, class, error)
+    end
+  end
+
+  # Insert one at a time so the good rows land and only the genuinely bad ones
+  # are reported lost. Each row is broadcast only once it is durable.
+  #
+  # The loop itself is RecordingRetry's — `salvage_direct/2` is the same
+  # policy the buffers salvage a poison batch with, minus the overdue/keep
+  # machinery a writer with no buffer table has no use for. One row-by-row
+  # policy, one place to change it.
+  defp salvage_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id, error) do
+    Logger.warning(
+      "[Pipelines.Engine] Bulk insert of #{length(db_records)} pipeline executions for exchange " <>
+        "#{exchange_id} was rejected (#{Exception.message(error)}) — salvaging row-by-row"
+    )
+
+    broadcasts =
+      db_records
+      |> Enum.zip(broadcast_records)
+      |> Map.new(fn {db_record, broadcast_record} -> {db_record.id, broadcast_record} end)
+
+    rows = Enum.map(db_records, &{&1.id, &1, nil})
+    repo = traffic_repo()
+
+    RecordingRetry.salvage_direct(rows, %{
+      table: "pipeline_executions",
+      log_prefix: "[Pipelines.Engine]",
+      insert: &RecordingRetry.insert_classified(&1, &2, repo: repo),
+      row_subject: fn _id -> "insert of 1 pipeline executions for exchange #{exchange_id}" end,
+      durable: fn id -> broadcast_pipeline_execution(Map.fetch!(broadcasts, id), tenant_id) end
+    })
+
+    :ok
+  end
+
+  defp log_lost_pipeline_executions(count, exchange_id, class, error) do
+    RecordingRetry.log_lost_row(
+      "[Pipelines.Engine]",
+      "insert of #{count} pipeline executions for exchange #{exchange_id}",
+      class,
+      error
+    )
+  end
+
+  # Pipeline executions are written from an unlinked `Task`, so a process-dictionary
+  # override (the `Timeline.repo/0` trick) cannot reach it. Application env can:
+  # tests point this at the sandboxed main `Repo` so the write is visible to the
+  # reads that assert on it. Same escape hatch as `:search_repo`.
+  defp traffic_repo do
+    Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
+  end
+
+  defp build_execution_record(rule, exchange_id, tenant_id, now) do
+    case Map.get(rule, :execution_data) do
+      nil ->
+        nil
+
+      execution_data ->
+        execution_id = Uniq.UUID.uuid7()
+
+        db_record = %{
+          id: Ecto.UUID.dump!(execution_id),
+          tenant_id: Ecto.UUID.dump!(tenant_id),
+          exchange_id: if(exchange_id, do: Ecto.UUID.dump!(exchange_id), else: nil),
+          pipeline_id: dump_uuid(execution_data[:pipeline_id]),
+          request_id: execution_data[:request_id],
+          method: execution_data[:method],
+          original_url: execution_data[:original_url],
+          transformed_url: execution_data[:transformed_url],
+          conditions_matched: execution_data[:conditions_matched],
+          summary: execution_data[:summary] || %{},
+          execution_time_us: execution_data[:execution_time_us],
+          success: execution_data[:success],
+          error_message: execution_data[:error_message],
+          inserted_at: now
+        }
+
+        # Build a map for broadcasting (with string UUIDs for JSON serialization)
+        broadcast_record = %{
+          id: execution_id,
+          tenant_id: tenant_id,
+          exchange_id: exchange_id,
+          pipeline_id: execution_data[:pipeline_id],
+          request_id: execution_data[:request_id],
+          method: execution_data[:method],
+          original_url: execution_data[:original_url],
+          transformed_url: execution_data[:transformed_url],
+          conditions_matched: execution_data[:conditions_matched],
+          summary: execution_data[:summary] || %{},
+          execution_time_us: execution_data[:execution_time_us],
+          success: execution_data[:success],
+          error_message: execution_data[:error_message],
+          inserted_at: now
+        }
+
+        {db_record, broadcast_record}
+    end
+  end
+
+  defp dump_uuid(nil), do: nil
+  defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
+
+  defp broadcast_pipeline_execution(execution, tenant_id) do
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+    stream_type = ReactiveProxy.StreamTypes.pipeline_executions(tenant_id_str)
+
+    ReactiveProxy.StreamBuffer.add_message(
+      stream_type,
+      {:pipeline_execution, execution},
+      %{tenant_id: tenant_id_str}
+    )
+  end
+end

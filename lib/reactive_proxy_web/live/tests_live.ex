@@ -1529,7 +1529,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
     # Mirrors the MCP tool: only a non-nil version is licensed. Reverting to
     # interpreted mode (nil) is the free-tier default and must stay open
-    # after the compiled_rules licence lapses.
+    # after the compiled_tests licence lapses.
     if is_nil(version) or compiled_tests_licensed?() do
       maybe_load_module(tenant_id, test_type, version)
       handle_set_active_version_result(socket, tenant_id, test_type, version)
@@ -2601,7 +2601,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     end
   end
 
-  defp compiled_tests_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_rules)
+  defp compiled_tests_licensed?, do: ReactiveProxy.Licensing.feature_enabled?(:compiled_tests)
 
   defp delete_version(socket, test_type, version) do
     tenant_id = socket.assigns.tenant_id

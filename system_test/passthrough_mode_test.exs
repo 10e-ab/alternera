@@ -696,14 +696,14 @@ defmodule ReactiveProxy.SystemTest.PassthroughModeTest do
 
   defp cleanup_all_rules(tenant_id, api_key) do
     # Use API to delete rules (ensures cache invalidation)
-    url = "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/tenants/#{tenant_id}/routing-rules"
+    url = "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api/tenants/#{tenant_id}/pipelines"
     headers = [{"authorization", "Bearer #{api_key}"}]
 
     case Req.get(url, headers: headers) do
       {:ok, %{status: 200, body: %{"data" => rules}}} ->
         for rule <- rules do
-          rule_id = rule["id"]
-          Req.delete("#{url}/#{rule_id}", headers: headers)
+          pipeline_id = rule["id"]
+          Req.delete("#{url}/#{pipeline_id}", headers: headers)
         end
 
       _ ->

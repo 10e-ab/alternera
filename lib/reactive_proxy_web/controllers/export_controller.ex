@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.ExportController do
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter}
   alias ReactiveProxy.MaskingAccess
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
 
@@ -56,33 +56,34 @@ defmodule ReactiveProxyWeb.ExportController do
     end
   end
 
-  @doc "Export a single rule as YAML."
-  def export_rule(conn, %{"tenant_id" => tenant_id, "id" => rule_id}) do
+  @doc "Export a single pipeline as YAML."
+  def export_pipeline(conn, %{"tenant_id" => tenant_id, "id" => pipeline_id}) do
     actor = get_actor(conn)
 
-    case Ash.get(RoutingRule, rule_id, actor: actor, tenant: tenant_id) do
-      {:ok, rule} ->
-        yaml = rule |> Exporter.export_rule() |> Exporter.to_yaml()
-        send_yaml(conn, yaml, "rule-#{sanitize(rule.name)}.yaml")
+    case Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id) do
+      {:ok, pipeline} ->
+        yaml = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
+        send_yaml(conn, yaml, "pipeline-#{sanitize(pipeline.name)}.yaml")
 
-      {:error, _} ->
-        conn |> put_status(404) |> json(%{error: "Rule not found"})
+      {:error, error} ->
+        Logger.warning("Pipeline export: #{pipeline_id} not readable: #{inspect(error)}")
+        conn |> put_status(404) |> json(%{error: "Pipeline not found"})
     end
   end
 
-  @doc "Export all rules as ZIP (no settings.yaml: importing it leaves tenant settings alone)."
-  def export_rules(conn, %{"tenant_id" => tenant_id}) do
+  @doc "Export all pipelines as ZIP (no settings.yaml: importing it leaves tenant settings alone)."
+  def export_pipelines(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
-    with {:ok, rules} <- Ash.read(RoutingRule, actor: actor, tenant: tenant_id),
+    with {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
-      case Archive.create_archive([], rules, tenant, include_settings: false) do
-        {:ok, zip} -> send_zip(conn, zip, "rules-export.zip")
+      case Archive.create_archive([], pipelines, tenant, include_settings: false) do
+        {:ok, zip} -> send_zip(conn, zip, "pipelines-export.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end
     else
       {:error, error} ->
-        Logger.error("Failed to export rules for tenant #{tenant_id}: #{inspect(error)}")
+        Logger.error("Failed to export pipelines for tenant #{tenant_id}: #{inspect(error)}")
         conn |> put_status(500) |> json(%{error: "Failed to load data for export"})
     end
   end
@@ -104,18 +105,18 @@ defmodule ReactiveProxyWeb.ExportController do
 
   @doc """
   Export everything as ZIP, the tests masked for an actor who may not see
-  this tenant's recorded data unmasked. Rules and tenant settings hold no
+  this tenant's recorded data unmasked. Pipelines and tenant settings hold no
   recorded values, so they export the same regardless of `scope`.
   """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
-         {:ok, rules} <- Ash.read(RoutingRule, actor: actor, tenant: tenant_id),
+         {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(ReactiveProxy.Accounts.Tenant, tenant_id, actor: actor) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
-      case Archive.create_archive(tests, rules, tenant, scope: scope) do
+      case Archive.create_archive(tests, pipelines, tenant, scope: scope) do
         {:ok, zip} -> send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end
@@ -140,12 +141,12 @@ defmodule ReactiveProxyWeb.ExportController do
     export_test(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
   end
 
-  def export_rules_browser(conn, _params) do
-    export_rules(conn, %{"tenant_id" => get_tenant_id(conn)})
+  def export_pipelines_browser(conn, _params) do
+    export_pipelines(conn, %{"tenant_id" => get_tenant_id(conn)})
   end
 
-  def export_rule_browser(conn, %{"id" => id}) do
-    export_rule(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
+  def export_pipeline_browser(conn, %{"id" => id}) do
+    export_pipeline(conn, %{"tenant_id" => get_tenant_id(conn), "id" => id})
   end
 
   def export_settings_browser(conn, _params) do

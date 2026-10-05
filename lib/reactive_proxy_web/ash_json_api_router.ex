@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
   """
   use AshJsonApi.Router,
     domains: [
-      ReactiveProxy.RoutingRules,
+      ReactiveProxy.Pipelines,
       ReactiveProxy.Proxy,
       ReactiveProxy.Testing,
       ReactiveProxy.Accounts,
@@ -26,8 +26,8 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
   # Override the call/2 to set tenant from path before processing
   def call(conn, opts) do
     # Extract tenant_id from the request path using regex
-    # Handles paths like: /api/tenants/:tenant_id/routing-rules/:id
-    # or: /api/json/tenants/:tenant_id/routing-rules/:id
+    # Handles paths like: /api/tenants/:tenant_id/pipelines/:id
+    # or: /api/json/tenants/:tenant_id/pipelines/:id
     #
     # Note: We extract from request_path instead of path_params because
     # Phoenix's forward/2 strips the matched path, leaving path_params empty

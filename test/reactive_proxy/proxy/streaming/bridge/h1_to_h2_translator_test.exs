@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # which would kill the holders of H2 tests running at the same time.
   use ExUnit.Case, async: false
 
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
 
@@ -326,10 +327,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       {test_sock, server_sock} = loopback_pair()
       :ok = :gen_tcp.controlling_process(server_sock, self())
 
-      rule = %{
+      pipeline = %{
         id: Ecto.UUID.generate(),
-        request_transformations: [],
-        response_transformations: transformations
+        steps:
+          Runner.prepare([
+            %{
+              "plugin" => "response_transform",
+              "settings" => %{"transformations" => transformations}
+            }
+          ])
       }
 
       {:ok, handle} =
@@ -341,7 +347,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           tenant_id: tenant.id,
           request_end_stream?: true,
           owner_pid: self(),
-          applied_rules: [rule]
+          applied_pipelines: [pipeline]
         )
 
       {test_sock, handle.ref}
@@ -367,7 +373,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                        %{
                          status: 200,
                          reason: :complete,
-                         response_body_rewrite: {:applied, []},
+                         response_body_rewrite:
+                           {:applied, [[%{plugin: "response_transform", outcome: :applied}]]},
                          response_rewritten_body: %{body: "rewritten"}
                        }}},
                      5_000

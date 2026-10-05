@@ -8,7 +8,7 @@ verified: "0.1.0"
 
 Reactive Proxy sits between your client and the services it talks to. It
 records every request and response, lets you inspect them live, and can
-rewrite, mock or replay traffic with rules. This page signs you in, gets
+rewrite, mock or replay traffic with pipelines and tests. This page signs you in, gets
 one request through the proxy and onto the monitor, and shows how the
 application is laid out.
 
@@ -146,7 +146,7 @@ authentication methods enabled on a proxy user:
 
 A proxy user can require any one of them or all of them; see
 [Authentication methods](connecting-clients.md#authentication-methods).
-See [writing rules](writing-rules.md) for what happens once the tenant is
+See [pipelines](pipelines.md) for what happens once the tenant is
 known.
 
 ## Finding your way
@@ -155,7 +155,7 @@ known.
 
 The bar at the top of every page carries [**Live**](app:/monitor) (the
 monitor), [**Search**](app:/search), [**Tests**](app:/tests),
-[**Rules**](app:/routing-rules), [**Settings**](app:/settings), **Docs**
+[**Pipelines**](app:/pipelines), [**Settings**](app:/settings), **Docs**
 (this guide), **Admin** and **Sign Out**. On a narrow window the labels
 collapse to icons; hover for the name. **Admin** opens your current
 [tenant's page](app:/tenants/{tenant}) (its tabs need a tenant admin),
@@ -172,7 +172,7 @@ the current tenant (**Select Tenant** when there is none). It lists every
 enabled membership with its role. Picking one reloads the current page
 with `?tenant_id=` set, so the choice belongs to that browser tab: two
 tabs can sit on two tenants, and your account's default tenant is
-unchanged. The Live, Search, Tests, Rules and Settings pages accept
+unchanged. The Live, Search, Tests, Pipelines and Settings pages accept
 `?tenant_id=` for a tenant you are a member of; a tenant you cannot
 access falls back to the default. The list is read when the page loads,
 so a membership added meanwhile appears after a reload.
@@ -225,7 +225,7 @@ Press **G**, then within one second a second key:
 | `G L`     | [Live](app:/monitor)                             |
 | `G S`     | [Search](app:/search)                            |
 | `G T`     | [Tests](app:/tests)                              |
-| `G R`     | [Rules](app:/routing-rules)                      |
+| `G P`     | [Pipelines](app:/pipelines)                      |
 | `G A`     | Admin (the same target as the link)              |
 | `G ,`     | [Settings](app:/settings)                        |
 | `G D`     | Docs (this guide)                                |

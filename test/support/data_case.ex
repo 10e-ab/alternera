@@ -17,7 +17,8 @@ defmodule ReactiveProxy.DataCase do
   use ExUnit.CaseTemplate
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias ReactiveProxy.Proxy.{Authenticator, RoutingRuleEngine}
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.StreamBuffer
@@ -53,7 +54,7 @@ defmodule ReactiveProxy.DataCase do
       {:ok, stream_buffer_pid} = StreamBuffer.start_test_instance(self())
 
       {:ok, routing_engine_pid} =
-        RoutingRuleEngine.start_test_instance(self())
+        Pipelines.Engine.start_test_instance(self())
 
       on_exit(fn ->
         # Use try/catch to handle race conditions where processes may have

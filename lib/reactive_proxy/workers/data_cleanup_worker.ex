@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   NOTE: http_exchanges cleanup is now handled by PartitionCleanupWorker
   which drops entire partitions instantly. This worker handles the
   non-partitioned leftovers: acknowledged notifications and old compiled
-  rule/mock/spy module versions (`ReactiveProxy.CompiledVersionPruner`,
+  pipeline/mock/spy module versions (`ReactiveProxy.CompiledVersionPruner`,
   bounded by the tenant's `compiled_versions_to_keep`).
 
   ## Manual runs
@@ -322,7 +322,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     }
 
     # NOTE: All partitioned table cleanup (http_exchanges, websocket_sessions,
-    # websocket_messages, rule_executions, test_executions, passthrough_stats,
+    # websocket_messages, pipeline_executions, test_executions, passthrough_stats,
     # certificate_errors, performance_metrics, inbound/outbound_connections)
     # is handled by PartitionCleanupWorker which drops entire partitions instantly.
     #
@@ -405,7 +405,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     {:ok, Map.put(stats, :notifications_deleted, total_deleted)}
   end
 
-  # Old compiled rule/mock/spy module versions, bounded by the tenant's
+  # Old compiled pipeline/mock/spy module versions, bounded by the tenant's
   # `compiled_versions_to_keep`. The pruner never raises and never deletes the
   # active or a proxy-user-pinned version; see CompiledVersionPruner.
   defp prune_compiled_versions(tenant, stats) do
@@ -424,7 +424,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
         http_exchanges_deleted: 0,
         websocket_sessions_deleted: 0,
         websocket_messages_deleted: 0,
-        rule_executions_deleted: 0,
+        pipeline_executions_deleted: 0,
         passthrough_stats_deleted: 0,
         certificate_errors_deleted: 0,
         test_executions_deleted: 0,

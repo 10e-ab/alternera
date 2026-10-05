@@ -88,11 +88,11 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     Map.merge(map, %{"masked" => true, "mask_token" => DataMasker.mask_value()})
   end
 
-  @doc "Export a RoutingRule resource to a YAML-ready map."
-  def export_rule(%{} = rule) do
+  @doc "Export a Pipeline resource to a YAML-ready map."
+  def export_pipeline(%{} = rule) do
     %{
       "format_version" => Format.current_version(),
-      "resource_type" => "routing_rule",
+      "resource_type" => "pipeline",
       "id" => rule.id,
       "name" => rule.name,
       "description" => rule.description,
@@ -101,9 +101,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "enabled" => rule.enabled,
       "continue" => rule.continue,
       "conditions" => rule.conditions || [],
-      "request_transformations" => rule.request_transformations || [],
-      "response_transformations" => rule.response_transformations || [],
-      "metadata" => export_map(rule.metadata),
+      "steps" => rule.steps || [],
       "labels" => export_map(rule.labels)
     }
   end
@@ -196,7 +194,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "retention" => %{
         "http_exchanges_retention" => tenant.http_exchanges_retention,
         "websocket_sessions_retention" => tenant.websocket_sessions_retention,
-        "rule_executions_retention" => tenant.rule_executions_retention,
+        "pipeline_executions_retention" => tenant.pipeline_executions_retention,
         "test_executions_retention" => tenant.test_executions_retention,
         "passthrough_stats_retention" => tenant.passthrough_stats_retention,
         "certificate_errors_retention" => tenant.certificate_errors_retention,

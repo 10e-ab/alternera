@@ -102,7 +102,7 @@ certificate stores through their periodic reload (thirty seconds), API
 keys through their TTL, the generated endpoint certificate through
 `SSL.EndpointCertificateReconciler`, which every thirty seconds rewrites a
 node's certificate files when they no longer match the active row
-(<<tls>>), compiled rule modules through the database-backed
+(<<tls>>), compiled pipeline modules through the database-backed
 active version, whose eval-mode cache revalidates after five minutes and
 is forced to read after fifteen (<<interception>>). Password
 authentication is the exception: the cache holds only the bcrypt
@@ -128,7 +128,7 @@ PubSub and no cross-node forwarding. A monitor open on one node therefore
 shows only that node's live tail, clustered or not; the database-backed
 history and the node-stamped metric snapshots are what make the other
 nodes visible (<<observability>>). Phoenix PubSub, used for notifications
-and for test, scenario and routing-rule events, is local until the nodes
+and for test, scenario and pipeline events, is local until the nodes
 are clustered; with `DNS_CLUSTER_QUERY` set, `DNSCluster` joins them,
 which also needs distribution configured (`RELEASE_DISTRIBUTION=name` and
 a shared cookie), something the release's `rel/env.sh.eex` sets only

@@ -108,23 +108,23 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   # Helper to create a rule via Phoenix JSON API
-  defp create_rule(tenant_id, attrs, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp create_pipeline(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
-    attrs_with_tenant = Map.put(attrs, :tenant_id, tenant_id)
+    attrs_with_tenant = attrs |> SystemTestHelper.with_steps() |> Map.put(:tenant_id, tenant_id)
 
     body =
       Jason.encode!(%{
         data: %{
-          type: "routing_rule",
+          type: "pipeline",
           attributes: attrs_with_tenant
         }
       })
 
     case Req.post(url, body: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
-        rule_id = get_in(response_body, ["data", "id"])
-        {:ok, %{id: rule_id}}
+        pipeline_id = get_in(response_body, ["data", "id"])
+        {:ok, %{id: pipeline_id}}
 
       {:ok, %{status: status, body: body}} ->
         Logger.error("Failed to create rule: status=#{status}, body=#{inspect(body)}")
@@ -136,8 +136,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   # Helper to delete a rule
-  defp delete_rule(tenant_id, rule_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+  defp delete_pipeline(tenant_id, pipeline_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
 
     case Req.delete(url, headers: auth_headers(api_key)) do
       {:ok, %{status: status}} when status in [200, 204, 404] -> :ok
@@ -146,8 +146,8 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
   end
 
   # Helper to list rules
-  defp list_rules(tenant_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp list_pipelines(tenant_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
       {:ok, %{status: 200, body: body}} ->
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
 
   # Cleanup helper for test rules
   defp cleanup_test_rules(tenant_id, api_key) do
-    {:ok, rules} = list_rules(tenant_id, api_key)
+    {:ok, rules} = list_pipelines(tenant_id, api_key)
 
     rules
     |> Enum.filter(fn rule ->
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       String.starts_with?(name, "Test:")
     end)
     |> Enum.each(fn rule ->
-      delete_rule(tenant_id, rule["id"], api_key)
+      delete_pipeline(tenant_id, rule["id"], api_key)
     end)
   end
 
@@ -371,7 +371,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
     } do
       # Create a rule that only applies to tenant 1
       {:ok, rule} =
-        create_rule(
+        create_pipeline(
           tenant1.id,
           %{
             name: "Test: Tenant 1 Only Rule",
@@ -397,7 +397,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
             |> Plug.Conn.put_resp_content_type("application/json")
             |> Plug.Conn.send_resp(
               200,
-              Jason.encode!(%{"rule_applied" => List.first(tenant1_header)})
+              Jason.encode!(%{"pipeline_applied" => List.first(tenant1_header)})
             )
           end
         )
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
         )
 
       body1 = Jason.decode!(response1.body)
-      assert body1["rule_applied"] == "applied"
+      assert body1["pipeline_applied"] == "applied"
 
       # Request from tenant 2 - rule should NOT apply
       {response2, test_id2} =
@@ -421,7 +421,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
         )
 
       body2 = Jason.decode!(response2.body)
-      assert body2["rule_applied"] == nil
+      assert body2["pipeline_applied"] == nil
 
       # Validate exchanges were recorded
       exchange1 = SystemTestHelper.wait_for_exchange_by_test_id(tenant1.id, test_id1)
@@ -435,7 +435,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
       assert exchange2.method == "GET"
 
       # Cleanup
-      delete_rule(tenant1.id, rule.id, api_key)
+      delete_pipeline(tenant1.id, rule.id, api_key)
     end
   end
 

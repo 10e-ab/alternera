@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
           cleanup_date: Date.utc_today(),
           http_exchanges_deleted: 100,
           websocket_sessions_deleted: 50,
-          rule_executions_deleted: 200,
+          pipeline_executions_deleted: 200,
           passthrough_stats_deleted: 30,
           certificate_errors_deleted: 10,
           files_deleted: 75,
@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
       assert cleanup_stats.cleanup_date == Date.utc_today()
       assert cleanup_stats.http_exchanges_deleted == 100
       assert cleanup_stats.websocket_sessions_deleted == 50
-      assert cleanup_stats.rule_executions_deleted == 200
+      assert cleanup_stats.pipeline_executions_deleted == 200
       assert cleanup_stats.passthrough_stats_deleted == 30
       assert cleanup_stats.certificate_errors_deleted == 10
       assert cleanup_stats.files_deleted == 75
@@ -76,7 +76,7 @@ defmodule ReactiveProxy.Contract.CleanupStatsTest do
       assert cleanup_stats.cleanup_date == Date.utc_today()
       assert cleanup_stats.http_exchanges_deleted == 0
       assert cleanup_stats.websocket_sessions_deleted == 0
-      assert cleanup_stats.rule_executions_deleted == 0
+      assert cleanup_stats.pipeline_executions_deleted == 0
       assert cleanup_stats.passthrough_stats_deleted == 0
       assert cleanup_stats.certificate_errors_deleted == 0
       assert cleanup_stats.files_deleted == 0
