@@ -198,6 +198,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoderTest do
       end
     end
 
+    test "refuses a chunk size no 64-bit signed integer holds" do
+      # Forwarded as written: a next hop that parses `10000000000000005` into a
+      # 64-bit integer without an overflow check reads a 5-byte chunk.
+      for size <- ["8000000000000000", "10000000000000005", String.duplicate("f", 4_000)] do
+        assert {:error, :invalid_chunk_size} =
+                 H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), size <> "\r\nhello\r\n0\r\n\r\n"),
+               "expected #{String.slice(size, 0, 20)} to be refused as a chunk size"
+      end
+
+      assert {:more, _consumed, _decoder} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "7fffffffffffffff\r\nhello")
+    end
+
     test "refuses whitespace around the chunk size, including a bare CR" do
       # `String.trim/1` stripped leading and trailing whitespace INCLUDING
       # `\r`, so `2\r\r;a` parsed as size 2. That is `trophy/03-cr-in-chunk-ext`,

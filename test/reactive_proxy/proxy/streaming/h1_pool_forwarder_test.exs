@@ -779,6 +779,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       end
     end
 
+    test "a method that is not a token is 400" do
+      # RFC 9110 §9.1: `method = token`. The line is split on SP only, so a
+      # tab or a bare CR stayed inside the method, which went upstream as
+      # written (or into `:method` on the HTTP/2 bridge).
+      for {label, line} <- [
+            {"bare CR", "G\rET /x HTTP/1.1"},
+            {"tab", "GET\t/a\tHTTP/1.1 /x HTTP/1.1"},
+            {"separator", "G(ET /x HTTP/1.1"}
+          ] do
+        {client_sock, task} =
+          start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+        :ok =
+          :gen_tcp.send(
+            client_sock,
+            line <> "\r\nHost: 127.0.0.1:9\r\nConnection: close\r\n\r\n"
+          )
+
+        {:ok, response} = recv_response(client_sock)
+
+        assert String.starts_with?(response, "HTTP/1.1 400"),
+               "#{label}: expected 400, got: " <>
+                 inspect(binary_part(response, 0, min(40, byte_size(response))))
+
+        Task.await(task, 3_000)
+      end
+    end
+
     test "ordinary request lines are untouched" do
       # Including `OPTIONS *`, absolute-form (the proxy form this door exists
       # for), a percent-encoded target, and the 1.x minors we do not
@@ -793,7 +821,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
         "OPTIONS * HTTP/1.1",
         "GET http://127.0.0.1:#{upstream_port}/abs HTTP/1.1",
         "GET /x HTTP/1.0",
-        "GET /x HTTP/1.9"
+        "GET /x HTTP/1.9",
+        "M-SEARCH /x HTTP/1.1"
       ]
 
       for line <- lines do

@@ -168,7 +168,13 @@ bytes to the upstream verbatim, so anything it accepts it also relays
 unchanged. A non-ASCII or control byte in the request target, a header
 name that is not a token, a field value carrying a C0 control (an obs-fold
 continuation arrives as one), and asterisk-form with any method but
-OPTIONS are 400. A malformed `HTTP-version` token is 400; a well-formed
+OPTIONS are 400, and so is a method that is not a token, checked in
+`H1PoolForwarder` for both doors (`:erlang.decode_packet` splits the line
+on any whitespace and the forwarder on SP only, so a tab in the method
+made the two read different targets). A `Content-Length` or a chunk size
+above 2^63 - 1 is refused as malformed framing: both are forwarded as
+written, and a next hop without an overflow check reads a different
+length. A malformed `HTTP-version` token is 400; a well-formed
 version whose major is not 1 is 505. An absent or invalid `Host` field is
 400 and deliberately not 421, because 421 invites the client to retry on a
 fresh connection, and a request with no `Host` fails identically forever.

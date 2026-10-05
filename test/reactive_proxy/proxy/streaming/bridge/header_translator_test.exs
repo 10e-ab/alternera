@@ -616,6 +616,49 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
       assert HeaderTranslator.validate_request(valid_request()) == :ok
     end
 
+    # RFC 9113 §8.2.1: a value MUST NOT start or end with SP or HTAB. A rule
+    # matching `x-role` equals `admin` did not fire on `admin ` while the
+    # HTTP/1.1 origin, trimming OWS, read `admin`. Control characters other
+    # than HTAB are refused as the HTTP/1.1 door refuses them.
+    test "rejects a field value with surrounding whitespace or a control character" do
+      for value <- [" admin", "admin ", "\tadmin", "admin\t", "ad\x01min", "ad\x7Fmin"] do
+        assert HeaderTranslator.validate_request(valid_request([{"x-role", value}])) ==
+                 {:error, :invalid_header_value},
+               "expected #{inspect(value)} to be refused"
+      end
+
+      assert HeaderTranslator.validate_request(valid_request([{"x-role", "ad\tmin"}])) == :ok
+      assert HeaderTranslator.validate_request(valid_request([{"x-empty", ""}])) == :ok
+    end
+
+    test "rejects a :path with a control character or a tab" do
+      for path <- ["/a\tb", "/a\x01b", "/a\x7Fb"] do
+        decoded =
+          Enum.map(valid_request(), fn
+            {":path", _} -> {":path", path}
+            field -> field
+          end)
+
+        assert HeaderTranslator.validate_request(decoded) == {:error, :invalid_path},
+               "expected #{inspect(path)} to be refused"
+      end
+    end
+
+    # RFC 3986 §3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ). It
+    # is built into the recorded and the rule-matched URL as written.
+    test "rejects a :scheme that is not a URI scheme" do
+      for scheme <- ["ht tp", "https://x", "1http", "ht\rtp"] do
+        decoded =
+          Enum.map(valid_request(), fn
+            {":scheme", _} -> {":scheme", scheme}
+            field -> field
+          end)
+
+        assert HeaderTranslator.validate_request(decoded) == {:error, :invalid_scheme},
+               "expected #{inspect(scheme)} to be refused"
+      end
+    end
+
     test "rejects a pseudo-header after a regular field (h2spec 8.1.2.1/4)" do
       decoded = [
         {":method", "GET"},
@@ -752,6 +795,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslatorTest do
 
     test "accepts a regular trailer section" do
       assert HeaderTranslator.validate_trailers([{"x-checksum", "abc"}]) == :ok
+    end
+
+    # Values were not checked: on a shared upstream HTTP/2 connection a CR or
+    # LF draws a connection error for every tenant's streams on it.
+    test "rejects a trailer value the header block would refuse" do
+      for value <- ["a\r\nb", "a\x00", " a", "a "] do
+        assert HeaderTranslator.validate_trailers([{"x-checksum", value}]) ==
+                 {:error, :invalid_header_value},
+               "expected #{inspect(value)} to be refused"
+      end
     end
   end
 end

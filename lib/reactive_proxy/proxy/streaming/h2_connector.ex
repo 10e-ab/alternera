@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
   @send_timeout 30_000
 
   # SETTINGS identifiers we advertise (RFC 7540 §6.5.2).
+  @settings_enable_push 0x2
   @settings_initial_window_size 0x4
   @settings_max_header_list_size 0x6
 
@@ -567,9 +568,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # larger initial value just stops the window from being the bottleneck.
     # SETTINGS_MAX_HEADER_LIST_SIZE is the limit the holder's decoder puts on
     # a response header list (`H2HpackCodecPair.decode/2`).
+    # SETTINGS_ENABLE_PUSH = 0: the holder refuses every PUSH_PROMISE, and at
+    # the RFC default of 1 an origin may send them at will, each one costing
+    # an HPACK decode and a RST_STREAM.
     settings_payload =
-      <<@settings_initial_window_size::16, stream_recv_window::32,
-        @settings_max_header_list_size::16, H2HpackCodecPair.max_header_list_size()::32>>
+      <<@settings_enable_push::16, 0::32, @settings_initial_window_size::16,
+        stream_recv_window::32, @settings_max_header_list_size::16,
+        H2HpackCodecPair.max_header_list_size()::32>>
 
     settings_frame = encode_frame(0x4, 0, 0, settings_payload)
 

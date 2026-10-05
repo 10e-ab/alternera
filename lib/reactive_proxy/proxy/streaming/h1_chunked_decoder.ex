@@ -334,9 +334,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ChunkedDecoder do
 
   defp parse_hex_size(<<>>), do: :error
 
+  # 16 hex digits hold the largest length `H1Grammar.within_framing_length/1`
+  # allows; a longer size, or a larger one, is refused. The line goes to the
+  # next hop as written, and a hop that reads `10000000000000005` into a
+  # 64-bit integer without an overflow check frames a 5-byte chunk.
+  defp parse_hex_size(size) when byte_size(size) > 16, do: :error
+
   defp parse_hex_size(size) do
     if hexdigits_only?(size) do
-      {:ok, String.to_integer(size, 16)}
+      H1Grammar.within_framing_length(String.to_integer(size, 16))
     else
       :error
     end

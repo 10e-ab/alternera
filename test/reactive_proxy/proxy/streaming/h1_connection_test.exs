@@ -247,6 +247,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionTest do
       assert raw == "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nServer: nginx\r\n\r\n"
     end
 
+    # The 64 KiB cap was measured only while the blank line was still
+    # missing, so a head that completed in the same read that crossed the cap
+    # was accepted whatever its size.
+    test "a response head over 64 KiB is refused even when it arrives in one piece" do
+      {conn, peer} = loopback_pair_with_conn()
+
+      pad = "X-Pad: " <> String.duplicate("a", 70 * 1024) <> "\r\n"
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n" <> pad <> "\r\n")
+
+      assert {:error, :headers_too_large, %H1Connection{}} =
+               H1Connection.recv_response_head(conn, 1_000)
+    end
+
     test "returns {:error, :timeout, _} when no bytes" do
       {conn, _peer} = loopback_pair_with_conn()
       assert {:error, :timeout, _conn} = H1Connection.recv_response_head(conn, 100)
