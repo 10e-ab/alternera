@@ -48,13 +48,23 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   Options:
     - `compiled_version_override` - Override the tenant's active pipeline version.
       nil = use tenant default, 0 = force interpreted, N = use specific compiled version.
+    - `evaluation_mode` - The mode `get_evaluation_mode/2` already answered for
+      this request (`Pipelines.Engine` resolves it first, to know whether it
+      needs the pipeline list); resolved here when absent.
   """
   def evaluate(request, tenant_id, pipelines \\ nil, opts \\ []) do
     start_time = System.monotonic_time(:microsecond)
-    compiled_version_override = Keyword.get(opts, :compiled_version_override)
 
-    # Check if we should use compiled pipelines
-    case get_evaluation_mode(tenant_id, compiled_version_override) do
+    mode =
+      case Keyword.fetch(opts, :evaluation_mode) do
+        {:ok, mode} ->
+          mode
+
+        :error ->
+          get_evaluation_mode(tenant_id, Keyword.get(opts, :compiled_version_override))
+      end
+
+    case mode do
       {:compiled, module_name, version} ->
         evaluate_compiled(request, tenant_id, module_name, version, pipelines, start_time)
 
@@ -627,7 +637,8 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           transform_duration = System.monotonic_time(:microsecond) - transform_start
 
           applied = Map.merge(pipeline, %{directives: directives, step_outcomes: outcomes})
-          applied_pipelines = acc_pipelines ++ [applied]
+          # Newest first; reversed once when the cascade ends.
+          applied_pipelines = [applied | acc_pipelines]
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
 
@@ -646,7 +657,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       end)
 
     {transformed, applied} = result
-    {transformed, applied, match_time, transform_time}
+    {transformed, :lists.reverse(applied), match_time, transform_time}
   end
 
   # A compiled pipeline payload in the shape interpreted evaluation produces,
@@ -654,6 +665,13 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   # prepared steps, the directives and step outcomes the cascade recorded,
   # and whether the pipeline reads the request body
   # (`Pipelines.BodyMatch.body_conditions?/1`).
+  #
+  # `Pipelines.Compiler` emits the payload in that shape, defaults included,
+  # so it passes through. A module compiled before it did carries
+  # `pipeline_id`/`pipeline_name` and may lack the cascade's fields; that
+  # payload is rebuilt until the tenant recompiles.
+  defp normalize_compiled_pipeline(%{id: _, step_outcomes: _} = pipeline_map), do: pipeline_map
+
   defp normalize_compiled_pipeline(pipeline_map) when is_map(pipeline_map) do
     %{
       id: get_pipeline_field(pipeline_map, :pipeline_id),

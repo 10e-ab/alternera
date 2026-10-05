@@ -175,7 +175,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       ReactiveProxy.Pipelines.Matcher — the interpreted matcher — so
       compiled and interpreted evaluation agree by construction. The cascade
       runs each matched pipeline's steps before evaluating later pipelines,
-      re-deriving the match components from the changed request, exactly like
+      re-deriving the match components the steps changed, exactly like
       interpreted cascade evaluation.
       \"\"\"
 
@@ -233,12 +233,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   # -- Entry / head construction ----------------------------------------------
 
-  # The matched-pipeline payload the evaluator returns. The generated
-  # cascade adds `directives` and `step_outcomes` when it runs the steps.
+  # The matched-pipeline payload the evaluator returns, in the shape
+  # interpreted evaluation produces (`Pipelines.Evaluator` passes it
+  # through). The generated cascade fills in `directives` and
+  # `step_outcomes` when it runs the steps.
   defp matched_pipeline_data(pipeline) do
     %{
-      pipeline_id: pipeline["id"],
-      pipeline_name: pipeline["name"] || "",
+      id: pipeline["id"],
+      name: pipeline["name"] || "",
       tenant_id: pipeline["tenant_id"],
       priority: pipeline["priority"] || 100,
       continue: pipeline["continue"] == true,
@@ -254,7 +256,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).
-      body_conditions: body_conditions?(pipeline["conditions"])
+      body_conditions: body_conditions?(pipeline["conditions"]),
+      directives: %{},
+      step_outcomes: []
     }
   end
 
@@ -456,15 +460,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   # -- Evaluate / dispatch generation -----------------------------------------
   #
-  #   evaluate_cascade/1 derives the match components from the request, then
-  #   calls find_match/1 → do_match/N: pattern-matched clauses in priority
-  #   order plus a catch-all, returning {index, matched_pipeline} or nil.
+  #   evaluate_cascade/1 derives the match components from the request
+  #   (match_slots/1), then calls find_match/3 → do_match/N: pattern-matched
+  #   clauses in priority order plus a catch-all, returning
+  #   {index, matched_pipeline} or nil.
   #
-  #   When a matched pipeline has continue: true the cascade applies its request
-  #   transformations, RE-DERIVES the components from the transformed request
-  #   (transformations such as rewrite_host mutate what later pipelines match on)
-  #   and resumes the scan after that pipeline — exactly like the interpreted
-  #   cascade.
+  #   When a matched pipeline has continue: true the cascade runs its steps,
+  #   RE-DERIVES from the transformed request every component whose inputs the
+  #   steps changed (rederive_slots/3; a rewrite_host or rewrite_url changes
+  #   what later pipelines match on, a header added elsewhere leaves host and
+  #   path alone) and resumes the scan after that pipeline — exactly like the
+  #   interpreted cascade.
 
   @slot_vars ~w(method tpath dhost port headers query_params request)
 
@@ -474,7 +480,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     needs_resume? = cascade? or Enum.any?(groups, &match?({:resume, _}, &1.fallthrough))
 
     api = generate_evaluate_api(entries == [], cascade?)
-    components = generate_components_function(entries)
+    components = generate_components_function(entries, cascade?)
     dispatch = generate_dispatch(groups, entries, needs_resume?)
 
     api <> "\n" <> components <> "\n" <> dispatch
@@ -491,13 +497,33 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   end
 
   defp generate_evaluate_api(_no_pipelines, cascade?) do
+    doc = ~S'''
+    @doc """
+    Evaluates a request against compiled pipelines, running each matched
+    pipeline's steps (`Pipelines.Runner.run_request/2`) before later
+    pipelines are matched, like the interpreted cascade does.
+
+    Returns nil if no pipeline matches, or `{transformed_request, pipelines}`
+    where each pipeline carries its `directives` and `step_outcomes` — the
+    caller must NOT run the steps again.
+    """
+    '''
+
     # With no continue pipelines the first match ends the cascade, so the loop
     # collapses to a single dispatch.
-    cascade_body =
+    body =
       if cascade? do
         ~S'''
-        defp do_cascade(request, from_index, acc) do
-          case find_match(from_index, request) do
+        def evaluate_cascade(request) do
+          case do_cascade(request, 0, match_slots(request), []) do
+            {_request, []} -> nil
+            {transformed_request, pipelines} -> {transformed_request, :lists.reverse(pipelines)}
+          end
+        end
+
+        # `acc` holds the matched pipelines newest first.
+        defp do_cascade(request, from_index, slots, acc) do
+          case find_match(from_index, slots, request) do
             nil ->
               {request, acc}
 
@@ -505,15 +531,23 @@ defmodule ReactiveProxy.Pipelines.Compiler do
               {next_request, directives, outcomes} =
                 ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
 
-              matched_pipeline =
-                Map.merge(matched_pipeline, %{directives: directives, step_outcomes: outcomes})
+              matched_pipeline = %{
+                matched_pipeline
+                | directives: directives,
+                  step_outcomes: outcomes
+              }
 
-              acc = acc ++ [matched_pipeline]
+              acc = [matched_pipeline | acc]
 
               if matched_pipeline.continue do
-                # Transformations can change the host/path/headers later pipelines
-                # match on, so the next pass re-derives them from next_request.
-                do_cascade(next_request, index + 1, acc)
+                # Steps can change the host/path/headers later pipelines match
+                # on, so the next pass re-derives every slot whose inputs changed.
+                do_cascade(
+                  next_request,
+                  index + 1,
+                  rederive_slots(next_request, request, slots),
+                  acc
+                )
               else
                 {next_request, acc}
               end
@@ -524,85 +558,106 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         ~S'''
         # No pipeline in this version has continue: true, so the first match ends
         # the cascade and no re-dispatch is possible.
-        defp do_cascade(request, 0, []) do
-          case find_match(0, request) do
+        def evaluate_cascade(request) do
+          case find_match(0, match_slots(request), request) do
             nil ->
-              {request, []}
+              nil
 
             {_index, matched_pipeline} ->
               {next_request, directives, outcomes} =
                 ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
 
-              matched_pipeline =
-                Map.merge(matched_pipeline, %{directives: directives, step_outcomes: outcomes})
-
-              {next_request, [matched_pipeline]}
+              {next_request,
+               [%{matched_pipeline | directives: directives, step_outcomes: outcomes}]}
           end
         end
         '''
       end
 
-    ~S'''
-    @doc """
-    Evaluates a request against compiled pipelines, running each matched
-    pipeline's steps (`Pipelines.Runner.run_request/2`) before later
-    pipelines are matched, like the interpreted cascade does.
-
-    Returns nil if no pipeline matches, or `{transformed_request, pipelines}`
-    where each pipeline carries its `directives` and `step_outcomes` — the
-    caller must NOT run the steps again.
-    """
-    def evaluate_cascade(request) do
-      case do_cascade(request, 0, []) do
-        {_request, []} -> nil
-        {transformed_request, pipelines} -> {transformed_request, pipelines}
-      end
-    end
-
-    ''' <> cascade_body
+    doc <> body
   end
 
-  # Derives the match slots from a request. Each slot mirrors exactly what
-  # the interpreted matcher derives, so a head reject means an interpreted
-  # reject. Only the slots some head actually uses are computed.
-  defp generate_components_function([]), do: ""
+  # The match slots and what each is derived from. `compute` mirrors exactly
+  # what the interpreted matcher derives, so a head reject means an
+  # interpreted reject. `same` holds when every input `compute` reads is
+  # unchanged from the previous cascade pass's request (`previous`), so the
+  # slot derived then still holds.
+  @slot_specs [
+    {"method", "String.upcase(to_string(request[:method] || \"\"))",
+     "request[:method] === previous[:method]"},
+    {"tpath", "String.trim_leading(request[:path] || \"/\", \"/\")",
+     "request[:path] === previous[:path]"},
+    {"dhost", "String.downcase(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request))",
+     "ReactiveProxy.Proxy.HttpUtils.host_inputs_equal?(request, previous)"},
+    {"port", "request[:port] || ReactiveProxy.Proxy.HttpUtils.extract_port_from_request(request)",
+     "ReactiveProxy.Proxy.HttpUtils.port_inputs_equal?(request, previous)"},
+    {"headers", "ReactiveProxy.Proxy.HttpUtils.normalize_headers(request[:headers] || %{})",
+     "request[:headers] === previous[:headers]"},
+    {"query_params",
+     "ReactiveProxy.Proxy.HttpUtils.parse_query_string(request[:query_string] || \"\")",
+     "request[:query_string] === previous[:query_string]"}
+  ]
 
-  defp generate_components_function(entries) do
+  # Derives the match slots from a request, and on a cascade pass re-derives
+  # those whose inputs the steps changed. Only the slots some head actually
+  # uses are computed; the others stay nil.
+  defp generate_components_function([], _cascade?), do: ""
+
+  defp generate_components_function(entries, cascade?) do
     used = fn slot -> Enum.any?(entries, fn {entry, _i} -> slot_used?(entry, slot) end) end
+    slot_names = Enum.map(@slot_specs, &elem(&1, 0))
+    # With no slot in any head, nothing reads the request here.
+    any_used? = Enum.any?(slot_names, used)
+    request_var = if any_used?, do: "request", else: "_request"
+    previous_var = if any_used?, do: "previous", else: "_previous"
 
-    lines =
-      [
-        {"method", "String.upcase(to_string(request[:method] || \"\"))"},
-        {"path", "request[:path] || \"/\""},
-        {"tpath", "String.trim_leading(path, \"/\")"},
-        {"dhost",
-         "String.downcase(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request))"},
-        {"port",
-         "request[:port] || ReactiveProxy.Proxy.HttpUtils.extract_port_from_request(request)"},
-        {"headers", "ReactiveProxy.Proxy.HttpUtils.normalize_headers(request[:headers] || %{})"},
-        {"query_params",
-         "ReactiveProxy.Proxy.HttpUtils.parse_query_string(request[:query_string] || \"\")"}
-      ]
-      |> Enum.filter(fn
-        {"path", _} -> used.("tpath")
-        {slot, _} -> used.(slot)
+    initial =
+      Enum.map_join(@slot_specs, ",\n", fn {slot, compute, _same} ->
+        if used.(slot), do: "    #{compute}", else: "    nil"
       end)
-      |> Enum.map_join("\n", fn {var, expr} -> "  #{var} = #{expr}" end)
 
-    args =
-      Enum.map_join(@slot_vars, ", ", fn
-        "request" -> "request"
-        slot -> if used.(slot), do: slot, else: "nil"
-      end)
+    slots_pattern = "{" <> Enum.join(slot_names, ", ") <> "}"
+    args = Enum.join(slot_names, ", ")
+
+    rederive =
+      if cascade? do
+        pattern =
+          "{" <>
+            Enum.map_join(slot_names, ", ", fn slot ->
+              if used.(slot), do: slot, else: "_" <> slot
+            end) <> "}"
+
+        derived =
+          Enum.map_join(@slot_specs, ",\n", fn {slot, compute, same} ->
+            if used.(slot),
+              do: "    if(#{same}, do: #{slot}, else: #{compute})",
+              else: "    nil"
+          end)
+
+        """
+
+        # A cascade pass after a matched continue pipeline: a slot whose inputs
+        # the steps left alone keeps the value the previous pass derived.
+        defp rederive_slots(#{request_var}, #{previous_var}, #{pattern}) do
+          {
+        #{derived}
+          }
+        end
+        """
+      else
+        ""
+      end
 
     """
-    # Resolves the match slots for a request. Called once per cascade pass —
-    # a matched continue pipeline's transformations change the request, so the
-    # next pass re-derives them.
-    defp find_match(from_index, request) do
-    #{lines}
-
-      dispatch(from_index, #{args})
+    # The match slots for a request, in dispatch order: #{args}.
+    defp match_slots(#{request_var}) do
+      {
+    #{initial}
+      }
+    end
+    #{rederive}
+    defp find_match(from_index, #{slots_pattern}, request) do
+      dispatch(from_index, #{args}, request)
     end
     """
   end

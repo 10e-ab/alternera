@@ -49,8 +49,15 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   def types("request"), do: @request_types
   def types("response"), do: @response_types
 
+  # The prepared settings keep the rewrites as stored, for the step's
+  # summary, and add them prepared for `Transform.Head` under `:prepared`
+  # (`Head.prepare/1`), so a request does not look each field up again.
   @impl true
-  def init(settings), do: Settings.init(settings, @shape, &problem/2)
+  def init(settings) do
+    with {:ok, opts} <- Settings.init(settings, @shape, &problem/2) do
+      {:ok, Map.put(opts, :prepared, Head.prepare(opts.rewrites))}
+    end
+  end
 
   @impl true
   def requirements(%{direction: :request}), do: [:request]
@@ -58,20 +65,22 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   def requirements(_opts), do: []
 
   @impl true
-  def request(request, %{rewrites: rewrites}, _context) do
-    transformed =
-      Head.apply_request_transformations(request, [%{request_transformations: rewrites}])
-
+  def request(request, %{rewrites: rewrites} = opts, _context) do
+    transformed = Head.apply_request(request, prepared(opts))
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 
   @impl true
-  def response(response, %{rewrites: rewrites}, _context) do
-    transformed =
-      Head.apply_response_transformations(response, [%{response_transformations: rewrites}])
-
+  def response(response, %{rewrites: rewrites} = opts, _context) do
+    transformed = Head.apply_response(response, prepared(opts))
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
+
+  # Settings prepared before `:prepared` existed (a pipelines module compiled
+  # then embeds them as a literal) are prepared here, per request, until the
+  # tenant recompiles.
+  defp prepared(%{prepared: prepared}), do: prepared
+  defp prepared(%{rewrites: rewrites}), do: Head.prepare(rewrites)
 
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor

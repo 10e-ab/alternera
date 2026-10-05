@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
     case result.module_name.evaluate_cascade(request) do
       nil -> {request, []}
-      {transformed, matched} -> {transformed, Enum.map(matched, & &1.pipeline_id)}
+      {transformed, matched} -> {transformed, Enum.map(matched, & &1.id)}
     end
   end
 
@@ -788,7 +788,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       {_request, matched} =
         result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
 
-      assert [%{pipeline_id: "with-body", body_conditions: true}] = matched
+      assert [%{id: "with-body", body_conditions: true}] = matched
 
       pipelines = [Map.put(hd(pipelines), "continue", true) | tl(pipelines)]
 
@@ -798,7 +798,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       {_request, matched} =
         result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
 
-      assert [%{body_conditions: true}, %{pipeline_id: "without", body_conditions: false}] =
+      assert [%{body_conditions: true}, %{id: "without", body_conditions: false}] =
                matched
     end
   end
@@ -856,6 +856,109 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       active = pipeline(%{"name" => "active", "priority" => 2})
 
       assert_parity([disabled, active], [{base_request(), [active["id"]]}])
+    end
+
+    # The compiled cascade keeps a match slot from the previous pass when the
+    # inputs it is derived from are unchanged. These rewrite exactly those
+    # inputs and match the next pipeline on the slot.
+
+    defp continue_pipeline(name, transformations) do
+      pipeline(%{
+        "name" => name,
+        "priority" => 10,
+        "continue" => true,
+        "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
+        "request_transformations" => transformations
+      })
+    end
+
+    test "a host rewrite moves the request onto an exact-host pipeline" do
+      rewriter =
+        continue_pipeline("host rewriter", [
+          %{"type" => "rewrite_host", "target_host" => "backend.example.org"}
+        ])
+
+      on_new_host =
+        pipeline(%{
+          "name" => "new host",
+          "priority" => 20,
+          "host_pattern" => "backend.example.org"
+        })
+
+      on_old_host =
+        pipeline(%{"name" => "old host", "priority" => 30, "host_pattern" => "example.com"})
+
+      assert_parity([rewriter, on_new_host, on_old_host], [
+        {base_request(), [rewriter["id"], on_new_host["id"]]},
+        {base_request(%{path: "/other"}), [on_old_host["id"]]}
+      ])
+    end
+
+    test "a URL rewrite moves host, port, path and query for the next pipeline" do
+      rewriter =
+        continue_pipeline("url rewriter", [
+          %{"type" => "rewrite_url", "target_url" => "http://other.example.net:8080/v9/x?z=1"}
+        ])
+
+      on_new_url =
+        pipeline(%{
+          "name" => "new url",
+          "priority" => 20,
+          "host_pattern" => "other.example.net:8080",
+          "conditions" => [
+            %{"type" => "path", "operator" => "equals", "pattern" => "/v9/x"},
+            %{"type" => "query", "operator" => "equals", "name" => "z", "value" => "1"}
+          ]
+        })
+
+      on_old_host =
+        pipeline(%{"name" => "old host", "priority" => 30, "host_pattern" => "example.com"})
+
+      assert_parity([rewriter, on_new_url, on_old_host], [
+        {base_request(), [rewriter["id"], on_new_url["id"]]}
+      ])
+    end
+
+    test "without a :host field, a changed Host header moves the request" do
+      header_rewriter =
+        continue_pipeline("host header", [
+          %{"type" => "headers", "set" => %{"Host" => "b.example.org"}}
+        ])
+
+      on_new_host =
+        pipeline(%{"name" => "new host", "priority" => 20, "host_pattern" => "b.example.org"})
+
+      on_old_host =
+        pipeline(%{"name" => "old host", "priority" => 30, "host_pattern" => "a.example.org"})
+
+      request = base_request(%{host: nil, port: nil, headers: %{"host" => "a.example.org"}})
+
+      assert_parity([header_rewriter, on_new_host, on_old_host], [
+        {request, [header_rewriter["id"], on_new_host["id"]]}
+      ])
+
+      assert_parity([header_rewriter, on_old_host], [{request, [header_rewriter["id"]]}])
+    end
+
+    test "a header added by one pipeline is matched by the next, on an unchanged host" do
+      tagger =
+        continue_pipeline("tagger", [%{"type" => "headers", "add" => %{"X-Stage" => "one"}}])
+
+      on_tag =
+        pipeline(%{
+          "name" => "tagged",
+          "priority" => 20,
+          "host_pattern" => "example.com",
+          "conditions" => [
+            %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"},
+            %{"type" => "header", "operator" => "equals", "name" => "x-stage", "value" => "one"}
+          ]
+        })
+
+      assert_parity([tagger, on_tag], [
+        {base_request(), [tagger["id"], on_tag["id"]]},
+        {base_request(%{host: "EXAMPLE.com"}), [tagger["id"], on_tag["id"]]}
+      ])
     end
   end
 
@@ -933,9 +1036,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       {_transformed, matched} = result.module_name.evaluate_cascade(base_request())
 
       assert [
-               %{pipeline_name: "first", directives: %{timeout_ms: 2_000, retry_policy: :safe}},
+               %{name: "first", directives: %{timeout_ms: 2_000, retry_policy: :safe}},
                %{
-                 pipeline_name: "second",
+                 name: "second",
                  directives: %{timeout_ms: 9_000, protocol_preference: :http2}
                }
              ] = matched

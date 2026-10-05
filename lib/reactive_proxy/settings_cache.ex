@@ -172,6 +172,32 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
+  Whether `tenant_id` turned `body_matching_enabled` on, read without
+  copying the tenant's settings map out of ETS: every proxied request asks
+  (`Pipelines.BodyMatch.decide/4`). `put_settings/4` stores the answer
+  beside the settings under `{:body_matching_enabled, tenant_id}` whenever
+  it stores them, and the entry is deleted with them. `false` for a `nil`
+  tenant or a miss.
+  """
+  @spec body_matching_enabled?(binary() | nil) :: boolean()
+  def body_matching_enabled?(nil), do: false
+
+  def body_matching_enabled?(tenant_id) do
+    table = table_name()
+
+    if table_exists?(table) do
+      :ets.lookup_element(
+        table,
+        {:body_matching_enabled, normalize_tenant_id(tenant_id)},
+        2,
+        false
+      )
+    else
+      false
+    end
+  end
+
+  @doc """
   Check if the ETS table exists. Used for defensive checks during restarts.
   """
   def table_exists?(table \\ nil) do
@@ -434,7 +460,7 @@ defmodule ReactiveProxy.SettingsCache do
   @impl true
   def handle_call({:invalidate_tenant_sync, tenant_id}, _from, %{table: table} = state) do
     normalized_id = normalize_tenant_id(tenant_id)
-    :ets.delete(table, {:settings, normalized_id})
+    delete_settings(table, normalized_id)
     Logger.info("Invalidated settings cache (sync) for tenant #{normalized_id}")
     {:reply, :ok, state}
   end
@@ -500,7 +526,18 @@ defmodule ReactiveProxy.SettingsCache do
         :ok
     end
 
-    :ets.insert(table, {{:settings, normalized_id}, new_settings})
+    # One insert, so a reader never sees the flag disagree with the map.
+    :ets.insert(table, [
+      {{:settings, normalized_id}, new_settings},
+      {{:body_matching_enabled, normalized_id},
+       Map.get(new_settings, :body_matching_enabled, false) == true}
+    ])
+  end
+
+  # Every entry `put_settings/4` writes for a tenant.
+  defp delete_settings(table, normalized_id) do
+    :ets.delete(table, {:settings, normalized_id})
+    :ets.delete(table, {:body_matching_enabled, normalized_id})
   end
 
   # Best-effort: the settings are cached whatever happens here. A pool
@@ -540,9 +577,7 @@ defmodule ReactiveProxy.SettingsCache do
     # (This happens AFTER inserts, so there's no empty window)
     stale_keys = MapSet.difference(current_keys, new_keys)
 
-    Enum.each(stale_keys, fn tenant_id ->
-      :ets.delete(table, {:settings, tenant_id})
-    end)
+    Enum.each(stale_keys, &delete_settings(table, &1))
   end
 
   # Private Functions

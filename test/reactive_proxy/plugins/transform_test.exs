@@ -174,8 +174,7 @@ defmodule ReactiveProxy.Plugins.TransformTest do
       request = %{method: "GET", host: "api.example.com", headers: %{"Accept" => "*/*"}}
       {:ok, opts} = Rewrite.init(request([@header]))
 
-      expected =
-        Head.apply_request_transformations(request, [%{request_transformations: [@header]}])
+      expected = Head.apply_request(request, Head.prepare([@header]))
 
       assert {:cont, ^expected, %{summary: summary}} = Rewrite.request(request, opts, @context)
       assert expected.headers["X-Env"] == "staging"
@@ -186,15 +185,45 @@ defmodule ReactiveProxy.Plugins.TransformTest do
       response = %{status: 200, headers: %{"Server" => "nginx", "Content-Type" => "text/plain"}}
       {:ok, opts} = Rewrite.init(response([@response_header]))
 
-      expected =
-        Head.apply_response_transformations(response, [
-          %{response_transformations: [@response_header]}
-        ])
+      expected = Head.apply_response(response, Head.prepare([@response_header]))
 
       assert {:cont, ^expected, _} =
                Rewrite.response(response, opts, %{@context | phase: :response})
 
       refute Map.has_key?(expected.headers, "Server")
+    end
+
+    test "init prepares the rewrites once; the stored ones stay for the summary" do
+      {:ok, opts} = Rewrite.init(request([@header, @path]))
+
+      assert opts.rewrites == [@header, @path]
+
+      assert [{:headers, %{"X-Env" => "staging"}, nil, nil, nil}, {:other, "rewrite", @path}] =
+               opts.prepared
+    end
+
+    test "settings prepared before :prepared existed still apply" do
+      request = %{method: "GET", host: "api.example.com", headers: %{"Accept" => "*/*"}}
+      {:ok, opts} = Rewrite.init(request([@header]))
+
+      assert Rewrite.request(request, Map.delete(opts, :prepared), @context) ==
+               Rewrite.request(request, opts, @context)
+    end
+
+    test "a response struct keeps list-valued headers" do
+      response = %ReactiveProxy.Proxy.Response{
+        status: 200,
+        headers: %{"Server" => ["nginx"]},
+        body: ""
+      }
+
+      add = %{"type" => "headers", "add" => %{"X-Seen" => "${method}"}, "remove" => ["Server"]}
+      {:ok, opts} = Rewrite.init(response([add]))
+
+      assert {:cont, %ReactiveProxy.Proxy.Response{headers: headers}, _} =
+               Rewrite.response(response, opts, %{@context | phase: :response})
+
+      assert headers == %{"X-Seen" => ["GET"]}
     end
 
     test "Rewrite has no body phase, Transform no head phase" do

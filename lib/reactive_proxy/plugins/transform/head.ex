@@ -8,70 +8,75 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
 
-  @doc """
-  Applies request transformations to the request. Each map in the list
-  carries a list under `request_transformations`; `Plugins.Rewrite` passes
-  one map holding a request Rewrite step's `transformations`. The maps,
-  and the transformations within each, are applied in list order.
+  @typedoc """
+  A rewrite as `prepare/1` leaves it: a `headers` rewrite split into its
+  four lists, any other type with the stored map it is applied from. Plain
+  data, so a compiled pipelines module embeds it as a literal.
   """
-  def apply_request_transformations(request, rules) do
-    Enum.reduce(rules, request, fn rule, acc_request ->
-      transformations = rule.request_transformations || %{}
-      apply_transformations(acc_request, transformations, :request)
-    end)
-  end
+  @type prepared ::
+          {:headers, add :: term(), set :: term(), remove :: term(), modify :: term()}
+          | {:other, type :: term(), transformation :: term()}
 
   @doc """
-  Applies response transformations to the response. Each map in the list
-  carries a list under `response_transformations`; `Plugins.Rewrite`
-  passes one map holding a response Rewrite step's `transformations`.
+  Prepares a Rewrite step's rewrites for `apply_request/2` and
+  `apply_response/2`, once, when the step is prepared (`Plugins.Rewrite`
+  `init/1`). Keys may be strings (editor, API) or atoms (code); a string
+  key wins, as it did when each request looked both up.
   """
-  def apply_response_transformations(response, rules) do
-    # Determine if we're working with a Response struct
-    is_response_struct = match?(%Response{}, response)
+  @spec prepare(term()) :: [prepared()]
+  def prepare(transformations) when is_list(transformations),
+    do: Enum.map(transformations, &prepare_one/1)
 
-    # Convert Response struct to map format for transformations
-    response_map =
-      case response do
-        %Response{} = resp ->
-          %{
-            headers: resp.headers,
-            status: resp.status,
-            body: resp.body
-          }
+  def prepare(_transformations), do: []
 
-        other ->
-          other
-      end
+  defp prepare_one(transformation) when is_map(transformation) do
+    case field(transformation, "type", :type) do
+      "headers" ->
+        {:headers, field(transformation, "add", :add), field(transformation, "set", :set),
+         field(transformation, "remove", :remove), field(transformation, "modify", :modify)}
 
-    # Apply transformations, passing the response type
-    transformed =
-      Enum.reduce(rules, response_map, fn rule, acc_response ->
-        transformations = rule.response_transformations || %{}
-        response_type = if is_response_struct, do: :response_struct, else: :response
-        apply_transformations(acc_response, transformations, response_type)
-      end)
-
-    # Convert back to Response struct if needed
-    case response do
-      %Response{} ->
-        Logger.debug(
-          "Converting back to Response struct. Transformed headers: #{inspect(transformed.headers)}"
-        )
-
-        updated_response = %{response | headers: transformed.headers}
-        Logger.debug("Final Response struct headers: #{inspect(updated_response.headers)}")
-        updated_response
-
-      _ ->
-        transformed
+      type ->
+        {:other, type, transformation}
     end
   end
 
+  defp prepare_one(transformation), do: {:other, nil, transformation}
+
+  defp field(transformation, key, atom_key),
+    do: transformation[key] || transformation[atom_key]
+
+  @doc """
+  Applies prepared rewrites (`prepare/1`) to the request, in list order.
+  """
+  @spec apply_request(map(), [prepared()]) :: map()
+  def apply_request(request, prepared), do: apply_transformations(request, prepared, :request)
+
+  @doc """
+  Applies prepared rewrites (`prepare/1`) to the response: a
+  `ReactiveProxy.Proxy.Response` struct, whose header values are lists, or
+  a plain map.
+  """
+  @spec apply_response(map(), [prepared()]) :: map()
+  def apply_response(%Response{} = response, prepared) do
+    transformed =
+      apply_transformations(
+        %{headers: response.headers, status: response.status, body: response.body},
+        prepared,
+        :response_struct
+      )
+
+    %{response | headers: transformed.headers}
+  end
+
+  def apply_response(response, prepared),
+    do: apply_transformations(response, prepared, :response)
+
   # Private Functions
 
-  defp apply_transformations(data, transformations, type) when is_list(transformations) do
-    apply_list_transformations(data, transformations, type)
+  defp apply_transformations(data, prepared, type) when is_list(prepared) do
+    Enum.reduce(prepared, data, fn transformation, acc ->
+      apply_prepared(acc, transformation, type)
+    end)
   rescue
     error ->
       Logger.error("Error applying transformations: #{inspect(error)}")
@@ -80,39 +85,40 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
 
   defp apply_transformations(data, _, _), do: data
 
-  defp apply_list_transformations(data, transformations, type) do
-    Enum.reduce(transformations, data, fn transformation, acc ->
-      apply_single_transformation(acc, transformation, type)
-    end)
+  defp apply_prepared(data, {:headers, add, set, remove, modify}, type) do
+    headers =
+      (data[:headers] || %{})
+      |> add_headers(add, data, type)
+      # "set" is like "add" but explicitly sets the header (add also overwrites, so same behavior)
+      |> set_headers(set, data, type)
+      |> remove_headers(remove)
+      |> modify_headers(modify, data, type)
+
+    Map.put(data, :headers, headers)
   end
 
-  defp apply_single_transformation(data, transformation, type) do
-    transformation_type = transformation["type"] || transformation[:type]
-    dispatch_transformation(data, transformation_type, transformation, type)
-  end
+  defp apply_prepared(data, {:other, transformation_type, transformation}, _type),
+    do: dispatch_transformation(data, transformation_type, transformation)
 
-  defp dispatch_transformation(data, "headers", transformation, type),
-    do: apply_header_transformations(data, transformation, type)
-
-  defp dispatch_transformation(data, "path", transformation, _type),
+  defp dispatch_transformation(data, "path", transformation),
     do: apply_path_transformations(data, transformation)
 
-  defp dispatch_transformation(data, "rewrite", transformation, _type),
+  defp dispatch_transformation(data, "rewrite", transformation),
     do: apply_path_transformations(data, transformation)
 
-  defp dispatch_transformation(data, "query", transformation, _type),
+  defp dispatch_transformation(data, "query", transformation),
     do: apply_query_transformations(data, transformation)
 
-  defp dispatch_transformation(data, "rewrite_host", transformation, _type),
+  defp dispatch_transformation(data, "rewrite_host", transformation),
     do: apply_url_transformations(data, transformation)
 
-  defp dispatch_transformation(data, "rewrite_url", transformation, _type),
+  defp dispatch_transformation(data, "rewrite_url", transformation),
     do: apply_url_transformations(data, transformation)
 
-  defp dispatch_transformation(data, "protocol", transformation, _type),
+  defp dispatch_transformation(data, "protocol", transformation),
     do: apply_protocol_transformation(data, transformation)
 
-  defp dispatch_transformation(data, _unknown_type, _transformation, _type), do: data
+  defp dispatch_transformation(data, _unknown_type, _transformation), do: data
 
   # URL Transformations
 
@@ -269,27 +275,6 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   end
 
   # Header Transformations
-
-  defp apply_header_transformations(data, nil, _type), do: data
-
-  defp apply_header_transformations(data, header_transforms, type) do
-    headers = data[:headers] || %{}
-
-    Logger.debug("Applying header transformations. Original headers: #{inspect(headers)}")
-    Logger.debug("Header transforms: #{inspect(header_transforms)}")
-
-    headers =
-      headers
-      |> add_headers(header_transforms["add"] || header_transforms[:add], data, type)
-      # "set" is like "add" but explicitly sets the header (add also overwrites, so same behavior)
-      |> set_headers(header_transforms["set"] || header_transforms[:set], data, type)
-      |> remove_headers(header_transforms["remove"] || header_transforms[:remove])
-      |> modify_headers(header_transforms["modify"] || header_transforms[:modify], data, type)
-
-    Logger.debug("Headers after transformation: #{inspect(headers)}")
-
-    Map.put(data, :headers, headers)
-  end
 
   defp add_headers(headers, nil, _data, _type), do: headers
 

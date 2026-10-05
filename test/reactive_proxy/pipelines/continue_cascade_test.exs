@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
   alias ReactiveProxy.Accounts
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Proxy.HttpUtils
 
   setup do
     # Test instance is started by DataCase for async tests
@@ -448,7 +449,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         request_id: "test-#{System.unique_integer([:positive])}"
       }
 
-      {:ok, _transformed, applied_pipelines} =
+      {:ok, transformed, applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant.id)
 
       # Check execution data
@@ -463,6 +464,81 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert second_execution.pipeline_id == pipeline2.id
       assert second_execution.summary.cascaded == true
       assert second_execution.summary.pipeline_order == 1
+
+      # The row the recorder writes and later phases' failure logs read: its
+      # shape, and the fields every row of one request shares.
+      for {execution, header} <- [{first_execution, "X-First"}, {second_execution, "X-Second"}] do
+        assert execution |> Map.keys() |> Enum.sort() == [
+                 :conditions_matched,
+                 :error_message,
+                 :exchange_id,
+                 :execution_time_us,
+                 :method,
+                 :original_url,
+                 :pipeline_id,
+                 :request_id,
+                 :success,
+                 :summary,
+                 :tenant_id,
+                 :transformed_url
+               ]
+
+        assert execution.summary |> Map.keys() |> Enum.sort() == [
+                 :cascaded,
+                 :compiled_pipelines_version,
+                 :engine_time_us,
+                 :evaluation_mode,
+                 :evaluation_time_us,
+                 :pipeline_order,
+                 :steps
+               ]
+
+        assert execution.tenant_id == tenant.id
+        assert execution.request_id == request.request_id
+        assert execution.exchange_id == nil
+        assert execution.method == "POST"
+        assert execution.original_url == HttpUtils.build_url(request)
+        assert execution.transformed_url == HttpUtils.build_url(transformed)
+        assert execution.conditions_matched == true
+        assert execution.success == true
+        assert execution.error_message == nil
+        assert execution.execution_time_us == transformed.pipeline_evaluation_time_us
+        assert execution.summary.engine_time_us == execution.execution_time_us
+        assert is_integer(execution.summary.evaluation_time_us)
+        assert execution.summary.evaluation_mode == :interpreted
+        assert execution.summary.compiled_pipelines_version == nil
+
+        assert [%{plugin: "rewrite", outcome: :applied, summary: %{rewrites: [rewrite]}}] =
+                 execution.summary.steps
+
+        assert Map.has_key?(rewrite["add"], header)
+      end
+    end
+
+    test "a single applied pipeline's row is not cascaded", %{tenant: tenant} do
+      {:ok, _pipeline} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "Only Pipeline",
+            host_pattern: "*.test.com",
+            priority: 10,
+            enabled: true,
+            continue: true,
+            tenant_id: tenant.id,
+            request_transformations: [%{"type" => "headers", "add" => %{"X-Only" => "1"}}]
+          }),
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      request = %{host: "api.test.com", method: "GET", path: "/", headers: %{}, query_string: ""}
+
+      {:ok, _transformed, [applied]} = Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      assert applied.execution_data.summary.cascaded == false
+      assert applied.execution_data.summary.pipeline_order == 0
     end
   end
 

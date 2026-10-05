@@ -405,7 +405,16 @@ the Add Step picker offers.
   Rewrite exports `request/3` and `response/3`, which run
   `Plugins.Transform.Head`, and its `requirements/1` names `:request` for
   a request step and `:response` for a response step with a
-  transformation. Transform exports `request_body/3` and
+  transformation. Its `init/1` keeps the stored `rewrites`, which the
+  step's summary records, and adds them prepared by `Head.prepare/1`
+  under `:prepared`: a `headers` rewrite split into its `add`, `set`,
+  `remove` and `modify` values, any other type with its stored map, so a
+  request looks no key up twice. Options prepared before `:prepared`
+  existed, embedded in a module compiled then, are prepared per request
+  until the tenant recompiles. A header value goes through
+  `HttpUtils.resolve_variables/2` (`${client_ip}`, `${request_id}`,
+  `${timestamp}`, `${method}`, `${path}`), which returns a value without
+  `${` as it is. Transform exports `request_body/3` and
   `response_body/3`, which run `Plugins.Transform.Body`
   (<<body-transformations>>), and names its side's body phase only when
   it has an action. `describe/1` reads `Rewrite (request): 1
@@ -537,7 +546,9 @@ interpreted cache lives in the `:pipelines_cache` ETS table owned by
 `Pipelines.Cache`, one entry per tenant holding each pipeline with its
 host pattern compiled and its steps already prepared; it is read only
 when the tenant's mode is interpreted, so a compiled tenant skips the
-fetch.
+fetch. The engine resolves the mode once per request and hands it to
+`Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
+fetch and the evaluation agree on it.
 
 The request carries bookkeeping either way, the evaluation mode and
 time, the compiled version, `record_execution` and `directives`, the
@@ -565,7 +576,9 @@ window, repeated on every row of a cascade), and a `summary` holding
 own `summary` (and `error` for a failure), next to `cascaded`,
 `pipeline_order`, the evaluation time and mode and the compiled version.
 A failed step makes the row `success: false` and puts the first failure
-in `error_message`. `save_pipeline_executions/3` writes the rows of one
+in `error_message`. Everything but the pipeline's own fields is the same
+for every row of a request, both URLs included, so it is built once per
+request, and not at all when no pipeline fired. `save_pipeline_executions/3` writes the rows of one
 exchange in an unlinked task as one raw `TrafficRepo` insert through
 `RecordingRetry.insert_with_retry/3`, salvaging row by row when the batch
 is poison, and broadcasts each durable row on the tenant's
@@ -820,17 +833,28 @@ check fails drops into a `resume/N` linear walk over the remaining
 pipelines, entered at an index computed at compile time.
 
 Each clause carries its pipeline's matched payload as a literal: id,
-name, tenant, priority, `continue`, `body_conditions`, and the steps
-already prepared by `Runner.prepare/2` at compile time, plugin module,
-prepared options and step contexts included, so the request path reads
-no stored settings and builds no context.
+name, tenant, priority, `continue`, `body_conditions`, empty
+`directives` and `step_outcomes`, and the steps already prepared by
+`Runner.prepare/2` at compile time, plugin module, prepared options and
+step contexts included, so the request path reads no stored settings and
+builds no context. That is the shape interpreted evaluation produces, and
+`Pipelines.Evaluator` passes it through; a module compiled before the
+payload took it returns `pipeline_id` and `pipeline_name`, and the
+evaluator rebuilds that payload per request until the tenant recompiles.
 `evaluate_cascade/1` runs a matched pipeline's request phase through
 `Pipelines.Runner.run_request/2`, the same call the interpreter makes, and
 attaches its `directives` and `step_outcomes`; the evaluator must not run
 the steps again. For a matched `continue` pipeline the match slots are
 then *re-derived* from the changed request (a `rewrite_host` changes what
 later pipelines match on), and the scan resumes after it, which is exactly
-what the interpreted cascade does. Licensing is not baked in: the runner
+what the interpreted cascade does. `rederive_slots/3` recomputes only a
+slot whose inputs the steps changed and keeps the others: the method
+slot reads `:method`, the path slot `:path`, the header and query slots
+`:headers` and `:query_string`; the host slot reads `:host`, and when it
+is unset also the headers (the Host header) and `:url`
+(`HttpUtils.host_inputs_equal?/2`), the port slot likewise `:port`, then
+the headers, `:url` and `:scheme` (`HttpUtils.port_inputs_equal?/2`).
+A header rewrite leaves host and path derived once per request. Licensing is not baked in: the runner
 checks a gated step's feature per request, so a compiled Configuration
 step follows the installation's current licence. A step whose settings
 its plugin refused at compile time is embedded with its error and runs as

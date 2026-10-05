@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
       ]
 
       mutated =
-        Head.apply_request_transformations(
+        Head.apply_request(
           %{
             method: "GET",
             scheme: "https",
@@ -98,13 +98,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
             url: "https://app.test/x",
             headers: %{"host" => "app.test"}
           },
-          [
-            %{
-              request_transformations: [
-                %{"type" => "rewrite_host", "target_host" => "127.0.0.1:8112"}
-              ]
-            }
-          ]
+          Head.prepare([%{"type" => "rewrite_host", "target_host" => "127.0.0.1:8112"}])
         )
 
       built = H2HolderCodec.pipeline_request_to_h2_headers(mutated, original)

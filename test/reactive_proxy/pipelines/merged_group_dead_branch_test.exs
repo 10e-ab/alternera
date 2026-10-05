@@ -147,7 +147,7 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
   defp matched_names(module, request) do
     case module.evaluate_cascade(request) do
       nil -> []
-      {_transformed, matched} -> Enum.map(matched, & &1.pipeline_name)
+      {_transformed, matched} -> Enum.map(matched, & &1.name)
     end
   end
 

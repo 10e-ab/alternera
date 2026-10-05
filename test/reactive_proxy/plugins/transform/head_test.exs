@@ -7,7 +7,21 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
 
   alias ReactiveProxy.Plugins.Transform
 
-  describe "apply_request_transformations/2" do
+  # Applies each map's `request_transformations` in turn, prepared the way a
+  # Rewrite step prepares them (`Transform.Head.prepare/1`).
+  defp apply_request_rules(request, rules) do
+    Enum.reduce(rules, request, fn rule, acc ->
+      Transform.Head.apply_request(acc, Transform.Head.prepare(rule.request_transformations))
+    end)
+  end
+
+  defp apply_response_rules(response, rules) do
+    Enum.reduce(rules, response, fn rule, acc ->
+      Transform.Head.apply_response(acc, Transform.Head.prepare(rule.response_transformations))
+    end)
+  end
+
+  describe "apply_request/2" do
     test "applies no transformations when pipelines have none" do
       request = %{
         method: "GET",
@@ -21,7 +35,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         %{request_transformations: []}
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result == request
     end
 
@@ -39,7 +53,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "https://example.com/test"
     end
 
@@ -58,7 +72,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "http://backend.internal/test"
       assert result.host == "backend.internal"
       assert result.headers["Host"] == "backend.internal"
@@ -81,7 +95,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
       }
 
       result =
-        Transform.Head.apply_request_transformations(request, [
+        apply_request_rules(request, [
           %{request_transformations: [rewrite]}
         ])
 
@@ -99,7 +113,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
       rewrite = %{"type" => "rewrite_url", "target_url" => "https://b.example"}
 
       result =
-        Transform.Head.apply_request_transformations(request, [
+        apply_request_rules(request, [
           %{request_transformations: [rewrite]}
         ])
 
@@ -127,7 +141,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
 
       host_keys =
         result.headers
@@ -156,7 +170,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "http://backend.internal:9090/test"
       assert result.host == "backend.internal:9090"
       assert result.headers["Host"] == "backend.internal:9090"
@@ -176,7 +190,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "http://example.com/new/path"
       assert result.path == "/new/path"
     end
@@ -195,7 +209,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "http://example.com/api/v2/users"
       assert result.path == "/api/v2/users"
     end
@@ -214,7 +228,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "http://example.com/users"
       assert result.path == "/users"
     end
@@ -238,7 +252,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.headers["X-Custom-Header"] == "custom-value"
       assert result.headers["X-Request-Id"] == "123"
       assert result.headers["Content-Type"] == "application/json"
@@ -264,7 +278,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       refute Map.has_key?(result.headers, "Authorization")
       refute Map.has_key?(result.headers, "X-Debug")
       assert result.headers["Content-Type"] == "application/json"
@@ -292,7 +306,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result.url == "https://backend.internal/new/path"
       assert result.host == "backend.internal"
       assert result.path == "/new/path"
@@ -315,12 +329,12 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
       ]
 
       # Should not crash, just skip invalid transformation
-      result = Transform.Head.apply_request_transformations(request, pipelines)
+      result = apply_request_rules(request, pipelines)
       assert result == request
     end
   end
 
-  describe "apply_response_transformations/2" do
+  describe "apply_response/2" do
     test "applies no transformations when pipelines have none" do
       response = %{
         status: 200,
@@ -333,7 +347,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         %{response_transformations: []}
       ]
 
-      result = Transform.Head.apply_response_transformations(response, pipelines)
+      result = apply_response_rules(response, pipelines)
       assert result == response
     end
 
@@ -356,7 +370,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_response_transformations(response, pipelines)
+      result = apply_response_rules(response, pipelines)
       assert result.headers["X-Cache-Status"] == "HIT"
       assert result.headers["X-Server"] == "proxy"
       assert result.headers["Content-Type"] == "application/json"
@@ -382,7 +396,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_response_transformations(response, pipelines)
+      result = apply_response_rules(response, pipelines)
       refute Map.has_key?(result.headers, "Server")
       refute Map.has_key?(result.headers, "X-Powered-By")
       assert result.headers["Content-Type"] == "text/html"
@@ -410,7 +424,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_response_transformations(response, pipelines)
+      result = apply_response_rules(response, pipelines)
       refute Map.has_key?(result.headers, "Server")
       assert result.headers["X-Pipeline-1"] == "applied"
       assert result.headers["X-Pipeline-2"] == "also-applied"
@@ -428,7 +442,7 @@ defmodule ReactiveProxy.Plugins.Transform.HeadTest do
         }
       ]
 
-      result = Transform.Head.apply_response_transformations(response, pipelines)
+      result = apply_response_rules(response, pipelines)
       assert result.headers["X-Test"] == "value"
     end
   end

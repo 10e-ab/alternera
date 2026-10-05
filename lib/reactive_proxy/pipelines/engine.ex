@@ -196,9 +196,14 @@ defmodule ReactiveProxy.Pipelines.Engine do
     # Only the interpreted path consumes this pipeline list — compiled evaluation
     # matches against pipelines baked into the module. Resolving the mode first
     # (an ETS read) lets compiled requests skip the fetch entirely, including
-    # the DB read + compile_pipeline/1 pass on a cache miss.
+    # the DB read + compile_pipeline/1 pass on a cache miss. The mode is
+    # handed to `Pipelines.Evaluator.evaluate/4`, so the request resolves it
+    # once and the list and the evaluation agree on it.
+    mode = evaluation_mode(tenant_id, opts)
+    opts = Keyword.put(opts, :evaluation_mode, mode)
+
     pipelines =
-      if interpreted?(tenant_id, opts) do
+      if mode == :interpreted do
         cache_start = System.monotonic_time(:microsecond)
         {pipelines, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
         cache_duration = System.monotonic_time(:microsecond) - cache_start
@@ -240,18 +245,13 @@ defmodule ReactiveProxy.Pipelines.Engine do
     end
   end
 
-  # Whether this request will be evaluated by the interpreted matcher, and so
-  # actually needs the tenant's pipeline list. Mode resolution is a cached ETS
-  # read; Pipelines.Evaluator.evaluate/4 resolves it again (another cached read) and
-  # remains the authority — a mode change racing between the two calls only
-  # means an unnecessary fetch or a nil list, and evaluate_interpreted/4 falls
-  # back to loading the pipelines itself when handed nil.
-  defp interpreted?(tenant_id, opts) do
+  # How this request is evaluated: `:interpreted` or `{:compiled, module,
+  # version}`. A cached ETS read (`Pipelines.Evaluator.get_evaluation_mode/2`).
+  defp evaluation_mode(tenant_id, opts) do
     Pipelines.Evaluator.get_evaluation_mode(
       tenant_id,
       Keyword.get(opts, :compiled_version_override)
-    ) ==
-      :interpreted
+    )
   end
 
   # Get pipelines directly from ETS cache without GenServer
@@ -463,6 +463,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`) and the
   # plugin's own summary. A failed step makes the row `success: false` and
   # puts the first failure in `error_message`.
+  #
+  # Everything but the pipeline's own fields is the same for every row of a
+  # request (both URLs included), so it is built once and each row fills in
+  # its pipeline.
   defp with_execution_data(
          evaluated_request,
          applied_pipelines,
@@ -473,46 +477,64 @@ defmodule ReactiveProxy.Pipelines.Engine do
     transformed_request =
       Map.put(evaluated_request, :pipeline_evaluation_time_us, execution_time_us)
 
+    # The evaluator's own time, before the engine window replaces it.
     evaluation_time_us = evaluated_request[:pipeline_evaluation_time_us]
-    evaluation_mode = evaluated_request[:pipeline_evaluation_mode]
 
-    applied_pipelines_with_execution =
-      Enum.with_index(applied_pipelines, fn pipeline, index ->
-        outcomes = Map.get(pipeline, :step_outcomes, [])
-        failure = Enum.find(outcomes, &(&1.outcome == :failed))
+    {transformed_request,
+     add_execution_data(applied_pipelines, request, transformed_request, %{
+       tenant_id: tenant_id,
+       execution_time_us: execution_time_us,
+       evaluation_time_us: evaluation_time_us
+     })}
+  end
 
-        summary = %{
-          steps: Enum.map(outcomes, &step_summary/1),
-          cascaded: length(applied_pipelines) > 1,
-          pipeline_order: index,
-          engine_time_us: execution_time_us,
-          evaluation_time_us: evaluation_time_us,
-          evaluation_mode: evaluation_mode,
-          compiled_pipelines_version: transformed_request[:compiled_pipelines_version]
-        }
+  defp add_execution_data([], _request, _transformed_request, _times), do: []
 
-        execution_data = %{
-          pipeline_id: pipeline.id,
-          tenant_id: tenant_id,
-          request_id: request[:request_id],
-          # Not a column: the row gets its exchange when it is saved
-          # (`save_pipeline_executions/3`). Later phases' failure logs name
-          # the exchange from it (`Pipelines.Runner`).
-          exchange_id: request[:id],
-          method: request[:method],
-          original_url: build_url(request),
-          transformed_url: build_url(transformed_request),
-          conditions_matched: true,
-          summary: summary,
-          execution_time_us: execution_time_us,
+  defp add_execution_data(applied_pipelines, request, transformed_request, %{
+         tenant_id: tenant_id,
+         execution_time_us: execution_time_us,
+         evaluation_time_us: evaluation_time_us
+       }) do
+    summary = %{
+      steps: [],
+      cascaded: match?([_, _ | _], applied_pipelines),
+      pipeline_order: 0,
+      engine_time_us: execution_time_us,
+      evaluation_time_us: evaluation_time_us,
+      evaluation_mode: transformed_request[:pipeline_evaluation_mode],
+      compiled_pipelines_version: transformed_request[:compiled_pipelines_version]
+    }
+
+    execution_data = %{
+      pipeline_id: nil,
+      tenant_id: tenant_id,
+      request_id: request[:request_id],
+      # Not a column: the row gets its exchange when it is saved
+      # (`save_pipeline_executions/3`). Later phases' failure logs name
+      # the exchange from it (`Pipelines.Runner`).
+      exchange_id: request[:id],
+      method: request[:method],
+      original_url: build_url(request),
+      transformed_url: build_url(transformed_request),
+      conditions_matched: true,
+      summary: summary,
+      execution_time_us: execution_time_us,
+      success: true,
+      error_message: nil
+    }
+
+    Enum.with_index(applied_pipelines, fn pipeline, index ->
+      outcomes = Map.get(pipeline, :step_outcomes, [])
+      failure = Enum.find(outcomes, &(&1.outcome == :failed))
+
+      Map.put(pipeline, :execution_data, %{
+        execution_data
+        | pipeline_id: pipeline.id,
+          summary: %{summary | steps: Enum.map(outcomes, &step_summary/1), pipeline_order: index},
           success: is_nil(failure),
           error_message: failure && "step #{failure.plugin}: #{failure.error}"
-        }
-
-        Map.put(pipeline, :execution_data, execution_data)
-      end)
-
-    {transformed_request, applied_pipelines_with_execution}
+      })
+    end)
   end
 
   defp step_summary(outcome) do
