@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Pipelines.CompiledModule do
 
     # Users can only access modules for their tenants
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # `beam_bytecode` is loaded and run by the node, so whoever can create a
@@ -120,7 +120,10 @@ defmodule ReactiveProxy.Pipelines.CompiledModule do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
                    )
     end
   end

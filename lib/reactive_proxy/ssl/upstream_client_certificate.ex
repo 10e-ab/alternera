@@ -179,7 +179,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificate do
 
     # Tenant members can read upstream client certificates.
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Tenant admins can manage upstream client certificates.
@@ -190,7 +190,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificate do
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(
                          tenant.memberships,
-                         user_id == ^actor(:id) and role == :tenant_admin
+                         user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
     end

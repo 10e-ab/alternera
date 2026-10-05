@@ -324,7 +324,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
 
     # Any tenant member may read auth profiles.
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Only tenant admins may create/update/destroy auth profiles. This is
@@ -334,7 +334,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role == :tenant_admin
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                      )
                    )
     end

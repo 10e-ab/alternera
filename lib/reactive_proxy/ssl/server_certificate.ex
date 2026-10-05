@@ -186,7 +186,7 @@ defmodule ReactiveProxy.SSL.ServerCertificate do
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(
                          tenant.memberships,
-                         user_id == ^actor(:id) and role == :tenant_admin
+                         user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
     end

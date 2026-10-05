@@ -126,30 +126,20 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationExtractTest do
     refute has_element?(view, "#extracted-cert-form")
   end
 
-  test "a member who is no longer a tenant admin is refused before anything is dialled", %{
+  test "a member demoted while the page is open is sent away before anything is dialled", %{
     conn: conn,
     tenant: tenant,
-    admin: admin,
-    port: port
+    admin: admin
   } do
     conn = log_in_user(conn, admin)
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=ssl_verification")
 
     MaskingFixtures.set_role(admin, tenant, "log_viewer")
 
-    view
-    |> form(@extract_form, %{
-      "extract" => %{"host" => "localhost", "port" => Integer.to_string(port)}
-    })
-    |> render_submit()
-
-    assert_push_event(view, "notification", %{
-      type: "error",
-      message: "You don't have permission to extract a certificate from a host"
-    })
-
+    # The demotion reloads the open page (`Changes.BroadcastAccessChanged`),
+    # and the reloaded page is not offered to a log_viewer at all.
+    assert_redirect(view, "/")
     refute_receive :tls_connection_accepted, 200
-    refute has_element?(view, "#extracted-cert-form")
   end
 
   test "the extract form is not rendered for a user who may not manage the tenant", %{

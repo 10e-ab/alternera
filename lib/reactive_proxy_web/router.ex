@@ -5,6 +5,8 @@ defmodule ReactiveProxyWeb.Router do
 
   import AshAuthentication.Plug.Helpers
 
+  require Logger
+
   alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
 
   pipeline :mcp do
@@ -13,6 +15,7 @@ defmodule ReactiveProxyWeb.Router do
       strategy: :api_key,
       required?: true
 
+    plug :refuse_pending_password_change
     plug ReactiveProxyWeb.Plugs.McpSessionTenant
   end
 
@@ -25,6 +28,7 @@ defmodule ReactiveProxyWeb.Router do
       strategy: :api_key,
       required?: true
 
+    plug :refuse_pending_password_change
     plug ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant
   end
 
@@ -64,6 +68,7 @@ defmodule ReactiveProxyWeb.Router do
       on_error: &CachedApiKeyAuth.passthrough_on_error/2
 
     plug :require_authenticated_actor
+    plug :refuse_pending_password_change
   end
 
   # Unfinished features (Probes, Scenarios) read as absent from the JSON:API
@@ -652,6 +657,28 @@ defmodule ReactiveProxyWeb.Router do
     if user && user.must_change_password && not exempt? do
       conn
       |> Phoenix.Controller.redirect(to: "/change-password")
+      |> Plug.Conn.halt()
+    else
+      conn
+    end
+  end
+
+  # The API pipelines' side of the same gate. A browser is sent to the change
+  # form; an API caller cannot follow it, so it gets a 403 saying why. Without
+  # this, the session token (readable in the signed cookie) or an API key used
+  # the account while the temporary password stayed in place.
+  defp refuse_pending_password_change(conn, _opts) do
+    actor = Ash.PlugHelpers.get_actor(conn) || conn.assigns[:current_user]
+
+    if actor && Map.get(actor, :must_change_password) == true do
+      Logger.warning(
+        "[Router] refused #{conn.method} #{conn.request_path} for user #{inspect(actor.id)}: " <>
+          "the account's password must be changed first"
+      )
+
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(403, ~s({"error":"Password change required"}))
       |> Plug.Conn.halt()
     else
       conn

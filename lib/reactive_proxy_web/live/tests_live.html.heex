@@ -91,6 +91,7 @@
         selected_version={@selected_versions.mock}
         version_names={@version_names_by_type.mock}
         licensed={@compiled_tests_licensed}
+        writable={@can_create_test}
         source_download={@masking_permitted}
       />
       <.compile_type_row
@@ -102,6 +103,7 @@
         selected_version={@selected_versions.spy}
         version_names={@version_names_by_type.spy}
         licensed={@compiled_tests_licensed}
+        writable={@can_create_test}
         source_download={@masking_permitted}
       />
 

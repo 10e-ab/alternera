@@ -126,14 +126,15 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end
 
     # Log viewers can read candidates in their tenant
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
   end
 

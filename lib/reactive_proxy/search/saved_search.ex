@@ -65,7 +65,11 @@ defmodule ReactiveProxy.Search.SavedSearch do
     # Users can read their own searches or shared searches in their tenant
     policy action_type(:read) do
       authorize_if expr(user_id == ^actor(:id))
-      authorize_if expr(shared == true and exists(tenant.memberships, user_id == ^actor(:id)))
+
+      authorize_if expr(
+                     shared == true and
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
+                   )
     end
 
     # Any authenticated user in the tenant can create searches

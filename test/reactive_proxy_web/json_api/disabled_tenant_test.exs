@@ -104,6 +104,36 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
     end
   end
 
+  # The router reads the tenant out of the path itself. A spelling it did not
+  # recognise left the request with no tenant at all, and every check above
+  # was skipped while Ash still cast the id and served the route.
+  describe "the tenant id's spelling" do
+    test "an upper-case tenant id is held to the same checks", ctx do
+      disable!(ctx.tenant)
+      upper = String.upcase(ctx.tenant_id)
+
+      conn = get(ctx.conn, sub_resource_path(upper))
+      assert conn.status == 403
+      assert %{"errors" => [%{"detail" => "This tenant is disabled"}]} = json_response(conn, 403)
+    end
+
+    test "an upper-case id of a tenant the key may not use is refused", ctx do
+      other = TestHelpers.create_tenant()
+
+      conn = get(ctx.conn, sub_resource_path(String.upcase(other.id)))
+      assert conn.status == 403
+    end
+
+    test "an upper-case id of the caller's own tenant is served", ctx do
+      assert get(ctx.conn, sub_resource_path(String.upcase(ctx.tenant_id))).status == 200
+    end
+
+    test "a tenant segment that is not a UUID is refused", ctx do
+      conn = get(ctx.conn, "/api/json/tenants/not-a-uuid/proxy-users")
+      assert conn.status == 400
+    end
+  end
+
   ## ── helpers ────────────────────────────────────────────────────────
 
   defp mint_api_key(user, role) do

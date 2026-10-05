@@ -483,6 +483,17 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
      |> Phoenix.LiveView.redirect(to: ~p"/sign-in")}
   end
 
+  # Fired when the user's membership, role, unmask permission or super-admin
+  # status changes, or a tenant they belong to is disabled or changes what it
+  # masks (`Changes.BroadcastAccessChanged`). What this page decided at mount
+  # may no longer hold; reloading runs every check again.
+  defp handle_user_status_info(:access_changed, socket) do
+    {:halt,
+     socket
+     |> Phoenix.LiveView.put_flash(:info, "What you may see changed, so the page was reloaded")
+     |> Phoenix.LiveView.redirect(to: ~p"/")}
+  end
+
   defp handle_user_status_info(_message, socket), do: {:cont, socket}
 
   defp load_pending_notifications(tenant_id) do

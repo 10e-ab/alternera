@@ -327,6 +327,18 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
+    # Letting a proxy user assert the end client's address belongs to the
+    # licensed secure relay. The proxy-users tab gated the switch; the
+    # JSON:API and MCP reached it without the licence. Turning it off stays
+    # free, so a lapsed installation can still turn it off.
+    policy [
+      action_type([:create, :update]),
+      {ReactiveProxy.Policies.ChangingAnyAttribute, attributes: [:relay_client_address]}
+    ] do
+      forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :secure_relay}
+      authorize_if always()
+    end
+
     # Tenant admins can manage proxy users in their tenant
     policy always() do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
@@ -334,7 +346,8 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end

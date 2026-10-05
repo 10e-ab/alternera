@@ -217,7 +217,7 @@ defmodule ReactiveProxyWeb.ApiKeyViewUnmaskedTest do
       assert has_element?(view, @create_box)
 
       # Demoted between opening the dialog and saving.
-      MaskingFixtures.set_role(user, tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
       view
       |> form("#create-api-key-form", %{

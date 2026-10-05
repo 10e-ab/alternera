@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   @behaviour Plug
 
   alias AshAuthentication.Strategy.ApiKey.Plug, as: ApiKeyPlug
+  alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Settings.Defaults
 
   @table :mcp_api_key_cache
@@ -114,15 +115,18 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
     # share the lazily-created table: if the owner process exits, the table
     # disappears. We check existence explicitly rather than rescuing a broad
     # ArgumentError which could mask unrelated bugs.
+    key = cache_key(api_key)
+
     if :ets.whereis(@table) == :undefined do
       :miss
     else
-      case :ets.lookup(@table, api_key) do
-        [{^api_key, subject, inserted_at}] ->
-          if System.monotonic_time(:millisecond) - inserted_at < ttl_ms do
+      case :ets.lookup(@table, key) do
+        [{^key, subject, inserted_at}] ->
+          if System.monotonic_time(:millisecond) - inserted_at < ttl_ms and
+               not key_expired?(subject) do
             {:ok, subject}
           else
-            :ets.delete(@table, api_key)
+            :ets.delete(@table, key)
             :miss
           end
 
@@ -133,10 +137,28 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
   end
 
   @doc """
+  The cache's key for `api_key`: a SHA-256 of it. The table is public and
+  named, so it never holds a key as written.
+  """
+  @spec cache_key(String.t()) :: binary()
+  def cache_key(api_key), do: :crypto.hash(:sha256, api_key)
+
+  # A cached authentication outlived its key's own expiry by up to the TTL.
+  defp key_expired?(subject) do
+    case ApiKey.from_actor(subject) do
+      %{expires_at: %DateTime{} = expires_at} ->
+        DateTime.compare(expires_at, DateTime.utc_now()) != :gt
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
   Drops cached authentications belonging to a user.
 
-  Entries are keyed by the raw API key, which never reaches the database — only
-  a hash is stored — so a revoked key cannot be located by key. The cached value
+  Entries are keyed by a hash of the API key (`cache_key/1`), and the database
+  holds a different hash of it, so a revoked key cannot be located by key. The cached value
   is the authenticated subject, so we clear by that subject's id instead: every
   key belonging to the user is dropped and re-verified against the database on
   the next call.
@@ -168,7 +190,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuth do
 
   defp cache_put(api_key, subject) do
     ensure_table()
-    :ets.insert(@table, {api_key, subject, System.monotonic_time(:millisecond)})
+    :ets.insert(@table, {cache_key(api_key), subject, System.monotonic_time(:millisecond)})
   rescue
     ArgumentError -> :ok
   end

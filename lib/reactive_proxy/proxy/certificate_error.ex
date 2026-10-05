@@ -172,7 +172,9 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
     routes do
       base "/tenants/:tenant_id/certificate-errors"
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
       get :read
     end
 
@@ -244,7 +246,7 @@ defmodule ReactiveProxy.Proxy.CertificateError do
 
     # Tenant members can read and delete certificate errors in their tenant
     policy action_type([:read, :destroy]) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Only system can create certificate errors (via proxy server)

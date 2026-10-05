@@ -668,8 +668,8 @@ defmodule ReactiveProxy.Accounts.User do
       Console-only is enforced, not just documented: the validation below
       refuses any invocation that carries an actor, so the super-admin and
       system-actor policy bypasses cannot reach it through AshAdmin or any
-      other actor-carrying surface. It is also not exposed via JSON:API, MCP
-      or GraphQL. The log_out_everywhere add-on revokes all of the user's
+      other actor-carrying surface. It is also not exposed via JSON:API or
+      MCP. The log_out_everywhere add-on revokes all of the user's
       tokens on this change, like any other password change.
       """
 
@@ -739,8 +739,8 @@ defmodule ReactiveProxy.Accounts.User do
           `:super_admin_bypass`) and refuses the actor's own id as the
           target: self-service already exists (`:change_password`) and
           requires the current password, and this action must not become a
-          way around that on a hijacked session. Not exposed via JSON:API,
-          GraphQL or MCP — same stance as `:console_reset_password`.
+          way around that on a hijacked session. Not exposed via JSON:API or
+          MCP — same stance as `:console_reset_password`.
 
       A disabled target is NOT refused (unlike `:change_password`, which is
       self-service and would be reachable from a still-mounted page on a
@@ -970,6 +970,10 @@ defmodule ReactiveProxy.Accounts.User do
       # Disabling also revokes every stored token, so pre-disable sessions
       # stay dead even if the account is later re-enabled.
       change ReactiveProxy.Accounts.Changes.LogOutEverywhereOnDisable
+
+      # A super-admin change reloads the user's open pages; the admin pages
+      # checked the flag when they mounted.
+      change {ReactiveProxy.Accounts.Changes.BroadcastAccessChanged, subject: :user}
       require_atomic? false
     end
 
@@ -1230,6 +1234,8 @@ defmodule ReactiveProxy.Accounts.User do
       end
 
       pagination offset?: true, default_limit: 100, max_page_size: 1000
+
+      prepare {ReactiveProxy.Accounts.Preparations.ScopeToPinnedKeyTenant, scope: :member}
 
       prepare fn query, _context ->
         require Ash.Query

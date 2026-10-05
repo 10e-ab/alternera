@@ -711,7 +711,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), path)
       assert has_element?(view, "[data-row-id='#{ctx.message.id}']")
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       view |> with_target("#websocket-messages-tab") |> render_click("refresh", %{})
       render(view)
@@ -731,7 +731,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       header = MaskingFixtures.ref("http", ex, "request_header", "Authorization")
       assert peek(view, header) =~ @bearer
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       view |> with_target("#http-tab") |> render_click("refresh", %{})
       html = render(view)
@@ -750,7 +750,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       assert peek(view, MaskingFixtures.ref("http", ex, "request_header", "Authorization")) =~
                @bearer
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       body = MaskingFixtures.ref("http", ex, "response_body")
       view |> element("[data-peek=show][phx-value-row='#{body}']") |> render_click()

@@ -43,10 +43,14 @@ defmodule ReactiveProxy.Accounts.ApiKeyCacheInvalidationTest do
   # Mirrors CachedApiKeyAuth.cache_put/2: {raw_key, subject, inserted_at}. The
   # subject is the authenticated actor, which is what invalidation matches on.
   defp seed_cache(raw_key, user) do
-    :ets.insert(@table, {raw_key, user, System.monotonic_time(:millisecond)})
+    :ets.insert(
+      @table,
+      {CachedApiKeyAuth.cache_key(raw_key), user, System.monotonic_time(:millisecond)}
+    )
   end
 
-  defp cached?(raw_key), do: :ets.lookup(@table, raw_key) != []
+  defp cached?(raw_key),
+    do: :ets.lookup(@table, CachedApiKeyAuth.cache_key(raw_key)) != []
 
   describe "invalidate_user/1" do
     test "clears every cached key for that user", ctx do

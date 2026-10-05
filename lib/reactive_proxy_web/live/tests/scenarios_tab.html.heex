@@ -1096,7 +1096,7 @@
 
         <%!-- Webhook Token (only show when webhook enabled and has token) --%>
         <%= if @selected_scenario.webhook_enabled do %>
-          <%= if Map.has_key?(@selected_scenario, :id) && @selected_scenario.webhook_token do %>
+          <%= if Map.has_key?(@selected_scenario, :id) && is_binary(@selected_scenario.webhook_token) do %>
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Webhook URL

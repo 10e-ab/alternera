@@ -64,7 +64,8 @@ defmodule ReactiveProxy.Accounts.SignInThrottle do
     account_free_failures: 5,
     account_base_delay_ms: :timer.seconds(1),
     account_max_delay_ms: :timer.minutes(5),
-    account_reset_ms: :timer.hours(1)
+    account_reset_ms: :timer.hours(1),
+    reset_cooldown_ms: :timer.seconds(60)
   ]
 
   @cleanup_interval_ms :timer.minutes(1)
@@ -111,6 +112,24 @@ defmodule ReactiveProxy.Accounts.SignInThrottle do
     call({:failure, ip_key(ip), account_key(identity), config})
   end
 
+  @doc """
+  Whether a password-reset email may go to `identity` now: `:ok` at most
+  once per `reset_cooldown_ms` for an account, `:throttled` otherwise. The
+  request is unauthenticated and mails the account, so without this anyone
+  who knew an address could have the installation mail it as often as they
+  liked. Counted whether or not the account exists, so the answer says
+  nothing about which ones do.
+  """
+  @spec reset_request(identity(), keyword()) :: :ok | :throttled
+  def reset_request(identity, config \\ config()) do
+    with true <- enabled?(config),
+         {:account, hash} <- account_key(identity) do
+      call({:reset_request, {:reset, hash}, Keyword.fetch!(config, :reset_cooldown_ms)})
+    else
+      _ -> :ok
+    end
+  end
+
   @doc "Forgets the account's failures after a successful sign-in."
   @spec record_success(identity()) :: :ok
   def record_success(identity) do
@@ -149,6 +168,22 @@ defmodule ReactiveProxy.Accounts.SignInThrottle do
     if ip_key, do: count_ip_failure(ip_key, now, config)
     if account_key, do: count_account_failure(account_key, now, config)
     {:reply, :ok, state}
+  end
+
+  def handle_call({:reset_request, key, cooldown}, _from, state) do
+    now = now()
+
+    reply =
+      case lookup(key) do
+        {_key, last} when now - last < cooldown ->
+          :throttled
+
+        _none_or_stale ->
+          :ets.insert(@table, {key, now})
+          :ok
+      end
+
+    {:reply, reply, state}
   end
 
   def handle_call({:forget, key}, _from, state) do
@@ -264,6 +299,7 @@ defmodule ReactiveProxy.Accounts.SignInThrottle do
   defp cleanup(now, config) do
     window = Keyword.fetch!(config, :ip_window_ms)
     reset = Keyword.fetch!(config, :account_reset_ms)
+    cooldown = Keyword.fetch!(config, :reset_cooldown_ms)
 
     :ets.select_delete(@table, [
       # Addresses: not blocked and the window has run out, or the block has.
@@ -273,7 +309,9 @@ defmodule ReactiveProxy.Accounts.SignInThrottle do
           {:andalso, {:is_integer, :"$2"}, {:>=, now, :"$2"}}}
        ], [true]},
       # Accounts: no failure for `account_reset_ms`.
-      {{{:account, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, reset}], [true]}
+      {{{:account, :_}, :_, :"$1"}, [{:>=, {:-, now, :"$1"}, reset}], [true]},
+      # Reset requests: the cooldown has run out.
+      {{{:reset, :_}, :"$1"}, [{:>=, {:-, now, :"$1"}, cooldown}], [true]}
     ])
   end
 

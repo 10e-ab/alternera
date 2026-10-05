@@ -323,7 +323,7 @@ defmodule ReactiveProxyWeb.SearchMaskingRevealTest do
       assert_row_rendered(view, ctx.ex.id)
       wait_until(view, &settled?/1)
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       render_click(view, "search", %{})
       state = wait_until(view, &(settled?(&1) and &1.scan_complete))
@@ -344,7 +344,7 @@ defmodule ReactiveProxyWeb.SearchMaskingRevealTest do
       header = MaskingFixtures.ref("http", ctx.ex, "request_header", "Authorization")
       assert peek(view, header) =~ @bearer
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       # A sort would re-cut the rows held; it searches instead.
       render_click(view, "sort", %{"field" => "id", "direction" => "asc"})
@@ -369,7 +369,7 @@ defmodule ReactiveProxyWeb.SearchMaskingRevealTest do
       assert peek(view, MaskingFixtures.ref("http", ctx.ex, "request_header", "Authorization")) =~
                @bearer
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       body = MaskingFixtures.ref("http", ctx.ex, "response_body")
       html = render_click(view, "reveal_masked_value", %{"row" => body})
@@ -386,7 +386,7 @@ defmodule ReactiveProxyWeb.SearchMaskingRevealTest do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), @by_body)
       wait_until(view, &(settled?(&1) and &1.scan_complete))
 
-      MaskingFixtures.set_role(ctx.viewer, ctx.tenant, "tenant_admin")
+      MaskingFixtures.set_role_unannounced(ctx.viewer, ctx.tenant, "tenant_admin")
 
       render_click(view, "search", %{})
       assert_row_rendered(view, ctx.ex.id)
@@ -462,7 +462,7 @@ defmodule ReactiveProxyWeb.SearchMaskingRevealTest do
       assert_row_rendered(view, ctx.ex.id)
       wait_until(view, &settled?/1)
 
-      MaskingFixtures.set_role(ctx.admin, ctx.tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(ctx.admin, ctx.tenant, "log_viewer")
 
       {:ok, back_view, _html} = live(ctx.tab_conn, "/search")
       back = assigns(back_view)

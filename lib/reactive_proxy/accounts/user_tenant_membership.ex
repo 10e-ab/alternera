@@ -66,6 +66,10 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
       end
+
+      validate fn changeset, context ->
+        validate_not_self_demotion(changeset, context.actor)
+      end
     end
 
     read :api_read do
@@ -138,9 +142,13 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       authorize_if always()
     end
 
-    # For create actions, we can't use expr() with relationships as the record doesn't exist yet
-    # The tenant admin check should be done in the calling code (LiveView/Controller)
-    # Super admin bypass above handles admin users
+    # A create grants a role in a tenant, so it needs an enabled tenant_admin
+    # membership in that tenant. The record does not exist yet, so the check
+    # reads the changeset's tenant_id (`ActorTenantMembership`) rather than a
+    # relationship expression. This used to be `actor_present()`, with the
+    # role left to the members tab, which reads it when the page opens: an
+    # admin removed while the page stayed open added themselves back.
+    # Super admin bypass above handles admin users.
     #
     # Managing tenant memberships IS the multi_tenant feature (adding a second
     # user to a tenant), so the whole action is gated, not just specific
@@ -149,7 +157,7 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
     policy action_type(:create) do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :multi_tenant}
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if actor_present()
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
     # Tenant admins can update memberships for their tenant.
@@ -159,7 +167,10 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
                    )
     end
 
@@ -170,7 +181,10 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
 
       authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
                    )
     end
 
@@ -179,9 +193,19 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
       authorize_if expr(user_id == ^actor(:id))
       # Or if they're a tenant admin for the same tenant
       authorize_if expr(
-                     exists(tenant.memberships, user_id == ^actor(:id) and role == :tenant_admin)
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
                    )
     end
+  end
+
+  # A role, disable, unmask or removal reloads the member's open pages: each
+  # read the membership when it mounted and would not ask again.
+  changes do
+    change {ReactiveProxy.Accounts.Changes.BroadcastAccessChanged, subject: :membership},
+      on: [:update, :destroy]
   end
 
   attributes do
@@ -255,6 +279,30 @@ defmodule ReactiveProxy.Accounts.UserTenantMembership do
   # must not lock a tenant into a flag it can no longer clear). The system
   # actor (seeding, background jobs) is exempt: it acts with no membership
   # of its own.
+  # Removing or disabling your own membership is refused by the members tab;
+  # demoting it was not refused anywhere, and the only admin of a tenant who
+  # did so left nobody able to manage it (without a licensed super admin,
+  # nobody at all). Held here so the members tab and the MCP tool agree.
+  defp validate_not_self_demotion(changeset, %{id: actor_id}) do
+    own? = changeset.data.user_id == actor_id
+
+    cond do
+      own? and Ash.Changeset.changing_attribute?(changeset, :role) and
+        Ash.Changeset.get_attribute(changeset, :role) != :tenant_admin and
+          changeset.data.role == :tenant_admin ->
+        {:error, field: :role, message: "You cannot change your own role"}
+
+      own? and Ash.Changeset.get_attribute(changeset, :disabled) == true and
+          not changeset.data.disabled ->
+        {:error, field: :disabled, message: "You cannot disable yourself"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_not_self_demotion(_changeset, _actor), do: :ok
+
   defp validate_view_unmasked(changeset, actor) do
     if changing_view_unmasked_to_true?(changeset) do
       cond do

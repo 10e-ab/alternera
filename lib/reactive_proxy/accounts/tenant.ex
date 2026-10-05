@@ -320,6 +320,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
+      prepare {ReactiveProxy.Accounts.Preparations.ScopeToPinnedKeyTenant, scope: :tenant}
     end
 
     create :create do
@@ -554,7 +555,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:memberships, :user])
+      authorize_if expr(exists(memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     policy action_type(:update) do
@@ -565,7 +566,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # PATCH any of them (ReactiveProxy.Checks.ApiKeyInsufficientRole judges
       # the key's EFFECTIVE role, capped by its user's current membership).
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
-      authorize_if expr(exists(memberships, user_id == ^actor(:id) and role == :tenant_admin))
+
+      authorize_if expr(
+                     exists(
+                       memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
     end
 
     # Only super admins can create or destroy tenants
@@ -577,6 +584,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
   changes do
     change ReactiveProxy.Accounts.Changes.RefreshSettingsCache,
       on: [:create, :update]
+
+    # A disable reloads the members' open pages, which admit them no longer.
+    change {ReactiveProxy.Accounts.Changes.BroadcastAccessChanged, subject: :tenant},
+      on: [:update]
 
     # Cuts the per-tab tenant cache's TTL short so a disable takes effect on the
     # next mount rather than up to five minutes later. Update only: on destroy

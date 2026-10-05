@@ -225,7 +225,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
 
     # Tenant members can read proxy client certificates.
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Tenant admins can manage proxy client certificates.
@@ -236,7 +236,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificate do
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(
                          tenant.memberships,
-                         user_id == ^actor(:id) and role == :tenant_admin
+                         user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
     end

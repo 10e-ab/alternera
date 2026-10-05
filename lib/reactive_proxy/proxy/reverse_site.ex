@@ -218,7 +218,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(
                          tenant.memberships,
-                         user_id == ^actor(:id) and role == :tenant_admin
+                         user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
     end
@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
                      tenant.id == ^actor(:current_tenant_id) and
                        exists(
                          tenant.memberships,
-                         user_id == ^actor(:id) and role == :tenant_admin
+                         user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
     end
@@ -243,7 +243,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     policy action_type(:read) do
       authorize_if expr(
                      tenant.id == ^actor(:current_tenant_id) and
-                       exists(tenant.memberships, user_id == ^actor(:id))
+                       exists(tenant.memberships, user_id == ^actor(:id) and disabled == false)
                    )
     end
   end

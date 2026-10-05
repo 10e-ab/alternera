@@ -49,6 +49,21 @@ defmodule ReactiveProxy.MaskingFixtures do
   end
 
   @doc """
+  `set_role/3` as an open page sees it in the moment before the change
+  reaches it: the row is changed directly, so `BroadcastAccessChanged` does
+  not reload the user's pages. For tests of what an event handler does when
+  the role it reads now differs from the one the page mounted with.
+  """
+  def set_role_unannounced(user, tenant, role) do
+    require Ash.Query
+
+    ReactiveProxy.Accounts.UserTenantMembership
+    |> Ash.Query.filter(user_id == ^user.id and tenant_id == ^tenant.id)
+    |> Ash.read_one!(authorize?: false, tenant: tenant.id)
+    |> Ash.Seed.update!(%{role: role})
+  end
+
+  @doc """
   Grants `user`'s membership in `tenant` the "May see masked values" flag
   (`view_unmasked`), as the system actor. It counts only while the
   `:masking_access` feature is on.

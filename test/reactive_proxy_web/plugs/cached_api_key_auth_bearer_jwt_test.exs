@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
 
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.TestHelpers
+  alias ReactiveProxyWeb.Plugs.CachedApiKeyAuth
 
   @table :mcp_api_key_cache
 
@@ -53,7 +54,8 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
   end
 
   defp cached?(credential) do
-    :ets.whereis(@table) != :undefined and :ets.lookup(@table, credential) != []
+    :ets.whereis(@table) != :undefined and
+      :ets.lookup(@table, CachedApiKeyAuth.cache_key(credential)) != []
   end
 
   # Revokes every stored token for the user without touching the user record,
@@ -86,5 +88,32 @@ defmodule ReactiveProxyWeb.Plugs.CachedApiKeyAuthBearerJwtTest do
     assert request(api_key).status == 200
 
     assert cached?(api_key)
+  end
+
+  # The table is public and named, and it held every key it had seen as
+  # written: anything on the node could read the keys back out of it.
+  test "the cache does not hold the key itself", ctx do
+    api_key =
+      TestHelpers.create_api_key(ctx.user, ctx.tenant).__metadata__[:plaintext_api_key]
+
+    assert request(api_key).status == 200
+
+    refute Enum.any?(:ets.tab2list(@table), fn entry -> api_key in Tuple.to_list(entry) end)
+  end
+
+  # A cached key went on authenticating for the rest of the cache's minute
+  # after its own expiry.
+  test "a key stops authenticating at its expiry, cached or not", ctx do
+    api_key =
+      TestHelpers.create_api_key(ctx.user, ctx.tenant, %{
+        expires_at: DateTime.add(DateTime.utc_now(), 1, :second)
+      }).__metadata__[:plaintext_api_key]
+
+    assert request(api_key).status == 200
+    assert cached?(api_key)
+
+    Process.sleep(1_200)
+
+    assert request(api_key).status == 401
   end
 end

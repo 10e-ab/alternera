@@ -13,6 +13,8 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     ],
     open_api: "/open_api"
 
+  require Logger
+
   alias ReactiveProxyWeb.TenantAccess
 
   # This callback is called by AshJsonApi to get the tenant for the current request
@@ -25,24 +27,18 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
 
   # Override the call/2 to set tenant from path before processing
   def call(conn, opts) do
-    # Extract tenant_id from the request path using regex
-    # Handles paths like: /api/tenants/:tenant_id/pipelines/:id
-    # or: /api/json/tenants/:tenant_id/pipelines/:id
+    # Every tenant-scoped route is `/tenants/:tenant_id/...` below the forward
+    # point (`/api` or `/api/json`), so `path_info` starts with "tenants" and
+    # the id. `forward/2` leaves path_params empty, which is why the segment
+    # is read here rather than taken from the matched route.
     #
-    # Note: We extract from request_path instead of path_params because
-    # Phoenix's forward/2 strips the matched path, leaving path_params empty
-    # when this router is called.
-    tenant_id =
-      case Regex.run(
-             ~r/\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/,
-             conn.request_path
-           ) do
-        [_full_match, id] -> id
-        nil -> nil
-      end
-
-    # Validate tenant membership if tenant_id is present
-    with {:ok, _} <- validate_tenant_access(conn, tenant_id),
+    # The id is cast and used in its canonical form. A regex that knew only
+    # the lower-case spelling let an upper-case id through with no tenant at
+    # all: every check below was skipped while Ash cast the same id and
+    # served the route. A segment that is not a UUID is refused for the same
+    # reason; nothing may reach a `:tenant_id` route without these checks.
+    with {:ok, tenant_id} <- tenant_from_path(conn.path_info),
+         {:ok, _} <- validate_tenant_access(conn, tenant_id),
          :ok <- validate_tenant_enabled(conn, tenant_id) do
       # Set tenant context and continue
       conn =
@@ -75,6 +71,16 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
         })
         |> Plug.Conn.halt()
 
+      {:error, :invalid_tenant_id} ->
+        conn
+        |> Plug.Conn.put_status(:bad_request)
+        |> Phoenix.Controller.json(%{
+          errors: [
+            %{status: "400", title: "Bad Request", detail: "Tenant id is not a UUID"}
+          ]
+        })
+        |> Plug.Conn.halt()
+
       {:error, :tenant_not_found} ->
         conn
         |> Plug.Conn.put_status(:not_found)
@@ -97,6 +103,19 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
     end
   end
 
+  defp tenant_from_path(["tenants", segment | _rest]) do
+    with 36 <- byte_size(segment),
+         {:ok, tenant_id} <- Ecto.UUID.cast(segment) do
+      {:ok, tenant_id}
+    else
+      _ ->
+        Logger.warning("[AshJsonApiRouter] refused tenant path segment #{inspect(segment)}")
+        {:error, :invalid_tenant_id}
+    end
+  end
+
+  defp tenant_from_path(_path_info), do: {:ok, nil}
+
   # Route segments of the Tenant resource's OWN management routes (see the
   # `json_api` block in `ReactiveProxy.Accounts.Tenant` — keep in lockstep).
   # These must stay reachable on a disabled tenant: seeing the record and
@@ -110,25 +129,20 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
   defp validate_tenant_enabled(_conn, nil), do: :ok
 
   defp validate_tenant_enabled(conn, tenant_id) do
-    if tenant_management_route?(conn.request_path, tenant_id) do
+    if tenant_management_route?(conn.path_info) do
       :ok
     else
       TenantAccess.tenant_enabled(tenant_id, "#{conn.method} #{conn.request_path}")
     end
   end
 
-  defp tenant_management_route?(request_path, tenant_id) do
-    case String.split(request_path, "/tenants/#{tenant_id}", parts: 2) do
-      [_prefix, remainder] ->
-        case String.trim_leading(remainder, "/") |> String.trim_trailing("/") do
-          "" -> true
-          segment -> segment in @tenant_management_segments
-        end
+  # `path_info` drops empty segments, so a trailing slash reads the same.
+  defp tenant_management_route?(["tenants", _id]), do: true
 
-      _ ->
-        false
-    end
-  end
+  defp tenant_management_route?(["tenants", _id, segment]),
+    do: segment in @tenant_management_segments
+
+  defp tenant_management_route?(_path_info), do: false
 
   # Validates that the current user may act in the requested tenant. The rule
   # itself (API-key pinning, the licensed super-admin bypass, enabled

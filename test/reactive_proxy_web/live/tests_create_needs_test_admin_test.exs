@@ -206,7 +206,7 @@ defmodule ReactiveProxyWeb.TestsCreateNeedsTestAdminTest do
         user = MaskingFixtures.member(tenant, unquote(role))
         {:ok, editor, _html} = live(log_in_user(conn, user), "/tests/new?type=mock")
 
-        MaskingFixtures.set_role(user, tenant, "log_viewer")
+        MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
         log =
           capture_log(fn ->

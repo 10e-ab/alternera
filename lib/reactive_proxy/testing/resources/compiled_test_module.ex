@@ -132,7 +132,7 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
 
     # Users can only access modules for their tenants
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # `beam_bytecode` is loaded and run by the node, so whoever can create a
@@ -149,7 +149,8 @@ defmodule ReactiveProxy.Testing.CompiledTestModule do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end

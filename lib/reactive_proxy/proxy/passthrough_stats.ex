@@ -32,7 +32,9 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
     routes do
       base "/tenants/:tenant_id/passthrough-stats"
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
       get :read
     end
 
@@ -148,7 +150,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStats do
 
     # Users with any role in the tenant can read stats
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Create is handled by system bypass above - no other actors can create

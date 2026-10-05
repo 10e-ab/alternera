@@ -364,6 +364,43 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
       refute single["data"]["attributes"]["response_headers"]["authorization"] == @bearer
     end
 
+    # The masking runs after the read, so a filter or a sort on a stored
+    # value ran on the raw data: which rows came back told a masked reader
+    # whether the secret contained what they guessed, one character at a time.
+    test "a log-viewer key cannot filter or sort on the stored values", ctx do
+      conn = authed_conn(ctx.conn, ctx.viewer, :log_viewer)
+      base = "/api/json/tenants/#{ctx.tenant.id}/tests"
+
+      hit = get(conn, base <> "?filter[response_text_body][contains]=#{@secret}")
+      miss = get(conn, base <> "?filter[response_text_body][contains]=not-the-secret")
+
+      assert hit.status == miss.status
+      assert Jason.decode!(hit.resp_body)["data"] == Jason.decode!(miss.resp_body)["data"]
+
+      # A second record whose stored body sorts before the first one's; its
+      # priority puts it after it in the action's own order.
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        name: "second mock",
+        type: :mock,
+        priority: 200,
+        status_code: 200,
+        response_text_body: "client_secret=0000"
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      ids = fn query ->
+        conn
+        |> get(base <> query)
+        |> json_response(200)
+        |> Map.fetch!("data")
+        |> Enum.map(& &1["id"])
+      end
+
+      assert ids.("?sort=response_text_body") == ids.("?sort=-response_text_body")
+    end
+
     test "the internal :read action stays raw", ctx do
       {:ok, test_record} =
         Ash.get(Test, ctx.test_record.id, actor: ctx.viewer, tenant: ctx.tenant.id)

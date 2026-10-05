@@ -96,6 +96,12 @@ defmodule ReactiveProxy.Testing.Test do
   end
 
   json_api do
+    # A filter or a sort runs on the stored values, before `MaskApiResults`
+    # masks them, so which rows come back would tell a reader who sees them
+    # masked whether a secret contains what they guessed. `HttpExchange` is
+    # closed the same way.
+    derive_filter? false
+    derive_sort? false
     type "test"
 
     routes do
@@ -104,7 +110,9 @@ defmodule ReactiveProxy.Testing.Test do
       post :create
       patch :update
       delete :destroy
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
       post :create_from_exchange, route: "/from-exchange"
     end
   end
@@ -482,14 +490,15 @@ defmodule ReactiveProxy.Testing.Test do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end
 
     # Log viewers can read tests in their tenant
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
   end
 

@@ -141,13 +141,45 @@ defmodule ReactiveProxy.Testing.Scenario do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end
 
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    # The webhook token is enough to run the scenario, unauthenticated, with
+    # the tenant's auth-profile credentials (`WebhookController`). Running
+    # one by hand needs a test-writing role, so seeing the token does too;
+    # every other field stays as the read policy above decides.
+    field_policies do
+      field_policy_bypass :*, actor_attribute_equals(:system, true) do
+        authorize_if always()
+      end
+
+      field_policy_bypass :*, {ReactiveProxy.Policies.SuperAdminCheck, []} do
+        authorize_if always()
+      end
+
+      field_policy :webhook_token do
+        forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole,
+                   roles: [:tenant_admin, :test_admin]}
+
+        authorize_if expr(
+                       exists(
+                         tenant.memberships,
+                         user_id == ^actor(:id) and disabled == false and
+                           role in [:tenant_admin, :test_admin]
+                       )
+                     )
+      end
+
+      field_policy :* do
+        authorize_if always()
+      end
     end
   end
 
