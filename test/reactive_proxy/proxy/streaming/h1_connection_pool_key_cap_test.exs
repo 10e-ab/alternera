@@ -25,10 +25,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolKeyCapTest do
     pool
   end
 
+  # Live pools only: an evicted pool is dead when `acquire` returns, but the
+  # Registry drops its entry only once its monitor fires, so on a loaded
+  # runner `list_pools/0` can still list it.
   defp pool_pids(tenant_id) do
     H1ConnectionPool.list_pools()
     |> Enum.filter(&(&1.tenant_id == tenant_id))
     |> Enum.map(& &1.pid)
+    |> Enum.filter(&Process.alive?/1)
   end
 
   test "the default cap is 1,000 pools per tenant" do

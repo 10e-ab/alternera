@@ -7,6 +7,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecMalformedRequestTest do
   a rule matches as written, was served. It is refused on arrival now.
   """
 
+  # async: false — the codec runs in other processes and reads the mock
+  # through Repo, so the sandbox owner is checked out in shared mode
+  # (`checkout_proxy_repos!/0`), which a concurrent test would also share.
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient

@@ -5,6 +5,9 @@ defmodule ReactiveProxy.Accounts.SigningSecretCheckTest do
   and as an installation notification, until it is replaced.
   """
 
+  # async: false — the notification is installation-scoped, one row under a
+  # fixed reference: a concurrent test asserting on installation
+  # notifications would see it come and go.
   use ReactiveProxy.DataCase, async: false
 
   alias ReactiveProxy.Accounts.SigningSecretCheck
