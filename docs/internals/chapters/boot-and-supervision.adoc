@@ -78,7 +78,7 @@ flowchart LR
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -142,6 +142,12 @@ they no longer match the active row (<<tls>>).
 compressed mock bodies (<<interception>>). Nothing depends on its
 position: a lookup against a table that does not exist is a miss, and the
 mock is compressed for that one response.
+
+`Plugins.Script.Cache` follows, for the same reason ahead of
+`Proxy.Supervisor` and with the same indifference to its position. It owns
+the public `Plugins.Script.Cache` table of prepared Lua states, one per
+Script step source (<<script-plugin>>); a call that finds no table
+prepares the state and runs without keeping it.
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

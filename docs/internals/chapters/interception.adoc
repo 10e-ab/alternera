@@ -434,7 +434,8 @@ plugins outside the release are reserved; the runner treats a halt as an
 invalid result.
 
 `ReactiveProxy.Plugins` is the registry: a compiled-in list holding
-`Plugins.Rewrite`, `Plugins.Transform` and `Plugins.Configuration`.
+`Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Map`, `Plugins.Script`
+and `Plugins.Configuration`.
 `all/0` returns it in display order, `fetch/1` finds a plugin by id, `licensed?/1` answers
 `true` for a plugin without a feature and otherwise asks
 `Licensing.feature_enabled?/1`, and `available/0` is the licensed subset
@@ -489,6 +490,15 @@ the Add Step picker offers.
   migration before it, `20261005150000`, had split the single two-sided
   Transform plugin of the time (`transform`, settings `request` and
   `response`) into those two, one step per side.
+* *Map* (`map`) and *Script* (`script`), no feature, are body plugins
+  too: each takes a required `direction` and exports `request_body/3`
+  and `response_body/3`, and its `requirements/1` names its side's body
+  phase (a Script step without a source names none). Map maps a JSON body
+  with a declarative list of fields; Script runs a Lua chunk on it. Both
+  work on JSON only and leave the format as it was, because a body phase
+  cannot change `Content-Type`. <<map-and-script>> describes them.
+  `describe/1` reads `Response: each of resultSet1 → 30 fields` and
+  `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
   up to three keys parsed by `Plugins.Configuration.Overrides`:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
@@ -954,6 +964,145 @@ entry under the body phase, through `Pipelines.StepOutcomes.record/3`, so
 a failed body step makes the row `success: false` with
 `step <plugin> (request_body): <error>` unless an earlier phase already
 failed.
+
+[[map-and-script]]
+=== The Map and Script plugins
+
+Both run in a body phase on the decoded body the codec holds within
+`body_inspect_max_bytes` (<<body-transformations>>), and both decode it
+with `Jason.decode(body, objects: :ordered_objects)`: objects stay
+`Jason.OrderedObject`, which keeps key order and a key that appears twice
+(what XML will need), and decoding into ordered objects is faster than
+into maps. `Plugins.JsonPath` holds what they share with Transform: a
+path is dot-separated keys, a non-negative integer segment indexes an
+array, a leading `$.` is dropped and `$` or blank is the root; a literal
+is a setting's text read as JSON, or the text itself when it is not JSON.
+
+==== Map
+
+`Plugins.Map.Settings.init/1` compiles the settings into plain data the
+compiler can embed: `each` split into segments (`nil` when absent, so the
+root object is mapped; `[]` for `""` or `$`, so the root is the array),
+`output` (`:array` or `:in_place`), `missing` (`:null` or `:omit`), and
+`tree`, the output object in key order. Each field's `to` path is
+inserted into the tree as nested `{key, {:object, subtree}}` entries,
+the first field to name an object fixing its place; a leaf is
+`{:from, segments, :none | {:default, value}}` or `{:value, literal}`.
+A duplicate `to`, a `to` that runs into another field's (`price` then
+`price.list`, or the other way round), a field with neither or both of
+`from` and `value`, a `default` on a `value` field, an unknown key, or an
+`output` or `missing` outside its values is refused with the field's
+1-based position and its `to`.
+
+`Plugins.Map.Mapper.run/2` decodes the body, finds the array (`each`) or
+takes the root object, and builds one `OrderedObject` per element by
+walking the tree: a `from` leaf reads its path with `JsonPath.fetch/2`
+(the first occurrence of a repeated key), a missing or null value takes
+the default, and what is still null is written (`:null`, DataWeave's
+behaviour) or dropped with its key (`:omit`, and then an object left
+empty is dropped too). `:in_place` puts the mapped list back at the
+`each` path; `:array` makes it the body. The result is encoded with
+`Jason.encode_to_iodata!/1`. Skips are `:not_json`, `:each_not_an_array`
+and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
+`each` and `%{}` without.
+
+[[script-plugin]]
+==== Script
+
+A Script step is `{"direction", "language": "lua", "source"}`; the
+source is at most 64 KiB. `Plugins.Script.Settings.init/1` parses it
+with `:luerl_comp.string/2` and refuses a syntax error with its line,
+and returns `%{direction, source, hash}`, the hash being the source's
+SHA-256: plain data, no Luerl state. The engine is Luerl, Lua 5.3 in pure
+Erlang, chosen over the Lua NIFs so that a script cannot take the VM
+down; Luerl's own sources compile with deprecation warnings, which do not
+fail the build because `--warnings-as-errors` applies to the project,
+not its dependencies.
+
+`Plugins.Script.Cache` keeps one prepared state per hash in a public ETS
+table owned by its process (<<boot-and-supervision>>), bounded to 256
+entries: a lookup stamps the entry with the time it was used, and an
+insert casts to the owner, which deletes the least recently used entries
+above the bound. A miss is prepared by the call that needs it, inside its
+limits. `Script.Lua.prepare/1` builds the state: `:luerl.init/0`; the
+globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
+`loadstring`, `dofile` (luerl_sandbox's list), `print`, `debug`,
+`collectgarbage` and `string.dump` set to nil (`Script.Lua.removed_globals/0`;
+`string.dump` goes with the `string` table every string's metatable
+points at); `string.rep`, `string.format`, `string.gsub` and
+`table.concat` replaced by `Script.Limits`; the helpers `obj`, `arr`,
+`map` and the `json` table; and the chunk loaded. A Luerl state is an
+immutable term. Every call copies the prepared one out of the table,
+runs on the copy and drops what it leaves, so a global one call sets is
+not there for the next, and one tenant's data is never in another's state.
+
+`Script.Lua` converts the body straight into Luerl tables, with no
+intermediate maps: an object becomes a table of `{key, value}` entries,
+an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
+table. Each table gets a marker metatable (`json.object` or `json.array`)
+so `{}` and `[]` survive, and since Lua tables do not keep key order,
+each object's key order is kept beside the state with
+`:luerl.put_private/3`, keyed by the table reference. Luerl collects
+garbage only when asked, and `collectgarbage` is removed, so a reference
+names the same table for the whole call. The way back walks the result
+with `:luerl_heap.get_table/2`: a table marked as an array, or unmarked
+with keys exactly 1..n, is an array; anything else is an object, its
+recorded keys first and keys the script added after; `json.null` is
+null. A function, userdata or a boolean key cannot be JSON and makes the
+step fail; a table nested deeper than 512 levels is taken to contain
+itself. Runtime errors come back as `:lua_error`, and the message gets
+the line of the innermost Lua frame of `:luerl.get_stacktrace/1`.
+
+`Script.Sandbox.run/4` runs each call in a process of its own, spawned
+with:
+
+* `max_heap_size` `%{size: limit, kill: true, error_logger: false,
+  include_shared_binaries: true}`. The limit is 16 words per body byte,
+  at least 16 Mi words (128 MiB on a 64-bit VM); a 1.8 MB body of 1,700
+  objects of 30 fields, mapped by a script, peaks between 15 and 16 Mi
+  words. `include_shared_binaries` is what makes the limit count Lua
+  strings: one over 64 bytes is a reference-counted binary off the
+  process heap, and without the flag `s = s .. s` grows without the
+  limit ever seeing it.
+* `min_heap_size` of two words per body byte, at least 4,096 words and at
+  most half the limit. A fresh process otherwise starts small and
+  collects garbage repeatedly while the decoded JSON and the Lua tables
+  grow; sized up front, decoding alone takes about 40% less time.
+
+The VM checks `max_heap_size` only when the process collects garbage,
+and Luerl's `..` is `<<S1/binary, S2/binary>>`, which the VM can grow in
+place without a collection: measured, a doubling string sometimes ran
+past the limit into gigabytes, and the kill then waited for a copy of
+several seconds to finish. So a watchdog process starts the call
+process, monitors it and the caller, and polls the call's heap and its
+binaries (`Process.info/2` `:total_heap_size` and `:binary`) every 10 ms,
+killing it past the limit; it also kills it after the 1 s wall-clock
+limit, and when the caller goes away first, so no script outlives its
+request. It monitors rather than links, so a call killed for its memory
+cannot take the request process with it. Neither check can stop one
+allocation that is already too large, and Luerl's string library builds
+results in one call: `string.rep("x", 1e12)`, or `table.concat` of a
+table holding one long string many times. `Script.Limits` works out the
+largest result from the arguments first and raises a Lua error above a
+cap of a quarter of the limit, counting a function or table `gsub`
+replacement as it is produced; `json.encode` and the encoding of the
+script's result count string bytes against the same cap. Both limits are
+module attributes, not tenant settings.
+
+The call process decodes the body, fetches or prepares the state, sets
+`payload`, calls the chunk, converts and encodes the result, and sends
+back one binary. `Plugins.Script.run/4` turns what comes back into the
+phase result: `{:ok, body, %{time_us: n}}`; `{:skip, :not_json}`,
+`{:skip, :no_result}` (the chunk returned nothing or nil),
+`{:skip, :timeout}`, `{:skip, :memory_limit}` (killed, or a result over
+the cap) and `{:skip, "error: line N: …"}` (a Lua error), each limit and
+error logged at warning with the tenant, the pipeline and the step, never
+the body; a result that cannot be JSON raises, which the runner records
+as the step's failure. Measured on a body of 1,700 items of 30 fields,
+the same mapping takes a Script about twice as long as a Map, and a Map
+little more than decoding and encoding the JSON; most of a Script's time
+is moving the data into Lua and back, which is why Map exists as a
+separate, code-free plugin.
 
 === Pipelines from recorded exchanges
 

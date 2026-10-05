@@ -12,9 +12,10 @@ the request is forwarded, and the steps that work on the response run on
 the upstream's response on the way back. Each step is run by a
 **plugin**: **Rewrite** changes the head of the request or of the
 response (headers, and on the request path, query, host and protocol),
-**Transform** changes the body of the request or of the response, and
-**Configuration** replaces three tenant settings for the matched
-requests. A pipeline never answers a request itself — for that, use a
+**Transform** changes the body of the request or of the response,
+**Map** reshapes a JSON body field by field, **Script** runs a Lua
+script on a JSON body, and **Configuration** replaces three tenant
+settings for the matched requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
 rewritten host, path, query or URL does not change what a mock or spy
@@ -69,6 +70,8 @@ requests and changes nothing.
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
+| Map           | `map`           | Maps a JSON body to a new shape with a list of fields, without code | none |
+| Script        | `script`        | Runs a Lua script on a JSON body and sends on what it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
 A plugin checks its settings on every save, in the editor, over the
@@ -381,6 +384,147 @@ a pipeline rewrote has an **After pipelines** / **Before pipelines**
 switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
+
+## The Map plugin
+
+A **Map** step turns a JSON body into a new shape from a list of fields,
+without code: it renames, projects and restructures, the job a DataWeave
+`map` does in Mule. Like a Transform step it works on one side, its
+**Direction**, and only on a JSON body; the output is JSON too, because a
+body step cannot change the `Content-Type`.
+
+```json
+{"plugin": "map", "settings": {
+  "direction": "response",
+  "each": "resultSet1",
+  "output": "array",
+  "missing": "null",
+  "fields": [
+    {"to": "company_code", "from": "CompanyCode"},
+    {"to": "source", "value": "\"erp\""},
+    {"to": "price.list", "from": "ItemListPrice", "default": "0"}
+  ]}}
+```
+
+| Setting   | Editor | Meaning |
+|-----------|--------|---------|
+| `direction` | **Direction** | `request` or `response`, required |
+| `each`    | **Each (array path)** | Optional path to an array. With it, the fields map each element of that array; without it, the root object. `$` (or an empty `each` sent over the API) means the root itself is the array |
+| `output`  | **Output** | With `each`: `array`, the default, makes the body the array of mapped elements; `in_place` replaces the array where it stands and leaves the rest of the document as it was. Without `each` the body is the mapped object |
+| `missing` | **Missing source** | `null`, the default: a missing or null source gives `"to": null` and the key is kept. `omit`: the key is left out, and a nested object all of whose fields were left out goes too |
+| `fields[].to` | **To** | Required. The output key; a dot path (`price.list`) builds nested objects. Output keys come in the order of the list, a nested object where its first field is |
+| `fields[].from` | **Source** "from" | A path under the element (or the root without `each`), the dot paths of [body transformations](#body-transformations): `item.code`, `lines.0.qty`, a leading `$.` ignored |
+| `fields[].value` | **Source** "value" | A constant, read as JSON: `42` is a number, `"erp"` (with the quotes) a string, and text that is not JSON is taken as a string. A field has exactly one of `from` and `value` |
+| `fields[].default` | **Default** | Optional, for a `from` field: a JSON value used when the source is missing or null, before `missing` applies |
+
+The semantics are DataWeave's: an element without a field still gets
+the key, with null, and a one-element array gives a one-element array,
+never a bare object. A key that appears twice in the input is read by
+its first occurrence. A step is refused when you save it if two fields
+have the same `to`, if one `to` runs into another (`price` and
+`price.list`), or if a field has neither or both of `from` and `value`;
+the message names the field by position and `to`.
+
+In the editor each field is a row of **To**, a from/value select, the
+path or JSON value, and **Default**, with arrows to reorder and a bin to
+remove; **Add field** appends one. Mappings of thirty fields are normal,
+so **Paste rows** takes one `to = from` per line and **Append rows** adds
+them below the others; a line without `=` is named and skipped.
+
+The step is skipped, and the body goes on as it was, when the body is
+not JSON, when `each` does not lead to an array, or, without `each`,
+when the root is not an object. The [execution](#step-outcomes)
+records the reason (`not_json`, `each_not_an_array`, `not_an_object`),
+or, when the step ran with `each`, how many elements it mapped
+(`items`).
+
+## The Script plugin
+
+A **Script** step hands a JSON body to a script in Lua and sends on what
+the script returns. It is for what a Map step cannot express:
+conditions, computed values, filtering, reshaping by data.
+
+```json
+{"plugin": "script", "settings": {"direction": "response", "language": "lua",
+  "source": "return map(payload.resultSet1, function(item)\n  return obj(\"code\", item.CompanyCode, \"price\", item.ItemListPrice)\nend)"}}
+```
+
+`language` is `lua`, the only language today. The source is a Lua 5.3
+chunk of at most 64 KiB; it is compiled when you save it, and a syntax
+error refuses the step with its line (`line 3: syntax error before:
+'='`). The editor checks the source while you type and shows the same
+message under it.
+
+The decoded body is the global `payload`; the chunk's return value,
+written as JSON, is the new body. A script that returns nothing (or
+`nil`) leaves the body as it was.
+
+| JSON | Lua |
+|------|-----|
+| object | a table with string keys |
+| array | a table with keys 1..n |
+| string, number, `true`, `false` | string, number (64-bit integer or float), boolean |
+| `null` | `json.null`, a value that is not `nil` |
+
+Reading a field that is not there gives `nil`, so `if item.discount then`
+works. `json.null` is a table, and so true in a condition: test for it
+with `item.x == json.null`. A JSON object keeps its key order through the
+script; keys the script adds come after the original ones. A table a
+script builds itself is an array when its keys are exactly 1..n and an
+object otherwise, and an empty one is an object.
+
+Plain Lua table constructors lose key order and drop keys whose value is
+`nil`. That is right for Lua and wrong for an API mapping, so the script
+gets helpers:
+
+| Helper | Purpose |
+|--------|---------|
+| `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept |
+| `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
+| `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
+| `json.null` | JSON null |
+| `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
+
+The DataWeave mapping under [the Map plugin](#the-map-plugin) is, in Lua:
+
+```
+return map(payload.resultSet1, function(item)
+  return obj(
+    "company_code", item.CompanyCode,
+    "item_number", item.ItemNumber,
+    "list_price", item.ItemListPrice)
+end)
+```
+
+A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
+`loadfile`, `loadstring`, `dofile`, `print`, `debug`, `collectgarbage`
+and `string.dump`: it sees the body and nothing else, not the headers,
+the method, the path or the status. Each call starts from the prepared
+script, so a global one request sets is gone in the next. A call has
+limits:
+
+- **Time**: one second. A script still running then is stopped.
+- **Memory**: sixteen machine words per byte of the body, at least
+  128 MiB, for everything the call holds. A single string operation
+  (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
+  `json.encode`) that would build a string larger than a quarter of that
+  stops with an error before it starts.
+
+A script stopped by a limit, a runtime error (reported with its line,
+`error: line 3: …`), or a body that is not JSON leaves the body as it
+was; the [execution](#step-outcomes) records the reason (`timeout`,
+`memory_limit`, `not_json`, `no_result`, or the error) and the proxy's
+log names the tenant, the pipeline and the step, never the body. A
+result that cannot be written as JSON, such as a function, makes the
+step fail. When it ran, the step records its run time (`time_us`).
+
+**Try it**, under the source, runs the script as written on a JSON
+sample you paste, with the same limits, and shows the result or why
+there is none: **Run on sample**. Nothing is saved or sent.
+
+A Map step costs about what decoding and writing the JSON costs. A
+Script step costs about twice that, most of it moving the data into Lua
+and back, so prefer Map where it is enough.
 
 ## The Configuration plugin [pro]
 
@@ -750,10 +894,12 @@ editor and not saved yet), the panel says it is no longer stored.
 ### Steps
 
 **Add step...** lists the plugins this installation may use; picking one
-appends a step with empty settings (a Rewrite or Transform step on the
-request). Each step is headed with its position, its [step id](#step-ids)
+appends a step with empty settings: a Rewrite step on the request, a
+Transform, Map or Script step on the response when the pipeline was made
+from an exchange without a request body and on the request otherwise,
+and a Script step with a script that returns the body as it is. Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
-for a Rewrite or Transform step by its direction, **Request** or
+for a Rewrite, Transform, Map or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
 and down arrows to move it and a bin to remove it. Below the header,
 **Id & description** opens the step's id and description fields; they
@@ -769,8 +915,9 @@ step's description, flagged the same way when it is not valid. The
 preview shows each step's description under the step in its step lists.
 Below that the step shows
 its plugin's own form: the [Rewrite or
-Transform](#the-rewrite-and-transform-plugins) direction and list, or
-the [Configuration](#the-configuration-plugin) fields. With no steps the
+Transform](#the-rewrite-and-transform-plugins) direction and list, the
+[Map](#the-map-plugin) fields, the [Script](#the-script-plugin) source,
+or the [Configuration](#the-configuration-plugin) fields. With no steps the
 editor says "No steps. A pipeline without steps matches requests and
 changes nothing."
 
@@ -899,7 +1046,10 @@ as failed with its error, unless the request already did.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, left the body **unchanged** or were
-**skipped** (with the reason), and names any action that was skipped.
+**skipped** (with the reason), and names any action that was skipped. A
+body step's own line shows what its plugin recorded: a Map step the
+`items` it mapped, a Script step its run time, and a skipped step its
+reason (`not_json`, `timeout`, `error: line 3: …`).
 The bodies themselves, as sent and after the pipelines, are under
 **Changes on this exchange**.
 
