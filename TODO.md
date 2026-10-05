@@ -20,6 +20,9 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [ ] Ignore host/domain and "Stop Ignore host/domain" is not very user friendly. Maybe: Add host/domain to passthrough
+- [ ] In Live - If we reach the cap to X (1000000) rows we should indicate this to the user, even when there is no filter. Because if effects the Stats Card
+- [ ] Should we reduce the scan default limit in Live to 100 000?
 - [ ] Should i split Connections in Live to Inbound Connection and Outbound connections. Its like this in Search
 - [ ] When a user navigates to page 2, it can we a bit hidden that they are on page 2, only visible at the bottom. And the pages are not query params..
 - [ ] Investigate whether the recording queues should be per tenant
