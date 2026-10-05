@@ -21,6 +21,10 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     exclude: [hosts: ["localhost", "127.0.0.1"], paths: ["/up"]]
   ]
 
+# The session cookie is sent over TLS only; force_ssl above redirects plain
+# requests anyway. Compile-time, like the rest of the session options.
+config :reactive_proxy, :secure_session_cookie, true
+
 # Configures Swoosh API Client
 config :swoosh, api_client: Swoosh.ApiClient.Req
 

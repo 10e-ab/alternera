@@ -80,7 +80,15 @@ clears the session. It cannot use the library's `clear_session/2`, which
 revokes for every authenticated resource and raises on `Tenant`, which
 has no token resource. A failed revocation is logged and the sign-out
 still completes. `GET /sign-out` is the library's confirmation page, so
-the navbar link sends the DELETE itself. The seeds create that admin
+the navbar link sends the DELETE itself. The session lives in the
+`_reactive_proxy_key` cookie, signed and encrypted, with a `max_age` of 14
+days (the session token's lifetime) and `secure` in production
+(`:secure_session_cookie`, compile-time): signed alone, the cookie let
+anyone holding it read the session token out and present it as a bearer
+token. The tokens are HS256 JWTs signed with `TOKEN_SIGNING_SECRET`; the
+release refuses to boot without it or with it empty, and
+`Accounts.SigningSecretCheck` logs and raises an installation
+notification at boot when it is shorter than 32 bytes. The seeds create that admin
 with an unusable random password, and the one-shot `/setup` page sets
 the first one; a completed setup or a password reset closes it.
 

@@ -1,14 +1,20 @@
 defmodule ReactiveProxyWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :reactive_proxy
 
-  # The session will be stored in the cookie and signed,
-  # this means its contents can be read but not tampered with.
-  # Set :encryption_salt if you would also like to encrypt it.
+  # The session is stored in the cookie, signed and encrypted. It carries the
+  # user's session token, which works as a bearer token too, so a cookie
+  # that was only signed let anyone holding it read the token out. It lives
+  # as long as that token (AshAuthentication's default, 14 days) and is
+  # `secure` where the endpoint is served over TLS (`config/prod.exs`).
+  # Changing these signs everyone out once.
   @session_options [
     store: :cookie,
     key: "_reactive_proxy_key",
     signing_salt: "nKUlLxDe",
-    same_site: "Lax"
+    encryption_salt: "q7Rk2vNc",
+    same_site: "Lax",
+    max_age: 14 * 24 * 60 * 60,
+    secure: Application.compile_env(:reactive_proxy, :secure_session_cookie, false)
   ]
 
   # WebSocket only — no longpoll transport (and no longPollFallbackMs in
