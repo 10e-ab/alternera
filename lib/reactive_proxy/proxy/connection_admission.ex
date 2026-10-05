@@ -80,6 +80,11 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # this is a set keyed by pid, and the DOWN handler finds the slot by it.
   @pid_site_table :reverse_site_connection_pids
 
+  # How long `request_admission/2` waits, and how much earlier the server
+  # stops admitting for that caller (see `request_admission/2`).
+  @admission_timeout_ms 1_000
+  @admission_margin_ms 100
+
   # Client API
 
   def start_link(opts \\ []) do
@@ -117,7 +122,18 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   @spec request_admission(binary() | nil, port() | nil) ::
           {:ok, reference()} | {:error, :overloaded}
   def request_admission(conn_meta, socket) do
-    GenServer.call(__MODULE__, {:request_admission, conn_meta, socket}, 1000)
+    # The server refuses a request it reaches after `deadline`: by then this
+    # call may have timed out, and a token admitted for a caller that gave up
+    # is never handed on. The AcceptWorker that called never dies, so its
+    # monitor does not free the token either. The margin keeps a token the
+    # server does grant arriving while the caller still waits.
+    deadline = System.monotonic_time(:millisecond) + @admission_timeout_ms - @admission_margin_ms
+
+    GenServer.call(
+      __MODULE__,
+      {:request_admission, conn_meta, socket, deadline},
+      @admission_timeout_ms
+    )
   catch
     :exit, {:timeout, _} ->
       Logger.warning(
@@ -706,6 +722,19 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   @impl true
+  def handle_call({:request_admission, conn_meta, socket, deadline}, from, state) do
+    if System.monotonic_time(:millisecond) >= deadline do
+      Logger.warning(
+        "[ConnectionAdmission] Admission request reached after its caller's deadline - " <>
+          "not admitting#{conn_suffix(conn_meta)}"
+      )
+
+      {:reply, {:error, :overloaded}, %{state | total_rejected: state.total_rejected + 1}}
+    else
+      handle_call({:request_admission, conn_meta, socket}, from, state)
+    end
+  end
+
   def handle_call({:request_admission, conn_meta, socket}, {from_pid, _}, state) do
     current_pending = map_size(state.pending_handshakes)
     total_connections = ConnectionTracker.count()
@@ -814,6 +843,22 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   # handler and used to call it there, so no monitor was ever removed — every
   # released slot still delivered its DOWN, and a pid that outlived its slot
   # (a keep-alive connection switching tenant) kept one more monitor per claim.
+  # The monitor of `register_ip_pid/2` and `register_tenant_pid/2`. The claim
+  # may already be released (its row gone), in which case nothing is
+  # monitored; `update_element/3` fails then rather than bring the row back.
+  @impl true
+  def handle_cast({:monitor_slot_pid, table, key, pid}, state) do
+    ref = Process.monitor(pid)
+
+    if not :ets.update_element(table, key, {2, ref}) do
+      Process.demonitor(ref, [:flush])
+    end
+
+    {:noreply, state}
+  rescue
+    ArgumentError -> {:noreply, state}
+  end
+
   @impl true
   def handle_cast({:demonitor, ref}, state) do
     Process.demonitor(ref, [:flush])
@@ -1080,27 +1125,21 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     ArgumentError -> :ok
   end
 
-  # Register a PID as having claimed a tenant slot
-  # Monitor the PID so we can auto-release on process death
+  # Register a PID as having claimed a tenant slot; its monitor releases the
+  # slot when the process dies. Same shape as `register_ip_pid/2`, for the
+  # same reason: a monitor taken by a call before the rows were written left
+  # the slot counted and unreleasable whenever that call timed out, and the
+  # tenant drifted towards its quota.
   defp register_tenant_pid(tenant_id, pid) do
-    if tenant_pid_table_exists?() do
-      # Check if already registered (idempotent)
-      case :ets.lookup(@tenant_pid_table, {tenant_id, pid}) do
-        [] ->
-          # Monitor the process via GenServer to handle DOWN
-          ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
-          :ets.insert(@tenant_pid_table, {{tenant_id, pid}, ref})
-          :ets.insert(@pid_tenant_table, {pid, tenant_id})
-
-        _ ->
-          # Already registered
-          :ok
-      end
+    if tenant_pid_table_exists?() and
+         :ets.insert_new(@tenant_pid_table, {{tenant_id, pid}, :pending}) do
+      :ets.insert(@pid_tenant_table, {pid, tenant_id})
+      GenServer.cast(__MODULE__, {:monitor_slot_pid, @tenant_pid_table, {tenant_id, pid}, pid})
     end
+
+    :ok
   rescue
-    _ -> :ok
-  catch
-    :exit, _ -> :ok
+    ArgumentError -> :ok
   end
 
   # Unregister a PID from having a tenant slot
@@ -1248,22 +1287,20 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
   end
 
   # Register a PID as having claimed an IP slot
+  # The rows go in at once, so `release_ip_slot/2` always finds the claim it
+  # has to give back; the monitor follows by cast and fills in the ref. The
+  # monitor used to come from a call made before the rows were written: when
+  # that call timed out under load the rows were skipped, and the count,
+  # already incremented, was never given back by either release path.
   defp register_ip_pid(ip_key, pid) do
-    if ip_pid_table_exists?() do
-      case :ets.lookup(@ip_pid_table, {ip_key, pid}) do
-        [] ->
-          ref = GenServer.call(__MODULE__, {:monitor_tenant_pid, pid}, 5000)
-          :ets.insert(@ip_pid_table, {{ip_key, pid}, ref})
-          :ets.insert(@pid_ip_table, {pid, ip_key})
-
-        _ ->
-          :ok
-      end
+    if ip_pid_table_exists?() and :ets.insert_new(@ip_pid_table, {{ip_key, pid}, :pending}) do
+      :ets.insert(@pid_ip_table, {pid, ip_key})
+      GenServer.cast(__MODULE__, {:monitor_slot_pid, @ip_pid_table, {ip_key, pid}, pid})
     end
+
+    :ok
   rescue
-    _ -> :ok
-  catch
-    :exit, _ -> :ok
+    ArgumentError -> :ok
   end
 
   # Unregister a PID from having an IP slot
@@ -1307,8 +1344,10 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     _ -> :ok
   end
 
-  # See handle_cast({:demonitor, _}): the monitor is this GenServer's.
-  defp demonitor(ref), do: GenServer.cast(__MODULE__, {:demonitor, ref})
+  # See handle_cast({:demonitor, _}): the monitor is this GenServer's. An IP
+  # claim released before its monitor was set has none to remove.
+  defp demonitor(ref) when is_reference(ref), do: GenServer.cast(__MODULE__, {:demonitor, ref})
+  defp demonitor(:pending), do: :ok
 
   defp unauthenticated_budget do
     :persistent_term.get(

@@ -54,13 +54,20 @@ closed listen socket stops it cleanly.
 Before each accept the worker compares the live connection count from
 `ConnectionTracker` with its `max_connections`; above the limit it backs
 off for 100 ms instead of accepting, and emits a throttle telemetry event.
-`:emfile` from the kernel backs off for a full second.
+`:emfile` from the kernel backs off for a full second, any other accept
+error for 100 ms. `:econnaborted`, a client that reset its connection
+before it was accepted, says nothing about the listener and is retried at
+once; with the 100 ms pause a burst of resets parked every worker.
 
 An accepted socket then goes through the first admission gate.
 `ConnectionAdmission.request_admission/2`, given the client address and the
 socket, grants a *handshake token* if the number of connections still
 holding one is below `max_pending_handshakes`. On this door a token is held
-until classification, below. The point of this gate is to refuse work *before* any TLS computation happens,
+until classification, below. The call waits a second; the request carries
+a deadline 100 ms before that, and the admission process refuses a request
+it reaches after the deadline. Without it a request still queued when its
+caller gave up was admitted anyway, for an accept worker that never hands
+the token on and never dies, so the token stayed taken until a restart. The point of this gate is to refuse work *before* any TLS computation happens,
 because a burst of handshakes is the cheapest way to exhaust CPU.
 
 A full pool does not refuse everyone. Tokens are counted per client address,
@@ -147,7 +154,11 @@ with a 503 when one source address already holds `max_connections_per_ip`
 connections. Unlike the handshake token, this slot is not released at
 classification. It is an atomic increment against a per-IP counter, with
 the handler process monitored by `ConnectionAdmission`, and the slot comes
-back only when that process dies. `max_connections_per_ip` is therefore a
+back only when that process dies. The slot's row is written by the caller
+at once and the monitor is added by a cast; when it came from a call made
+first, a call that timed out under load left the counter raised with no
+row for either release path to find. Tenant slots are registered the same
+way. `max_connections_per_ip` is therefore a
 ceiling on concurrent live connections from one source address, which is
 what makes it the limit that matters behind a NAT or the companion relay,
 where the observed peer address is shared by every client behind it.
@@ -623,7 +634,11 @@ machine:
   transport to the proxy, not an intercepted origin. The request then
   decides. An absolute-form target sets the scheme per request in
   `H1PoolForwarder`, `http://` dialling in the clear and `https://` with
-  TLS, and an origin-form target takes the default. The same flag rides
+  TLS, and an origin-form target takes the default. That is the forward
+  door's rule; on the reverse door the scheme rules match on and the
+  exchange is recorded under is always the listener's
+  (`pin_reverse_scheme/2` in `H1PoolForwarder` and `H2HolderCodec`), since
+  the client writes the target and `:scheme`. The same flag rides
   the cleartext requests of an intercepted tunnel, so `ws://` through a
   `CONNECT` on this leg stays `ws://`.
 * Too few bytes to tell these apart triggers another read. Every shape that

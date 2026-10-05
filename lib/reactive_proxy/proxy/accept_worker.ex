@@ -163,6 +163,19 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
           Logger.info("[AcceptWorker #{worker_id}] Listen socket closed, stopping")
           {:stop, :normal, state}
 
+        # A client that reset its connection before it was accepted. It says
+        # nothing about the listener, so the next accept goes ahead at once;
+        # the 100 ms pause below for it let a burst of such resets park
+        # every worker.
+        {:error, :econnaborted} ->
+          :telemetry.execute(
+            [:reactive_proxy, :accept_worker, :error],
+            %{},
+            %{worker_id: worker_id, reason: :econnaborted}
+          )
+
+          {:noreply, state, {:continue, :accept}}
+
         {:error, :emfile} ->
           Logger.error("[AcceptWorker #{worker_id}] Too many open files, backing off...")
 

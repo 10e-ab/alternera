@@ -146,4 +146,92 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionMonitorTest do
         wait_until(fun, attempts - 1)
     end
   end
+
+  # A request the server reaches after its caller gave up used to be admitted
+  # anyway, for a caller that would never hand the token on. The AcceptWorker
+  # never dies, so its monitor never fired either: each such token stayed taken
+  # until a restart, and the pool shrank one burst at a time.
+  test "a request the server reaches after the caller's timeout is not admitted" do
+    server = Process.whereis(ConnectionAdmission)
+    before = sync().pending_handshakes
+
+    :ok = :sys.suspend(server)
+
+    try do
+      assert {:error, :overloaded} = ConnectionAdmission.request_admission("10.9.8.7")
+    after
+      :ok = :sys.resume(server)
+    end
+
+    assert sync().pending_handshakes == before
+    refute self() in monitored_pids()
+  end
+
+  # The per-IP count was incremented first and the pid recorded afterwards by
+  # a call to this server; when that call timed out the record was skipped,
+  # and with no record neither release path could give the count back.
+  test "an IP slot claimed while the server is slow is still given back" do
+    server = Process.whereis(ConnectionAdmission)
+    ip = "10.#{:rand.uniform(200)}.#{:rand.uniform(200)}.#{:rand.uniform(200)}"
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+
+    :ok = :sys.suspend(server)
+
+    try do
+      {micros, result} =
+        :timer.tc(fn -> ConnectionAdmission.request_admission_for_ip(ip, holder) end)
+
+      assert result == :ok
+      assert micros < 1_000_000
+      assert ConnectionAdmission.get_ip_connection_count(ip) == 1
+
+      ConnectionAdmission.release_ip_slot(ip, holder)
+      assert ConnectionAdmission.get_ip_connection_count(ip) == 0
+    after
+      :ok = :sys.resume(server)
+    end
+
+    sync()
+    assert ConnectionAdmission.get_ip_connection_count(ip) == 0
+    refute holder in monitored_pids()
+    Process.exit(holder, :kill)
+  end
+
+  test "an IP slot whose holder dies is given back once the monitor is in place" do
+    ip = "10.#{:rand.uniform(200)}.#{:rand.uniform(200)}.#{:rand.uniform(200)}"
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+
+    assert :ok = ConnectionAdmission.request_admission_for_ip(ip, holder)
+    sync()
+    assert holder in monitored_pids()
+
+    Process.exit(holder, :kill)
+    wait_until(fn -> ConnectionAdmission.get_ip_connection_count(ip) == 0 end)
+  end
+
+  # The tenant quota's slots were registered the same way as the IP slots.
+  test "a tenant slot claimed while the server is slow is still given back" do
+    server = Process.whereis(ConnectionAdmission)
+    tenant_id = Ecto.UUID.generate()
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+
+    :ok = :sys.suspend(server)
+
+    try do
+      {micros, result} =
+        :timer.tc(fn -> ConnectionAdmission.claim_tenant_slot(tenant_id, holder) end)
+
+      assert result == :ok
+      assert micros < 1_000_000
+      assert ConnectionAdmission.get_tenant_connection_count(tenant_id) == 1
+    after
+      :ok = :sys.resume(server)
+    end
+
+    sync()
+    assert holder in monitored_pids()
+
+    Process.exit(holder, :kill)
+    wait_until(fn -> ConnectionAdmission.get_tenant_connection_count(tenant_id) == 0 end)
+  end
 end
