@@ -85,7 +85,10 @@ membership check for any tenant id; on the free tier the same actor falls
 back to the ordinary membership check. That bypass is why an id that
 matches no tenant reaches the next check at all. A disabled tenant then refuses
 everything except the tenant record's own management routes, which must
-stay reachable because that is how a tenant gets re-enabled. All four
+stay reachable because that is how a super admin re-enables a tenant
+(`Tenant`'s policy refuses a change to `disabled` from anyone else,
+`SystemController.update_tenant/2` and the MCP `update_tenant_basic` tool
+refuse it the same way, and a version restore leaves it out). All four
 outcomes fail closed and are distinguished in the response: forbidden,
 disabled, unknown and unreadable are not the same thing to whoever reads
 the log. The two reads with no tenant in the path, `GET /tenants` and
@@ -259,7 +262,8 @@ session must stick to one node.
   of. The system tests depend on the allowance: their runner key is bound to
   System Test, while a test that needs a tenant of its own creates one and
   configures it through these routes. The named
-  tenant may be disabled, which is how the `PATCH` can re-enable one;
+  tenant may be disabled, which is how a super admin's `PATCH` can
+  re-enable one;
   `Plugs.RequireEnabledKeyTenant` has already refused a key bound to a
   disabled tenant.
   `refresh-settings` and `pool-stats` name no tenant and are judged in the

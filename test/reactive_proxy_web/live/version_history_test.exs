@@ -166,6 +166,51 @@ defmodule ReactiveProxyWeb.VersionHistoryTest do
     end
   end
 
+  # A tenant's `disabled` is a super admin's switch. Replaying it from a
+  # version let a tenant admin re-enable a tenant a super admin had disabled.
+  describe "restoring a tenant version" do
+    test "leaves the disabled flag alone and restores the rest", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      tenant
+      |> Ash.Changeset.for_update(:update, %{name: "Before"}, actor: user)
+      |> Ash.update!()
+
+      [version | _] =
+        ReactiveProxy.Accounts.Tenant.Version
+        |> Ash.Query.filter(version_source_id == ^tenant.id)
+        |> Ash.Query.sort(version_inserted_at: :desc)
+        |> Ash.read!(authorize?: false)
+
+      import Ecto.Query, only: [from: 2]
+
+      {1, _} =
+        ReactiveProxy.Repo.update_all(
+          from(v in DataLayerInfo.table(ReactiveProxy.Accounts.Tenant.Version),
+            where: v.id == ^Ecto.UUID.dump!(version.id)
+          ),
+          set: [changes: %{"name" => "Restored", "disabled" => true}]
+        )
+
+      {:ok, view, _html} =
+        live(log_in_user(conn, user), "/tenants/#{tenant.id}?tenants_tab=history")
+
+      view
+      |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      view
+      |> element("button[phx-click='restore_version'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      restored = Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      assert restored.name == "Restored"
+      refute restored.disabled
+    end
+  end
+
   describe "settings version history" do
     test "settings history tab renders on tenant page", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)

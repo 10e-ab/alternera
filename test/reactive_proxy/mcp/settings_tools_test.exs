@@ -334,4 +334,19 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
       assert reloaded.rate_limit_http_per_minute == nil
     end
   end
+
+  # Disabling a tenant suspends it; this path runs without the resource's
+  # policies, so the tool checks for a super admin itself.
+  describe "update_tenant_basic and the disabled flag" do
+    test "a tenant admin cannot change it", %{tenant: tenant} do
+      assert {:error, error} = run(:update_tenant_basic, %{disabled: true}, tenant)
+      assert Exception.message(error) =~ "super admin"
+      refute reload(tenant).disabled
+    end
+
+    test "the name still can be changed", %{tenant: tenant} do
+      assert {:ok, _} = run(:update_tenant_basic, %{name: "Renamed"}, tenant)
+      assert reload(tenant).name == "Renamed"
+    end
+  end
 end

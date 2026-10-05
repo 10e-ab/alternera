@@ -133,4 +133,17 @@ defmodule ReactiveProxyWeb.SystemControllerUpdateTenantLicensingTest do
 
     assert reload(tenant).websocket_sessions_retention == before.websocket_sessions_retention + 3
   end
+
+  # Disabling a tenant suspends it, and this route skips the resource's
+  # policies: a tenant-admin key re-enabled a tenant a super admin had
+  # disabled here as well.
+  test "a tenant-admin key cannot change whether the tenant is disabled", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    conn = patch(conn, "/api/system/tenants/#{tenant.id}", %{"disabled" => true})
+
+    assert conn.status == 403
+    refute Ash.get!(Tenant, tenant.id, authorize?: false).disabled
+  end
 end

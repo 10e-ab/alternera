@@ -553,6 +553,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       authorize_if always()
     end
 
+    # Disabling a tenant suspends it, so the flag is a super admin's, in
+    # either direction (the super-admin and system bypasses above). Every
+    # `update_*` action accepts it with the basic fields, and a tenant admin
+    # used to re-enable a tenant a super admin had disabled with the same
+    # PATCH the settings use.
+    policy [action_type(:update), changing_attributes([:disabled])] do
+      forbid_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if expr(exists(memberships, user_id == ^actor(:id) and disabled == false))

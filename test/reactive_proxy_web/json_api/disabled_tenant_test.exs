@@ -59,20 +59,40 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
       assert json_response(conn, 200)["data"]["attributes"]["disabled"] == true
     end
 
-    test "PATCH /:id/basic can re-enable a disabled tenant, restoring sub-resource access",
-         ctx do
+    test "a super admin's PATCH /:id/basic re-enables a disabled tenant", ctx do
+      ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
       disable!(ctx.tenant)
       assert get(ctx.conn, sub_resource_path(ctx.tenant_id)).status == 403
 
-      body = %{
-        "data" => %{"type" => "tenant", "attributes" => %{"disabled" => false}}
-      }
+      super_admin = TestHelpers.create_user(%{is_super_admin: true})
 
-      conn = patch(ctx.conn, "/api/json/tenants/#{ctx.tenant_id}/basic", body)
+      conn =
+        ctx.conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer #{mint_api_key(super_admin, :super_admin)}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> patch("/api/json/tenants/#{ctx.tenant_id}/basic", enable_body())
+
       assert conn.status == 200
       assert json_response(conn, 200)["data"]["attributes"]["disabled"] == false
 
       assert get(ctx.conn, sub_resource_path(ctx.tenant_id)).status == 200
+    end
+
+    # Disabling a tenant suspends it. A tenant admin could undo a super
+    # admin's disable with this same PATCH.
+    test "a tenant admin's PATCH cannot change it, in either direction", ctx do
+      disable!(ctx.tenant)
+
+      conn = patch(ctx.conn, "/api/json/tenants/#{ctx.tenant_id}/basic", enable_body())
+      assert conn.status == 403
+      assert Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant_id, authorize?: false).disabled
+
+      other = TestHelpers.create_tenant()
+      TestHelpers.create_membership(ctx.admin, other)
+
+      body = %{"data" => %{"type" => "tenant", "attributes" => %{"disabled" => true}}}
+      assert patch(ctx.conn, "/api/json/tenants/#{other.id}/basic", body).status == 403
     end
   end
 
@@ -135,6 +155,9 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
   end
 
   ## ── helpers ────────────────────────────────────────────────────────
+
+  defp enable_body,
+    do: %{"data" => %{"type" => "tenant", "attributes" => %{"disabled" => false}}}
 
   defp mint_api_key(user, role) do
     {:ok, api_key} =

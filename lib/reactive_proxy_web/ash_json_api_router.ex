@@ -119,7 +119,8 @@ defmodule ReactiveProxyWeb.AshJsonApiRouter do
   # Route segments of the Tenant resource's OWN management routes (see the
   # `json_api` block in `ReactiveProxy.Accounts.Tenant` — keep in lockstep).
   # These must stay reachable on a disabled tenant: seeing the record and
-  # PATCHing `/:id/basic` is how a tenant gets re-enabled over the API.
+  # PATCHing `/:id/basic` is how a super admin re-enables a tenant over the
+  # API (`Tenant`'s policy keeps the flag theirs).
   @tenant_management_segments ~w(basic masking recording protocol retention
     rate-limits pool storage connection-quota testing reverse-proxy)
 

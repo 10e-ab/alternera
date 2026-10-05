@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.SystemController do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder, PoolStats}
@@ -193,6 +194,32 @@ defmodule ReactiveProxyWeb.SystemController do
       |> convert_atom_params()
       |> strip_licensed_fields()
 
+    if Map.has_key?(update_params, :disabled) and not super_admin?(conn) do
+      refuse_disabled_flag(conn, tenant_id)
+    else
+      do_update_tenant(conn, tenant_id, update_params)
+    end
+  end
+
+  # Disabling a tenant suspends it, so the flag is a super admin's (`Tenant`'s
+  # policy); this route updates with authorize?: false and has to ask itself.
+  defp super_admin?(conn),
+    do: SuperAdminCheck.match?(conn.assigns[:current_user], %{}, [])
+
+  defp refuse_disabled_flag(conn, tenant_id) do
+    user = conn.assigns[:current_user]
+
+    Logger.warning(
+      "[SystemController] Refused to change whether tenant #{tenant_id} is disabled: " <>
+        "#{inspect(user && user.id)} is not a super admin"
+    )
+
+    conn
+    |> put_status(:forbidden)
+    |> json(%{status: "error", message: "Only a super admin can disable or re-enable a tenant"})
+  end
+
+  defp do_update_tenant(conn, tenant_id, update_params) do
     case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
       {:ok, tenant} ->
         case Tenant.update(tenant, update_params, authorize?: false) do

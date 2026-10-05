@@ -139,8 +139,10 @@ without a tenant in the path, `GET /tenants` and `GET /users/search`,
 answer a tenant-bound key with its own tenant and that tenant's members
 only. A disabled tenant answers `403` "This tenant is disabled" for
 everything except reading the tenant record and the settings-group
-`PATCH` routes such as `/tenants/:id/basic`, which is how it is
-re-enabled over the API.
+`PATCH` routes such as `/tenants/:id/basic`, which is how a super admin
+re-enables it over the API. Whether a tenant is disabled is a super
+admin's to change: a `disabled` attribute from anyone else answers `403`,
+whichever way it points.
 
 Resources of a gated feature answer `403` without it: variables and
 writes to environments (`variables`), auth profiles (`auth_profiles`),
