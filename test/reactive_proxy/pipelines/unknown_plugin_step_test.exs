@@ -15,8 +15,11 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
 
   @unknown %{"plugin" => "future_plugin", "settings" => %{"level" => 3}}
   @header %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]
+    }
   }
 
   setup do
@@ -140,6 +143,46 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
 
         assert request.headers["X-A"] == "1"
         assert [%{outcome: :unavailable}, %{outcome: :applied}] = applied.step_outcomes
+      end)
+    end
+  end
+
+  # The plugins Rewrite and Transform replaced are not registered: a step
+  # naming one is an unknown plugin like any other.
+  describe "the retired request_transform and response_transform ids" do
+    @retired [
+      %{
+        "plugin" => "request_transform",
+        "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
+      },
+      %{"plugin" => "response_transform", "settings" => %{"transformations" => []}}
+    ]
+
+    test "a new step naming one is refused as not installed", %{tenant_id: tenant_id} do
+      for {step, id} <- Enum.zip(@retired, ["request_transform", "response_transform"]) do
+        assert {:error, error} =
+                 capture_log_result(fn ->
+                   Pipeline
+                   |> Ash.Changeset.for_create(:create, %{
+                     tenant_id: tenant_id,
+                     name: "Retired #{id}",
+                     host_pattern: "api.example.com",
+                     steps: [step]
+                   })
+                   |> Ash.create(authorize?: false, tenant: tenant_id)
+                 end)
+
+        assert Exception.message(error) =~ ~s{step 1: plugin "#{id}" is not installed}
+      end
+    end
+
+    test "a stored one is unavailable and never runs" do
+      capture_log(fn ->
+        assert [%{error: [request_error], module: nil}, %{error: [response_error]}] =
+                 Pipelines.Runner.prepare(@retired)
+
+        assert request_error == ~s{plugin "request_transform" is not installed}
+        assert response_error == ~s{plugin "response_transform" is not installed}
       end)
     end
   end

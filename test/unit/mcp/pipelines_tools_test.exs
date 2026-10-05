@@ -36,8 +36,11 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
   end
 
   @header_step %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]
+    }
   }
 
   test "the tool list has every new name and no old one" do
@@ -65,7 +68,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
                tenant
              )
 
-    assert {:ok, %{steps: [%{"plugin" => "request_transform"}]}} =
+    assert {:ok, %{steps: [%{"plugin" => "rewrite"}]}} =
              run(:get_pipeline, %{pipeline_id: id}, tenant)
 
     timeout = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
@@ -73,7 +76,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:ok, _} =
              run(:update_pipeline, %{pipeline_id: id, steps: [timeout, @header_step]}, tenant)
 
-    assert {:ok, %{steps: [%{"plugin" => "configuration"}, %{"plugin" => "request_transform"}]}} =
+    assert {:ok, %{steps: [%{"plugin" => "configuration"}, %{"plugin" => "rewrite"}]}} =
              run(:get_pipeline, %{pipeline_id: id}, tenant)
   end
 

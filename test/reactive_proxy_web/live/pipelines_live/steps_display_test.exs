@@ -33,8 +33,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
         priority: 10,
         steps: [
           %{
-            "plugin" => "request_transform",
-            "settings" => %{"transformations" => [%{"type" => "rewrite", "new_path" => "/v2"}]}
+            "plugin" => "rewrite",
+            "settings" => %{
+              "direction" => "request",
+              "rewrites" => [%{"type" => "rewrite", "new_path" => "/v2"}]
+            }
           },
           %{
             "plugin" => "configuration",
@@ -57,8 +60,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       |> Enum.map(&LazyHTML.text/1)
       |> Enum.map(&String.trim/1)
 
-    assert names == ["Request Transform", "Configuration"]
-    assert has_element?(view, "[data-pipeline-steps] [title='1 request transformation']")
+    assert names == ["Rewrite", "Configuration"]
+
+    assert has_element?(
+             view,
+             "[data-pipeline-steps] [title='Rewrite (request): 1 rewrite']"
+           )
 
     assert has_element?(
              view,
@@ -71,7 +78,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
-    assert html =~ "Step 1: Request Transform"
+    assert html =~ "Step 1: Rewrite"
     assert html =~ "/v2"
     assert html =~ "Step 2: Configuration"
     assert html =~ "3000"
@@ -84,7 +91,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
       assert has_element?(view, "[data-pipeline-steps]", "Configuration (not licensed)")
-      assert has_element?(view, "[data-pipeline-steps]", "Request Transform")
+      assert has_element?(view, "[data-pipeline-steps]", "Rewrite")
     after
       Licensing.delete_test_override(:features)
     end

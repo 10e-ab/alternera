@@ -79,7 +79,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsRowChangesTest do
       conditions_matched: true,
       summary: %{
         "steps" => [
-          %{"plugin" => "request_transform", "outcome" => "applied", "summary" => %{}}
+          %{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}
         ]
       },
       execution_time_us: 900,

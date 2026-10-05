@@ -424,15 +424,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             ],
             steps: [
               %{
-                "plugin" => "request_transform",
+                "plugin" => "rewrite",
                 "settings" => %{
-                  "transformations" => [
-                    %{"type" => "add_header", "name" => "X-Custom", "value" => "test"},
-                    %{
-                      "type" => "rewrite_path",
-                      "pattern" => "/api/(.*)",
-                      "replacement" => "/v2/$1"
-                    }
+                  "direction" => "request",
+                  "rewrites" => [
+                    %{"type" => "headers", "add" => %{"X-Custom" => "test"}},
+                    %{"type" => "rewrite", "new_path" => "/v2"}
                   ]
                 }
               }

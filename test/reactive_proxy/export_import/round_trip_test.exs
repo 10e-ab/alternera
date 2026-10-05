@@ -312,7 +312,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
             priority: 25,
             conditions: conditions,
             request_transformations: [
-              %{"type" => "header_add", "name" => "X-Via", "value" => "proxy"}
+              %{"type" => "headers", "add" => %{"X-Via" => "proxy"}}
             ],
             labels: %{"env" => "staging", "team" => "edge"}
           })
@@ -334,7 +334,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.priority == 25
       assert imported.conditions == conditions
       assert imported.steps == original.steps
-      assert [%{"plugin" => "request_transform"}] = imported.steps
+      assert [%{"plugin" => "rewrite"}] = imported.steps
       assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end

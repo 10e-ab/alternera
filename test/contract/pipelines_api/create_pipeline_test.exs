@@ -56,9 +56,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
             ],
             "steps" => [
               %{
-                "plugin" => "request_transform",
+                "plugin" => "rewrite",
                 "settings" => %{
-                  "transformations" => [%{"type" => "headers", "add" => %{"X-Custom" => "value"}}]
+                  "direction" => "request",
+                  "rewrites" => [%{"type" => "headers", "add" => %{"X-Custom" => "value"}}]
                 }
               }
             ]
@@ -245,9 +246,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
             ],
             "steps" => [
               %{
-                "plugin" => "request_transform",
+                "plugin" => "rewrite",
                 "settings" => %{
-                  "transformations" => [
+                  "direction" => "request",
+                  "rewrites" => [
                     %{
                       "type" => "rewrite_host",
                       "target_host" => "backend.internal:9000"
@@ -267,9 +269,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
                 }
               },
               %{
-                "plugin" => "response_transform",
+                "plugin" => "rewrite",
                 "settings" => %{
-                  "transformations" => [
+                  "direction" => "response",
+                  "rewrites" => [
                     %{"type" => "headers", "add" => %{"X-Proxy-Version" => "1.0"}}
                   ]
                 }
@@ -297,8 +300,11 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
 
       # The transformations come back inside the two transform steps, as sent
       assert [
-               %{"plugin" => "request_transform", "settings" => %{"transformations" => request}},
-               %{"plugin" => "response_transform"}
+               %{
+                 "plugin" => "rewrite",
+                 "settings" => %{"direction" => "request", "rewrites" => request}
+               },
+               %{"plugin" => "rewrite", "settings" => %{"direction" => "response"}}
              ] = json["data"]["attributes"]["steps"]
 
       assert [rewrite_transform, headers_transform] = request
@@ -314,7 +320,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       tenant_id: tenant_id
     } do
       steps = [
-        %{"plugin" => "request_transform", "settings" => %{}},
+        %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}},
         %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 50}}
       ]
 

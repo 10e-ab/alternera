@@ -1,13 +1,15 @@
 defmodule ReactiveProxy.Plugins.TransformTest do
   @moduledoc """
-  The Request Transform and Response Transform plugins: one side's
-  transformations each, validated on write with the side named in the
-  message, the same effect as `Transform.Head` / `Transform.Body`, and a
-  phase asked for only when the list has work for it.
+  The Rewrite and Transform plugins, split by what they change: Rewrite the
+  head (typed `rewrites`), Transform the body (untyped `actions`),
+  each on the side its required `direction` picks. Settings are validated
+  on write with the direction and the entry's position in the message, an
+  entry the plugin does not take on that direction is refused, each runs in the one phase of its direction, and
+  asks for a phase only when it has work for it.
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Plugins.{RequestTransform, ResponseTransform}
+  alias ReactiveProxy.Plugins.{Rewrite, Transform}
   alias ReactiveProxy.Plugins.Transform.Head
 
   @context %{
@@ -19,57 +21,151 @@ defmodule ReactiveProxy.Plugins.TransformTest do
   }
 
   @header %{"type" => "headers", "add" => %{"X-Env" => "staging"}}
+  @path %{"type" => "rewrite", "new_path" => "/v2"}
   @response_header %{"type" => "headers", "remove" => ["Server"]}
-  @request_body %{"type" => "body", "action" => "append", "value" => "!"}
-  @response_body %{"type" => "body", "action" => "replace", "value" => "new"}
+  @request_body %{"action" => "append", "value" => "!"}
+  @response_body %{"action" => "replace", "value" => "new"}
 
-  defp settings(list), do: %{"transformations" => list}
+  defp request(list), do: %{"direction" => "request", "rewrites" => list}
+  defp response(list), do: %{"direction" => "response", "rewrites" => list}
+  defp request_actions(list), do: %{"direction" => "request", "actions" => list}
+  defp response_actions(list), do: %{"direction" => "response", "actions" => list}
 
-  describe "init/1" do
-    test "accepts the stored list form; a missing list is empty" do
-      assert {:ok, %{transformations: [@header, @request_body]}} =
-               RequestTransform.init(settings([@header, @request_body]))
+  describe "settings shared by both plugins" do
+    test "accept the stored list form; a missing list is empty" do
+      assert {:ok, %{direction: :request, rewrites: [@header, @path]}} =
+               Rewrite.init(request([@header, @path]))
 
-      assert {:ok, %{transformations: []}} = ResponseTransform.init(%{})
+      assert {:ok, %{direction: :response, actions: []}} =
+               Transform.init(%{"direction" => "response"})
     end
 
-    test "refuses a transformation without a type, naming the side" do
-      assert {:error, [message]} = RequestTransform.init(settings([%{"add" => %{}}]))
-      assert message =~ "Invalid request transformation"
+    test "need a direction" do
+      assert {:error, ["Rewrite needs a direction: request or response"]} =
+               Rewrite.init(%{"rewrites" => [@header]})
+
+      assert {:error, ["Transform needs a direction: request or response"]} =
+               Transform.init(%{})
+
+      assert {:error, [message]} = Rewrite.init(%{"direction" => "both"})
+      assert message == ~s{Rewrite direction must be request or response, got "both"}
+    end
+
+    test "refuse an unknown setting, the old shapes among them" do
+      assert {:error, ["Unknown Rewrite setting(s): request"]} =
+               Rewrite.init(%{"direction" => "request", "request" => [@header]})
+
+      assert {:error, ["Transform settings must be an object"]} = Transform.init([])
+
+      assert {:error, ["Unknown Transform setting(s): transformations"]} =
+               Transform.init(%{"direction" => "request", "transformations" => []})
+    end
+
+    test "refuse a list that is not a list and an entry without a type, naming the position" do
+      assert {:error, ["request rewrites must be a list"]} =
+               Rewrite.init(%{"direction" => "request", "rewrites" => "nope"})
+
+      assert {:error, [message]} = Rewrite.init(request([@header, %{"add" => %{}}]))
+      assert message =~ "request rewrite 2:"
       assert message =~ "type"
     end
+  end
 
-    test "refuses a body transformation that would always be skipped" do
-      bad = %{"type" => "body", "action" => "regex_replace", "pattern" => "("}
-      assert {:error, [message]} = ResponseTransform.init(settings([bad]))
-      assert message =~ "Invalid response transformation"
+  describe "Rewrite types" do
+    test "on the request: every head type Transform.Head applies" do
+      for type <- ~w(protocol rewrite_host rewrite_url url headers path rewrite query) do
+        assert {:ok, _} = Rewrite.init(request([%{"type" => type}])), type
+      end
     end
 
-    test "refuses a list that is not a list, an unknown setting and the old two-sided form" do
-      assert {:error, [_]} = RequestTransform.init(%{"transformations" => "nope"})
-      assert {:error, [message]} = RequestTransform.init(%{"request" => [@header]})
-      assert message =~ "request"
+    test "on the response: headers only" do
+      assert {:ok, _} = Rewrite.init(response([@response_header]))
+
+      assert {:error, [message]} = Rewrite.init(response([@response_header, @path]))
+
+      assert message ==
+               ~s{response rewrite 2: a Rewrite step on the response changes headers only, not "rewrite"}
+    end
+
+    test "refuses a body transformation, pointing at Transform" do
+      body = %{"type" => "body", "action" => "append", "value" => "!"}
+      assert {:error, [message]} = Rewrite.init(request([body]))
+
+      assert message ==
+               ~s{request rewrite 1: "body" belongs in a Transform step; a Rewrite step changes the head}
+
+      assert {:error, [message]} = Rewrite.init(request([@request_body]))
+      assert message =~ "request rewrite 1: a rewrite needs a type"
+    end
+
+    test "refuses a type it does not know, listing the ones it takes" do
+      assert {:error, [message]} = Rewrite.init(request([%{"type" => "add_header"}]))
+      assert message =~ ~s{request rewrite 1: "add_header" is not a rewrite on the request}
+      assert message =~ "headers, path"
+    end
+
+    test "keeps main's head grammar checks" do
+      bad_name = %{"type" => "headers", "add" => %{"X Bad" => "1"}}
+      bad_path = %{"type" => "path", "action" => "prefix", "value" => "/a b"}
+
+      assert {:error, [message]} = Rewrite.init(request([bad_name]))
+      assert message =~ ~s{"X Bad" is not a valid header name}
+
+      assert {:error, [message]} = Rewrite.init(request([bad_path]))
+      assert message =~ "carries a space or a control character"
+    end
+  end
+
+  describe "Transform actions" do
+    test "takes body actions, without a type, on either side" do
+      assert {:ok, %{actions: [@request_body]}} = Transform.init(request_actions([@request_body]))
+      assert {:ok, _} = Transform.init(response_actions([@response_body]))
+    end
+
+    test "refuses a head transformation, pointing at Rewrite" do
+      assert {:error, [message]} = Transform.init(request_actions([@request_body, @header]))
+
+      assert message ==
+               ~s{request action 2: "headers" belongs in a Rewrite step; a Transform step changes the body}
+    end
+
+    test "refuses an action carrying a type" do
+      typed = %{"type" => "body", "action" => "append", "value" => "!"}
+      assert {:error, [message]} = Transform.init(request_actions([typed]))
+
+      assert message ==
+               ~s{request action 1: a Transform action has no "type"; drop "type": "body"}
+    end
+
+    test "refuses an action that would always be skipped, or none" do
+      bad = %{"action" => "regex_replace", "pattern" => "("}
+      assert {:error, [message]} = Transform.init(response_actions([bad]))
+      assert message =~ "response action 1: regex_replace pattern does not compile"
+
+      assert {:error, [message]} = Transform.init(response_actions([%{"value" => "x"}]))
+      assert message =~ "response action 1: unknown body action nil"
+
+      assert {:error, ["response actions must be a list"]} =
+               Transform.init(%{"direction" => "response", "actions" => "append"})
     end
   end
 
   describe "head phases" do
-    test "Request Transform does what Transform.Head does, header case kept" do
+    test "a request Rewrite does what Transform.Head does, header case kept" do
       request = %{method: "GET", host: "api.example.com", headers: %{"Accept" => "*/*"}}
-      {:ok, opts} = RequestTransform.init(settings([@header]))
+      {:ok, opts} = Rewrite.init(request([@header]))
 
       expected =
         Head.apply_request_transformations(request, [%{request_transformations: [@header]}])
 
-      assert {:cont, ^expected, %{summary: summary}} =
-               RequestTransform.request(request, opts, @context)
-
+      assert {:cont, ^expected, %{summary: summary}} = Rewrite.request(request, opts, @context)
       assert expected.headers["X-Env"] == "staging"
-      assert summary.transformations == [@header]
+      assert summary.rewrites == [@header]
     end
 
-    test "Response Transform does what Transform.Head does" do
+    test "a response Rewrite does what Transform.Head does" do
       response = %{status: 200, headers: %{"Server" => "nginx", "Content-Type" => "text/plain"}}
-      {:ok, opts} = ResponseTransform.init(settings([@response_header]))
+      {:ok, opts} = Rewrite.init(response([@response_header]))
 
       expected =
         Head.apply_response_transformations(response, [
@@ -77,74 +173,72 @@ defmodule ReactiveProxy.Plugins.TransformTest do
         ])
 
       assert {:cont, ^expected, _} =
-               ResponseTransform.response(response, opts, %{@context | phase: :response})
+               Rewrite.response(response, opts, %{@context | phase: :response})
 
       refute Map.has_key?(expected.headers, "Server")
     end
 
-    test "each plugin exports only its own side's phases" do
-      refute function_exported?(RequestTransform, :response, 3)
-      refute function_exported?(RequestTransform, :response_body, 3)
-      refute function_exported?(ResponseTransform, :request, 3)
-      refute function_exported?(ResponseTransform, :request_body, 3)
+    test "Rewrite has no body phase, Transform no head phase" do
+      refute function_exported?(Rewrite, :request_body, 3)
+      refute function_exported?(Rewrite, :response_body, 3)
+      refute function_exported?(Transform, :request, 3)
+      refute function_exported?(Transform, :response, 3)
     end
   end
 
-  describe "requirements/1" do
-    test "Request Transform asks for the body only with a body transformation" do
-      {:ok, head} = RequestTransform.init(settings([@header]))
-      {:ok, body} = RequestTransform.init(settings([@header, @request_body]))
+  describe "requirements/1: one phase, by direction" do
+    test "Rewrite: the request head always, the response head when it has work" do
+      {:ok, request_empty} = Rewrite.init(request([]))
+      {:ok, response_empty} = Rewrite.init(response([]))
+      {:ok, response_head} = Rewrite.init(response([@response_header]))
 
-      assert RequestTransform.requirements(head) == []
-      assert RequestTransform.requirements(body) == [:request_body]
+      assert Rewrite.requirements(request_empty) == [:request]
+      assert Rewrite.requirements(response_empty) == []
+      assert Rewrite.requirements(response_head) == [:response]
     end
 
-    test "Response Transform asks for the head and the body only when it has work for them" do
-      {:ok, none} = ResponseTransform.init(settings([]))
-      {:ok, head} = ResponseTransform.init(settings([@response_header]))
-      {:ok, body} = ResponseTransform.init(settings([@response_body]))
-      {:ok, both} = ResponseTransform.init(settings([@response_header, @response_body]))
+    test "Transform: the body of its side, only when it has work" do
+      {:ok, none} = Transform.init(request_actions([]))
+      {:ok, request_body} = Transform.init(request_actions([@request_body]))
+      {:ok, response_body} = Transform.init(response_actions([@response_body]))
 
-      assert ResponseTransform.requirements(none) == []
-      assert ResponseTransform.requirements(head) == [:response]
-      assert ResponseTransform.requirements(body) == [:response_body]
-      assert ResponseTransform.requirements(both) == [:response, :response_body]
+      assert Transform.requirements(none) == []
+      assert Transform.requirements(request_body) == [:request_body]
+      assert Transform.requirements(response_body) == [:response_body]
     end
   end
 
   describe "body phases" do
     test "apply Transform.Body" do
-      {:ok, request_opts} = RequestTransform.init(settings([@request_body]))
-      {:ok, response_opts} = ResponseTransform.init(settings([@response_body]))
+      {:ok, request_opts} = Transform.init(request_actions([@request_body]))
+      {:ok, response_opts} = Transform.init(response_actions([@response_body]))
 
       assert {:ok, "hello!", %{}} =
-               RequestTransform.request_body("hello", request_opts, %{
-                 @context
-                 | phase: :request_body
-               })
+               Transform.request_body("hello", request_opts, %{@context | phase: :request_body})
 
       assert {:ok, "new", %{}} =
-               ResponseTransform.response_body("old", response_opts, %{
-                 @context
-                 | phase: :response_body
-               })
+               Transform.response_body("old", response_opts, %{@context | phase: :response_body})
     end
 
     test "a transformation the body cannot take is reported, the body kept" do
-      json_set = %{"type" => "body", "action" => "json_set", "field" => "a", "value" => "1"}
-      {:ok, opts} = RequestTransform.init(settings([json_set]))
+      json_set = %{"action" => "json_set", "field" => "a", "value" => "1"}
+      {:ok, opts} = Transform.init(request_actions([json_set]))
 
       assert {:ok, "not json", %{skipped: [_ | _]}} =
-               RequestTransform.request_body("not json", opts, %{@context | phase: :request_body})
+               Transform.request_body("not json", opts, %{@context | phase: :request_body})
     end
   end
 
-  test "describe/1 counts the transformations" do
-    assert RequestTransform.describe(settings([@header])) == "1 request transformation"
+  test "describe/1 names the plugin, the direction and the count" do
+    assert Rewrite.describe(request([@header])) == "Rewrite (request): 1 rewrite"
 
-    assert ResponseTransform.describe(settings([@response_header, @response_body])) ==
-             "2 response transformations"
+    assert Rewrite.describe(response([@response_header, @path])) ==
+             "Rewrite (response): 2 rewrites"
 
-    assert RequestTransform.describe(%{}) == "No transformations"
+    assert Transform.describe(response_actions([@request_body, @response_body])) ==
+             "Transform (response): 2 actions"
+
+    assert Transform.describe(request_actions([])) == "Transform (request): none"
+    assert Transform.describe(%{}) == "Transform (no direction): none"
   end
 end

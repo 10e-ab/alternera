@@ -140,7 +140,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
     test "exports conditions and steps", %{tenant: tenant, user: user} do
       conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
-      transforms = [%{"type" => "header_add", "name" => "X-Proxied", "value" => "true"}]
+      transforms = [%{"type" => "headers", "add" => %{"X-Proxied" => "true"}}]
 
       {:ok, pipeline} =
         create_pipeline_resource(tenant, user, %{
@@ -153,8 +153,8 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
       assert result["steps"] == [
                %{
-                 "plugin" => "request_transform",
-                 "settings" => %{"transformations" => transforms}
+                 "plugin" => "rewrite",
+                 "settings" => %{"direction" => "request", "rewrites" => transforms}
                }
              ]
     end

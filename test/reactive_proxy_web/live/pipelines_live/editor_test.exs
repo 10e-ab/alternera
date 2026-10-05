@@ -345,8 +345,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
             host_pattern: "*.test.com",
             priority: 50,
             steps: [
-              %{"plugin" => "request_transform", "settings" => %{}},
-              %{"plugin" => "response_transform", "settings" => %{}}
+              %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}},
+              %{"plugin" => "transform", "settings" => %{"direction" => "response"}}
             ]
           },
           authorize?: false,
@@ -358,15 +358,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     end
 
     # `EditorBodyTransformationsTest` covers the body rows themselves.
-    test "both transformation pickers offer body transformations", %{
+    test "the Transform picker offers body actions, the Rewrite picker head rewrites", %{
       conn: conn,
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-step-0-add-request option[value='body']")
-      assert has_element?(view, "#pipeline-step-1-add-response option[value='body']")
+      refute has_element?(view, "#pipeline-step-0-add-request option[value='body']")
       assert has_element?(view, "#pipeline-step-0-add-request option[value='headers']")
+      assert has_element?(view, "#pipeline-step-1-add-response option[value='append']")
+      refute has_element?(view, "#pipeline-step-1-add-response option[value='headers']")
     end
   end
 end

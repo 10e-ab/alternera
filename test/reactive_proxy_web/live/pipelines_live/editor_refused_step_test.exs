@@ -69,7 +69,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    add_step(view, "request_transform")
+    add_step(view, "rewrite")
     add_step(view, "configuration")
 
     name = "pipeline-step-1-timeout-ms"

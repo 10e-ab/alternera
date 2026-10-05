@@ -2211,10 +2211,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # method or target goes onto the wire only if it cannot end its own part of
   # the line: the method a token, the target free of space and control
   # octets. A rewrite that fails this is not used and the request keeps what
-  # the client sent. Transform steps are checked for this when they are
-  # saved and again when a pipeline is prepared
-  # (`Plugins.Transform.validate_side/2`, which skips a step stored before
-  # the check existed); this holds the head to it whatever produced it.
+  # the client sent. Rewrite steps are checked for this when they are
+  # saved and again when a pipeline is prepared (`Plugins.Rewrite.init/1`,
+  # which skips a step stored before the check existed); this holds the head
+  # to it whatever produced it.
   defp sendable_method(nil, original), do: original
 
   defp sendable_method(method, original) do

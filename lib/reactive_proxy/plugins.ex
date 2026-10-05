@@ -8,8 +8,8 @@ defmodule ReactiveProxy.Plugins do
   alias ReactiveProxy.Licensing
 
   @plugins [
-    ReactiveProxy.Plugins.RequestTransform,
-    ReactiveProxy.Plugins.ResponseTransform,
+    ReactiveProxy.Plugins.Rewrite,
+    ReactiveProxy.Plugins.Transform,
     ReactiveProxy.Plugins.Configuration
   ]
 

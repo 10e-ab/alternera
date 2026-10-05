@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:response, :request_body]
+    def requirements(_opts), do: [:request, :response, :request_body]
     def request(_request, _opts, _context), do: throw(:thrown)
     def response(_response, _opts, _context), do: throw(:thrown)
     def request_body(_body, _opts, _context), do: throw(:thrown)
@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:response, :request_body]
+    def requirements(_opts), do: [:request, :response, :request_body]
     def request(_request, _opts, _context), do: exit(:gone)
     def response(_response, _opts, _context), do: exit(:gone)
     def request_body(_body, _opts, _context), do: exit(:gone)
@@ -70,15 +70,19 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   }
 
   @append %{
-    "plugin" => "request_transform",
+    "plugin" => "transform",
     "settings" => %{
-      "transformations" => [%{"type" => "body", "action" => "append", "value" => "!"}]
+      "direction" => "request",
+      "actions" => [%{"action" => "append", "value" => "!"}]
     }
   }
 
   @header %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{"X-After" => "yes"}}]}
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "set" => %{"X-After" => "yes"}}]
+    }
   }
 
   defp pipeline(steps, extra \\ %{}) do

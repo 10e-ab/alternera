@@ -18,9 +18,9 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | The pipeline resource, the stored form of a step, and step validation on
   write.
 
-| `Plugin`, `Plugins`, `Plugins.RequestTransform`, `Plugins.ResponseTransform`, `Plugins.Transform`, `Plugins.Configuration`
-| The plugin behaviour, the registry of installed plugins, and the two
-  built-in plugins.
+| `Plugin`, `Plugins`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`
+| The plugin behaviour, the registry of installed plugins, the three
+  built-in plugins, and the settings Rewrite and Transform share.
 
 | `Pipelines.Runner`
 | Runs a matched pipeline's steps; the only caller of plugin phases.
@@ -306,9 +306,8 @@ before the bridge builds an HTTP/1.1 head from it. That refuses a method
 that is not a token, a path with CR, LF, NUL or a space,
 `transfer-encoding`, a header name or value with CR, LF or NUL, and a
 header name that is not a lower-case token, and it resets the stream
-rather than dropping the change. `Plugins.Transform.validate_side/2`
-checks header names and paths in the transform plugins' `init/1`, so a
-step that fails them is refused when it is saved, and a step stored
+rather than dropping the change. `Plugins.Rewrite.init/1` checks header
+names and paths, so a step that fails them is refused when it is saved, and a step stored
 before the check existed is skipped as unavailable when its pipeline is
 prepared; the forwarder's checks hold the head to the grammar whatever
 produced it.
@@ -349,7 +348,9 @@ settings, brings the editor for them and registers under a display name.
 `use ReactiveProxy.Plugin` takes an `id` (stored in every step, so it
 never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
-`__plugin__/0` and a default `requirements/1` that returns `[]`.
+`__plugin__/0` and, for a plugin that does not define its own, a default
+`requirements/1` that returns `[:request]` when the plugin exports
+`request/3` and `[]` otherwise.
 
 * `init/1` turns stored settings into prepared options, or refuses them
   with `{:error, messages}`. It runs on every write, when the interpreted
@@ -363,11 +364,12 @@ the licence feature that gates the plugin, or `nil`, and defines
   forwarder, and a `summary` for the execution row.
 * `request_body/3` and `response_body/3` take the decoded body and return
   `{:ok, body, summary}` or `{:skip, reason}`.
-* `requirements/1` names, from the prepared options, which of
-  `:response`, `:request_body` and `:response_body` the step needs. The
-  request phase runs for every matched step that exports it; the other
-  three run only when named, because a forwarder rebuilds a response head
-  or holds a body only when some step asks it to.
+* `requirements/1` names, from the prepared options, the phases the step
+  runs in. A phase runs for a step only when the plugin exports it and
+  `requirements/1` names it: a forwarder rebuilds a response head or
+  holds a body only when some step asks it to, and a plugin that exports
+  phases on both sides (Rewrite, Transform) runs on the one its settings
+  pick.
 * `editor/0` and `describe/1` serve the pipelines page: the step's
   LiveComponent and a one-line summary of its settings.
 
@@ -376,32 +378,48 @@ plugins outside the release are reserved; the runner treats a halt as an
 invalid result.
 
 `ReactiveProxy.Plugins` is the registry: a compiled-in list holding
-`Plugins.RequestTransform`, `Plugins.ResponseTransform` and
-`Plugins.Configuration`. `all/0` returns it in
-display order, `fetch/1` finds a plugin by id, `licensed?/1` answers
+`Plugins.Rewrite`, `Plugins.Transform` and `Plugins.Configuration`.
+`all/0` returns it in display order, `fetch/1` finds a plugin by id, `licensed?/1` answers
 `true` for a plugin without a feature and otherwise asks
 `Licensing.feature_enabled?/1`, and `available/0` is the licensed subset
 the Add Step picker offers.
 
-* *Request Transform* (`request_transform`) and *Response Transform*
-  (`response_transform`), no feature, each hold one side's
-  transformations, settings `{"transformations": [...]}`, the key
-  optional; what they share is `Plugins.Transform` (`init_side/2`, the
-  head and body runners). Each entry is checked by
-  `Plugins.Transform.Transformation.changeset/2`. Request Transform
-  exports only the request and request-body phases, Response Transform
-  only the response and response-body phases. The head phases run
-  `Plugins.Transform.Head`, which acts on headers, query parameters, path,
-  host, scheme, port and method and skips a transformation type it does
-  not know; the body phases run `Plugins.Transform.Body`
-  (<<body-transformations>>). `requirements/1` names `:request_body` /
-  `:response_body` only for a list holding a `body` transformation, and
-  Response Transform names `:response` only when a transformation is not a
-  body one. Migration `20261005150000` split each stored step of the
-  earlier single Transform plugin (`transform`, settings `request` and
-  `response`) into a Request Transform and a Response Transform step in
-  its place, and deleted compiled versions, which embed the plugin
-  modules.
+* *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
+  split by what they change: Rewrite the message head, Transform the
+  body. Both take a required `direction` (`request` or `response`), which
+  picks the side and so the one phase the step runs in, and one optional
+  list: Rewrite `{"direction": …, "rewrites": [...]}`, entries
+  naming their `type`; Transform `{"direction": …, "actions": [...]}`,
+  body actions without a type. `Plugins.Transform.Settings.init/3` reads
+  the shape and hands each entry to the plugin's check; a message names
+  the direction, the entry's noun and its 1-based position
+  (`request rewrite 2: …`, `response action 1: …`). A request
+  Rewrite step takes the types `Plugins.Transform.Head` applies
+  (`protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`,
+  `rewrite`, `query`), a response one `headers` only; the type is checked
+  first, then the entry by `Plugins.Transform.Transformation.changeset/2`,
+  then the head grammar above. A Transform action is refused when it
+  carries a `type` and checked by `Plugins.Transform.Body.validate/1`.
+  Rewrite exports `request/3` and `response/3`, which run
+  `Plugins.Transform.Head`, and its `requirements/1` names `:request` for
+  a request step and `:response` for a response step with a
+  transformation. Transform exports `request_body/3` and
+  `response_body/3`, which run `Plugins.Transform.Body`
+  (<<body-transformations>>), and names its side's body phase only when
+  it has an action. `describe/1` reads `Rewrite (request): 1
+  rewrite`, `Transform (response): 2 actions`. The ids
+  `request_transform` and `response_transform` of the two direction-split
+  plugins Rewrite and Transform replaced are not registered: a stored or
+  imported step naming one is an unknown plugin. Migration
+  `20261005180000` replaced each stored step of those in place by a
+  Rewrite step holding its head transformations as `rewrites` followed
+  by a Transform step holding its body ones as `actions`, without their `"type":
+  "body"`, both with the old step's direction, leaving out a side with
+  none (a step with no transformations became one empty Rewrite step),
+  and deleted compiled versions, which embed the plugin modules. The
+  migration before it, `20261005150000`, had split the single two-sided
+  Transform plugin of the time (`transform`, settings `request` and
+  `response`) into those two, one step per side.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
   up to three keys parsed by `Plugins.Configuration.Overrides`:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
@@ -439,9 +457,10 @@ disabled.
 stored steps into prepared ones once, given the pipeline's identity
 (tenant, pipeline id and name). A prepared step holds `plugin`, `module`,
 `feature` (the plugin's licence feature), `opts`, `error`, `contexts`
-(the context each phase the plugin exports is called with) and `needs`
-(the phases its `requirements/1` name): `module` is `nil` for a plugin
-that is not installed, and `error` holds why a step cannot run: not
+(the context each phase in `needs` is called with) and `needs` (the
+phases its `requirements/1` name that the plugin exports): `module` is
+`nil` for a plugin that is not installed, and `error` holds why a step
+cannot run: not
 installed or settings its `init/1` refuses, each logged at warning, or an
 `init/1` or `requirements/1` that raised, threw or exited, logged at
 error. Preparing never re-raises, so one plugin cannot stop a cache fill
@@ -452,8 +471,9 @@ licence feature costs no licence lookup.
 
 In every phase steps run in list order. A step with an `error` is skipped
 as `:unavailable`; a step whose plugin `licensed?/1` refuses is skipped
-as `:unlicensed`; a step whose module does not export the phase is
-`:skipped`. Otherwise the phase is called inside a `catch` of every
+as `:unlicensed`; in the request phase, a step that does not run there (a
+response Rewrite step, a Transform step) is `:skipped`, and the later
+phases visit only the steps that run in them. Otherwise the phase is called inside a `catch` of every
 kind. A raise, a throw, an exit, or a result outside the contract, is
 logged at error with the pipeline, the step, the phase and the exchange,
 emitted as the telemetry event `[:reactive_proxy, :pipelines, :step,
@@ -464,7 +484,7 @@ exchange is the request's `id` in the request phase and the
 pipeline request the H1 pool forwarder and the holder codec build carries
 no `id`, so their lines read `exchange unknown` unless Logger metadata
 holds an `exch_id`. A step that ran is `:applied`. The
-licence check costs nothing for the transform plugins, which have no
+licence check costs nothing for Rewrite and Transform, which have no
 feature; for a
 Configuration step it is a `Licensing.feature_enabled?/1` call per matched
 step per request.
@@ -604,15 +624,16 @@ activates the new one. Only a compilation-status write or
 [[body-transformations]]
 === Body transformations
 
-A transformation of type `body` rewrites the request body (in a Request
-Transform step) or the response body (in a Response Transform step):
-`replace`, `append`, `prepend`, `regex_replace`, and on a JSON object
-`json_set`, `json_remove` and `json_merge`. `Plugins.Transform.Body`
-holds the operations as pure functions on the decoded body;
-`Plugins.Transform.Transformation.changeset/2` refuses one that would
-always be skipped (an unknown action, a pattern that does not compile, a
-JSON operation without a field, a merge value that is not an object).
-`Plugins.Transform.Head`, which rewrites the head, skips them. JSON is
+An action of a Transform step rewrites the request body or the response
+body, by the step's direction: `replace`, `append`, `prepend`,
+`regex_replace`, and on a JSON object `json_set`, `json_remove` and
+`json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
+without a `type`. `Plugins.Transform.Body` holds the operations as pure
+functions on the decoded body; `Plugins.Transform.Body.validate/1`
+refuses one that would always be skipped (an unknown action, a pattern
+that does not compile, a JSON operation without a field, a merge value
+that is not an object). A Rewrite step, which rewrites the head, refuses
+a `body` transformation. JSON is
 decoded with ordered objects, so keys keep their order and only what the
 transformation names changes.
 

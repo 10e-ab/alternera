@@ -332,8 +332,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
         steps:
           Runner.prepare([
             %{
-              "plugin" => "response_transform",
-              "settings" => %{"transformations" => transformations}
+              "plugin" => "transform",
+              "settings" => %{"direction" => "response", "actions" => transformations}
             }
           ])
       }
@@ -358,7 +358,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       {sock, ref} =
         start_rewriting_translator(tenant, [
-          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+          %{"action" => "replace", "value" => "rewritten"}
         ])
 
       raw = recv_until(sock, "rewritten", 5_000)
@@ -374,7 +374,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                          status: 200,
                          reason: :complete,
                          response_body_rewrite:
-                           {:applied, [[%{plugin: "response_transform", outcome: :applied}]]},
+                           {:applied, [[%{plugin: "transform", outcome: :applied}]]},
                          response_rewritten_body: %{body: "rewritten"}
                        }}},
                      5_000
@@ -385,7 +385,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     test "with the setting off the body streams untouched and the skip is reported" do
       {sock, ref} =
         start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
-          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+          %{"action" => "replace", "value" => "rewritten"}
         ])
 
       raw = recv_until(sock, "h2-upstream-echoed:", 5_000)

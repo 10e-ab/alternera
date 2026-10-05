@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Preview
 
   setup do
@@ -58,13 +59,12 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     )
   end
 
-  # A Request Transform and a Response Transform step for the two lists;
-  # `pipeline/2` flattens them into its steps.
+  # The Rewrite and Transform steps for the two lists, split by type the
+  # way the migration splits them; `pipeline/2` flattens them into its
+  # steps.
   defp transform(request, response \\ []) do
-    [
-      %{"plugin" => "request_transform", "settings" => %{"transformations" => request}},
-      %{"plugin" => "response_transform", "settings" => %{"transformations" => response}}
-    ]
+    PipelineFactory.side_steps("request", request) ++
+      PipelineFactory.side_steps("response", response)
   end
 
   defp run(pipeline, exchange, opts \\ []),
@@ -78,7 +78,12 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
   test "a match reports each condition and the request before and after" do
     result =
       run(
-        pipeline([transform([%{"type" => "headers", "set" => %{"X-Env" => "staging"}}])]),
+        pipeline([
+          transform(
+            [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}],
+            [%{"type" => "headers", "remove" => ["Server"]}]
+          )
+        ]),
         exchange()
       )
 
@@ -89,8 +94,8 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.request.before.headers, "X-Env")
     assert result.request.after.headers["X-Env"] == "staging"
 
-    # The Response Transform step has no request phase, so it is not listed.
-    assert [%{step: 0, plugin: "request_transform", outcome: :applied}] = result.request_outcomes
+    # The response Rewrite step has no request phase, so it is not listed.
+    assert [%{step: 0, plugin: "rewrite", outcome: :applied}] = result.request_outcomes
   end
 
   test "a miss names the condition that fails, and the steps still show their effect" do

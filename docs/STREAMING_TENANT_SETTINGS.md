@@ -107,8 +107,8 @@ recording on bridged exchanges, spy buffering and body assertions.
 **Type:** `:boolean`
 **Default:** `false`
 
-When `true`, the `body` transformations of a pipeline's Request Transform
-and Response Transform steps (`ReactiveProxy.Plugins.Transform.Body`) are
+When `true`, the body actions of a pipeline's Transform steps
+(`ReactiveProxy.Plugins.Transform`, `Plugins.Transform.Body`) are
 applied. The request or
 response a pipeline with one matched is held in memory, up to
 `body_inspect_max_bytes`, decoded (gzip, deflate, br, zstd), rewritten,

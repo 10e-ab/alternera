@@ -78,9 +78,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           ],
           steps: [
             %{
-              "plugin" => "request_transform",
+              "plugin" => "rewrite",
               "settings" => %{
-                "transformations" => [%{"type" => "headers", "add" => %{"X-Env" => "staging"}}]
+                "direction" => "request",
+                "rewrites" => [%{"type" => "headers", "add" => %{"X-Env" => "staging"}}]
               }
             }
           ]
@@ -103,25 +104,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
     |> render_change(%{"_target" => [name], name => value})
   end
 
-  # Opens the editor on the exchange's seed and adds the Request Transform
-  # step the tests work in as step 0 (the seed itself has no steps).
-  defp open_with_request_step(conn, exchange_id) do
+  # Opens the editor on the exchange's seed and adds the request step of
+  # `plugin` (Rewrite unless named) the tests work in as step 0 (the seed
+  # itself has no steps).
+  defp open_with_request_step(conn, exchange_id, plugin \\ "rewrite") do
     {:ok, view, html} = live(conn, new_path(exchange_id))
+    add_step(view, plugin)
+    {:ok, view, html}
+  end
 
+  # Adds a step of `plugin` from the picker as step `index`, on `side` (a
+  # new Rewrite or Transform step starts on the request).
+  defp add_step(view, plugin, index \\ nil, side \\ "request") do
     view
     |> element("#pipeline-add-step-picker")
-    |> render_change(%{"step_plugin" => "request_transform"})
+    |> render_change(%{"step_plugin" => plugin})
 
-    {:ok, view, html}
+    if side == "response" do
+      name = "pipeline-step-#{index}-direction"
+      view |> element("##{name}") |> render_change(%{name => side})
+    end
+
+    view
   end
 
   defp add_transformation(view, index, side, type) do
     name = "pipeline-step-#{index}-add-#{side}"
     view |> element("##{name}") |> render_change(%{name => type})
-  end
-
-  defp choose_body_action(view, name, action) do
-    view |> element("##{name}") |> render_change(%{"_target" => [name], name => action})
   end
 
   describe "a tenant admin" do
@@ -230,48 +239,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
              )
     end
 
-    test "a new body transformation starts as JSON set on a JSON body, Append otherwise", ctx do
-      text_exchange =
-        HttpExchange
-        |> Ash.Changeset.for_create(:create, %{
-          tenant_id: ctx.tenant.id,
-          method: "POST",
-          url: "https://preview.example.test/notes",
-          status_code: 200,
-          request_headers: %{"content-type" => "text/plain"},
-          response_headers: %{"content-type" => "application/json"},
-          request_text_body: "hello",
-          request_content_type: "text/plain",
-          response_text_body: ~s({"ok":true}),
-          response_content_type: "application/json; charset=utf-8",
-          client_ip: "127.0.0.1",
-          requested_at: DateTime.utc_now()
-        })
-        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
-
-      {:ok, view, _html} = open_with_request_step(ctx.conn, text_exchange.id)
-
-      add_transformation(view, 0, "request", "body")
-
-      assert view |> element("#pipeline-step-0-request-0-action option[selected]") |> render() =~
-               "append"
-
-      view
-      |> element("#pipeline-add-step-picker")
-      |> render_change(%{"step_plugin" => "response_transform"})
-
-      add_transformation(view, 1, "response", "body")
-
-      assert view |> element("#pipeline-step-1-response-0-action option[selected]") |> render() =~
-               "json_set"
-    end
-
     test "a JSON field offers the source exchange's JSON paths of its side", ctx do
-      {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id)
+      {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id, "transform")
 
-      # The seeded Request Transform step: the request body's paths.
-      add_transformation(view, 0, "request", "body")
-      choose_body_action(view, "pipeline-step-0-request-0-action", "json_remove")
+      # The request Transform step: the request body's paths.
+      add_transformation(view, 0, "request", "json_remove")
 
       assert has_element?(
                view,
@@ -287,13 +259,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       refute has_element?(view, "datalist")
 
-      # A Response Transform step: the response body's paths.
-      view
-      |> element("#pipeline-add-step-picker")
-      |> render_change(%{"step_plugin" => "response_transform"})
+      # A response Transform step: the response body's paths.
+      add_step(view, "transform", 1, "response")
 
-      add_transformation(view, 1, "response", "body")
-      choose_body_action(view, "pipeline-step-1-response-0-action", "json_set")
+      add_transformation(view, 1, "response", "json_set")
 
       assert has_element?(
                view,
@@ -301,6 +270,37 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
              )
 
       refute has_element?(view, "#pipeline-step-1-response-0-field[data-suggestions*='$.qty']")
+    end
+
+    test "a Transform step on a GET exchange starts on the response, with its paths", ctx do
+      get_exchange =
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          method: "GET",
+          url: "https://preview.example.test/forecast",
+          status_code: 200,
+          request_headers: %{"accept" => "application/json"},
+          request_body_size: 0,
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body: ~s({"timezone":"GMT"}),
+          response_content_type: "application/json",
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      {:ok, view, _html} = live(ctx.conn, new_path(get_exchange.id))
+      add_step(view, "transform")
+
+      assert has_element?(view, "#pipeline-step-0-direction option[value='response'][selected]")
+
+      add_transformation(view, 0, "response", "json_remove")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.timezone']"
+             )
     end
 
     test "a header name offers the source exchange's header names of its side", ctx do
@@ -332,10 +332,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-step-0-request-0-modify-0-value[placeholder='application/json'][value='']"
              )
 
-      view
-      |> element("#pipeline-add-step-picker")
-      |> render_change(%{"step_plugin" => "response_transform"})
-
+      add_step(view, "rewrite", 1, "response")
       add_transformation(view, 1, "response", "headers")
       view |> element("#pipeline-step-1-response-0-remove-new") |> render_click()
 
@@ -429,9 +426,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "response_transform",
+              "plugin" => "rewrite",
               "settings" => %{
-                "transformations" => [%{"type" => "headers", "remove" => ["server"]}]
+                "direction" => "response",
+                "rewrites" => [%{"type" => "headers", "remove" => ["server"]}]
               }
             },
             %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
@@ -456,9 +454,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "request_transform",
+              "plugin" => "transform",
               "settings" => %{
-                "transformations" => [%{"type" => "body", "action" => "append", "value" => "<!>"}]
+                "direction" => "request",
+                "actions" => [%{"action" => "append", "value" => "<!>"}]
               }
             }
           ]
@@ -514,10 +513,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "response_transform",
+              "plugin" => "transform",
               "settings" => %{
-                "transformations" => [
-                  %{"type" => "body", "action" => "json_set", "field" => "ok", "value" => "false"}
+                "direction" => "response",
+                "actions" => [
+                  %{"action" => "json_set", "field" => "ok", "value" => "false"}
                 ]
               }
             }
@@ -539,10 +539,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "response_transform",
+              "plugin" => "transform",
               "settings" => %{
-                "transformations" => [
-                  %{"type" => "body", "action" => "replace", "value" => ~s({"ok":true})}
+                "direction" => "response",
+                "actions" => [
+                  %{"action" => "replace", "value" => ~s({"ok":true})}
                 ]
               }
             }
@@ -571,9 +572,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "response_transform",
+              "plugin" => "transform",
               "settings" => %{
-                "transformations" => [%{"type" => "body", "action" => "append", "value" => "!"}]
+                "direction" => "response",
+                "actions" => [%{"action" => "append", "value" => "!"}]
               }
             }
           ]
@@ -610,14 +612,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-editor-with-preview")
 
       # Nor JSON path completions: there is no body to read them from. The
-      # stored step's headers transformation is row 0.
-      add_transformation(view, 0, "request", "body")
-      choose_body_action(view, "pipeline-step-0-request-1-action", "json_set")
+      # stored Rewrite step is step 0; a Transform step goes after it.
+      add_step(view, "transform")
+      add_transformation(view, 1, "request", "json_set")
 
-      assert has_element?(view, "#pipeline-step-0-request-1-field")
-      refute has_element?(view, "#pipeline-step-0-request-1-field[phx-hook]")
-      refute has_element?(view, "#pipeline-step-0-request-1-field[data-suggestions]")
-      refute has_element?(view, "#pipeline-step-0-request-1-field-suggestions")
+      assert has_element?(view, "#pipeline-step-1-request-0-field")
+      refute has_element?(view, "#pipeline-step-1-request-0-field[phx-hook]")
+      refute has_element?(view, "#pipeline-step-1-request-0-field[data-suggestions]")
+      refute has_element?(view, "#pipeline-step-1-request-0-field-suggestions")
     end
 
     test "a blank new pipeline has no preview", ctx do
@@ -681,9 +683,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           source_exchange_id: ctx.exchange.id,
           steps: [
             %{
-              "plugin" => "request_transform",
+              "plugin" => "rewrite",
               "settings" => %{
-                "transformations" => [
+                "direction" => "request",
+                "rewrites" => [
                   %{"type" => "headers", "modify" => %{"Authorization" => ""}}
                 ]
               }

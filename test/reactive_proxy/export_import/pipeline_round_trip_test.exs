@@ -13,13 +13,19 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
-  @request_transform %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]}
+  @request_rewrite %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]
+    }
   }
-  @response_transform %{
-    "plugin" => "response_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "remove" => ["Server"]}]}
+  @response_rewrite %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "response",
+      "rewrites" => [%{"type" => "headers", "remove" => ["Server"]}]
+    }
   }
   @configuration %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
   @conditions [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
@@ -41,7 +47,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
           priority: 25,
           continue: true,
           conditions: @conditions,
-          steps: [@configuration, @request_transform, @response_transform]
+          steps: [@configuration, @request_rewrite, @response_rewrite]
         },
         attrs
       )
@@ -69,8 +75,8 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert Enum.map(imported.steps, & &1["plugin"]) == [
              "configuration",
-             "request_transform",
-             "response_transform"
+             "rewrite",
+             "rewrite"
            ]
   end
 
@@ -82,7 +88,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
       original
       |> Ash.Changeset.for_update(:update, %{
         name: "Renamed",
-        steps: [@request_transform, @response_transform]
+        steps: [@request_rewrite, @response_rewrite]
       })
       |> Ash.update(authorize?: false, tenant: s.id)
 
@@ -131,6 +137,6 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
              Importer.apply_import(document, t.id, :create_only)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@request_transform, @response_transform]
+    assert imported.steps == [@request_rewrite, @response_rewrite]
   end
 end

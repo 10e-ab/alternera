@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
 
-  @append [%{"type" => "body", "action" => "append", "value" => "!"}]
+  @append [%{"action" => "append", "value" => "!"}]
 
   # One applied pipeline whose Transform step has these request-side
   # transformations, prepared as the engine hands it over.
@@ -15,8 +15,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       steps:
         Runner.prepare([
           %{
-            "plugin" => "request_transform",
-            "settings" => %{"transformations" => transformations}
+            "plugin" => "transform",
+            "settings" => %{"direction" => "request", "actions" => transformations}
           }
         ])
     }
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       summary: %{
         steps:
           List.duplicate(
-            %{plugin: "request_transform", outcome: :applied, summary: %{}},
+            %{plugin: "transform", outcome: :applied, summary: %{}},
             step_count
           )
       }
@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
 
     test "a body the transformations leave as it was is reported unchanged" do
-      json = [%{"type" => "body", "action" => "json_remove", "field" => "missing"}]
+      json = [%{"action" => "json_remove", "field" => "missing"}]
       assert {:unchanged, [[%{outcome: :applied}]]} = rewrite(~s({"a":1}), nil, 100, json)
     end
 
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
 
     test "keeps the original body, and the step outcomes as skipped, when the result is over the cap" do
-      grow = [%{"type" => "body", "action" => "append", "value" => "123456"}]
+      grow = [%{"action" => "append", "value" => "123456"}]
 
       assert {:unchanged, [[%{outcome: :skipped, summary: %{reason: reason}}]]} =
                rewrite("abc", nil, 5, grow)
@@ -151,7 +151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
 
     test "a result over the cap is recorded as skipped, with each step's outcome" do
-      grow = [%{"type" => "body", "action" => "append", "value" => "123456"}]
+      grow = [%{"action" => "append", "value" => "123456"}]
       pipelines = pipelines(grow, execution_data(1))
       {:unchanged, outcomes} = BodyRewrite.rewrite("abc", nil, 5, pipelines, :request)
 
@@ -172,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
            [
              %{
                step: 0,
-               plugin: "request_transform",
+               plugin: "transform",
                outcome: :applied,
                summary: %{n: 1},
                error: nil
@@ -183,7 +183,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       [pipeline] =
         BodyRewrite.record_outcome(pipelines(@append, execution_data(1)), :request, outcome)
 
-      assert [%{plugin: "request_transform", outcome: :applied, request_body: entry}] =
+      assert [%{plugin: "transform", outcome: :applied, request_body: entry}] =
                pipeline.execution_data.summary.steps
 
       assert entry == %{outcome: :applied, summary: %{n: 1}}
@@ -196,7 +196,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
            [
              %{
                step: 0,
-               plugin: "request_transform",
+               plugin: "transform",
                outcome: :failed,
                summary: %{},
                error: "boom"
@@ -209,7 +209,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
 
       data = pipeline.execution_data
       refute data.success
-      assert data.error_message =~ "request_transform"
+      assert data.error_message =~ "transform"
       assert data.error_message =~ "boom"
       assert [%{request_body: %{outcome: :failed, error: "boom"}}] = data.summary.steps
     end

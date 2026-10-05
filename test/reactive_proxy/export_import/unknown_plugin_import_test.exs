@@ -13,9 +13,12 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
-  @request_transform %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]}
+  @request_rewrite %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]
+    }
   }
   @unknown %{"plugin" => "future_plugin", "settings" => %{"level" => 3}}
 
@@ -34,12 +37,12 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
         tenant_id: tenant.id,
         name: "From elsewhere",
         host_pattern: "api\\.example\\.com",
-        steps: [@request_transform]
+        steps: [@request_rewrite]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     pipeline
-    |> Map.put(:steps, [@unknown, @request_transform])
+    |> Map.put(:steps, [@unknown, @request_rewrite])
     |> Exporter.export_pipeline()
     |> Exporter.to_yaml()
   end
@@ -67,7 +70,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
       end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@unknown, @request_transform]
+    assert imported.steps == [@unknown, @request_rewrite]
     assert log =~ "future_plugin"
   end
 
@@ -81,6 +84,6 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
     end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@unknown, @request_transform]
+    assert imported.steps == [@unknown, @request_rewrite]
   end
 end

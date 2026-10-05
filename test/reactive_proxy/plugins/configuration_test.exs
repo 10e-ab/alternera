@@ -70,9 +70,9 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
     assert summary.overrides == %{timeout_ms: 30_000}
   end
 
-  test "needs no body" do
+  test "runs in the request phase only, needing no body" do
     {:ok, opts} = Configuration.init(%{"timeout_ms" => 30_000})
-    assert Configuration.requirements(opts) == []
+    assert Configuration.requirements(opts) == [:request]
   end
 
   test "describe/1 lists the overrides" do

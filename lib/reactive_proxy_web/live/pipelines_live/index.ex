@@ -2584,36 +2584,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # The detail lines of one step. A Request or Response Transform step lists
-  # its transformations; a Configuration step its overrides; any other
-  # plugin its one-line description. A gated step without its licence says
-  # so.
+  # The detail lines of one step. A Rewrite step lists its rewrites and a
+  # Transform step its body actions, under its direction; a Configuration
+  # step its overrides; any other plugin its one-line description. A gated
+  # step without its licence says so.
   defp step_lines(step) do
     settings = step_settings(step)
 
     case Plugins.fetch(step_plugin_id(step)) do
-      {:ok, plugin} when plugin in [Plugins.RequestTransform, Plugins.ResponseTransform] ->
-        side = if plugin == Plugins.RequestTransform, do: "Request", else: "Response"
-        lines = side_lines(side, settings["transformations"])
+      {:ok, Plugins.Rewrite} ->
+        rewrite_lines(settings)
 
-        if lines == [], do: [{"Transformations", "none"}], else: lines
+      {:ok, Plugins.Transform} ->
+        transform_lines(settings)
 
       {:ok, Plugins.Configuration = plugin} ->
-        {overrides, invalid} = Overrides.parse(settings)
-
-        lines =
-          Enum.flat_map(Overrides.keys(), fn key ->
-            case Map.fetch(overrides, String.to_existing_atom(key)) do
-              {:ok, value} -> [{Phoenix.Naming.humanize(key), to_string(value)}]
-              :error -> []
-            end
-          end) ++
-            Enum.map(invalid, fn {key, raw} ->
-              {to_string(key), "#{inspect(raw)} (unreadable, ignored)"}
-            end)
-
-        lines = if lines == [], do: [{"Overrides", "none"}], else: lines
-        lines ++ licence_lines(plugin)
+        configuration_lines(settings) ++ licence_lines(plugin)
 
       {:ok, plugin} ->
         [{"Settings", plugin.describe(settings)}] ++ licence_lines(plugin)
@@ -2622,6 +2608,50 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         [{"Plugin", "#{inspect(step_plugin_id(step))} is not installed; the step is not applied"}]
     end
   end
+
+  defp rewrite_lines(settings) do
+    case side_lines(direction_label(settings), settings["rewrites"]) do
+      [] -> [{"Rewrites", "none"}]
+      lines -> lines
+    end
+  end
+
+  # A Transform step's actions are body actions without a `type`.
+  defp transform_lines(settings) do
+    actions =
+      case settings["actions"] do
+        list when is_list(list) -> Enum.map(list, &body_action_entry/1)
+        _ -> []
+      end
+
+    case side_lines(direction_label(settings), actions) do
+      [] -> [{"Actions", "none"}]
+      lines -> lines
+    end
+  end
+
+  defp configuration_lines(settings) do
+    {overrides, invalid} = Overrides.parse(settings)
+
+    lines =
+      Enum.flat_map(Overrides.keys(), fn key ->
+        case Map.fetch(overrides, String.to_existing_atom(key)) do
+          {:ok, value} -> [{Phoenix.Naming.humanize(key), to_string(value)}]
+          :error -> []
+        end
+      end) ++
+        Enum.map(invalid, fn {key, raw} ->
+          {to_string(key), "#{inspect(raw)} (unreadable, ignored)"}
+        end)
+
+    if lines == [], do: [{"Overrides", "none"}], else: lines
+  end
+
+  defp direction_label(%{"direction" => "response"}), do: "Response"
+  defp direction_label(_settings), do: "Request"
+
+  defp body_action_entry(%{} = action), do: Map.put(action, "type", "body")
+  defp body_action_entry(other), do: other
 
   defp side_lines(side, list) do
     list

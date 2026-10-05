@@ -56,6 +56,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
     |> render_change(%{"step_plugin" => plugin})
   end
 
+  # The direction select of a Rewrite or Transform step.
+  defp direction(view, index, side) do
+    name = "pipeline-step-#{index}-direction"
+    view |> element("##{name}") |> render_change(%{name => side})
+  end
+
   # A text field of a step editor, as the browser reports it while it is
   # typed: the field's own change event, `_target` naming it.
   defp type_into(view, name, value) do
@@ -75,7 +81,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
   defp transformation(view, pipeline, tenant) do
     save(view, pipeline)
 
-    [%{"settings" => %{"transformations" => [transformation]}}] = stored(pipeline, tenant).steps
+    [%{"settings" => %{"rewrites" => [transformation]}}] = stored(pipeline, tenant).steps
     transformation
   end
 
@@ -104,13 +110,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-add-step-picker option[value='request_transform']")
-      assert has_element?(view, "#pipeline-add-step-picker option[value='response_transform']")
+      assert has_element?(view, "#pipeline-add-step-picker option[value='rewrite']")
+      assert has_element?(view, "#pipeline-add-step-picker option[value='transform']")
       assert has_element?(view, "#pipeline-add-step-picker option[value='configuration']")
-      refute has_element?(view, "#pipeline-add-step-picker option[value='transform']")
+      refute has_element?(view, "#pipeline-add-step-picker option[value='request_transform']")
+      refute has_element?(view, "#pipeline-add-step-picker option[value='response_transform']")
     end
 
-    test "adding Request Transform mounts the transform editor for the request side only", %{
+    test "adding Rewrite mounts the transform editor on the request, head types only", %{
       conn: conn,
       tenant: tenant
     } do
@@ -118,35 +125,56 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       refute has_element?(view, "#pipeline-step-0")
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
 
-      assert has_element?(view, "#pipeline-step-0[data-plugin='request_transform']")
-      assert has_element?(view, "#pipeline-step-0 [data-step-editor='request_transform']")
+      assert has_element?(view, "#pipeline-step-0[data-plugin='rewrite']")
+      assert has_element?(view, "#pipeline-step-0 [data-step-editor='rewrite']")
+      assert has_element?(view, "#pipeline-step-0-direction option[value='request'][selected]")
       assert has_element?(view, "#pipeline-step-0-add-request")
       refute has_element?(view, "#pipeline-step-0-add-response")
 
-      for type <- ~w(protocol host headers path query body) do
+      for type <- ~w(protocol host headers path query) do
         assert has_element?(view, "#pipeline-step-0-add-request option[value='#{type}']")
       end
+
+      refute has_element?(view, "#pipeline-step-0-add-request option[value='body']")
     end
 
-    test "adding Response Transform mounts the transform editor for the response side only", %{
+    test "a Rewrite step switched to the response offers headers only", %{
       conn: conn,
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "response_transform")
+      add_step(view, "rewrite")
+      direction(view, 0, "response")
 
-      assert has_element?(view, "#pipeline-step-0[data-plugin='response_transform']")
-      assert has_element?(view, "#pipeline-step-0 [data-step-editor='response_transform']")
+      assert has_element?(view, "#pipeline-step-0-direction option[value='response'][selected]")
       assert has_element?(view, "#pipeline-step-0-add-response")
       refute has_element?(view, "#pipeline-step-0-add-request")
       assert has_element?(view, "#pipeline-step-0-add-response option[value='headers']")
-      assert has_element?(view, "#pipeline-step-0-add-response option[value='body']")
+      refute has_element?(view, "#pipeline-step-0-add-response option[value='body']")
       refute has_element?(view, "#pipeline-step-0-add-response option[value='path']")
       refute has_element?(view, "#pipeline-step-0-add-response option[value='host']")
+    end
+
+    test "adding Transform mounts the transform editor listing the body actions", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      add_step(view, "transform")
+
+      assert has_element?(view, "#pipeline-step-0 [data-step-editor='transform']")
+      assert has_element?(view, "#pipeline-step-0-add-request option[value='append']")
+      assert has_element?(view, "#pipeline-step-0-add-request option[value='json_set']")
+      refute has_element?(view, "#pipeline-step-0-add-request option[value='headers']")
+
+      direction(view, 0, "response")
+      assert has_element?(view, "#pipeline-step-0-add-response option[value='json_merge']")
     end
 
     test "adding Configuration mounts the Configuration editor", %{conn: conn, tenant: tenant} do
@@ -171,9 +199,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
           steps: [
             %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe"}},
             %{
-              "plugin" => "request_transform",
+              "plugin" => "rewrite",
               "settings" => %{
-                "transformations" => [%{"type" => "rewrite", "new_path" => "/v2"}]
+                "direction" => "request",
+                "rewrites" => [%{"type" => "rewrite", "new_path" => "/v2"}]
               }
             }
           ]
@@ -181,9 +210,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert step_plugins(view) == ["configuration", "request_transform"]
+      assert step_plugins(view) == ["configuration", "rewrite"]
       assert has_element?(view, "#pipeline-step-0-retry-policy option[value='safe'][selected]")
-      assert has_element?(view, "#pipeline-step-1 [data-step-editor='request_transform']")
+      assert has_element?(view, "#pipeline-step-1 [data-step-editor='rewrite']")
       assert has_element?(view, "#pipeline-step-1-request-0-new_path[value='/v2']")
     end
   end
@@ -193,19 +222,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_step(view, "configuration")
-      assert step_plugins(view) == ["request_transform", "configuration"]
+      assert step_plugins(view) == ["rewrite", "configuration"]
 
       # The first step cannot move up, the last cannot move down.
       assert has_element?(view, "#pipeline-step-0-move-up[disabled]")
       assert has_element?(view, "#pipeline-step-1-move-down[disabled]")
 
       view |> element("#pipeline-step-1-move-up") |> render_click()
-      assert step_plugins(view) == ["configuration", "request_transform"]
+      assert step_plugins(view) == ["configuration", "rewrite"]
 
       view |> element("#pipeline-step-0-move-down") |> render_click()
-      assert step_plugins(view) == ["request_transform", "configuration"]
+      assert step_plugins(view) == ["rewrite", "configuration"]
 
       view |> element("#pipeline-step-0-remove") |> render_click()
       assert step_plugins(view) == ["configuration"]
@@ -215,7 +244,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_step(view, "configuration")
 
       view
@@ -227,7 +256,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert stored(pipeline, tenant).steps == [
                %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe"}},
-               %{"plugin" => "request_transform", "settings" => %{}}
+               %{
+                 "plugin" => "rewrite",
+                 "settings" => %{"direction" => "request", "rewrites" => []}
+               }
              ]
     end
 
@@ -238,7 +270,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
 
       view
       |> element("#pipeline-step-0-add-request")
@@ -250,19 +282,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert stored(pipeline, tenant).steps == [
                %{
-                 "plugin" => "request_transform",
+                 "plugin" => "rewrite",
                  "settings" => %{
-                   "transformations" => [%{"type" => "rewrite", "new_path" => "/v2"}]
+                   "direction" => "request",
+                   "rewrites" => [%{"type" => "rewrite", "new_path" => "/v2"}]
                  }
                }
              ]
     end
 
-    test "a Response Transform step saves its own list", %{conn: conn, tenant: tenant} do
+    test "a response Rewrite step saves its own list", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "response_transform")
+      add_step(view, "rewrite")
+      direction(view, 0, "response")
 
       view
       |> element("#pipeline-step-0-add-response")
@@ -277,9 +311,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert stored(pipeline, tenant).steps == [
                %{
-                 "plugin" => "response_transform",
+                 "plugin" => "rewrite",
                  "settings" => %{
-                   "transformations" => [
+                   "direction" => "response",
+                   "rewrites" => [
                      %{
                        "type" => "headers",
                        "add" => %{},
@@ -299,7 +334,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_transformation(view, "headers")
 
       click(view, "pipeline-step-0-request-0-add-new")
@@ -321,7 +356,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_transformation(view, "headers")
 
       click(view, "pipeline-step-0-request-0-modify-new")
@@ -340,7 +375,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_transformation(view, "headers")
 
       click(view, "pipeline-step-0-request-0-add-new")
@@ -367,7 +402,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_transformation(view, "headers")
 
       click(view, "pipeline-step-0-request-0-add-new")
@@ -390,7 +425,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      add_step(view, "request_transform")
+      add_step(view, "rewrite")
       add_transformation(view, "query")
 
       click(view, "pipeline-step-0-request-0-add-new")
@@ -415,9 +450,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
         create_pipeline(tenant, %{
           steps: [
             %{
-              "plugin" => "request_transform",
+              "plugin" => "rewrite",
               "settings" => %{
-                "transformations" => [
+                "direction" => "request",
+                "rewrites" => [
                   %{
                     "type" => "headers",
                     "add" => %{"X-Env" => "staging"},
@@ -452,17 +488,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       add_step(view, "configuration")
-      add_step(view, "request_transform")
+      add_step(view, "transform")
 
       view
       |> element("#pipeline-step-1-add-request")
-      |> render_change(%{"pipeline-step-1-add-request" => "body"})
-
-      name = "pipeline-step-1-request-0-action"
-
-      view
-      |> element("##{name}")
-      |> render_change(%{"_target" => [name], name => "regex_replace"})
+      |> render_change(%{"pipeline-step-1-add-request" => "regex_replace"})
 
       type_into(view, "pipeline-step-1-request-0-pattern", "(")
 
@@ -486,7 +516,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-add-step-picker option[value='request_transform']")
+      assert has_element?(view, "#pipeline-add-step-picker option[value='rewrite']")
       refute has_element?(view, "#pipeline-add-step-picker option[value='configuration']")
     end
 

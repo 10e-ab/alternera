@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Pipelines.Step do
   @moduledoc """
   One step of a pipeline, as stored in the pipeline's `steps` list:
 
-      %{"plugin" => "request_transform", "settings" => %{"transformations" => [...]}}
+      %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => [...]}}
 
   `plugin` is a `ReactiveProxy.Plugins` id; `settings` belongs to that
   plugin and is checked by its `init/1` on every write

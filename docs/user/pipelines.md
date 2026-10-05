@@ -10,9 +10,11 @@ A **pipeline** pairs a host pattern and a set of conditions with an
 ordered list of **steps**. When a request matches, its steps run before
 the request is forwarded, and the steps that work on the response run on
 the upstream's response on the way back. Each step is run by a
-**plugin**: **Request Transform** rewrites the request, **Response
-Transform** the response, and **Configuration** replaces three tenant
-settings for the matched requests. A pipeline never answers a request itself — for that, use a
+**plugin**: **Rewrite** changes the head of the request or of the
+response (headers, and on the request path, query, host and protocol),
+**Transform** changes the body of the request or of the response, and
+**Configuration** replaces three tenant settings for the matched
+requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, so a pipeline that rewrites the host or path changes what
 a mock sees.
@@ -21,13 +23,14 @@ a mock sees.
 
 1. Open [**New Pipeline**](app:/pipelines/new). Give it a **Name** and
    the **Host Pattern** `api.example.com`.
-2. Under **Steps** pick **Request Transform** from **Add step...**. In
-   the step, pick **Header Manipulation** from **Add transformation...**
+2. Under **Steps** pick **Rewrite** from **Add step...**; it starts on
+   the request. In the step, pick **Header Manipulation** from **Add
+   rewrite...**
    and under **Add headers** press **Add**, then type `X-Env` as the name
    and `staging` as the value.
 3. **Create Pipeline**, then expand the pipeline in the
    [list](app:/pipelines?pipelines_tab=pipelines) and check that
-   **Step 1: Request Transform** shows the header.
+   **Step 1: Rewrite** shows the header.
 4. On a tenant with a compiled version active, compile and activate a
    new version; interpreted tenants pick the pipeline up on the next
    request ([compilation status](#compilation-status)).
@@ -48,7 +51,7 @@ description — and a list of steps. Each step names its plugin and holds
 that plugin's settings:
 
 ```json
-{"plugin": "request_transform", "settings": {"transformations": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
+{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
 ```
 
 The steps of a matched pipeline run in list order, and each sees the
@@ -57,8 +60,8 @@ requests and changes nothing.
 
 | Plugin        | Id              | What it does                                                    | Gate                   |
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
-| Request Transform  | `request_transform`  | Changes the request before it is forwarded | none |
-| Response Transform | `response_transform` | Changes the response before it is returned | none |
+| Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
+| Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
 A plugin checks its settings on every save, in the editor, over the
@@ -145,14 +148,34 @@ body does not match. A pipeline whose only conditions are body conditions
 is refused unless its host pattern names one host: one under `*` or a
 regex host could match every request and have every body read.
 
-## The transform plugins
+## The Rewrite and Transform plugins
 
-A **Request Transform** step changes the request before it is forwarded,
-a **Response Transform** step the response before it is returned. Each
-holds one list, `transformations`; its editor has an **Add
-transformation...** picker and a bin per row. A pipeline may hold either,
-both, or several of each, in any order with its other steps.
-**Request transformations** change the request before it is forwarded:
+A **Rewrite** step changes the head of a message, a **Transform** step
+its body. Each works on one side, its **Direction**: **Request** (before
+the request is forwarded) or **Response** (before the response is
+returned). A new step starts on the request; the select at the top of
+the step switches it. A Rewrite step holds a list of `rewrites`, each
+naming its `type`; a Transform step a list of `actions`, body actions
+that carry no type. The step's editor lists them under **Rewrites** or
+**Actions**, with an **Add rewrite...** or **Add action...** picker and
+a bin per row. A pipeline may
+hold any number of either, on either side, in any order with its other
+steps.
+
+```json
+{"plugin": "rewrite", "settings": {"direction": "response", "rewrites": [{"type": "headers", "remove": ["Server"]}]}}
+{"plugin": "transform", "settings": {"direction": "request", "actions": [{"action": "json_remove", "field": "password"}]}}
+```
+
+`direction` is required. An entry the step does not take is refused on
+save, naming the step and the entry's position, for example "step 2:
+response rewrite 1: a Rewrite step on the response changes
+headers only, not "rewrite"" or "step 3: request action 1: a Transform
+action has no "type"; drop "type": "body"". A body action belongs in a
+Transform step and every other transformation in a Rewrite step.
+
+**Request Rewrite transformations** change the request head before it is
+forwarded:
 
 | Transformation      | Fields                                                      |
 |---------------------|-------------------------------------------------------------|
@@ -161,7 +184,6 @@ both, or several of each, in any order with its other steps.
 | Header Manipulation | **Add** and **Modify** (a name and a value per row), **Remove** (a name per row) |
 | Path Transformation | **New path** — the path is replaced by this literal value    |
 | Query Parameters    | Add, modify and remove query parameters, like headers        |
-| Body                | See [Body transformations](#body-transformations)            |
 
 What each one does exactly:
 
@@ -214,27 +236,28 @@ remove** body transformation the paths of that side's recorded body,
 such as `$.user.name`. Where a name matches a recorded one, the value
 field shows the recorded value as a hint, masked as the monitor masks it
 for you. Through the API, an MCP
-tool or an import a Request Transform step can also carry `rewrite_url` (a full
+tool or an import a request Rewrite step can also carry `rewrite_url` (a full
 `target_url`), a `path` transformation with action `prefix`,
 `strip_prefix` or `rewrite`, and a header `set`, which replaces a header
 case-insensitively.
 
-A WebSocket handshake is a request too, and request transformations
+A WebSocket handshake is a request too, and request Rewrite steps
 apply to it before the upgrade: a pipeline can add a header to it or send
 it to another host. On a [reverse site](reverse-proxy.md) the WebSocket
-always goes to the site's upstream. Response transformations do not apply
-to a WebSocket.
+always goes to the site's upstream. Response steps do not apply to a
+WebSocket.
 
-**Response transformations** offer Header Manipulation, applied to the
-header list as it arrives so duplicate headers such as `Set-Cookie`
-survive, and Body.
+**Response Rewrite transformations** offer Header Manipulation only,
+applied to the header list as it arrives so duplicate headers such as
+`Set-Cookie` survive. A response has no host, path or query of its own.
 
 ### Body transformations
 
-A **Body** transformation, on the request or the response side, rewrites
-the body. A new one starts as **JSON set** when the pipeline was made
-from an exchange whose body on that side is JSON (by its content type),
-and as **Append** otherwise; pick another action from its list.
+A Transform step's **Add action...** lists the body actions below, on
+the request or the response side; picking one adds that action with its
+fields empty, headed with the action's name. It is stored as, for
+example, `{"action": "append", "value": "!"}`. To change an action's
+kind, remove it and add another.
 
 | Action        | Fields | Effect |
 |---------------|--------|--------|
@@ -406,8 +429,9 @@ Expanding a row shows the pipeline's **ID** with a copy button, its
 description, a **Settings:** line with priority, Continue or Terminal and
 Enabled or Disabled, its labels, **Match Conditions** (the host pattern
 first, then one line per condition, `NOT` in front of a negated one), one
-box per step headed **Step N: <plugin>** — a transform step lists its
-transformations, a Configuration step its overrides
+box per step headed **Step N: <plugin>** — a Rewrite or Transform step
+lists its transformations under its direction, a Configuration step its
+overrides
 — and its created and updated times in UTC. A header or parameter whose
 name looks like a credential — it contains `auth`, `token`, `secret`,
 `passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
@@ -537,17 +561,18 @@ exchange, the panel says it is no longer stored.
 ### Steps
 
 **Add step...** lists the plugins this installation may use; picking one
-appends a step with empty settings. Each step is headed with its
-position and plugin name, has up and down arrows to move it and a bin to
-remove it, and below that shows its plugin's own form: the
-[transform](#the-transform-plugins) list or the
-[Configuration](#the-configuration-plugin) fields. With no steps the
+appends a step with empty settings (a Rewrite or Transform step on the
+request). Each step is headed with its position and plugin name, has up
+and down arrows to move it and a bin to remove it, and below that shows
+its plugin's own form: the [Rewrite or
+Transform](#the-rewrite-and-transform-plugins) direction and list, or
+the [Configuration](#the-configuration-plugin) fields. With no steps the
 editor says "No steps. A pipeline without steps matches requests and
 changes nothing."
 
-In a transform step's form, header and query manipulations are rows of
-a name and a value (a name only for **Remove**), described under
-[the transform plugins](#the-transform-plugins).
+In a Rewrite step's form, header and query manipulations are rows of a
+name and a value (a name only for **Remove**), described under
+[the Rewrite and Transform plugins](#the-rewrite-and-transform-plugins).
 
 ### Steps whose plugin is not available
 
@@ -635,7 +660,7 @@ the `summary.steps` the execution recorded:
 
 | Outcome       | Meaning |
 |---------------|---------|
-| `applied`     | The plugin ran. Below it, what it recorded: a transform step its **transformations**, a Configuration step its **overrides** |
+| `applied`     | The plugin ran. Below it, what it recorded: a Rewrite step its **transformations**, a Configuration step its **overrides** |
 | `unlicensed`  | The plugin's gate is not licensed; the step did not run |
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
 | `failed`      | The plugin raised or returned something the engine could not use; the error is shown and the exchange carried on without the step |

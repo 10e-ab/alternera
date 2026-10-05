@@ -10,11 +10,11 @@ defmodule ReactiveProxy.Plugin do
 
   ## Declaring a plugin
 
-      defmodule ReactiveProxy.Plugins.RequestTransform do
+      defmodule ReactiveProxy.Plugins.Rewrite do
         use ReactiveProxy.Plugin,
-          id: "request_transform",
-          name: "Request Transform",
-          description: "Changes the request before it is forwarded to the upstream.",
+          id: "rewrite",
+          name: "Rewrite",
+          description: "Changes the head of the request or of the response.",
           feature: nil
         ...
       end
@@ -34,12 +34,13 @@ defmodule ReactiveProxy.Plugin do
   The four phases are optional. `request/3` and `response/3` see the message
   head and return it, changed or not, with optional `directives` (handling
   instructions for the forwarder) and a `summary` for the execution record.
-  `request/3` runs for every matched step that exports it. `response/3`,
-  `request_body/3` and `response_body/3` run only when `requirements/1`
-  names that phase for the step's settings: a forwarder rebuilds a response
-  head or holds a body only when some step asks it to. Body phases get the
-  decoded body, and only when the forwarder could hold it within the
-  tenant's caps.
+  A phase runs for a step only when the plugin exports it and
+  `requirements/1` names it for the step's settings: a forwarder rebuilds a
+  response head or holds a body only when some step asks it to, and a
+  plugin that works on either side runs on the one its settings pick. The
+  default `requirements/1` names `:request` when the plugin exports
+  `request/3`, and nothing otherwise. Body phases get the decoded body, and
+  only when the forwarder could hold it within the tenant's caps.
 
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
   catches around each call, so a plugin may raise, throw or exit; the
@@ -92,7 +93,7 @@ defmodule ReactiveProxy.Plugin do
 
   @callback __plugin__() :: metadata()
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
-  @callback requirements(opts()) :: [:response | :request_body | :response_body]
+  @callback requirements(opts()) :: [phase()]
   @callback request(map(), opts(), context()) :: head_result()
   @callback response(map(), opts(), context()) :: head_result()
   @callback request_body(binary(), opts(), context()) :: body_result()
@@ -110,6 +111,7 @@ defmodule ReactiveProxy.Plugin do
 
     quote do
       @behaviour ReactiveProxy.Plugin
+      @before_compile ReactiveProxy.Plugin
 
       @impl ReactiveProxy.Plugin
       def __plugin__ do
@@ -120,11 +122,19 @@ defmodule ReactiveProxy.Plugin do
           feature: unquote(feature)
         }
       end
+    end
+  end
 
-      @impl ReactiveProxy.Plugin
-      def requirements(_opts), do: []
+  # The default `requirements/1`, for a plugin that does not define one: the
+  # request phase when the plugin has it.
+  defmacro __before_compile__(env) do
+    unless Module.defines?(env.module, {:requirements, 1}) do
+      phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
-      defoverridable requirements: 1
+      quote do
+        @impl ReactiveProxy.Plugin
+        def requirements(_opts), do: unquote(phases)
+      end
     end
   end
 end

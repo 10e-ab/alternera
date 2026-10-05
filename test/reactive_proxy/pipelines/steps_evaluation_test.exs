@@ -49,14 +49,20 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
 
   defp set_header(name, value),
     do: %{
-      "plugin" => "request_transform",
-      "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{name => value}}]}
+      "plugin" => "rewrite",
+      "settings" => %{
+        "direction" => "request",
+        "rewrites" => [%{"type" => "headers", "set" => %{name => value}}]
+      }
     }
 
   defp set_response_header(name, value),
     do: %{
-      "plugin" => "response_transform",
-      "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{name => value}}]}
+      "plugin" => "rewrite",
+      "settings" => %{
+        "direction" => "response",
+        "rewrites" => [%{"type" => "headers", "set" => %{name => value}}]
+      }
     }
 
   defp config(settings), do: %{"plugin" => "configuration", "settings" => settings}

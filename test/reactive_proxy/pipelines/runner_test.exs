@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:response]
+    def requirements(_opts), do: [:request, :response]
     def request(_request, _opts, _context), do: raise("boom")
     def response(_response, _opts, _context), do: raise("boom")
     def editor, do: __MODULE__
@@ -53,8 +53,8 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
   defp header_step(name, value),
     do: %{
-      "plugin" => "request_transform",
-      "settings" => %{"transformations" => [header(name, value)]}
+      "plugin" => "rewrite",
+      "settings" => %{"direction" => "request", "rewrites" => [header(name, value)]}
     }
 
   defp header(name, value), do: %{"type" => "headers", "set" => %{name => value}}
@@ -79,9 +79,9 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
   describe "prepare/2" do
     test "fetches each plugin and prepares its settings once" do
       [step] = Runner.prepare([header_step("X-A", "1")])
-      assert step.plugin == "request_transform"
-      assert step.module == ReactiveProxy.Plugins.RequestTransform
-      assert step.opts.transformations == [header("X-A", "1")]
+      assert step.plugin == "rewrite"
+      assert step.module == ReactiveProxy.Plugins.Rewrite
+      assert step.opts.rewrites == [header("X-A", "1")]
       assert step.error == nil
     end
 
@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
       assert log =~ "nope"
     end
 
-    test "each step carries its context per phase the plugin exports, and what it needs" do
+    test "each step carries its context per phase it runs in, and what it needs" do
       identity = %{tenant_id: "t", pipeline_id: "p", pipeline_name: "Orders"}
 
       [_config, transform] =
@@ -104,8 +104,11 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
           [
             config_step(%{"timeout_ms" => 30_000}),
             %{
-              "plugin" => "response_transform",
-              "settings" => %{"transformations" => [header("X-R", "1")]}
+              "plugin" => "rewrite",
+              "settings" => %{
+                "direction" => "response",
+                "rewrites" => [header("X-R", "1")]
+              }
             }
           ],
           identity
@@ -120,9 +123,35 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
                  phase: :response
                }
 
-      # Only the phases the plugin exports get a context.
-      assert Map.keys(transform.contexts) |> Enum.sort() == [:response, :response_body]
+      # Only the phases the step runs in get a context: Rewrite exports
+      # request/3 too, but a response step does not run there.
+      assert Map.keys(transform.contexts) == [:response]
       assert transform.needs == [:response]
+    end
+
+    test "a step runs in the request phase only when its requirements name it" do
+      response_step = %{
+        "plugin" => "rewrite",
+        "settings" => %{"direction" => "response", "rewrites" => [header("X-R", "1")]}
+      }
+
+      body_step = %{
+        "plugin" => "transform",
+        "settings" => %{
+          "direction" => "request",
+          "actions" => [%{"action" => "append", "value" => "!"}]
+        }
+      }
+
+      steps = Runner.prepare([header_step("X-A", "1"), response_step, body_step])
+
+      {request, _directives, outcomes} = Runner.run_request(pipeline(steps), @request)
+
+      assert request.headers == %{"X-A" => "1"}
+      assert Enum.map(outcomes, & &1.outcome) == [:applied, :skipped, :skipped]
+      assert Runner.needs_phase?([pipeline(steps)], :request_body)
+      assert Runner.needs_phase?([pipeline(steps)], :response)
+      refute Runner.needs_phase?([pipeline(steps)], :response_body)
     end
 
     test "settings the plugin refuses are kept with the plugin's message" do
@@ -235,13 +264,19 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
   describe "run_response/2" do
     test "runs the response phase of every applied pipeline, in order" do
       first = %{
-        "plugin" => "response_transform",
-        "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{"X-R" => "1"}}]}
+        "plugin" => "rewrite",
+        "settings" => %{
+          "direction" => "response",
+          "rewrites" => [%{"type" => "headers", "set" => %{"X-R" => "1"}}]
+        }
       }
 
       second = %{
-        "plugin" => "response_transform",
-        "settings" => %{"transformations" => [%{"type" => "headers", "set" => %{"X-R" => "2"}}]}
+        "plugin" => "rewrite",
+        "settings" => %{
+          "direction" => "response",
+          "rewrites" => [%{"type" => "headers", "set" => %{"X-R" => "2"}}]
+        }
       }
 
       pipelines = [
@@ -298,13 +333,16 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
   end
 
   describe "body phases" do
-    @append %{"type" => "body", "action" => "append", "value" => "!"}
+    @append %{"action" => "append", "value" => "!"}
 
     test "needs_phase?/2 is true only for a phase some step asks for" do
       pipelines = [
         pipeline(
           Runner.prepare([
-            %{"plugin" => "request_transform", "settings" => %{"transformations" => [@append]}}
+            %{
+              "plugin" => "transform",
+              "settings" => %{"direction" => "request", "actions" => [@append]}
+            }
           ])
         )
       ]
@@ -316,8 +354,14 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     test "run_body/3 runs the asking steps in pipeline then step order" do
       steps =
         Runner.prepare([
-          %{"plugin" => "request_transform", "settings" => %{"transformations" => [@append]}},
-          %{"plugin" => "request_transform", "settings" => %{"transformations" => [@append]}}
+          %{
+            "plugin" => "transform",
+            "settings" => %{"direction" => "request", "actions" => [@append]}
+          },
+          %{
+            "plugin" => "transform",
+            "settings" => %{"direction" => "request", "actions" => [@append]}
+          }
         ])
 
       assert {"x!!", [[%{outcome: :applied}, %{outcome: :applied}]]} =

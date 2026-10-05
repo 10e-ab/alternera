@@ -11,10 +11,11 @@ defmodule ReactiveProxy.PipelineFactory do
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
 
   @doc """
-  The steps a pipeline with these attributes becomes: a Request Transform
-  step when it has request transformations, a Response Transform step when
-  it has response transformations, then a Configuration step when its
-  metadata carries an override. The same rule the migrations apply.
+  The steps a pipeline with these attributes becomes: for the request, a
+  Rewrite step holding its head transformations and a Transform step
+  holding its body ones as actions, without `type` (each only when it has
+  some), then the same for the response, then a Configuration step when its metadata carries an
+  override. The same rule the migrations apply.
   """
   def steps_from(attrs) do
     request = attrs[:request_transformations] || []
@@ -27,9 +28,7 @@ defmodule ReactiveProxy.PipelineFactory do
           into: %{},
           do: {to_string(key), value}
 
-    transform =
-      transform_step("request_transform", request) ++
-        transform_step("response_transform", response)
+    transform = side_steps("request", request) ++ side_steps("response", response)
 
     configuration =
       if overrides != %{},
@@ -68,27 +67,69 @@ defmodule ReactiveProxy.PipelineFactory do
     end
   end
 
-  @doc "The transformations a pipeline's Request Transform step holds (`[]` without one)."
-  def request_transformations(pipeline),
-    do: step_settings(pipeline, "request_transform")["transformations"] || []
+  @doc """
+  The transformations a pipeline's request Rewrite and Transform steps hold,
+  in step order (`[]` without any); a Transform step's actions read back
+  as `"type" => "body"` transformations, the form `steps_from/1` takes.
+  """
+  def request_transformations(pipeline), do: side_transformations(pipeline, "request")
 
-  @doc "The transformations a pipeline's Response Transform step holds (`[]` without one)."
-  def response_transformations(pipeline),
-    do: step_settings(pipeline, "response_transform")["transformations"] || []
+  @doc """
+  The transformations a pipeline's response Rewrite and Transform steps
+  hold, in step order (`[]` without any).
+  """
+  def response_transformations(pipeline), do: side_transformations(pipeline, "response")
 
   @doc "The settings of a pipeline's Configuration step (`%{}` without one)."
-  def configuration_settings(pipeline), do: step_settings(pipeline, "configuration")
-
-  defp transform_step(_plugin, []), do: []
-
-  defp transform_step(plugin, transformations),
-    do: [%{"plugin" => plugin, "settings" => %{"transformations" => transformations}}]
-
-  defp step_settings(pipeline, plugin) do
-    case Enum.find(pipeline.steps || [], &(&1["plugin"] == plugin)) do
+  def configuration_settings(pipeline) do
+    case Enum.find(pipeline.steps || [], &(&1["plugin"] == "configuration")) do
       nil -> %{}
       step -> step["settings"] || %{}
     end
+  end
+
+  @doc """
+  The Rewrite step and the Transform step one side's transformations
+  become: head ones under `rewrites` in a `rewrite` step, body ones
+  under `actions` without their `type` in a `transform` step, each with
+  `direction` and only when it has some.
+  """
+  def side_steps(direction, transformations) do
+    {body, head} = Enum.split_with(transformations, &body?/1)
+    actions = Enum.map(body, &Map.drop(&1, ["type", :type]))
+
+    step(direction, "rewrite", "rewrites", head) ++
+      step(direction, "transform", "actions", actions)
+  end
+
+  defp body?(transformation) when is_map(transformation),
+    do: (transformation["type"] || transformation[:type]) == "body"
+
+  defp body?(_transformation), do: false
+
+  defp step(_direction, _plugin, _key, []), do: []
+
+  defp step(direction, plugin, key, entries),
+    do: [%{"plugin" => plugin, "settings" => %{"direction" => direction, key => entries}}]
+
+  defp side_transformations(pipeline, direction) do
+    Enum.flat_map(pipeline.steps || [], fn step ->
+      settings = step["settings"] || %{}
+
+      cond do
+        settings["direction"] != direction ->
+          []
+
+        step["plugin"] == "rewrite" ->
+          settings["rewrites"] || []
+
+        step["plugin"] == "transform" ->
+          Enum.map(settings["actions"] || [], &Map.put(&1, "type", "body"))
+
+        true ->
+          []
+      end
+    end)
   end
 
   @doc """

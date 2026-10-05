@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and transformations.
+      Returns the full pipeline details including conditions and steps.
       """
 
       argument :pipeline_id, :string do
@@ -121,10 +121,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       continue is true.
 
       ## Plugins
-      - request_transform: changes the request before it is forwarded.
-        settings: {"transformations": [<transformation>...]}
-      - response_transform: changes the response before it is returned.
-        settings: {"transformations": [<transformation>...]} (headers and body only)
+      - rewrite: changes the head of the request or of the response.
+        settings: {"direction": "request|response", "rewrites": [<rewrite>...]}
+        direction is required. On the request: headers, query, path,
+        rewrite_host, protocol. On the response: headers only.
+      - transform: changes the body of the request or of the response.
+        settings: {"direction": "request|response", "actions": [<body action>...]}
+        direction is required; an action has no "type".
       - configuration: replaces tenant settings for matched requests.
         settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
                    "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
@@ -159,20 +162,21 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Operators: equals, contains, starts_with, exists, regex, matches
       Add "negate": true to a condition to require that it does NOT hold.
 
-      ## Transformations (in a transform step's request or response list)
+      ## Rewrites (a rewrite step's "rewrites")
       - Add headers: {"type": "headers", "add": {"X-New": "value", "X-Other": "val2"}}
       - Remove headers: {"type": "headers", "remove": ["X-Old", "X-Remove"]}
       - Add query params: {"type": "query", "add": {"key": "value"}}
       - Rewrite path: {"type": "path", "action": "rewrite", "value": "/new/path"}
       - Path prefix: {"type": "path", "action": "prefix", "value": "/api/v2"}
       - Rewrite host: {"type": "rewrite_host", "target_host": "new.example.com:8080"}
-      - Body, in either list:
-        {"type": "body", "action": "replace" | "append" | "prepend", "value": "text"}
-        {"type": "body", "action": "regex_replace", "pattern": "a+", "replacement": "b"}
-        {"type": "body", "action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
+
+      ## Body actions (a transform step's "actions", either direction)
+        {"action": "replace" | "append" | "prepend", "value": "text"}
+        {"action": "regex_replace", "pattern": "a+", "replacement": "b"}
+        {"action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
         (value is JSON; text that is not JSON is set as a string)
-        {"type": "body", "action": "json_remove", "field": "user.password"}
-        {"type": "body", "action": "json_merge", "value": "{\\"debug\\": true}"}
+        {"action": "json_remove", "field": "user.password"}
+        {"action": "json_merge", "value": "{\\"debug\\": true}"}
         field is a dot path of object keys; a number addresses an array element.
 
       Body transformations apply only while the tenant has body_transformations_enabled
@@ -871,7 +875,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   end
 
   # Format pipeline for list view (summary)
-  # "transform: 1 request transformation" — what the list shows per step.
+  # "transform: Transform (response): 2 actions" — what the list shows per step.
   defp step_label(%{"plugin" => id} = step) do
     case ReactiveProxy.Plugins.fetch(id) do
       {:ok, plugin} -> "#{id}: #{plugin.describe(step["settings"] || %{})}"

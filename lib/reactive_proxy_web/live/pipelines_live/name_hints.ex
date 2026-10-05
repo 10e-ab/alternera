@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NameHints do
   @moduledoc """
   The header and query parameter names of a pipeline's source exchange,
   each with its recorded value masked for the viewer, offered by the
-  Request and Response Transform editors: the names as completions, the
+  Rewrite step editor (`Plugins.TransformEditor`): the names as completions, the
   value as a placeholder once a row names one of them.
 
   `request_headers` are the headers as the client sent them (the exchange's

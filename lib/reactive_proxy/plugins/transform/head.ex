@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.Transform.Head do
   @moduledoc """
-  The head transformations of the Request Transform and Response Transform
-  plugins: URL, host, protocol, path, query and header rewriting.
+  The head transformations of the Rewrite plugin (`Plugins.Rewrite`): URL,
+  host, protocol, path, query and header rewriting.
   """
 
   require Logger
@@ -10,8 +10,8 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
 
   @doc """
   Applies request transformations to the request. Each map in the list
-  carries a list under `request_transformations`; `Plugins.Transform` passes
-  one map holding a Request Transform step's `transformations`. The maps,
+  carries a list under `request_transformations`; `Plugins.Rewrite` passes
+  one map holding a request Rewrite step's `transformations`. The maps,
   and the transformations within each, are applied in list order.
   """
   def apply_request_transformations(request, rules) do
@@ -23,8 +23,8 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
 
   @doc """
   Applies response transformations to the response. Each map in the list
-  carries a list under `response_transformations`; `Plugins.Transform`
-  passes one map holding a Response Transform step's `transformations`.
+  carries a list under `response_transformations`; `Plugins.Rewrite`
+  passes one map holding a response Rewrite step's `transformations`.
   """
   def apply_response_transformations(response, rules) do
     # Determine if we're working with a Response struct

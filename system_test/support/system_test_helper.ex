@@ -2650,8 +2650,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   `request_transformations`, `response_transformations` and `metadata`
   (atom or string keys) are replaced by the steps they become, with the
-  rule the database migration uses: a Transform step when either
-  transformation list is non-empty, then a Configuration step holding the
+  rule the database migrations use: per side, request then response, a
+  Rewrite step holding the head transformations as `rewrites` and a Transform step
+  holding the body ones as `actions`, without their `type` (each with that
+  `direction`, and only when it has some), then a Configuration step
+  holding the
   non-null `retry_policy`, `timeout_ms` and `protocol_preference` metadata
   keys; other metadata keys are dropped, and neither gives `[]`. Every
   other key passes through. A map with none of the three keys is returned
@@ -2679,12 +2682,22 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   defp transform_steps(request, response),
-    do: transform_step("request_transform", request) ++ transform_step("response_transform", response)
+    do: side_steps("request", request) ++ side_steps("response", response)
 
-  defp transform_step(_plugin, []), do: []
+  defp side_steps(direction, transformations) do
+    {body, head} =
+      Enum.split_with(transformations, &(is_map(&1) and (&1["type"] || &1[:type]) == "body"))
 
-  defp transform_step(plugin, transformations),
-    do: [%{"plugin" => plugin, "settings" => %{"transformations" => transformations}}]
+    actions = Enum.map(body, &Map.drop(&1, ["type", :type]))
+
+    side_step(direction, "rewrite", "rewrites", head) ++
+      side_step(direction, "transform", "actions", actions)
+  end
+
+  defp side_step(_direction, _plugin, _key, []), do: []
+
+  defp side_step(direction, plugin, key, entries),
+    do: [%{"plugin" => plugin, "settings" => %{"direction" => direction, key => entries}}]
 
   defp configuration_steps(metadata) do
     overrides =

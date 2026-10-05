@@ -39,8 +39,11 @@ defmodule ReactiveProxy.Pipelines.StepsValidationTest do
     do: Enum.map(errors, &Exception.message/1)
 
   @header %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]
+    }
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
 
@@ -52,7 +55,7 @@ defmodule ReactiveProxy.Pipelines.StepsValidationTest do
 
   test "keeps the steps in the order given", %{tenant_id: tenant_id} do
     {:ok, pipeline} = create_pipeline(tenant_id, [@timeout, @header])
-    assert Enum.map(pipeline.steps, & &1["plugin"]) == ["configuration", "request_transform"]
+    assert Enum.map(pipeline.steps, & &1["plugin"]) == ["configuration", "rewrite"]
   end
 
   test "refuses an unknown plugin, naming the step", %{tenant_id: tenant_id} do
@@ -66,6 +69,46 @@ defmodule ReactiveProxy.Pipelines.StepsValidationTest do
     result = create_pipeline(tenant_id, [bad])
     assert {:error, _} = result
     assert Enum.any?(messages(result), &(&1 =~ "step 1" and &1 =~ "timeout_ms=50"))
+  end
+
+  test "refuses a Rewrite or Transform step without a direction or with a type it does not take",
+       %{tenant_id: tenant_id} do
+    no_direction = %{"plugin" => "transform", "settings" => %{"actions" => []}}
+    result = create_pipeline(tenant_id, [@header, no_direction], "no direction")
+
+    assert [message] = messages(result)
+    assert message =~ "step 2: Transform needs a direction: request or response"
+
+    response_path = %{
+      "plugin" => "rewrite",
+      "settings" => %{
+        "direction" => "response",
+        "rewrites" => [%{"type" => "rewrite", "new_path" => "/v2"}]
+      }
+    }
+
+    result = create_pipeline(tenant_id, [response_path], "response path")
+
+    assert Enum.any?(
+             messages(result),
+             &(&1 =~
+                 ~s{step 1: response rewrite 1: a Rewrite step on the response changes headers only, not "rewrite"})
+           )
+
+    body_in_rewrite = %{
+      "plugin" => "rewrite",
+      "settings" => %{
+        "direction" => "request",
+        "rewrites" => [%{"type" => "body", "action" => "append", "value" => "!"}]
+      }
+    }
+
+    result = create_pipeline(tenant_id, [@header, body_in_rewrite], "body in rewrite")
+
+    assert Enum.any?(
+             messages(result),
+             &(&1 =~ ~s{step 2: request rewrite 1: "body" belongs in a Transform step})
+           )
   end
 
   test "refuses a step that is not an object or has no plugin", %{tenant_id: tenant_id} do

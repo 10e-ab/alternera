@@ -1,15 +1,16 @@
 defmodule ReactiveProxy.Plugins.Transform.Body do
   @moduledoc """
-  Body transformations of pipelines: the entries of type `body` in a
-  Request Transform or Response Transform step's `transformations` list.
+  Body transformations of pipelines: the entries of a Transform step's
+  `transformations` list (`Plugins.Transform`). Each is a body action with
+  the fields it reads, and no `type`:
 
-      %{"type" => "body", "action" => "replace", "value" => "new body"}
-      %{"type" => "body", "action" => "append", "value" => "suffix"}
-      %{"type" => "body", "action" => "prepend", "value" => "prefix"}
-      %{"type" => "body", "action" => "regex_replace", "pattern" => "a+", "replacement" => "b"}
-      %{"type" => "body", "action" => "json_set", "field" => "user.name", "value" => ~s("Ada")}
-      %{"type" => "body", "action" => "json_remove", "field" => "user.password"}
-      %{"type" => "body", "action" => "json_merge", "value" => ~s({"debug": true})}
+      %{"action" => "replace", "value" => "new body"}
+      %{"action" => "append", "value" => "suffix"}
+      %{"action" => "prepend", "value" => "prefix"}
+      %{"action" => "regex_replace", "pattern" => "a+", "replacement" => "b"}
+      %{"action" => "json_set", "field" => "user.name", "value" => ~s("Ada")}
+      %{"action" => "json_remove", "field" => "user.password"}
+      %{"action" => "json_merge", "value" => ~s({"debug": true})}
 
   The functions here are pure: they take the DECODED body (the codec has
   already removed chunked framing and content coding, and re-applies the
@@ -52,12 +53,6 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   @spec actions() :: [String.t()]
   def actions, do: @actions
 
-  @doc "Whether a stored transformation is a body transformation."
-  @spec body_transformation?(term()) :: boolean()
-  def body_transformation?(%{"type" => "body"}), do: true
-  def body_transformation?(%{type: "body"}), do: true
-  def body_transformation?(_transformation), do: false
-
   @doc """
   Applies body transformations in order. Returns the new body and the
   transformations that were skipped, with why.
@@ -82,7 +77,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   end
 
   @doc """
-  Checks a body transformation as a rule is saved. Returns `:ok` or
+  Checks a body transformation as its step is saved. Returns `:ok` or
   `{:error, message}`.
   """
   @spec validate(map()) :: :ok | {:error, String.t()}

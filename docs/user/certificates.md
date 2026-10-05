@@ -303,7 +303,7 @@ surfacing as a connection reset on the first request.
   tab.
 - **No identity is presented** (`client_cert_required`). The host
   pattern has to match the hostname the proxy dials, which after a
-  **Host Rewrite** [transformation](pipelines.md#the-transform-plugins) is the rewritten host, not
+  **Host Rewrite** [transformation](pipelines.md#the-rewrite-and-transform-plugins) is the rewritten host, not
   the one the client asked for; and the identity has to be active.
 - **"the supplied key_password did not decrypt the private key" for a
   password you are sure of.** Re-encrypt the key with the `openssl

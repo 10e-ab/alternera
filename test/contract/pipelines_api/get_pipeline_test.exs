@@ -10,8 +10,11 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
   alias ReactiveProxy.Pipelines.Pipeline
 
   @step %{
-    "plugin" => "request_transform",
-    "settings" => %{"transformations" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]
+    }
   }
 
   describe "GET /api/tenants/:tenant_id/pipelines/:pipeline_id" do

@@ -17,7 +17,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
-  alias ReactiveProxy.Plugins.Transform.Body
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -1099,7 +1098,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   @doc """
   One row per pipeline step: its position, its plugin's name, its outcome
   (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), what the
-  plugin recorded (a Request or Response Transform step's transformations, a Configuration
+  plugin recorded (a Rewrite step's rewrites, a Configuration
   step's overrides, anything else as key and value) and, for a failed or
   unavailable step, its error. A step that also ran on the response head
   shows that outcome on a line of its own (`response` in the entry,
@@ -1230,8 +1229,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   # A step's badge covers every phase it ran in: failed when any phase
   # failed, applied when any applied, otherwise its request-phase outcome. A
-  # Response Transform step has no request phase (`skipped` there), so its
-  # badge comes from the response head or body it changed.
+  # response Rewrite step or a Transform step has no request phase (`skipped`
+  # there), so its badge comes from the head or body it changed.
   defp step_badge(outcome, phases) do
     outcomes = [outcome | Enum.map(phases, & &1.outcome)]
 
@@ -1262,14 +1261,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp outcome_class(_outcome),
     do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
 
-  # What one step's plugin recorded. A Request or Response Transform step records its
-  # transformations, a Configuration step its overrides.
-  defp render_step_summary("transformations", details) when is_list(details) do
-    assigns = %{details: details}
+  # What one step's plugin recorded. A Rewrite step records its rewrites
+  # (`transformations` on executions recorded before the Rewrite plugin), a
+  # Configuration step its overrides.
+  defp render_step_summary(key, details)
+       when key in ["rewrites", "transformations"] and is_list(details) do
+    assigns = %{details: details, key: key}
 
     ~H"""
     <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">
-      transformations
+      {@key}
     </span>
     <p :if={@details == []} class="text-xs text-gray-500 dark:text-gray-300">none</p>
     {render_transformation_list(@details)}
@@ -1324,9 +1325,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # recording keeps the body phases' outcome per pipeline
   # (`summary.body.<side>`); a step that records its own
   # (`ExchangeChanges.step_body_outcome/2`) is left as it is. Otherwise the
-  # pipeline's outcome goes to the side's transform steps, narrowed to those
-  # with a body transformation when the pipeline's current steps still line
-  # up with the recorded ones.
+  # pipeline's outcome goes to its Transform steps, narrowed to those of the
+  # side with an action when the pipeline's current steps still
+  # line up with the recorded ones (the recorded step does not name its
+  # direction).
   defp steps_with_body_outcomes(execution) do
     steps = execution_steps(execution)
     body = execution_body(execution) || %{}
@@ -1365,20 +1367,25 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   defp body_step?(step, side, definition) when is_map(step) do
-    to_string(detail(step, :plugin)) == "#{side}_transform" and
-      (definition == nil or body_definition?(definition))
+    to_string(detail(step, :plugin)) == "transform" and
+      (definition == nil or body_definition?(definition, side))
   end
 
   defp body_step?(_step, _side, _definition), do: false
 
-  defp body_definition?(definition) when is_map(definition) do
-    case definition |> detail(:settings) |> then(&(is_map(&1) && detail(&1, :transformations))) do
-      list when is_list(list) -> Enum.any?(list, &(is_map(&1) and Body.body_transformation?(&1)))
-      _ -> true
+  defp body_definition?(definition, side) when is_map(definition) do
+    settings = detail(definition, :settings)
+
+    case is_map(settings) && {detail(settings, :direction), detail(settings, :actions)} do
+      {direction, list} when is_list(list) ->
+        to_string(direction) == to_string(side) and list != []
+
+      _ ->
+        true
     end
   end
 
-  defp body_definition?(_definition), do: true
+  defp body_definition?(_definition, _side), do: true
 
   # The evaluation-only slice of the engine window, recorded alongside the
   # transformations. Absent on executions written before the breakdown

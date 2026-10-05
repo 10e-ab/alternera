@@ -36,7 +36,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
-  alias ReactiveProxy.Plugins.Transform.Body
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -163,14 +162,16 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
     end)
   end
 
-  # A Request Transform step that applied a head transformation.
+  # A request Rewrite step that applied a transformation. A response Rewrite
+  # step does not run in the request phase, so its request outcome is
+  # never `applied`.
   defp request_head_step_applied?(executions) do
     executions
     |> Enum.flat_map(&steps/1)
     |> Enum.any?(fn step ->
-      to_string(detail(step, :plugin)) == "request_transform" and
+      to_string(detail(step, :plugin)) == "rewrite" and
         to_string(detail(step, :outcome)) == "applied" and
-        step |> detail(:summary) |> transformations() |> Enum.any?(&(not body?(&1)))
+        step |> detail(:summary) |> transformations() |> Enum.any?()
     end)
   end
 
@@ -496,8 +497,10 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
     end
   end
 
+  # A Rewrite step records its `rewrites`; an execution recorded before the
+  # Rewrite plugin holds `transformations`.
   defp transformations(%{} = summary) do
-    case detail(summary, :transformations) do
+    case detail(summary, :rewrites) || detail(summary, :transformations) do
       list when is_list(list) -> Enum.filter(list, &is_map/1)
       _ -> []
     end
@@ -506,9 +509,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   defp transformations(_summary), do: []
 
   defp headers?(transformation), do: to_string(detail(transformation, :type)) == "headers"
-
-  defp body?(transformation),
-    do: Body.body_transformation?(transformation) or detail(transformation, :type) == "body"
 
   defp detail(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

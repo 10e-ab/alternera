@@ -1,0 +1,156 @@
+defmodule ReactiveProxy.Plugins.Rewrite do
+  @moduledoc """
+  Changes the head of the request before it is forwarded, or of the
+  response before it is returned. Settings (`Plugins.Transform.Settings`):
+
+      %{"direction" => "request", "rewrites" => [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}]}
+
+  On the request a step takes the types `Transform.Head` applies:
+  `protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`,
+  `rewrite` and `query`. On the response it takes `headers` only: a
+  response has no host, path or query of its own. A body action
+  belongs in a Transform step (`Plugins.Transform`).
+
+  The step runs in one phase, `request/3` or `response/3` by its
+  direction. A response step with no rewrites asks for none, so
+  the forwarder passes the response through as it came.
+
+  `init/1` also checks the two things a rewrite writes into a
+  message head as they stand: header names, which must be field names
+  (RFC 9110 §5.1 tokens), and a rewritten path, which may carry neither a
+  space nor a control character. Either would change where a line of the
+  head ends or what it means to the upstream that reads it. A step stored
+  before the checks existed is refused when its pipeline is prepared and
+  skipped as unavailable. `H1PoolForwarder` applies the same two checks
+  when it rebuilds a request.
+  """
+
+  use ReactiveProxy.Plugin,
+    id: "rewrite",
+    name: "Rewrite",
+    description:
+      "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol.",
+    feature: nil
+
+  alias ReactiveProxy.Plugins.Transform.Head
+  alias ReactiveProxy.Plugins.Transform.Settings
+  alias ReactiveProxy.Plugins.Transform.Transformation
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
+  @shape %{name: "Rewrite", key: :rewrites, noun: "rewrite"}
+
+  @request_types ~w(protocol rewrite_host rewrite_url url headers path rewrite query)
+  @response_types ~w(headers)
+
+  @doc "The rewrite types a step takes on `direction`."
+  @spec types(String.t()) :: [String.t()]
+  def types("request"), do: @request_types
+  def types("response"), do: @response_types
+
+  @impl true
+  def init(settings), do: Settings.init(settings, @shape, &problem/2)
+
+  @impl true
+  def requirements(%{direction: :request}), do: [:request]
+  def requirements(%{direction: :response, rewrites: [_ | _]}), do: [:response]
+  def requirements(_opts), do: []
+
+  @impl true
+  def request(request, %{rewrites: rewrites}, _context) do
+    transformed =
+      Head.apply_request_transformations(request, [%{request_transformations: rewrites}])
+
+    {:cont, transformed, %{summary: %{rewrites: rewrites}}}
+  end
+
+  @impl true
+  def response(response, %{rewrites: rewrites}, _context) do
+    transformed =
+      Head.apply_response_transformations(response, [%{response_transformations: rewrites}])
+
+    {:cont, transformed, %{summary: %{rewrites: rewrites}}}
+  end
+
+  @impl true
+  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor
+
+  @impl true
+  def describe(settings), do: Settings.describe(settings, @shape)
+
+  # The type first, so a body action reads as one; then the schema; then
+  # what the rewrite writes into the head.
+  defp problem(transformation, direction) do
+    with nil <- type_problem(value(transformation, "type", :type), direction) do
+      case Transformation.changeset(%Transformation{}, transformation) do
+        %{valid?: true} -> head_problem(transformation)
+        changeset -> Settings.format_changeset_errors(changeset)
+      end
+    end
+  end
+
+  defp type_problem(type, direction) do
+    cond do
+      type in types(direction) ->
+        nil
+
+      type == "body" ->
+        ~s{"body" belongs in a Transform step; a Rewrite step changes the head}
+
+      type == nil ->
+        "a rewrite needs a type (#{Enum.join(types(direction), ", ")}); " <>
+          "a body action belongs in a Transform step"
+
+      direction == "response" and type in @request_types ->
+        "a Rewrite step on the response changes headers only, not #{inspect(type)}"
+
+      true ->
+        "#{inspect(type)} is not a rewrite on the #{direction} " <>
+          "(it takes #{Enum.join(types(direction), ", ")})"
+    end
+  end
+
+  defp head_problem(transformation) do
+    case value(transformation, "type", :type) do
+      "headers" -> header_name_problem(transformation)
+      "path" -> path_problem(value(transformation, "value", :value))
+      "rewrite" -> path_problem(value(transformation, "new_path", :new_path))
+      _other -> nil
+    end
+  end
+
+  defp header_name_problem(transformation) do
+    named =
+      for {key, atom_key} <- [{"add", :add}, {"set", :set}, {"modify", :modify}],
+          headers = value(transformation, key, atom_key),
+          is_map(headers),
+          name <- Map.keys(headers),
+          do: name
+
+    removed =
+      case value(transformation, "remove", :remove) do
+        names when is_list(names) -> names
+        _other -> []
+      end
+
+    case Enum.find(named ++ removed, &(not header_name?(&1))) do
+      nil -> nil
+      name -> "#{inspect(name)} is not a valid header name"
+    end
+  end
+
+  defp header_name?(name) when is_binary(name), do: H1Grammar.token?(name)
+  defp header_name?(name) when is_atom(name), do: H1Grammar.token?(Atom.to_string(name))
+  defp header_name?(_name), do: false
+
+  defp path_problem(path) when is_binary(path) do
+    if String.match?(path, ~r/[\x00-\x20\x7F]/) do
+      "path #{inspect(path)} carries a space or a control character"
+    end
+  end
+
+  defp path_problem(_path), do: nil
+
+  defp value(transformation, key, atom_key) do
+    Map.get(transformation, key) || Map.get(transformation, atom_key)
+  end
+end

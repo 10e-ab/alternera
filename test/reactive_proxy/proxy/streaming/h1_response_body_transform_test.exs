@@ -207,7 +207,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert head =~ ~r/\r\nx-rewritten: yes/i
 
     {[step], success} = await_execution_steps(tenant.id)
-    assert step["plugin"] == "response_transform"
+    assert step["plugin"] == "rewrite"
     assert %{"outcome" => "applied"} = step["response"]
     assert success
   end

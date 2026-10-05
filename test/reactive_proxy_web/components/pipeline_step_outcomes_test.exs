@@ -22,7 +22,7 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     doc =
       render_steps([
         %{
-          plugin: "request_transform",
+          plugin: "rewrite",
           outcome: :applied,
           summary: %{transformations: [%{"type" => "rewrite", "new_path" => "/v2"}]}
         },
@@ -34,11 +34,11 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
           summary: %{},
           error: "plugin \"gone\" is not installed"
         },
-        %{plugin: "request_transform", outcome: :failed, summary: %{}, error: "boom"}
+        %{plugin: "rewrite", outcome: :failed, summary: %{}, error: "boom"}
       ])
 
     assert doc |> LazyHTML.query("#steps-1[data-step-outcome='applied']") |> Enum.count() == 1
-    assert text(doc, "#steps-1") =~ "1. Request Transform"
+    assert text(doc, "#steps-1") =~ "1. Rewrite"
     assert text(doc, "#steps-1") =~ "/v2"
     assert text(doc, "#steps-2") =~ "2. Configuration"
     assert text(doc, "#steps-2") =~ "timeout_ms: 1000"
@@ -81,13 +81,13 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     doc =
       render_steps([
         %{
-          plugin: "response_transform",
+          plugin: "rewrite",
           outcome: :applied,
           summary: %{},
           response: %{outcome: :applied}
         },
         %{
-          "plugin" => "response_transform",
+          "plugin" => "rewrite",
           "outcome" => "applied",
           "summary" => %{},
           "response" => %{"outcome" => "failed", "error" => "boom"}

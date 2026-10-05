@@ -219,8 +219,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
     "#{request[:scheme]}://#{request[:host]}#{port}#{request[:path]}#{query}"
   end
 
-  # The outcomes of the steps that take part in `phase`: a step whose plugin
-  # has no such phase (a Response Transform in the request phase) runs as
+  # The outcomes of the steps that take part in `phase`: a step that does
+  # not run in it (a response Rewrite step in the request phase) runs as
   # `:skipped` and would only clutter the list. A step that cannot run
   # (`:unavailable`) stays, with its reason.
   defp in_phase(outcomes, steps, phase) do

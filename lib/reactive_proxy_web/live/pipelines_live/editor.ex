@@ -47,7 +47,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @read_only_events ~w(toggle_history run_preview)
 
   @no_json_paths %{request: [], response: []}
-  @no_json_bodies %{request: false, response: false}
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -146,7 +145,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:preview_exchange, nil)
       |> assign(:preview, nil)
       |> assign(:json_paths, @no_json_paths)
-      |> assign(:json_bodies, @no_json_bodies)
       |> assign(:name_hints, NameHints.none())
     end
   end
@@ -162,22 +160,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp json_paths(_state), do: @no_json_paths
-
-  # Whether each side's recorded body is JSON, by its content type: a new
-  # body transformation then starts as JSON set rather than Append.
-  defp json_bodies({:ok, exchange}) do
-    %{
-      request: json_content_type?(Map.get(exchange, :request_content_type)),
-      response: json_content_type?(Map.get(exchange, :response_content_type))
-    }
-  end
-
-  defp json_bodies(_state), do: @no_json_bodies
-
-  defp json_content_type?(content_type) when is_binary(content_type),
-    do: content_type |> String.downcase() |> String.contains?("json")
-
-  defp json_content_type?(_content_type), do: false
 
   # The steps as the editor holds them: each with a key that stays with the
   # step when it moves, so its editor keeps its LiveComponent id.
@@ -198,6 +180,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp editor_steps(_steps), do: []
+
+  # The settings a step added from the picker starts with. Rewrite and
+  # Transform need a direction. Rewrite starts on the request; Transform on
+  # the response when the exchange the pipeline was made from sent an empty
+  # request body (a GET), and on the request otherwise.
+  defp initial_settings("rewrite", _exchange),
+    do: %{"direction" => "request", "rewrites" => []}
+
+  defp initial_settings("transform", exchange),
+    do: %{"direction" => transform_direction(exchange), "actions" => []}
+
+  defp initial_settings(_id, _exchange), do: %{}
+
+  defp transform_direction({:ok, exchange}) do
+    empty? =
+      (Map.get(exchange, :request_body_size) || 0) == 0 and
+        Map.get(exchange, :request_text_body) in [nil, ""]
+
+    if empty?, do: "response", else: "request"
+  end
+
+  defp transform_direction(_no_exchange), do: "request"
 
   defp new_step(plugin, settings),
     do: %{key: "s#{System.unique_integer([:positive])}", plugin: plugin, settings: settings}
@@ -315,7 +319,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     case Plugins.fetch(id) do
       {:ok, plugin} ->
         if Plugins.licensed?(plugin) do
-          steps = socket.assigns.steps ++ [new_step(id, %{})]
+          steps =
+            socket.assigns.steps ++
+              [new_step(id, initial_settings(id, socket.assigns.preview_exchange))]
 
           {:noreply,
            socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
@@ -616,7 +622,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               socket
               |> assign(:preview_exchange, exchange)
               |> assign(:json_paths, json_paths(exchange))
-              |> assign(:json_bodies, json_bodies(exchange))
               |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
 
             _loaded ->
@@ -1059,7 +1064,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :tenant_id, :string, default: nil
   attr :read_only, :boolean, required: true
   attr :json_paths, :map, required: true
-  attr :json_bodies, :map, default: %{request: false, response: false}
   attr :name_hints, :map, required: true
   attr :myself, :any, required: true
 
@@ -1161,7 +1165,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 tenant_id={@tenant_id}
                 read_only={@read_only}
                 json_paths={@json_paths}
-                json_bodies={@json_bodies}
                 name_hints={@name_hints}
                 notify={@myself}
               />
@@ -1852,7 +1855,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   tenant_id={@tenant_id}
                   read_only={@read_only}
                   json_paths={@json_paths}
-                  json_bodies={@json_bodies}
                   name_hints={@name_hints}
                   myself={@myself}
                 />

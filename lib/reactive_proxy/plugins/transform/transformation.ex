@@ -1,6 +1,8 @@
 defmodule ReactiveProxy.Plugins.Transform.Transformation do
   @moduledoc """
-  Embedded schema for request and response transformations.
+  Embedded schema for one entry of a Rewrite step's `transformations`
+  list (`Plugins.Rewrite`). A Transform step's entries are body actions,
+  checked by `Plugins.Transform.Body.validate/1`.
 
   Transformations define how requests and responses should be modified
   when a pipeline is applied.
@@ -9,7 +11,6 @@ defmodule ReactiveProxy.Plugins.Transform.Transformation do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias ReactiveProxy.Plugins.Transform
   @primary_key false
   embedded_schema do
     field :type, :string
@@ -46,23 +47,5 @@ defmodule ReactiveProxy.Plugins.Transform.Transformation do
       :path
     ])
     |> validate_required([:type])
-    |> validate_body_transformation()
-  end
-
-  # A body transformation is refused when it would always be skipped (an
-  # unknown action, a pattern that does not compile, a JSON transformation
-  # without a field, a merge value that is not a JSON object). See
-  # `Plugins.Transform.Body`.
-  defp validate_body_transformation(changeset) do
-    if get_field(changeset, :type) == "body" do
-      fields = changeset |> apply_changes() |> Map.from_struct()
-
-      case Transform.Body.validate(fields) do
-        :ok -> changeset
-        {:error, message} -> add_error(changeset, :action, message)
-      end
-    else
-      changeset
-    end
   end
 end

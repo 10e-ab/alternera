@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Pipelines.JsonPaths do
   @moduledoc """
-  The paths of a JSON body, in the `$.a.b.0.c` form the transform plugins'
+  The paths of a JSON body, in the `$.a.b.0.c` form the Transform plugin's
   JSON actions take (`Transform.Body`): what the pipeline editor offers as
   completions for a JSON field, from the exchange the pipeline was made
   from. Every object key and array index is a path, parents before their

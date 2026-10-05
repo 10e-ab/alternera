@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest 
       })
 
     # Written past the resource, the way a pipeline stored before
-    # `Plugins.Transform.validate_side/2` checked names and paths sits in
+    # `Plugins.Rewrite.init/1` checked names and paths sits in
     # the table. The transformations under test are a step of their own:
     # the marker step applies whether or not theirs is refused when the
     # pipeline is prepared.
@@ -110,10 +110,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest 
       "UPDATE pipelines SET steps = $1 WHERE id = $2",
       [
         [
-          %{"plugin" => "request_transform", "settings" => %{"transformations" => [marker]}},
           %{
-            "plugin" => "request_transform",
-            "settings" => %{"transformations" => transformations}
+            "plugin" => "rewrite",
+            "settings" => %{"direction" => "request", "rewrites" => [marker]}
+          },
+          %{
+            "plugin" => "rewrite",
+            "settings" => %{"direction" => "request", "rewrites" => transformations}
           }
         ],
         Ecto.UUID.dump!(rule.id)

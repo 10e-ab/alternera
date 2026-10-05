@@ -37,9 +37,10 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       MCP or an import, and a step it refuses is not saved. The id is what
       an exported pipeline and the `steps` field of the APIs carry.
 
-      A plugin runs in the phases listed for it. A body phase runs only
-      when the step's settings ask for it, and only on a body the proxy can
-      hold within the tenant's limits.
+      A plugin runs in the phases listed for it, and a step only in those
+      its settings ask for: a Rewrite or Transform step runs on the side its
+      `direction` names. A body phase runs only on a body the proxy can hold
+      within the tenant's limits.
 
       """ <> Enum.map_join(ReactiveProxy.Plugins.all(), "\n", &section/1)
   end

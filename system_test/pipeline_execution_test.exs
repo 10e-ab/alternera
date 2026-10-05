@@ -217,15 +217,15 @@ defmodule ReactiveProxy.SystemTest.PipelineExecutionTest do
       assert execution["summary"] != nil
       assert is_map(execution["summary"])
 
-      # The Request Transform step should be recorded with the transformations it ran
+      # The Rewrite step should be recorded with the transformations it ran
       transform_step =
-        Enum.find(execution["summary"]["steps"] || [], &(&1["plugin"] == "request_transform"))
+        Enum.find(execution["summary"]["steps"] || [], &(&1["plugin"] == "rewrite"))
 
       assert transform_step != nil,
              "expected a transform step in #{inspect(execution["summary"])}"
 
       assert transform_step["outcome"] == "applied"
-      assert length(get_in(transform_step, ["summary", "transformations"]) || []) == 2
+      assert length(get_in(transform_step, ["summary", "rewrites"]) || []) == 2
 
       delete_pipeline(tenant.id, pipeline.id, api_key)
     end

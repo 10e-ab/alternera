@@ -18,8 +18,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
       steps:
         Runner.prepare([
           %{
-            "plugin" => "response_transform",
-            "settings" => %{"transformations" => [transformation]}
+            "plugin" => "rewrite",
+            "settings" => %{"direction" => "response", "rewrites" => [transformation]}
           }
         ])
     }

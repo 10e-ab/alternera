@@ -3,16 +3,10 @@ defmodule ReactiveProxy.Pipelines.PipelineTransformationsTest do
 
   alias ReactiveProxy.Pipelines.Pipeline
 
-  # The transformations a pipeline's Request / Response Transform step holds.
-  defp request_transformations(pipeline), do: transformations(pipeline, "request_transform")
-  defp response_transformations(pipeline), do: transformations(pipeline, "response_transform")
-
-  defp transformations(pipeline, plugin) do
-    case Enum.find(pipeline.steps, &(&1["plugin"] == plugin)) do
-      nil -> []
-      step -> step["settings"]["transformations"] || []
-    end
-  end
+  # The transformations a pipeline's request / response Rewrite and
+  # Transform steps hold, in step order.
+  defdelegate request_transformations(pipeline), to: ReactiveProxy.PipelineFactory
+  defdelegate response_transformations(pipeline), to: ReactiveProxy.PipelineFactory
 
   describe "transformations persisted in a Transform step" do
     setup do

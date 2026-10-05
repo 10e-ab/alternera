@@ -56,9 +56,10 @@ curl -X POST "http://localhost:4000/api/json/tenants/{tenant_id}/pipelines" \
         ],
         "steps": [
           {
-            "plugin": "request_transform",
+            "plugin": "rewrite",
             "settings": {
-              "transformations": [
+              "direction": "request",
+              "rewrites": [
                 {"type": "rewrite_host", "target_host": "localhost:8112"}
               ]
             }
@@ -91,9 +92,10 @@ curl -X POST "http://localhost:4000/api/json/tenants/{tenant_id}/pipelines" \
         "labels": {"team": "payments"},
         "steps": [
           {
-            "plugin": "request_transform",
+            "plugin": "rewrite",
             "settings": {
-              "transformations": [
+              "direction": "request",
+              "rewrites": [
                 {"type": "rewrite_host", "target_host": "backend.internal:9000"},
                 {
                   "type": "headers",
@@ -105,10 +107,20 @@ curl -X POST "http://localhost:4000/api/json/tenants/{tenant_id}/pipelines" \
             }
           },
           {
-            "plugin": "response_transform",
+            "plugin": "rewrite",
             "settings": {
-              "transformations": [
+              "direction": "response",
+              "rewrites": [
                 {"type": "headers", "add": {"X-Served-By": "backend"}}
+              ]
+            }
+          },
+          {
+            "plugin": "transform",
+            "settings": {
+              "direction": "response",
+              "actions": [
+                {"action": "json_remove", "field": "internal_id"}
               ]
             }
           },
@@ -197,11 +209,11 @@ section Conditions, lists every type and operator.
 
 ## Plugins
 
-| Plugin id            | Settings |
-|----------------------|----------|
-| `request_transform`  | `transformations`: a list of `protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`, `rewrite`, `query` and `body` transformations |
-| `response_transform` | `transformations`: the same list form; the editor offers `headers` and `body` |
-| `configuration`      | `retry_policy`, `timeout_ms`, `protocol_preference` |
+| Plugin id       | Settings |
+|-----------------|----------|
+| `rewrite`       | `direction` (`request` or `response`, required) and `rewrites`: on the request a list of `protocol`, `rewrite_host`, `rewrite_url`, `url`, `headers`, `path`, `rewrite` and `query` rewrites (each naming its `type`), on the response `headers` only |
+| `transform`     | `direction` (`request` or `response`, required) and `actions`: a list of body actions (`replace`, `append`, `prepend`, `regex_replace`, `json_set`, `json_remove`, `json_merge`) with the fields each reads and no `type` |
+| `configuration` | `retry_policy`, `timeout_ms`, `protocol_preference` |
 
 ## Notes
 

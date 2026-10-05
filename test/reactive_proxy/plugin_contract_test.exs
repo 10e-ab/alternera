@@ -26,12 +26,21 @@ defmodule ReactiveProxy.PluginContractTest do
   defp cont?({:cont, %{}, %{} = extras}), do: Map.keys(extras) -- [:directives, :summary] == []
   defp cont?(_other), do: false
 
+  # Settings without content: no keys, or only a direction. Every plugin
+  # must accept at least one of them; each one it accepts is checked.
+  @bare_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}]
+
+  defp bare_opts(plugin) do
+    for settings <- @bare_settings, {:ok, opts} <- [call(plugin, :init, [settings])], do: opts
+  end
+
   test "the registry lists the built-in plugins" do
     ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
-    assert "request_transform" in ids
-    assert "response_transform" in ids
+    assert "rewrite" in ids
+    assert "transform" in ids
     assert "configuration" in ids
-    refute "transform" in ids
+    refute "request_transform" in ids
+    refute "response_transform" in ids
   end
 
   test "plugin ids are unique" do
@@ -58,10 +67,13 @@ defmodule ReactiveProxy.PluginContractTest do
         assert is_nil(meta.feature) or is_atom(meta.feature)
       end
 
-      test "empty settings prepare into plain data that survives a round trip through source" do
-        assert {:ok, opts} = call(@plugin, :init, [%{}])
-        source = inspect(opts, limit: :infinity, printable_limit: :infinity)
-        assert {^opts, _binding} = Code.eval_string(source)
+      test "bare settings prepare into plain data that survives a round trip through source" do
+        assert [_ | _] = all = bare_opts(@plugin)
+
+        for opts <- all do
+          source = inspect(opts, limit: :infinity, printable_limit: :infinity)
+          assert {^opts, _binding} = Code.eval_string(source)
+        end
       end
 
       test "garbage settings are refused with messages, never a raise" do
@@ -71,37 +83,42 @@ defmodule ReactiveProxy.PluginContractTest do
         end
       end
 
-      test "requirements name only the optional phases" do
-        {:ok, opts} = call(@plugin, :init, [%{}])
-
-        assert call(@plugin, :requirements, [opts]) -- [:response, :request_body, :response_body] ==
-                 []
+      test "requirements name only phases the plugin exports" do
+        for opts <- bare_opts(@plugin), phase <- call(@plugin, :requirements, [opts]) do
+          assert phase in [:request, :response, :request_body, :response_body]
+          assert function_exported?(@plugin, phase, 3)
+        end
       end
 
       test "each exported phase returns the declared shape" do
-        {:ok, opts} = call(@plugin, :init, [%{}])
-        request = %{method: "GET", host: "example.com", url: "http://example.com/", headers: %{}}
-
-        if function_exported?(@plugin, :request, 3) do
-          assert cont?(call(@plugin, :request, [request, opts, @context]))
-        end
-
-        if function_exported?(@plugin, :response, 3) do
-          response = %{status: 200, headers: %{}, body: ""}
-          assert cont?(call(@plugin, :response, [response, opts, %{@context | phase: :response}]))
-        end
-
-        for {phase, fun} <- [request_body: :request_body, response_body: :response_body],
-            function_exported?(@plugin, fun, 3) do
-          result = apply(@plugin, fun, ["body", opts, %{@context | phase: phase}])
-          assert match?({:ok, b, %{}} when is_binary(b), result) or match?({:skip, _}, result)
-        end
+        for opts <- bare_opts(@plugin), do: phases_return_declared_shapes(@plugin, opts)
       end
 
       test "names an editor module and describes a step" do
         assert is_atom(call(@plugin, :editor, []))
         assert is_binary(call(@plugin, :describe, [%{}]))
       end
+    end
+  end
+
+  # A phase is called whether or not the settings ask for it: each must
+  # keep the contract either way.
+  defp phases_return_declared_shapes(plugin, opts) do
+    request = %{method: "GET", host: "example.com", url: "http://example.com/", headers: %{}}
+
+    if function_exported?(plugin, :request, 3) do
+      assert cont?(call(plugin, :request, [request, opts, @context]))
+    end
+
+    if function_exported?(plugin, :response, 3) do
+      response = %{status: 200, headers: %{}, body: ""}
+      assert cont?(call(plugin, :response, [response, opts, %{@context | phase: :response}]))
+    end
+
+    for {phase, fun} <- [request_body: :request_body, response_body: :response_body],
+        function_exported?(plugin, fun, 3) do
+      result = apply(plugin, fun, ["body", opts, %{@context | phase: phase}])
+      assert match?({:ok, b, %{}} when is_binary(b), result) or match?({:skip, _}, result)
     end
   end
 end

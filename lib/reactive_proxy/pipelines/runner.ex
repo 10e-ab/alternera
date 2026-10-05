@@ -15,9 +15,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   an `init/1` that raised, threw or exited — logged, never re-raised, so
   one plugin cannot stop a cache fill or a compile).
   Everything a request would otherwise work out per step is worked out
-  here: the plugin's licence `feature`, the `context` each phase the plugin
-  exports is called with, and the phases its `requirements/1` name
-  (`needs`). The compiler embeds the result as a literal, so the request
+  here: the plugin's licence `feature`, the phases the step runs in
+  (`needs`: those its `requirements/1` name that the plugin exports) and
+  the `context` each of them is called with. The compiler embeds the result as a literal, so the request
   path builds none of it.
 
   In every phase steps run in list order. For each step the runner:
@@ -25,6 +25,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     * skips it as `:unavailable` when it has an `error`;
     * skips it as `:unlicensed` when its plugin's feature is not enabled
       (asked on every run, so a licence change applies to the next request);
+    * skips it as `:skipped` in the request phase when it does not run
+      there (a Rewrite step on the response, a Transform step); the later
+      phases only visit the steps that run in them;
     * otherwise calls the phase, catching everything. A raise, a throw, an
       exit or a result outside the contract (including the reserved
       `{:halt, …}`) is logged with the pipeline, the step and the exchange,
@@ -138,6 +141,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       case module.init(settings) do
         {:ok, opts} ->
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
+          needs = Enum.filter(module.requirements(opts), &(&1 in exported))
 
           %{
             plugin: id,
@@ -145,8 +149,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
             feature: feature,
             opts: opts,
             error: nil,
-            contexts: Map.new(exported, &{&1, context(identity, index, &1)}),
-            needs: Enum.filter(module.requirements(opts), &(&1 in exported))
+            contexts: Map.new(needs, &{&1, context(identity, index, &1)}),
+            needs: needs
           }
 
         {:error, messages} ->
@@ -376,15 +380,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  # The context prepared for `phase`, or nil when the plugin does not
-  # export it. A step built by hand (not by `prepare/2`) has its context
-  # worked out here.
+  # The context prepared for `phase`, or nil when the step does not run in
+  # it. A step built by hand (not by `prepare/2`) has its context worked
+  # out here.
   defp step_context(%{contexts: contexts}, phase, _pipeline, _index),
     do: Map.get(contexts, phase)
 
-  defp step_context(%{module: module}, phase, pipeline, index) do
-    if function_exported?(module, phase, 3),
-      do: context(pipeline_identity(pipeline), index, phase)
+  defp step_context(step, phase, pipeline, index) do
+    if asks_for?(step, phase), do: context(pipeline_identity(pipeline), index, phase)
   end
 
   # The plugin's feature is read at prepare time, so a step whose plugin has

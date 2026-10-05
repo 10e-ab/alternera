@@ -166,7 +166,7 @@ defmodule ReactiveProxy.Mcp do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and transformations.
+      Returns the full pipeline details including conditions and steps.
       """
     end
 
@@ -177,7 +177,7 @@ defmodule ReactiveProxy.Mcp do
       Host pattern: Use "^.*example\\.com.*$" (regex) or "*example.com*" (glob)
 
       Conditions: [{"type": "path", "operator": "equals", "pattern": "/test"}]
-      Steps: [{"plugin": "request_transform", "settings": {"transformations": [{"type": "headers", "add": {"X-Custom": "value"}}]}}]
+      Steps: [{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Custom": "value"}}]}}]
 
       See create_pipeline action for full format documentation.
       """

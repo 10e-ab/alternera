@@ -1,16 +1,19 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   @moduledoc """
-  Editor for a Request Transform or Response Transform step's settings
-  (`ReactiveProxy.Plugins.RequestTransform`,
-  `ReactiveProxy.Plugins.ResponseTransform`), mounted by the pipeline editor
-  once per step. Both plugins use it; the step's `plugin` id says which side
-  it edits.
+  Editor for a Rewrite or Transform step's settings
+  (`ReactiveProxy.Plugins.Rewrite`, `ReactiveProxy.Plugins.Transform`),
+  mounted by the pipeline editor once per step. Both plugins use it; the
+  step's `plugin` id says which transformation types it offers (head ones
+  for Rewrite, body ones for Transform) and `settings["direction"]` which
+  side it edits.
 
-  It edits `settings["transformations"]`, one side's list of
-  transformations in their stored form, and hands every change to the
-  pipeline editor with `PipelinesLive.Editor.notify_step_settings_changed/2`
-  as `%{"transformations" => list}`. Rows are addressed by their position in
-  the list.
+  It edits `settings["direction"]` (a select) and the step's list in its
+  stored form, `settings["rewrites"]` for Rewrite and `settings["actions"]`
+  (body actions without a `type`) for Transform, and
+  hands every change to the pipeline editor with
+  `PipelinesLive.Editor.notify_step_settings_changed/2` as
+  `%{"direction" => side, key => list}`. Rows are addressed by their
+  position in the list.
 
   Assigns from the pipeline editor: `id`, `index` (the step's position, which
   every DOM id and input name here starts from: `pipeline-step-<index>-…`),
@@ -23,8 +26,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   Every text field reports as it is typed: its own `phx-change` (`change`,
   debounced 300 ms) inside the pipeline editor's form, whose payload names
   the field that changed in `_target`. A field's value is the text as typed,
-  so the server never rewrites it under the caret. A body row's action
-  select reports through `body_action`, a radio through `update`.
+  so the server never rewrites it under the caret. A radio reports
+  through `update`.
+
+  A Transform step's picker lists the body actions themselves; choosing
+  one adds an action of that kind with its fields empty, labelled with the
+  action's name. Changing an action's kind is a remove and an add.
 
   A headers or query row edits its `add`, `modify` and `remove` as one input
   row per entry (a name and a value; a name alone for `remove`), added with
@@ -43,7 +50,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   use ReactiveProxyWeb, :live_component
   require Logger
 
-  alias ReactiveProxy.Plugins.Transform
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.Editor
 
@@ -78,7 +84,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   @impl true
   def update(assigns, socket) do
     tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
-    plugin = assigns[:plugin] || socket.assigns[:plugin]
 
     socket =
       socket
@@ -88,9 +93,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign_new(:local_error, fn -> nil end)
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
-      |> assign_new(:json_bodies, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
-      |> assign(:side, side_for(plugin))
+      |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
       # Read on every update: the note under the list follows the tenant
       # setting, and both reads are settings-cache lookups.
@@ -100,17 +104,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     {:ok, socket}
   end
 
-  defp side_for("request_transform"), do: "request"
-  defp side_for("response_transform"), do: "response"
+  # The side the step works on. A step without a valid direction (refused
+  # on save) is shown as a request step until one is picked.
+  defp side_for(%{"direction" => direction}) when direction in ["request", "response"],
+    do: direction
 
-  defp side_for(plugin) do
-    Logger.error(
-      "TransformEditor mounted for plugin #{inspect(plugin)}, which is neither " <>
-        "request_transform nor response_transform; editing it as a request transform"
-    )
-
-    "request"
-  end
+  defp side_for(_settings), do: "request"
 
   @impl true
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
@@ -121,7 +120,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     {:noreply, socket}
   end
 
-  # The "Add transformation..." picker. The change carries the form's
+  # The direction select. The change carries the form's inputs; the select
+  # is named after this step. The rows are kept: a row the new direction
+  # does not take is refused when the pipeline is saved.
+  def handle_event("direction", params, socket) do
+    case Map.get(params, "#{socket.assigns.prefix}-direction") do
+      direction when direction in ["request", "response"] ->
+        settings =
+          (socket.assigns.settings || %{})
+          |> Map.put("direction", direction)
+          |> Map.put_new(list_key(socket.assigns.plugin), [])
+
+        Editor.notify_step_settings_changed(socket.assigns, settings)
+
+        {:noreply,
+         socket
+         |> assign(:settings, settings)
+         |> assign(:side, direction)
+         |> assign(:entries, %{})}
+
+      other ->
+        Logger.warning("TransformEditor ignored a direction change to #{inspect(other)}")
+        {:noreply, socket}
+    end
+  end
+
+  # The "Add rewrite..." / "Add action..." picker. The change carries the form's
   # inputs; the picker is named after this step and side.
   def handle_event("add", params, socket) do
     case Map.get(params, "#{socket.assigns.prefix}-add-#{socket.assigns.side}") do
@@ -150,31 +174,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     change_row(socket, row, &Map.put(&1, field, value))
   end
 
-  # A body row's action select names itself `<prefix>-<side>-<row>-action`:
-  # a change event carries the form's inputs, not phx-value-* attributes, so
-  # `_target` says which row changed.
-  def handle_event("body_action", %{"_target" => [name]} = params, socket)
-      when is_map_key(params, name) do
-    prefix = "#{socket.assigns.prefix}-#{socket.assigns.side}-"
-
-    with true <- String.starts_with?(name, prefix),
-         [row, "action"] <- name |> String.replace_prefix(prefix, "") |> String.split("-") do
-      action = Map.fetch!(params, name)
-      change_row(socket, row, &switch_body_action(&1, action))
-    else
-      _ ->
-        Logger.warning("TransformEditor ignored a body action change: #{inspect(params)}")
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("body_action", params, socket) do
-    Logger.warning("TransformEditor ignored a body action change: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
   def handle_event("remove", %{"row" => row}, socket) do
-    list = transformations(socket.assigns.settings)
+    list = transformations(socket.assigns)
 
     case parse_row(row, list) do
       {:ok, at} -> socket |> shift_entries(at) |> changed(List.delete_at(list, at))
@@ -263,8 +264,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     {:noreply, socket}
   end
 
-  defp add(socket, "host") when socket.assigns.side == "request" do
-    list = transformations(socket.assigns.settings)
+  defp add(socket, "host")
+       when socket.assigns.plugin == "rewrite" and socket.assigns.side == "request" do
+    list = transformations(socket.assigns)
 
     if Enum.any?(list, &(&1["type"] == "rewrite_host")) do
       {:noreply, assign(socket, :local_error, "Only one host rewrite is allowed per step")}
@@ -276,10 +278,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp add(socket, type) do
     side = socket.assigns.side
 
-    if type in Enum.map(types(side), &elem(&1, 1)) do
+    if type in Enum.map(types(socket.assigns.plugin, side), &elem(&1, 1)) do
       changed(
         socket,
-        transformations(socket.assigns.settings) ++ [new_row(type, json_body?(socket))]
+        transformations(socket.assigns) ++ [new_row(type)]
       )
     else
       Logger.warning(
@@ -291,7 +293,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   end
 
   defp change_row(socket, row, fun) do
-    list = transformations(socket.assigns.settings)
+    list = transformations(socket.assigns)
 
     case parse_row(row, list) do
       {:ok, at} -> changed(socket, List.update_at(list, at, fun))
@@ -316,7 +318,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # entry that is not there. The new rows are kept as typed and the stored
   # value derived from them.
   defp edit_entries(socket, row, list, fun) do
-    rows = transformations(socket.assigns.settings)
+    rows = transformations(socket.assigns)
 
     with {:ok, at} <- parse_row(row, rows),
          %{"type" => type} = transformation when type in @entry_types <- Enum.at(rows, at),
@@ -425,24 +427,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # keystroke that leaves the stored value as it was (an input row without
   # a name yet) does not re-run the preview.
   defp changed(socket, list) do
-    if list == transformations(socket.assigns.settings) and
-         Map.has_key?(socket.assigns.settings || %{}, "transformations") do
+    key = list_key(socket.assigns.plugin)
+
+    if list == transformations(socket.assigns) and
+         Map.has_key?(socket.assigns.settings || %{}, key) do
       {:noreply, assign(socket, :local_error, nil)}
     else
-      settings = %{"transformations" => list}
+      settings = %{"direction" => socket.assigns.side, key => list}
       Editor.notify_step_settings_changed(socket.assigns, settings)
       {:noreply, socket |> assign(:settings, settings) |> assign(:local_error, nil)}
     end
   end
 
-  defp transformations(settings) when is_map(settings) do
-    case Map.get(settings, "transformations") do
+  # The stored key of the step's list.
+  defp list_key("transform"), do: "actions"
+  defp list_key(_plugin), do: "rewrites"
+
+  # The list's heading and its picker's prompt. The direction select in
+  # front of them already names the side.
+  defp list_label("transform"), do: {"Actions", "Add action..."}
+  defp list_label(_plugin), do: {"Rewrites", "Add rewrite..."}
+
+  defp transformations(%{settings: settings, plugin: plugin}) when is_map(settings) do
+    case Map.get(settings, list_key(plugin)) do
       list when is_list(list) -> list
       _ -> []
     end
   end
 
   defp transformations(_settings), do: []
+
+  # The rows as rendered: a Transform step's entries carry no `type` (they
+  # are all body actions), so they are shown as body rows. Only the
+  # rendering sees the added `type`; what is stored never has it.
+  defp display_rows("transform", rows), do: Enum.map(rows, &Map.put(&1, "type", "body"))
+  defp display_rows(_plugin, rows), do: rows
 
   # A removed row takes its input rows with it; the rows after it move up
   # one.
@@ -465,46 +484,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp new_row("headers"),
     do: %{"type" => "headers", "add" => %{}, "remove" => [], "modify" => %{}}
 
-  # A body transformation starts as what is most likely wanted for the
-  # recorded body of this side: JSON set for a JSON body, Append otherwise
-  # (and without a source exchange).
-  defp new_row("body", true),
-    do: %{"type" => "body", "action" => "json_set", "field" => "", "value" => ""}
-
-  defp new_row("body", _json?), do: %{"type" => "body", "action" => "append", "value" => ""}
-  defp new_row(type, _json?), do: new_row(type)
-
-  defp json_body?(socket) do
-    side = if socket.assigns.side == "response", do: :response, else: :request
-    Map.get(socket.assigns[:json_bodies] || %{}, side, false)
+  # A Transform step's entry: the chosen body action, without a `type`,
+  # with the fields it reads empty.
+  defp new_row(action) do
+    action |> body_action_fields() |> Map.new(&{&1, ""}) |> Map.put("action", action)
   end
 
-  # The "Add transformation..." picker of each side. A response has no
+  # The "Add rewrite..." / "Add action..." picker of each plugin and side: a Rewrite
+  # step changes the head, a Transform step the body. A response has no
   # host, path or query of its own to rewrite.
-  defp types("request") do
+  defp types("rewrite", "request") do
     [
       {"Protocol Rewrite", "protocol"},
       {"Host Rewrite", "host"},
       {"Header Manipulation", "headers"},
       {"Path Transformation", "path"},
-      {"Query Parameters", "query"},
-      {"Body", "body"}
+      {"Query Parameters", "query"}
     ]
   end
 
-  defp types("response") do
-    [
-      {"Header Manipulation", "headers"},
-      {"Body", "body"}
-    ]
+  defp types("rewrite", "response"), do: [{"Header Manipulation", "headers"}]
+
+  defp types("transform", _side),
+    do: Enum.map(@body_actions, fn {action, label, _fields} -> {label, action} end)
+
+  defp types(plugin, _side) do
+    Logger.error("TransformEditor mounted for plugin #{inspect(plugin)}; it offers no types")
+    []
   end
-
-  # The label in the picker: a body transformation says what choosing it
-  # costs before it is chosen, as body conditions do.
-  defp picker_label(label, "body"), do: label <> " (holds the body in memory)"
-  defp picker_label(label, _type), do: label
-
-  defp body_actions, do: Enum.map(@body_actions, fn {action, label, _} -> {action, label} end)
 
   defp body_action_fields(action) do
     case List.keyfind(@body_actions, action, 0) do
@@ -513,18 +520,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     end
   end
 
-  # Keeps the fields the new action reads (an empty string for one it did
-  # not have) and drops the rest, so a saved transformation carries only
-  # what its action uses.
-  defp switch_body_action(transformation, action) do
-    fields =
-      Map.new(body_action_fields(action), fn field ->
-        {field, Map.get(transformation, field, "")}
-      end)
-
-    Map.merge(%{"type" => "body", "action" => action}, fields)
+  # A body action is labelled with its action's name.
+  defp row_label(%{"type" => "body", "action" => action}) do
+    case List.keyfind(@body_actions, action, 0) do
+      {_action, label, _fields} -> label
+      nil -> to_string(action || "Action")
+    end
   end
 
+  defp row_label(%{"type" => type}), do: row_label(type)
+  defp row_label(%{}), do: row_label(nil)
   defp row_label("protocol"), do: "Protocol Rewrite"
   defp row_label("rewrite_host"), do: "Host Rewrite"
   defp row_label("headers"), do: "Headers"
@@ -546,7 +551,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
     assigns =
       assigns
-      |> assign(:rows, transformations(assigns.settings))
+      |> assign(:rows, display_rows(assigns.plugin, transformations(assigns)))
       |> assign(:paths_json, if(paths != [], do: Jason.encode!(paths)))
       |> assign(:name_hints_by_type, %{
         "headers" => name_hint(header_hints, :ignore_case),
@@ -566,20 +571,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
       <div>
         <div class="flex items-center justify-between mb-2">
-          <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300">
-            {if @side == "request", do: "Request Transformations", else: "Response Transformations"}
-          </h5>
+          <div class="flex items-center gap-2">
+            <select
+              id={"#{@prefix}-direction"}
+              name={"#{@prefix}-direction"}
+              phx-change="direction"
+              phx-target={@myself}
+              aria-label="Direction"
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="request" selected={@side == "request"}>Request</option>
+              <option value="response" selected={@side == "response"}>Response</option>
+            </select>
+            <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300">
+              {elem(list_label(@plugin), 0)}
+            </h5>
+          </div>
           <select
             id={"#{@prefix}-add-#{@side}"}
             name={"#{@prefix}-add-#{@side}"}
             phx-change="add"
             phx-target={@myself}
-            aria-label={"Add #{@side} transformation"}
+            aria-label={elem(list_label(@plugin), 1)}
             class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
-            <option value="" selected>Add transformation...</option>
-            <option :for={{label, value} <- types(@side)} value={value}>
-              {picker_label(label, value)}
+            <option value="" selected>{elem(list_label(@plugin), 1)}</option>
+            <option :for={{label, value} <- types(@plugin, @side)} value={value}>
+              {label}
             </option>
           </select>
         </div>
@@ -594,7 +612,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
           >
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                {row_label(transformation["type"])}
+                {row_label(transformation)}
               </span>
               <button
                 type="button"
@@ -791,7 +809,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     """
   end
 
-  # The inputs of one body transformation row: the action select, then the
+  # The inputs of one body action row (its label names the action): the
   # fields that action reads. The JSON field offers the source exchange's
   # JSON paths on this side, when there are any.
   defp row_fields(%{transformation: %{"type" => "body"}} = assigns) do
@@ -804,18 +822,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
     ~H"""
     <div class="space-y-2">
-      <select
-        id={"#{@id_prefix}-action"}
-        name={"#{@id_prefix}-action"}
-        aria-label="Body transformation action"
-        phx-change="body_action"
-        phx-target={@target}
-        class={@input_class}
-      >
-        <option :for={{value, label} <- body_actions()} value={value} selected={value == @action}>
-          {label}
-        </option>
-      </select>
       <%!-- The JSON paths of the source exchange's body on this side (key
            names only, never values) are offered by the SuggestInput hook
            in a list under the input's left edge. The hook builds that list
@@ -1042,8 +1048,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
 
   @doc """
-  The one note under a Request or Response Transform step's list when the
-  step has a body transformation: that it is skipped while the tenant has
+  The one note under a Transform step's list when the step has a body
+  transformation: that it is skipped while the tenant has
   body transformations off, or what applying it costs, and which bodies go
   through untouched, while it is on. Renders nothing without a body
   transformation. Every DOM id starts with `id_prefix`
@@ -1061,7 +1067,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       assign(
         assigns,
         :body?,
-        Enum.any?(assigns.transformations, &Transform.Body.body_transformation?/1)
+        Enum.any?(assigns.transformations, &(Map.get(&1, "type") == "body"))
       )
 
     ~H"""
@@ -1081,7 +1087,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         </div>
         <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
           <p class="font-medium">
-            Body transformations are off for this tenant, so this step's body transformations are skipped; its other transformations still apply.
+            Body transformations are off for this tenant, so this step's body transformations are skipped.
           </p>
           <p>
             Turn on

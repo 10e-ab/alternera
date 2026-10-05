@@ -82,7 +82,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
     steps = [
       %{
-        "plugin" => "request_transform",
+        "plugin" => "rewrite",
         "outcome" => "applied",
         "summary" => %{
           "transformations" => [%{"type" => "headers", "add" => %{"X-Env" => "staging"}}]
@@ -126,10 +126,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
         }
       })
 
-    # A body-only Response Transform: no request phase (`skipped`), no
+    # A Transform step on the response: no request phase (`skipped`), no
     # response head phase; its body outcome is the pipeline's
     # `summary.body.response`.
-    steps = [%{"plugin" => "response_transform", "outcome" => "skipped", "summary" => %{}}]
+    steps = [%{"plugin" => "transform", "outcome" => "skipped", "summary" => %{}}]
 
     doc =
       render_modal(exchange, [
@@ -173,7 +173,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
   end
 
   test "an exchange without an original head still shows the URL the executions recorded" do
-    steps = [%{"plugin" => "request_transform", "outcome" => "applied", "summary" => %{}}]
+    steps = [%{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}]
 
     executions = [
       %{
@@ -200,7 +200,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
     steps = [
       %{
-        "plugin" => "response_transform",
+        "plugin" => "rewrite",
         "outcome" => "skipped",
         "summary" => %{},
         "response" => %{
@@ -259,14 +259,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
   test "a step's badge is failed when any phase failed, whichever shape records the body" do
     steps = [
-      %{"plugin" => "response_transform", "outcome" => "skipped", "summary" => %{}},
+      %{"plugin" => "transform", "outcome" => "skipped", "summary" => %{}},
       %{
-        "plugin" => "response_transform",
+        "plugin" => "transform",
         "outcome" => "skipped",
         "summary" => %{},
         "response_body" => %{"outcome" => "failed", "error" => "boom"}
       },
-      %{"plugin" => "request_transform", "outcome" => "skipped", "summary" => %{}}
+      %{"plugin" => "rewrite", "outcome" => "skipped", "summary" => %{}}
     ]
 
     doc =

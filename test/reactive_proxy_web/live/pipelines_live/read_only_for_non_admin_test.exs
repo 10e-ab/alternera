@@ -283,7 +283,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
               {"update_label_value", %{"key" => "team", "value" => "other"}},
               {"add_condition", %{"condition_type" => "path"}},
               {"remove_condition", %{"key" => "item_0"}},
-              {"add_step", %{"step_plugin" => "request_transform"}},
+              {"add_step", %{"step_plugin" => "rewrite"}},
               {"move_step", %{"index" => "0", "direction" => "down"}},
               {"remove_step", %{"index" => "0"}}
             ] do
