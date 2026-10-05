@@ -155,6 +155,88 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsRowChangesTest do
     refute has_element?(view, "#pipeline-execution-actions-#{exec.id} a", "View Exchange")
   end
 
+  test "a body transformation shows each side's outcome; the bodies are in the changes", ctx do
+    before = ~s({"note": "before-marker"})
+    after_pipelines = ~s({"note": "after-marker"})
+
+    ex =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        method: "POST",
+        url: @transformed,
+        status_code: 200,
+        response_time_us: 1_000,
+        client_ip: "127.0.0.1",
+        client_protocol: "HTTP/1.1",
+        upstream_protocol: "HTTP/1.1",
+        direction: :forward,
+        request_headers: %{"content-type" => "application/json"},
+        response_headers: %{},
+        query_params: %{},
+        request_storage_type: :inline_text,
+        request_text_body: before,
+        request_body_size: byte_size(before),
+        request_content_type: "application/json",
+        response_body_size: 0,
+        requested_at: DateTime.utc_now(),
+        responded_at: DateTime.utc_now()
+      })
+      |> Ash.Changeset.force_change_attribute(:rewritten_bodies, %{
+        "request" => %{
+          "size" => byte_size(after_pipelines),
+          "content_type" => "application/json",
+          "storage_type" => "inline_text",
+          "text" => after_pipelines
+        }
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    exec =
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        pipeline_id: ctx.pipeline.id,
+        exchange_id: ex.id,
+        method: "POST",
+        original_url: @transformed,
+        transformed_url: @transformed,
+        conditions_matched: true,
+        summary: %{
+          "body" => %{
+            "request" => %{
+              "status" => "applied",
+              "skipped" => [%{"action" => "replace", "reason" => "pattern does not compile"}]
+            },
+            "response" => %{"status" => "skipped", "reason" => "body over the cap"}
+          }
+        },
+        execution_time_us: 900,
+        success: true
+      })
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+    view = open_row(ctx.conn, exec.id)
+    base = "#body-transformation-#{exec.id}"
+
+    # Left: what the body transformation did on each side.
+    request = view |> element("#{base}-request") |> render()
+    assert request =~ "applied"
+    assert request =~ "skipped replace: pattern does not compile"
+
+    response = view |> element("#{base}-response") |> render()
+    assert response =~ "skipped"
+    assert response =~ "body over the cap"
+
+    # The outcome carries no body toggle of its own: the bodies before and
+    # after are in the changes beside it.
+    refute has_element?(view, "#{base} button")
+
+    body = "#pipeline-changes-#{exec.id}-request-body"
+    assert has_element?(view, "#{body}[data-changed='true']")
+    assert view |> element(body) |> render() =~ "after-marker"
+  end
+
   test "a row expanded from the URL reads its changes on load", ctx do
     ex = exchange(ctx.tenant)
     exec = execution(ctx, ex.id)

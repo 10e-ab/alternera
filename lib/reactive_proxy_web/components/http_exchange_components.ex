@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
@@ -40,7 +41,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # http_exchange_details/1 below enumerates the same names (macro components
   # forbid interpolation, so the selectors can't be generated from this list)
   # and must be kept in sync by hand.
-  @details_groups ~w(request response client transport req_content timing resp_content)
+  @details_groups ~w(request response client transport test_execution req_content timing pipelines resp_content)
 
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
   def details_groups, do: @details_groups
@@ -600,8 +601,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     [data-collapsed-groups~="response"] [data-details-group-content="response"],
     [data-collapsed-groups~="client"] [data-details-group-content="client"],
     [data-collapsed-groups~="transport"] [data-details-group-content="transport"],
+    [data-collapsed-groups~="test_execution"] [data-details-group-content="test_execution"],
     [data-collapsed-groups~="req_content"] [data-details-group-content="req_content"],
     [data-collapsed-groups~="timing"] [data-details-group-content="timing"],
+    [data-collapsed-groups~="pipelines"] [data-details-group-content="pipelines"],
     [data-collapsed-groups~="resp_content"] [data-details-group-content="resp_content"] {
       display: none;
     }
@@ -610,8 +613,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     [data-collapsed-groups~="response"] [data-details-group-chevron="response"],
     [data-collapsed-groups~="client"] [data-details-group-chevron="client"],
     [data-collapsed-groups~="transport"] [data-details-group-chevron="transport"],
+    [data-collapsed-groups~="test_execution"] [data-details-group-chevron="test_execution"],
     [data-collapsed-groups~="req_content"] [data-details-group-chevron="req_content"],
     [data-collapsed-groups~="timing"] [data-details-group-chevron="timing"],
+    [data-collapsed-groups~="pipelines"] [data-details-group-chevron="pipelines"],
     [data-collapsed-groups~="resp_content"] [data-details-group-chevron="resp_content"] {
       transform: rotate(-90deg);
     }</style>
@@ -833,139 +838,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             tenant_id={@tenant_id}
             peek={@peek}
             return_to={@return_to}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
           />
-
-          <!-- Applied Pipelines Section with Metrics -->
-          <% pipelines_applied = Map.get(@full_exchange, :pipelines_applied, false)
-          applied_pipelines_info = get_applied_pipelines_info(@full_exchange, @tenant_id)
-
-          # Get pipeline evaluation metrics
-          pipeline_mode =
-            case Map.get(@full_exchange, :pipeline_evaluation_mode) do
-              %Ash.NotLoaded{} -> nil
-              nil -> nil
-              mode -> normalize_pipeline_mode(mode)
-            end
-
-          pipeline_time =
-            case Map.get(@full_exchange, :pipeline_evaluation_time_us) do
-              %Ash.NotLoaded{} -> nil
-              nil -> nil
-              time -> time
-            end
-
-          compiled_pipelines_version =
-            case Map.get(@full_exchange, :compiled_pipelines_version) do
-              %Ash.NotLoaded{} -> nil
-              nil -> nil
-              version -> version
-            end
-
-          show_pipelines = pipelines_applied && not Enum.empty?(applied_pipelines_info) %>
-          <%= if show_pipelines do %>
-            <div>
-              <div class="flex items-center gap-4 mb-1">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Applied Pipelines:
-                </span>
-                <%= if pipeline_mode do %>
-                  <div class="flex items-center gap-3 text-xs">
-                    <span class={[
-                      "px-2 py-0.5 rounded-full font-medium",
-                      pipeline_mode == :compiled &&
-                        "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
-                      pipeline_mode == :interpreted &&
-                        "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
-                    ]}>
-                      {pipeline_mode |> pipeline_mode_label() |> String.upcase()}
-                    </span>
-                    <%!-- Same quantity as the table's Pipelines badge and as the
-                          executions view's Execution Time: the whole engine
-                          window for this request. Labelled here because a
-                          bare duration next to a mode badge reads as
-                          "matching time" and invites comparing it with the
-                          per-pipeline number. --%>
-                    <%= if pipeline_time do %>
-                      <span class="text-gray-500 dark:text-gray-300">
-                        {format_evaluation_time(pipeline_time)} total pipeline engine time
-                      </span>
-                    <% end %>
-                    <%= if compiled_pipelines_version do %>
-                      <span class="text-gray-500 dark:text-gray-300">
-                        v{compiled_pipelines_version}
-                      </span>
-                    <% end %>
-                  </div>
-                <% end %>
-                <button
-                  type="button"
-                  id={"show-pipeline-executions-#{@full_exchange.id}"}
-                  phx-click="show_pipeline_executions"
-                  phx-value-exchange-id={@full_exchange.id}
-                  phx-target={@target}
-                  data-no-expand
-                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-                >
-                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-                </button>
-              </div>
-              <div class="mt-1">
-                <ul class="space-y-2">
-                  <%= for pipeline_info <- applied_pipelines_info do %>
-                    <li>
-                      <div class="flex items-center gap-2">
-                        <.icon
-                          name="hero-cog-8-tooth"
-                          class="w-3.5 h-3.5 text-gray-600 dark:text-gray-300 flex-shrink-0"
-                        />
-                        <span class={[
-                          "text-sm",
-                          if(pipeline_info.id,
-                            do: "text-gray-700 dark:text-gray-300",
-                            else: "text-gray-600 dark:text-gray-300"
-                          )
-                        ]}>
-                          {pipeline_info.name}
-                        </span>
-                      </div>
-                      <div :if={pipeline_info.id} class="mt-0.5 ml-5">
-                        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
-                          Pipeline ID:
-                        </span>
-                        <div class="mt-0.5 flex items-center gap-2">
-                          <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
-                            {pipeline_info.id}
-                          </code>
-                          <button
-                            type="button"
-                            phx-hook="CopyContent"
-                            id={"copy-pipeline-id-expanded-#{pipeline_info.id}-#{@full_exchange.id}"}
-                            data-copy-text={pipeline_info.id}
-                            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                            title="Copy pipeline ID to clipboard"
-                          >
-                            <.icon name="hero-clipboard-document" class="w-3 h-3" />
-                          </button>
-                          <%!-- Rendered inside a stream row, whose markup is
-                                frozen at insert time: data-return-to-current
-                                refreshes return_to at click time. --%>
-                          <.link
-                            navigate={
-                              build_edit_link("/pipelines/#{pipeline_info.id}/edit", @return_to)
-                            }
-                            data-return-to-current
-                            class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-                          >
-                            <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
-                          </.link>
-                        </div>
-                      </div>
-                    </li>
-                  <% end %>
-                </ul>
-              </div>
-            </div>
-          <% end %>
 
           <.details_subsection
             title="Request Content"
@@ -1049,7 +924,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               peek_ref={@peek && http_peek_ref(@full_exchange, "query_param")}
             />
 
-            <%!-- With a body a pipeline rewrote, an "As sent" / "After pipelines"
+            <%!-- With a body a pipeline rewrote, an "After pipelines" / "Before pipelines"
                   switch; otherwise the plain body. --%>
             <.exchange_body_versions
               exchange={@full_exchange}
@@ -1173,6 +1048,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               />
             </.details_subsection>
 
+            <%!-- What the pipelines did to this exchange: the pipelines
+                  that applied and, under them, the Changes view. Response
+                  side, because most of what a pipeline changes is read
+                  against what came back. --%>
+            <.applied_pipelines
+              exchange={@full_exchange}
+              tenant_id={@tenant_id}
+              return_to={@return_to}
+              target={@target}
+              toggle_event={@group_toggle_event}
+              toggle_target={@group_toggle_target}
+            />
+
             <.details_subsection
               title="Response Content"
               id={"resp-content-#{@response.id || @request.id}"}
@@ -1255,10 +1143,171 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               Map.get(@full_exchange, :termination)
             )}).
           </p>
+
+          <%!-- No response: the request side may still have been changed. --%>
+          <.applied_pipelines
+            :if={!@response}
+            exchange={@full_exchange}
+            tenant_id={@tenant_id}
+            return_to={@return_to}
+            target={@target}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+          />
         </.details_section>
       </.details_grid>
     <% end %>
     """
+  end
+
+  attr :exchange, :map, required: true
+  attr :tenant_id, :string, default: nil
+  attr :return_to, :string, default: nil
+  attr :target, :any, default: nil
+  attr :toggle_event, :string, default: nil
+  attr :toggle_target, :any, default: nil
+
+  # The collapsible Pipelines group of an expanded exchange: the pipelines
+  # that applied (mode, engine time, a Show link to the Pipeline Executions
+  # modal, each pipeline with its id and an Edit link), then what they
+  # changed (`ExchangeChanges.changes/1`, with a plain sub-label: the group
+  # header already names the section).
+  # The changes are computed by the LiveView when it loads the expanded row
+  # (`ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges`) and arrive as
+  # the row's `:pipeline_changes`; nil draws no Changes panel.
+  defp applied_pipelines(assigns) do
+    exchange = assigns.exchange
+    info = get_applied_pipelines_info(exchange, assigns.tenant_id)
+
+    assigns =
+      assigns
+      |> assign(:show?, Map.get(exchange, :pipelines_applied, false) == true and info != [])
+      |> assign(:pipelines_info, info)
+      |> assign(
+        :mode,
+        loaded_or_nil(exchange, :pipeline_evaluation_mode, &normalize_pipeline_mode/1)
+      )
+      |> assign(:time, loaded_or_nil(exchange, :pipeline_evaluation_time_us, & &1))
+      |> assign(:version, loaded_or_nil(exchange, :compiled_pipelines_version, & &1))
+      |> assign(:changes, Map.get(exchange, :pipeline_changes))
+
+    ~H"""
+    <.details_subsection
+      :if={@show?}
+      title="Pipelines"
+      id={"exchange-pipelines-section-#{@exchange.id}"}
+      toggle_event={@toggle_event}
+      toggle_target={@toggle_target}
+      group="pipelines"
+    >
+      <div id={"exchange-applied-pipelines-#{@exchange.id}"}>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-1">
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            Applied Pipelines:
+          </span>
+          <div :if={@mode} class="flex items-center gap-3 text-xs">
+            <span class={[
+              "px-2 py-0.5 rounded-full font-medium",
+              @mode == :compiled &&
+                "bg-green-100 text-green-800 dark:bg-green-800 dark:text-green-100",
+              @mode == :interpreted &&
+                "bg-blue-100 text-blue-800 dark:bg-blue-800 dark:text-blue-100"
+            ]}>
+              {@mode |> pipeline_mode_label() |> String.upcase()}
+            </span>
+            <%!-- Same quantity as the table's Pipelines badge and as the
+                  executions view's Execution Time: the whole engine
+                  window for this request. Labelled here because a
+                  bare duration next to a mode badge reads as
+                  "matching time" and invites comparing it with the
+                  per-pipeline number. --%>
+            <span :if={@time} class="text-gray-500 dark:text-gray-300">
+              {format_evaluation_time(@time)} total pipeline engine time
+            </span>
+            <span :if={@version} class="text-gray-500 dark:text-gray-300">
+              v{@version}
+            </span>
+          </div>
+          <button
+            type="button"
+            id={"show-pipeline-executions-#{@exchange.id}"}
+            phx-click="show_pipeline_executions"
+            phx-value-exchange-id={@exchange.id}
+            phx-target={@target}
+            data-no-expand
+            class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+          >
+            <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+          </button>
+        </div>
+        <ul class="mt-1 space-y-2">
+          <li :for={pipeline_info <- @pipelines_info}>
+            <div class="flex items-center gap-2">
+              <.icon
+                name="hero-cog-8-tooth"
+                class="w-3.5 h-3.5 text-gray-600 dark:text-gray-300 flex-shrink-0"
+              />
+              <span class={[
+                "text-sm",
+                if(pipeline_info.id,
+                  do: "text-gray-700 dark:text-gray-300",
+                  else: "text-gray-600 dark:text-gray-300"
+                )
+              ]}>
+                {pipeline_info.name}
+              </span>
+            </div>
+            <div :if={pipeline_info.id} class="mt-0.5 ml-5">
+              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
+                Pipeline ID:
+              </span>
+              <div class="mt-0.5 flex items-center gap-2">
+                <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
+                  {pipeline_info.id}
+                </code>
+                <button
+                  type="button"
+                  phx-hook="CopyContent"
+                  id={"copy-pipeline-id-expanded-#{pipeline_info.id}-#{@exchange.id}"}
+                  data-copy-text={pipeline_info.id}
+                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+                  title="Copy pipeline ID to clipboard"
+                >
+                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
+                </button>
+                <%!-- Rendered inside a stream row, whose markup is
+                      frozen at insert time: data-return-to-current
+                      refreshes return_to at click time. --%>
+                <.link
+                  navigate={build_edit_link("/pipelines/#{pipeline_info.id}/edit", @return_to)}
+                  data-return-to-current
+                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                >
+                  <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
+                </.link>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <ExchangeChanges.changes
+        :if={@changes}
+        id={"exchange-pipeline-changes-#{@exchange.id}"}
+        changes={@changes}
+        stacked
+        heading={:plain}
+      />
+    </.details_subsection>
+    """
+  end
+
+  defp loaded_or_nil(exchange, field, fun) do
+    case Map.get(exchange, field) do
+      %Ash.NotLoaded{} -> nil
+      nil -> nil
+      value -> fun.(value)
+    end
   end
 
   @doc """
@@ -2447,6 +2496,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :return_to, :string, default: nil
 
+  attr :toggle_event, :string,
+    default: nil,
+    doc: "Group toggle event, as `http_exchange_details/1`'s `group_toggle_event`"
+
+  attr :toggle_target, :any, default: nil
+
   def test_execution_details(assigns) do
     test = load_test(assigns.test_executed, assigns.test_id, assigns.tenant_id)
 
@@ -2473,191 +2528,176 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       )
 
     ~H"""
-    <%= if @test_executed && @test do %>
-      <div class="border-t border-gray-200 dark:border-gray-700 pt-3 mt-3">
-        <div class="flex items-center mb-2">
-          <span class="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
-            <.icon name="hero-beaker" class="w-4 h-4 mr-1 text-purple-600 dark:text-purple-400" />
-            Test Executed
-          </span>
-        </div>
-        <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
-          <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Name:</span>
-            <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.name}</p>
-          </div>
-          <%= if @test.description && @test.description != "" do %>
-            <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Description:</span>
-              <p class="text-sm text-gray-800 dark:text-gray-200 mt-0.5">{@test.description}</p>
-            </div>
-          <% end %>
-          <div class="flex items-center gap-4">
-            <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Type:</span>
-              <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">
-                {String.capitalize(to_string(@test.type))}
-              </span>
-            </div>
-            <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Priority:</span>
-              <span class="ml-1 text-sm text-gray-800 dark:text-gray-200">{@test.priority}</span>
-            </div>
+    <%!-- A collapsible group like the others in the Request column; its
+          fields use the same labels as theirs (`details_field/1`). --%>
+    <.details_subsection
+      :if={@test_executed && @test}
+      title="Test Execution"
+      id={"exchange-test-section-#{@exchange_id || @test.id}"}
+      toggle_event={@toggle_event}
+      toggle_target={@toggle_target}
+      group="test_execution"
+    >
+      <.details_field label="Name" value={@test.name} />
+      <.details_field
+        :if={@test.description && @test.description != ""}
+        label="Description"
+        value={@test.description}
+      />
+      <div class="flex items-start gap-6">
+        <.details_field label="Type" value={String.capitalize(to_string(@test.type))} />
+        <.details_field label="Priority" value={to_string(@test.priority)} />
+      </div>
+
+      <%!-- Assertion Results Section --%>
+      <%= if @test_execution && @assertion_results do %>
+        <div>
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Test Result:</span>
+            <span class={[
+              "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+              case @test_execution.execution_result do
+                :success -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+                :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                :error -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
+                _ -> "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
+              end
+            ]}>
+              <.icon
+                name={
+                  case @test_execution.execution_result do
+                    :success -> "hero-check-circle"
+                    :failure -> "hero-x-circle"
+                    :error -> "hero-exclamation-circle"
+                    _ -> "hero-question-mark-circle"
+                  end
+                }
+                class="w-3 h-3 mr-1"
+              />
+              {String.capitalize(to_string(@test_execution.execution_result))}
+            </span>
           </div>
 
-          <%!-- Assertion Results Section --%>
-          <%= if @test_execution && @assertion_results do %>
-            <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Test Result:</span>
-                <span class={[
-                  "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
-                  case @test_execution.execution_result do
-                    :success -> "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-                    :failure -> "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
-                    :error -> "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
-                    _ -> "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200"
-                  end
-                ]}>
-                  <.icon
-                    name={
-                      case @test_execution.execution_result do
-                        :success -> "hero-check-circle"
-                        :failure -> "hero-x-circle"
-                        :error -> "hero-exclamation-circle"
-                        _ -> "hero-question-mark-circle"
-                      end
-                    }
-                    class="w-3 h-3 mr-1"
-                  />
-                  {String.capitalize(to_string(@test_execution.execution_result))}
+          <%!-- Individual Assertion Results --%>
+          <%= if @assertion_results["assertions"] do %>
+            <div class="mt-2 space-y-2">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Request Assertions:
+                </span>
+                <span class="text-xs text-gray-500 dark:text-gray-300">
+                  {Map.get(@assertion_results, "passed_count", 0)} passed, {Map.get(
+                    @assertion_results,
+                    "failed_count",
+                    0
+                  )} failed
                 </span>
               </div>
-
-              <%!-- Individual Assertion Results --%>
-              <%= if @assertion_results["assertions"] do %>
-                <div class="mt-2 space-y-2">
-                  <div class="flex items-center justify-between mb-1">
-                    <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
-                      Request Assertions:
-                    </span>
-                    <span class="text-xs text-gray-500 dark:text-gray-300">
-                      {Map.get(@assertion_results, "passed_count", 0)} passed, {Map.get(
-                        @assertion_results,
-                        "failed_count",
-                        0
-                      )} failed
-                    </span>
-                  </div>
-                  <%!-- Grouped assertions count toward the totals above, so
+              <%!-- Grouped assertions count toward the totals above, so
                         they are rendered here too. --%>
-                  <%= for {result, peek_ref, peek_shown} <- @result_rows do %>
-                    <div class={[
-                      "p-2 rounded border text-xs",
-                      if(result["passed"],
-                        do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
-                        else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
-                      )
-                    ]}>
-                      <div class="flex items-start justify-between">
-                        <div class="flex-1">
-                          <div class="flex items-center gap-1 mb-1">
-                            <.icon
-                              name={
-                                if result["passed"], do: "hero-check-circle", else: "hero-x-circle"
-                              }
-                              class={[
-                                "w-3 h-3",
-                                if(result["passed"],
-                                  do: "text-blue-600 dark:text-blue-400",
-                                  else: "text-red-600 dark:text-red-400"
-                                )
-                              ]}
-                            />
-                            <span class="font-medium text-gray-700 dark:text-gray-300">
-                              {result["assertion_type"] || "Assertion"}
-                            </span>
-                            <MaskedValue.peek_button
-                              :if={peek_ref}
-                              ref={peek_ref}
-                              shown={peek_shown}
-                              target={@peek.target}
-                            />
-                          </div>
-                          <%!-- Named for the `peek_value` event when the
+              <%= for {result, peek_ref, peek_shown} <- @result_rows do %>
+                <div class={[
+                  "p-2 rounded border text-xs",
+                  if(result["passed"],
+                    do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
+                    else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
+                  )
+                ]}>
+                  <div class="flex items-start justify-between">
+                    <div class="flex-1">
+                      <div class="flex items-center gap-1 mb-1">
+                        <.icon
+                          name={if result["passed"], do: "hero-check-circle", else: "hero-x-circle"}
+                          class={[
+                            "w-3 h-3",
+                            if(result["passed"],
+                              do: "text-blue-600 dark:text-blue-400",
+                              else: "text-red-600 dark:text-red-400"
+                            )
+                          ]}
+                        />
+                        <span class="font-medium text-gray-700 dark:text-gray-300">
+                          {result["assertion_type"] || "Assertion"}
+                        </span>
+                        <MaskedValue.peek_button
+                          :if={peek_ref}
+                          ref={peek_ref}
+                          shown={peek_shown}
+                          target={@peek.target}
+                        />
+                      </div>
+                      <%!-- Named for the `peek_value` event when the
                                result has masked values: the page swaps what
                                is in it for the stored form and back. --%>
-                          <div data-peek-value={peek_ref}>
-                            <.assertion_result_values result={result} />
-                          </div>
-                        </div>
+                      <div data-peek-value={peek_ref}>
+                        <.assertion_result_values result={result} />
                       </div>
                     </div>
-                  <% end %>
+                  </div>
                 </div>
               <% end %>
+            </div>
+          <% end %>
 
-              <%!-- Execution timing. This showed the execution slice alone,
+          <%!-- Execution timing. This showed the execution slice alone,
                     labelled "Evaluation time", which hid the cost of matching
                     — and matching can be the larger half. The parts are shown
                     with the total, mirroring the pipeline engine line above. --%>
-              <TestExecutionComponents.timing_line execution={@test_execution} />
-            </div>
-          <% end %>
+          <TestExecutionComponents.timing_line execution={@test_execution} />
+        </div>
+      <% end %>
 
-          <div>
-            <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Test ID:</span>
-            <div class="mt-0.5 flex items-center gap-2">
-              <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">{@test.id}</code>
-              <button
-                type="button"
-                phx-hook="CopyContent"
-                id={"copy-test-id-expanded-#{@test.id}"}
-                data-copy-text={@test.id}
-                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                title="Copy test ID to clipboard"
-              >
-                <.icon name="hero-clipboard-document" class="w-3 h-3" />
-              </button>
-              <.link
-                navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
-                data-return-to-current
-                class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-              >
-                <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
-              </.link>
-            </div>
-          </div>
-          <%= if @test_execution do %>
-            <div>
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Execution ID:</span>
-              <div class="mt-0.5 flex items-center gap-2">
-                <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
-                  {@test_execution.id}
-                </code>
-                <button
-                  type="button"
-                  phx-hook="CopyContent"
-                  id={"copy-execution-id-expanded-#{@test_execution.id}"}
-                  data-copy-text={@test_execution.id}
-                  class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-                  title="Copy execution ID to clipboard"
-                >
-                  <.icon name="hero-clipboard-document" class="w-3 h-3" />
-                </button>
-                <.link
-                  navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
-                  data-return-to-current
-                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-                >
-                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-                </.link>
-              </div>
-            </div>
-          <% end %>
+      <div>
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Test ID:</span>
+        <div class="mt-1 flex items-center gap-2">
+          <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">{@test.id}</code>
+          <button
+            type="button"
+            phx-hook="CopyContent"
+            id={"copy-test-id-expanded-#{@test.id}"}
+            data-copy-text={@test.id}
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            title="Copy test ID to clipboard"
+          >
+            <.icon name="hero-clipboard-document" class="w-3 h-3" />
+          </button>
+          <.link
+            navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
+            data-return-to-current
+            class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+          >
+            <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
+          </.link>
         </div>
       </div>
-    <% end %>
+      <%= if @test_execution do %>
+        <div>
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Execution ID:</span>
+          <div class="mt-1 flex items-center gap-2">
+            <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
+              {@test_execution.id}
+            </code>
+            <button
+              type="button"
+              phx-hook="CopyContent"
+              id={"copy-execution-id-expanded-#{@test_execution.id}"}
+              data-copy-text={@test_execution.id}
+              class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+              title="Copy execution ID to clipboard"
+            >
+              <.icon name="hero-clipboard-document" class="w-3 h-3" />
+            </button>
+            <.link
+              navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
+              data-return-to-current
+              class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+            >
+              <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+            </.link>
+          </div>
+        </div>
+      <% end %>
+    </.details_subsection>
     """
   end
 

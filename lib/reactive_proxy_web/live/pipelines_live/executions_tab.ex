@@ -61,10 +61,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
      |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:loaded_rows, [])
-     # Per execution id, the exchange read for the body before / after the
-     # pipelines: `{:ok, exchange}`, `:gone` or `:error`. Read when the user asks
-     # (`toggle_body_views`), pruned to the page on every load.
-     |> assign(:body_views, %{})
      # Per expanded execution id, what the pipelines changed on its exchange
      # (`ExchangeChanges.t()`): read when the row expands, dropped when it
      # collapses or leaves the page. Collapsed rows read nothing.
@@ -243,33 +239,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       end
 
     {:noreply, assign(socket, :expanded_rows, expanded_rows)}
-  end
-
-  # The body before and after the pipelines for an execution with a body
-  # transformation: the exchange is read on demand, the first click loads it
-  # and the second drops it. The row is re-inserted so it re-renders.
-  def handle_event("toggle_body_views", %{"id" => execution_id}, socket) do
-    case find_execution(socket, execution_id) do
-      nil ->
-        {:noreply, socket}
-
-      execution ->
-        body_views =
-          if Map.has_key?(socket.assigns.body_views, execution_id) do
-            Map.delete(socket.assigns.body_views, execution_id)
-          else
-            Map.put(
-              socket.assigns.body_views,
-              execution_id,
-              load_body_exchange(socket, execution.exchange_id)
-            )
-          end
-
-        {:noreply,
-         socket
-         |> assign(:body_views, body_views)
-         |> stream_insert(:pipeline_executions, execution)}
-    end
   end
 
   def handle_event("toggle_pause", _params, socket) do
@@ -660,7 +629,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       # Toggling has to re-insert the row into the stream, which is cheaper from
       # the page already in memory than from a fresh single-row query.
       |> assign(:loaded_rows, executions)
-      |> update(:body_views, &Map.take(&1, MapSet.to_list(loaded)))
       |> update(:changes, &Map.take(&1, MapSet.to_list(expanded)))
 
     # A row expanded from the URL (a reload, a shared link) reads its changes
@@ -684,12 +652,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   end
 
   # What the pipelines changed on the execution's exchange, as the Pipeline
-  # Executions modal shows it: the exchange is read the way the body views
-  # read it (`load_body_exchange/2`), then `ExchangeChanges.build/3` over
+  # Executions modal shows it: the exchange is read as the viewer
+  # (`load_exchange/2`), then `ExchangeChanges.build/3` over
   # every execution recorded for it, so the view is the net effect of all the
   # pipelines that ran, not just this row's.
   defp load_changes(socket, execution) do
-    case load_body_exchange(socket, execution.exchange_id) do
+    case load_exchange(socket, execution.exchange_id) do
       {:ok, exchange} ->
         %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
@@ -741,38 +709,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
     end
   end
 
-  # An execution on the page: from the last load, or (one inserted live)
-  # read by id.
-  defp find_execution(socket, execution_id) do
-    case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == execution_id)) do
-      nil ->
-        case ReactiveProxy.Pipelines.get_execution(execution_id,
-               actor: socket.assigns.current_user,
-               tenant: socket.assigns.tenant_id,
-               load: [:pipeline]
-             ) do
-          {:ok, execution} ->
-            execution
-
-          {:error, error} ->
-            Logger.warning(
-              "Pipeline execution #{execution_id} could not be read: #{inspect(error)}"
-            )
-
-            nil
-        end
-
-      execution ->
-        execution
-    end
-  end
-
   # The exchange an execution belongs to, read the way the monitor reads an
   # expanded row (`Ash.get/3` as the viewer, in the tenant). `:gone` once
   # retention has removed it.
-  defp load_body_exchange(_socket, nil), do: :gone
+  defp load_exchange(_socket, nil), do: :gone
 
-  defp load_body_exchange(socket, exchange_id) do
+  defp load_exchange(socket, exchange_id) do
     case Ash.get(HttpExchange, exchange_id,
            actor: socket.assigns.current_user,
            tenant: socket.assigns.tenant_id

@@ -897,6 +897,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       refute html =~ @observed
     end
 
+    test "the panel is a collapsible Test Execution group in the Request column", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
+      expand_exchange(view, ctx.ex.id)
+
+      section = "#exchange-test-section-#{ctx.ex.id}"
+
+      assert has_element?(
+               view,
+               "#req-section-#{ctx.ex.id} #{section}-toggle[data-details-group-toggle='test_execution']",
+               "Test Execution"
+             )
+
+      assert has_element?(view, "#{section}-content [id^='copy-test-id-expanded-']")
+      refute has_element?(view, "[data-collapsed-groups~='test_execution']")
+
+      view |> element("#{section}-toggle") |> render_click()
+      assert has_element?(view, "[data-collapsed-groups~='test_execution']")
+
+      view |> element("#{section}-toggle") |> render_click()
+      refute has_element?(view, "[data-collapsed-groups~='test_execution']")
+    end
+
     test "a log viewer gets the results masked and no button", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
 

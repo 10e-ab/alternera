@@ -274,8 +274,9 @@ Mocks and spies are matched, and the exchange is recorded, on the body as
 the client or the upstream sent it, not as the pipelines left it. The
 exchange keeps the body the pipelines produced as well: on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab an expanded exchange whose body
-a pipeline rewrote has an **As sent** / **After pipelines** switch above
-that body, and the pipeline's execution shows the two side by side. Both
+a pipeline rewrote has an **After pipelines** / **Before pipelines**
+switch above that body, and the pipeline's execution shows the two side
+by side. Both
 are masked like any recorded body.
 
 ## The Configuration plugin [pro]
@@ -646,10 +647,9 @@ as failed with its error, unless the request already did.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, left the body **unchanged** or were
-**skipped** (with the reason), and names any action that was skipped;
-**Show before and after** then reads the exchange and shows its body as
-sent beside the body after the pipelines, masked as on the monitor. An
-exchange that retention has removed is reported as no longer stored.
+**skipped** (with the reason), and names any action that was skipped.
+The bodies themselves, as sent and after the pipelines, are under
+**Changes on this exchange**.
 
 ## A pipeline as the engine sees it
 

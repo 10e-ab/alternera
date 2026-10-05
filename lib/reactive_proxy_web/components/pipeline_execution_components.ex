@@ -13,7 +13,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Components.ReactiveDetailsView
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
-  import ReactiveProxyWeb.Components.RewrittenBodyComponents, only: [body_before_after: 1]
   import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
@@ -33,7 +32,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   """
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
-  attr :tenant_id, :string, default: nil
   attr :time_range, :any, default: 60
   attr :date_from, :string, default: ""
   attr :date_to, :string, default: ""
@@ -52,11 +50,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :loading, :boolean, default: false
   attr :scan_capped_from, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
-
-  attr :body_views, :map,
-    default: %{},
-    doc:
-      "Per execution id, the exchange loaded for the body before / after the pipelines (`{:ok, exchange}`, `:gone` or `:error`). Re-inserting the row in the stream is what shows a change."
 
   attr :changes, :map,
     default: %{},
@@ -497,9 +490,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             changes={Map.get(@changes, to_string(execution.id))}
             timezone={@timezone}
             return_to={@return_to}
-            tenant_id={@tenant_id}
-            body_view={Map.get(@body_views, to_string(execution.id))}
-            body_view_target={@target}
           />
         </:expanded>
       </.reactive_expandable_table>
@@ -566,20 +556,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     doc:
       "View Exchange / Edit Pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Pipeline action, and in the Executions tab's expanded row, which puts the row under both of its columns"
 
-  attr :tenant_id, :string,
-    default: nil,
-    doc: "masking scope of the body before / after the pipelines"
-
-  attr :body_view, :any,
-    default: nil,
-    doc:
-      "The exchange loaded for the body before / after the pipelines: `{:ok, exchange}`, `:gone`, `:error`, or nil while not loaded"
-
-  attr :body_view_target, :any,
-    default: nil,
-    doc:
-      "phx-target handling `toggle_body_views`. Without one the body transformation shows its outcome only, no Show bodies button"
-
   attr :url_transformation, :boolean,
     default: true,
     doc:
@@ -613,9 +589,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               <.body_transformation
                 execution={@execution}
                 details={execution_body(@execution)}
-                tenant_id={@tenant_id}
-                body_view={@body_view}
-                target={@body_view_target}
               />
             </div>
           </div>
@@ -667,9 +640,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 <.body_transformation
                   execution={@execution}
                   details={execution_body(@execution)}
-                  tenant_id={@tenant_id}
-                  body_view={@body_view}
-                  target={@body_view_target}
                 />
               </div>
             </div>
@@ -836,9 +806,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
   attr :timezone, :string, default: "UTC"
   attr :return_to, :string, default: nil
-  attr :tenant_id, :string, default: nil
-  attr :body_view, :any, default: nil
-  attr :body_view_target, :any, default: nil
 
   def pipeline_execution_row_details(assigns) do
     ~H"""
@@ -849,9 +816,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             execution={@execution}
             timezone={@timezone}
             return_to={@return_to}
-            tenant_id={@tenant_id}
-            body_view={@body_view}
-            body_view_target={@body_view_target}
             show_action_buttons={false}
             url_transformation={false}
             stacked
@@ -910,7 +874,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.load/4`'s answer"
   attr :timezone, :string, default: "UTC"
   attr :return_to, :string, default: nil
-  attr :tenant_id, :string, default: nil
 
   def pipeline_executions_modal_body(assigns) do
     ~H"""
@@ -931,7 +894,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             execution={execution}
             timezone={@timezone}
             return_to={@return_to}
-            tenant_id={@tenant_id}
             show_action_buttons={false}
             url_transformation={false}
             stacked
@@ -984,14 +946,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # What a pipeline's body transformations did on each side
   # (`Streaming.BodyRewrite.record_outcome/3`): applied, unchanged or skipped,
   # why, and the actions that were skipped. The side and detail keys are
-  # strings after the JSONB round trip and atoms on a live broadcast.
-  # With an exchange to read, a button loads it on demand and shows the body
-  # before and after the pipelines on each side.
+  # strings after the JSONB round trip and atoms on a live broadcast. The
+  # bodies themselves, before and after, are in the Changes view beside it.
   attr :execution, :map, required: true
   attr :details, :map, required: true
-  attr :tenant_id, :string, default: nil
-  attr :body_view, :any, default: nil
-  attr :target, :any, default: nil
 
   defp body_transformation(assigns) do
     sides =
@@ -1004,25 +962,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       assigns
       |> assign(:sides, sides)
       |> assign(:dom_id, "body-transformation-#{assigns.execution.id}")
-      |> assign(:exchange_id, Map.get(assigns.execution, :exchange_id))
 
     ~H"""
     <div id={@dom_id}>
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">body</span>
-        <button
-          :if={@target && @exchange_id}
-          type="button"
-          id={"#{@dom_id}-toggle"}
-          phx-click="toggle_body_views"
-          phx-value-id={@execution.id}
-          phx-target={@target}
-          aria-expanded={to_string(@body_view != nil)}
-          class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
-        >
-          {if @body_view, do: "Hide bodies", else: "Show before and after"}
-        </button>
-      </div>
+      <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">body</span>
       <div class="mt-1 space-y-2">
         <div :for={{side, outcome} <- @sides} id={"#{@dom_id}-#{side}"} class="space-y-1">
           <div class="text-sm">
@@ -1039,38 +982,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               skipped {skip.action}: {skip.reason}
             </li>
           </ul>
-          <.body_view_pair
-            :if={@body_view}
-            body_view={@body_view}
-            side={side}
-            tenant_id={@tenant_id}
-            id={"#{@dom_id}-#{side}-bodies"}
-          />
         </div>
       </div>
     </div>
-    """
-  end
-
-  attr :body_view, :any, required: true
-  attr :side, :atom, required: true
-  attr :tenant_id, :string, default: nil
-  attr :id, :string, required: true
-
-  defp body_view_pair(assigns) do
-    ~H"""
-    <%= case @body_view do %>
-      <% {:ok, exchange} -> %>
-        <.body_before_after exchange={exchange} side={@side} tenant_id={@tenant_id} id={@id} />
-      <% :gone -> %>
-        <p id={@id} class="text-xs text-gray-500 dark:text-gray-300 italic">
-          The exchange is no longer stored; its bodies were removed with it.
-        </p>
-      <% _error -> %>
-        <p id={@id} class="text-xs text-red-600 dark:text-red-400">
-          The exchange could not be loaded.
-        </p>
-    <% end %>
     """
   end
 

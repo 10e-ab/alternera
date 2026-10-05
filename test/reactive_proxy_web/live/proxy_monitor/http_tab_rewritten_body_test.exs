@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
   @moduledoc """
   An exchange whose body a pipeline rewrote shows, in the monitor's
-  details, an "As sent" / "After pipelines" switch on that side: the body as the
-  client (or upstream) sent it first, the body after the pipelines beside it,
-  hidden until the switch is pressed. The body after the pipelines is masked like
+  details, an "After pipelines" / "Before pipelines" switch on that side: the
+  body after the pipelines first, the body as the client (or upstream) sent it
+  beside it, hidden until the switch is pressed. The body after the pipelines is masked like
   the original, and one that cannot be read says so.
   """
 
@@ -104,13 +104,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
 
     base = "#request-body-container-#{ex.id}"
 
-    # "As sent" shows first; the body after the pipelines is rendered, hidden.
-    assert has_element?(view, "#{base}-show-as-sent[aria-pressed='true']")
-    assert has_element?(view, "#{base}-show-after-pipelines[aria-pressed='false']")
-    assert has_element?(view, "#{base}-after-pipelines.hidden")
-    refute has_element?(view, "#{base}-as-sent.hidden")
+    # "After pipelines" shows first; the body before them is rendered, hidden.
+    assert has_element?(view, "#{base}-show-after-pipelines[aria-pressed='true']")
+    assert has_element?(view, "#{base}-show-before-pipelines[aria-pressed='false']")
+    assert has_element?(view, "#{base}-before-pipelines.hidden")
+    refute has_element?(view, "#{base}-after-pipelines.hidden")
 
-    as_sent = text_of(view, "#{base}-as-sent")
+    as_sent = text_of(view, "#{base}-before-pipelines")
     assert as_sent =~ "as-sent-marker"
     refute as_sent =~ "after-pipelines-marker"
 
@@ -126,10 +126,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     # the other way round.
     ops = js_ops(view, "#{base}-show-after-pipelines")
     assert ["remove_class", %{"to" => "#{base}-after-pipelines"}] in Enum.map(ops, &drop_extra/1)
-    assert ["add_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
+    assert ["add_class", %{"to" => "#{base}-before-pipelines"}] in Enum.map(ops, &drop_extra/1)
 
-    ops = js_ops(view, "#{base}-show-as-sent")
-    assert ["remove_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
+    ops = js_ops(view, "#{base}-show-before-pipelines")
+    assert ["remove_class", %{"to" => "#{base}-before-pipelines"}] in Enum.map(ops, &drop_extra/1)
     assert ["add_class", %{"to" => "#{base}-after-pipelines"}] in Enum.map(ops, &drop_extra/1)
 
     # The pane after the pipelines has no Prettify / Raw buttons: they re-read

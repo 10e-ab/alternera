@@ -520,23 +520,49 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   @doc """
   The Changes view: a heading naming how many pipelines it covers, then the
   request and the response (side by side from `lg`, stacked again from `xl`
-  where the modal puts the view in a column of its own).
+  where the modal puts the view in a column of its own). `stacked` keeps
+  them one above the other at every width, for a view drawn in half a row
+  (an expanded exchange's Response column).
+
+  `heading` sets how the view is titled: `:section` (the default) is the
+  underlined section heading of the modal and the Executions tab; `:plain`
+  is a field label ("Changes:"), for a view drawn inside a collapsible
+  group of an expanded exchange, whose group header is the section title.
   """
   attr :id, :string, default: "pipeline-changes"
   attr :changes, :map, required: true
+  attr :stacked, :boolean, default: false
+  attr :heading, :atom, default: :section, values: [:section, :plain]
 
   def changes(assigns) do
     ~H"""
     <section id={@id} data-state={@changes.state} class="space-y-4">
       <div>
-        <h2 class="inline-block font-semibold text-gray-900 dark:text-white border-b pb-2">
+        <h2
+          :if={@heading == :section}
+          class="inline-block font-semibold text-gray-900 dark:text-white border-b pb-2"
+        >
           Changes on this exchange<span
             :if={@changes.pipeline_count > 1}
             id={"#{@id}-scope"}
             class="ml-1 font-normal text-gray-600 dark:text-gray-300"
           >(all {@changes.pipeline_count} pipelines)</span>
         </h2>
-        <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+        <span
+          :if={@heading == :plain}
+          id={"#{@id}-label"}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          Changes<span
+            :if={@changes.pipeline_count > 1}
+            id={"#{@id}-scope"}
+            class="ml-1 font-normal text-gray-600 dark:text-gray-300"
+          >(all {@changes.pipeline_count} pipelines)</span>:
+        </span>
+        <p class={[
+          "text-xs text-gray-500 dark:text-gray-300",
+          if(@heading == :section, do: "mt-2", else: "mt-1")
+        ]}>
           <%= if @changes.pipeline_count > 1 do %>
             The net effect of every pipeline that ran, as recorded. Each pipeline's steps are listed with it.
           <% else %>
@@ -561,7 +587,10 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         Could not read the exchange.
       </p>
 
-      <div :if={@changes.state == :ok} class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-1 gap-4">
+      <div
+        :if={@changes.state == :ok}
+        class={["grid grid-cols-1 gap-4", !@stacked && "lg:grid-cols-2 xl:grid-cols-1"]}
+      >
         <.request_changes id={"#{@id}-request"} request={@changes.request} />
         <.response_changes id={"#{@id}-response"} response={@changes.response} />
       </div>

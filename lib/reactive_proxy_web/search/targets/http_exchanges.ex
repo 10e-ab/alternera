@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -253,7 +254,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
         {:ok,
          loaded_exchange
          |> Map.put(:expanded, true)
-         |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))}
+         |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
+         |> ExchangePipelineChanges.put(actor, tenant_id)}
 
       {:error, error} ->
         {:error, error}

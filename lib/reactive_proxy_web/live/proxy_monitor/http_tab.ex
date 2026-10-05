@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.PipelineWriteAccess
@@ -2587,7 +2588,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       {:ok,
        loaded_exchange
        |> Map.put(:expanded, true)
-       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))}
+       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+       |> ExchangePipelineChanges.put(current_user, tenant_id)}
     else
       {:error, error} ->
         Logger.warning(
@@ -3158,11 +3160,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           load_proxy_user_cached(loaded_exchange, current_user, tenant_id)
 
         cached =
-          Map.put(
-            loaded_exchange_with_user,
-            :proxy_user_name,
-            get_proxy_user_name(loaded_exchange_with_user)
-          )
+          loaded_exchange_with_user
+          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
+          |> ExchangePipelineChanges.put(current_user, tenant_id)
 
         socket
         |> update(:expanded_exchange_cache, &Map.put(&1, exchange_id, cached))

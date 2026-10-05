@@ -280,10 +280,11 @@ download link.
 ## Exchange detail
 
 Clicking a row expands it into a **Request** and a **Response** column.
-The groups **Request Summary**, **Client**, **Transport**, **Request
-Content**, **Response Summary**, **Timing** and **Response Content** can
-be collapsed, and collapsed groups are remembered in the URL. A row
-expanded while still **Pending** spins until the response arrives.
+The groups **Request Summary**, **Client**, **Transport**, **Test
+Execution**, **Request Content**, **Response Summary**, **Timing**,
+**Pipelines** and **Response Content** can be collapsed, and collapsed
+groups are remembered in the URL. A row expanded while still **Pending**
+spins until the response arrives.
 
 - **Request Summary** — **Exchange ID** (with a copy button), **URL**
   (without its query string, which is never shown raw), **Method**,
@@ -299,12 +300,7 @@ expanded while still **Pending** spins until the response arrives.
   [termination](#terminated-exchanges), and the inbound and outbound
   connection ids with **Show →** buttons that switch to the
   [Connections](app:/monitor?monitor_tab=connections) tab.
-- **Applied Pipelines** — the pipelines that matched, with the
-  evaluation mode (**COMPILED** or **INTERPRETED**), the total pipeline
-  engine time and the compiled pipelines version. **Show** opens every
-  pipeline execution for the exchange; **Edit** opens the pipeline. See
-  [executions](pipelines.md#executions).
-- **Test Executed** — when a test matched: its name, type, priority and
+- **Test Execution** — when a test matched: its name, type, priority and
   result, the request assertions as "N passed, M failed" with expected
   and actual values, the **Test ID** with **Edit**, and the **Execution
   ID** with **Show**.
@@ -317,14 +313,24 @@ expanded while still **Pending** spins until the response arrives.
   request-body byte; absent for bodyless requests) and **Retries**
   (upstream attempts before this response; shown only when there were
   any).
+- **Pipelines** — when pipelines applied: **Applied Pipelines**, the
+  pipelines that matched, with the evaluation mode (**COMPILED** or
+  **INTERPRETED**), the total pipeline engine time and the compiled
+  pipelines version. **Show** opens every
+  pipeline execution for the exchange; **Edit** opens the pipeline. See
+  [executions](pipelines.md#executions). Under the list,
+  [**Changes**](#what-the-pipelines-changed) shows what they did to it.
+  On an exchange without a response the group sits at the foot of the
+  **Response** column.
 - **Response Content** — **Headers**, **Trailing Headers** and the
   response body.
 
 When a pipeline's [body transformation](pipelines.md#body-transformations)
-rewrote a body, that body gets an **As sent** / **After pipelines** switch:
-**As sent** (shown first) is the body as the client or the upstream sent
-it, **After pipelines** the body the pipelines turned it into, masked the
-same way but without a peek button or **Raw**. A body after the pipelines
+rewrote a body, that body gets an **After pipelines** / **Before
+pipelines** switch: **After pipelines** (shown first) is the body the
+pipelines turned it into, masked the same way as the recorded body but
+without a peek button or **Raw**; **Before pipelines** is the body as the
+client or the upstream sent it. A body after the pipelines
 that could not be stored says it could not be read.
 
 The request headers, URL and method are the ones forwarded, after the
@@ -351,9 +357,11 @@ offered to an Administrator only.
 
 ### What the pipelines changed
 
-The **Pipelines** badge opens the exchange's pipeline executions. Beside
-each pipeline's steps and execution details, **Changes on this exchange**
-shows what the pipelines did to it:
+**Changes on this exchange** shows what the pipelines did to an exchange,
+in the **Pipelines** group of its expanded row (labelled **Changes**,
+under **Applied Pipelines**), and beside each pipeline's steps and
+execution details in the pipeline executions the **Pipelines** badge
+opens:
 
 - the request method, URL and headers before and after, from
   `original_request`;
