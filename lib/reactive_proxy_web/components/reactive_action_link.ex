@@ -28,7 +28,7 @@ defmodule ReactiveProxyWeb.ReactiveActionLink do
         variant="delete"
         phx-click="delete_user"
         phx-value-id="123"
-        onclick="return confirm('Are you sure?')"
+        data-confirm="Are you sure?"
       >
         Delete
       </.reactive_action_link>

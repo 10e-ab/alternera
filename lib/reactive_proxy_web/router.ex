@@ -620,13 +620,18 @@ defmodule ReactiveProxyWeb.Router do
   scope "/dev" do
     pipe_through [:live_dashboard_flag, :browser_operator]
 
-    live_dashboard "/dashboard", metrics: ReactiveProxyWeb.Telemetry
+    # Both dashboards render inline scripts; they carry the nonce
+    # PutCspHeaders draws. Styles stay on 'unsafe-inline', so only the
+    # script key is given.
+    live_dashboard "/dashboard",
+      metrics: ReactiveProxyWeb.Telemetry,
+      csp_nonce_assign_key: %{script: :csp_nonce}
   end
 
   scope "/dev" do
     pipe_through [:oban_dashboard_flag, :browser_operator]
 
-    oban_dashboard("/oban")
+    oban_dashboard("/oban", csp_nonce_assign_key: %{img: nil, style: nil, script: :csp_nonce})
   end
 
   # Swoosh mailbox preview in development
