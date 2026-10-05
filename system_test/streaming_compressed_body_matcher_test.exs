@@ -67,7 +67,24 @@ defmodule ReactiveProxy.SystemTest.StreamingCompressedBodyMatcherTest do
         api_key
       )
 
-    on_exit(fn -> delete_test(@tenant_id, mock.id, api_key) end)
+    # A body condition is evaluated only while the tenant allows body
+    # matching, which is off by default. The cap is the one the two cases
+    # are written around: 50 KB decoded fits, 5 MB decoded does not, and the
+    # 100 KB on the wire of the second case is under it.
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: true,
+        body_match_max_bytes: @cap_bytes
+      })
+
+    on_exit(fn ->
+      delete_test(@tenant_id, mock.id, api_key)
+      # The tenant is shared with every other system test file.
+      SystemTestHelper.update_tenant_via_api(@tenant_id, %{
+        body_matching_enabled: false,
+        body_match_max_bytes: 65_536
+      })
+    end)
 
     Process.sleep(300)
 
