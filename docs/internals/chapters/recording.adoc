@@ -967,8 +967,11 @@ completed text or binary message is recorded with its captured prefix, its
 true total size and a truncated flag, so recording memory per connection is
 about one inline threshold plus one socket chunk regardless of message
 size. `permessage-deflate` payloads are inflated incrementally with the
-zlib context preserved across messages as the extension requires; a
-decompression-output ceiling bounds the CPU cost of a deflate bomb, and
+zlib context preserved across messages as the extension requires, each
+slice of output going to the tee as it is produced, and the tee keeps a
+copy of any slice cut from a larger binary, so a 64 KiB prefix never holds
+a 16 MiB inflate output in memory; a decompression-output ceiling of
+16 MiB per message bounds the CPU cost of a deflate bomb, and
 hitting it, or an unparseable stream, is the one condition that stops
 recording for the session, stamped on the row as `recording_stopped_reason`
 so the gap is visible. A peer can bring that about on purpose, with one
