@@ -663,6 +663,74 @@ enforced).
 - A `test_admin` can flip a variable's `is_secret` to false and read it (`lib/reactive_proxy/testing/variable.ex`). Confirm whether that is intended.
 - The recording rate limit bounds recording, not traffic: a proxy user can exhaust a window and then send unrecorded. By design; noted for tenants that rely on recording as an audit trail.
 
+
+## Follow-up: the 2026 library advisories
+
+**Date:** 2026-10-05. **Base:** `main` at `f25f549a8`, after this review's
+fixes merged.
+
+The 2026 advisories of the libraries the proxy and its web application are
+built on were checked one class at a time against the code that does the
+same job here: Mint (HTTP/1 and HTTP/2 client parsing), Bandit (HTTP/1,
+HTTP/2 and WebSocket serving), Thousand Island (acceptors), hpax, websock
+and websock_adapter, Absinthe and ash_graphql, ash_json_api and Ash,
+ash_authentication, Phoenix and LiveView, Ecto and Postgrex. Every library is
+at or past its last fix version except Mint, which was on 1.10.1 (fixed:
+DEP-1). The findings below are what the same classes found in this code. Each
+fix landed with a test that failed before it; the four marked as decisions
+are open.
+
+| ID | Status | Finding and fix |
+|---|---|---|
+| DEP-1 | **FIXED** | Mint 1.10.1 lacked the three fixes of 1.11.0 (decoded header-list size, frame size checked before buffering, `chunked` as the final coding). Mint carries no proxied traffic, only replay, probes, auth-profile token fetches and Req calls. Upgraded to 1.11.0. |
+| DEP-2 | **FIXED** | GraphQL was mounted with no resources (`domains: []`) and no authentication: `/gql`, the GraphiQL playground and the `/ws/gql` socket, with no token or complexity limit on what Absinthe parses. Removed with its supervisor children and four dependencies. |
+| H1-9 | **FIXED** | The request method was never held to the token grammar; the line is split on SP only, so a tab or a bare CR stayed inside the method. At the reverse door `GET\t/a\tHTTP/1.1 /b HTTP/1.1` was routed by `:erlang.decode_packet` as `/a` and matched, recorded and forwarded as `/b`. `H1PoolForwarder.validate_request_line_syntax/3` requires `H1Grammar.token?/1`; both doors run it. Pinned by `h1_pool_forwarder_test.exs` and `reverse_proxy_h1_test.exs`. |
+| H1-10 | **FIXED** | `Content-Length` and the chunk size had no upper bound and are forwarded as written; a next hop with an unchecked 64-bit parse reads `2^64 + 5` as 5. Both are refused above 2^63 - 1 (`H1Grammar.within_framing_length/1`; at most 19 decimal or 16 hex digits). Pinned by `h1_grammar_test.exs` and `h1_chunked_decoder_test.exs`. |
+| H1-11 | **FIXED** | The 64 KiB cap on an upstream response head was measured only while its end was missing, so a head that completed in the read that crossed the cap was accepted. `H1Connection.do_read_headers/3` checks a complete head too. Pinned by `h1_connection_test.exs`. |
+| H1-12 | **FIXED, with a residual** | The WebSocket recorder inflated a `permessage-deflate` chunk's whole output (up to the 16 MiB ceiling) before the 64 KiB capture took a slice of it, and the slice kept all of it in memory until the message ended: about 16 MiB per direction per session for 16 KiB on the wire. Output now goes to the tee slice by slice, and `BodyTee` keeps a copy of any slice of a larger binary. Pinned by `body_tee_test.exs`. **Residual:** the 16 MiB inflate ceiling is per message, so a peer can still spend that much inflate CPU on every message; the shared zlib context has to see every message, so recording cannot skip one. |
+| H2-11 | **FIXED** | The upstream connector did not advertise `SETTINGS_ENABLE_PUSH = 0`; every `PUSH_PROMISE` was refused but still cost an HPACK decode and a `RST_STREAM`. Pinned by `h2_connector_test.exs`. |
+| H2-12 | **FIXED** | H2-1's stall deadline counted any byte as progress, so a client sending `WINDOW_UPDATE(+1)` inside each `send_stall_ms` kept a window-queued response, and the HTTP/1.1 pool worker behind it, indefinitely; 16 such streams filled an upstream's pool. Progress is now 16 KiB sent or the queue emptying (`@min_send_progress_bytes`). Pinned by `h2_holder_codec_send_stall_test.exs`. |
+| H2-13 | **FIXED** | `HeaderTranslator.validate_request/1` ran only when an upstream stream opened, so the rules, the mock match and the recording read a malformed request first, and one a mock answered was never checked. It now runs when the stream arrives (after the target is resolved) as well. It also refuses a field value with leading or trailing SP/HTAB (RFC 9113 §8.2.1) or a control character other than HTAB, a `:path` with a control character or a tab, and a `:scheme` outside the URI scheme grammar. Request trailers are held to the same value rules, and the holder path drops the fields a trailer section may not carry, as the bridge does. Pinned by `header_translator_test.exs` and `h2_holder_codec_malformed_request_test.exs`. Not run: h2spec. |
+| REV-10 | **FIXED** | The reverse door matched rules on, and recorded, the scheme the client wrote: the absolute-form target's on HTTP/1.1, `:scheme` on HTTP/2. `GET https://site/x` over the plaintext listener skipped rules written for plaintext requests. The reverse door now uses the listener's scheme (`H1PoolForwarder.pin_reverse_scheme/2`, `H2HolderCodec.pin_reverse_scheme/2`); the forward door keeps the request form's. Pinned by `reverse_proxy_h1_test.exs` and `reverse_proxy_h2_test.exs`. |
+| ADM-1 | **FIXED** | A forward handshake token was leaked whenever `request_admission/2`'s 1 s call timed out: the server still admitted the queued request later, for an `AcceptWorker` that never hands it on and never dies, so the token stayed taken until a restart. The caller now sends its deadline and the server refuses a request it reaches after it (100 ms earlier than the caller's timeout). Pinned by `connection_admission_monitor_test.exs`. |
+| ADM-2 | **FIXED** | The per-IP and per-tenant counts were incremented, then the holder was recorded after a 5 s call for a monitor; when that call timed out the record was skipped and neither release path could give the count back, so an address drifted towards its 503 and a tenant towards its quota. The rows are written at once and the monitor follows by cast (`register_ip_pid/2`, `register_tenant_pid/2`). Pinned by the same file. |
+| ADM-3 | **FIXED, with residuals** | `econnaborted` from `accept` waited 100 ms like a listener error, so a burst of client resets parked every acceptor. It is retried at once at both doors. Not changed, see the end of this section: the forward acceptors stop accepting at `max_connections` rather than refusing; the reverse listener's backlog is 128 by code. |
+| API-1 | **FIXED** | `AshJsonApiRouter` read the tenant from the path with a lower-case-only pattern. An upper-case hex digit left the request with no tenant, so the tenant-access check (API-key pinning, disabled memberships) and the disabled-tenant check were skipped while Ash cast the id and served the route: a key could read and write another tenant's proxy users, notifications and client certificates, and write routing rules, variables, environments and reverse sites, wherever its user had any membership row. The id is now cast from `path_info`, used in canonical form, and a segment that is not a UUID is 400. Pinned by `json_api/disabled_tenant_test.exs`. |
+| API-2 | **FIXED** | `GET /tenants` and `GET /users/search` carry no tenant in the path and so never met API-key pinning: a key pinned to one tenant listed every tenant of its user and their members. `Preparations.ScopeToPinnedKeyTenant` narrows both. Pinned by `json_api/pinned_key_tenantless_routes_test.exs`. |
+| API-3 | **FIXED** | Tests took a client `filter` and `sort` on their stored values, which are masked only after the read: a reader who sees them masked could learn a secret from which rows matched. ash_json_api 1.7.1 also reads the resource-level `derive_sort?` under the wrong key, so `derive_sort? false` on the seven traffic resources had never taken effect. `Test` sets both, and every index route of a resource that turns sorting off sets it at route level. Pinned by `json_api/traffic_masking_test.exs` and `json_api/derive_sort_routes_test.exs`. |
+| API-4 | **FIXED** | Several write policies trusted only the caller: `UserTenantMembership :create` was `actor_present()` (anyone could make themselves a tenant admin of any tenant through Ash; the members tab was the only gate); `TestExecution :create`/`:destroy` and the `HttpExchange`, `WebSocketMessage` and `RuleExecution` creates were `authorize_if always()`; `relay_client_address` was licence-gated in the UI only. Each now has the check it needs. Pinned by `user_tenant_membership_create_policy_test.exs`, `test_execution_write_policy_test.exs` and `proxy_user_relay_licence_test.exs`. |
+| AUTH-1 | **FIXED** | The forced password change (`must_change_password`) applied to the browser only. The session token is readable in the signed cookie and works as a bearer token, so a temporary password could be used over `/api`, `/mcp` and the tenant API without ever being replaced. Those pipelines now answer 403. Pinned by `api_password_change_gate_test.exs`. |
+| AUTH-2 | **FIXED, with a residual** | Password-reset requests were not limited: anyone who knew an address could have the installation mail it on demand. One request per address per minute (`SignInThrottle.reset_request/2`), counted whether or not the account exists. **Residual:** the mail is still sent in the request, so response time differs between known and unknown addresses. |
+| AUTH-3 | **FIXED** | `CachedApiKeyAuth` kept every API key it had seen as written in a public ETS table, and a cached key went on working for up to a minute past its own expiry. Entries are keyed by a SHA-256 of the key and refused once the key has expired. Pinned by `plugs/cached_api_key_auth_bearer_jwt_test.exs`. |
+| LV-1 | **FIXED** | An open LiveView kept the role, membership, unmask permission and super-admin status it mounted with: a demoted or removed admin could still drop partitions, delete body files, change settings or add themselves back. Changing any of them, disabling a tenant or changing what it masks now reloads the user's open pages (`Changes.BroadcastAccessChanged`, `LiveUserAuth`), the actor who made the change excepted. Every membership expression in a policy now also requires `disabled == false`, and the Storage and Settings tabs read the role again for their destructive events. Pinned by `live/access_changed_reload_test.exs` and `policies/disabled_membership_policy_test.exs`. |
+| LV-2 | **FIXED** | The compiled mock and spy controls (`submit_compile`, `toggle_compiled_enabled`, `set_active_version`, `delete_version`) checked only the licence, and `TestsStorage` writes as the system actor: any member, a `log_viewer` included, could change which mocks answer live traffic. They now need the test-writing role, and the controls are left out for anyone else. Pinned by `live/tests_live_compiled_write_access_test.exs`. |
+| LV-3 | **FIXED** | A scenario's webhook token, which runs the scenario with the tenant's auth-profile credentials, was readable by every member (editor, JSON:API, MCP). A field policy limits it to the roles that may run one, and the editor needs that role. Pinned by `testing/scenario_webhook_token_access_test.exs` and `live/scenarios_editor_url_test.exs`. |
+| LV-4 | **FIXED** | Rule executions were read unmasked by the monitor's and search page's rule-execution dialog and the rules page's executions tab; their URLs carry the request's query. `Preparations.MaskExecutionUrls` masks a user's read. Pinned by `routing_rules/rule_execution_masking_test.exs`. |
+| LV-5 | **FIXED** | The Connections tab took proxy-user names from a raw join, past `ProxyUser`'s read policy, so a `log_viewer` saw the roster. Names now come from the proxy users the viewer may read. Pinned by `proxy_monitor/connections_tab_proxy_user_name_test.exs`. |
+| LV-6 | **FIXED** | The last tenant admin could demote themselves, leaving the tenant with nobody to manage it. Own demotion and own disabling are refused on the resource, for the members tab and MCP alike. Pinned by `user_tenant_membership_create_policy_test.exs`. |
+
+**Open, each a decision:**
+
+- A tenant admin can re-enable a tenant a super admin disabled (`:disabled` is a
+  `Tenant :update` field, and `PATCH /tenants/:id/basic` is documented as the way
+  to re-enable). If disabling is meant to be the super admin's, the field has to
+  leave the tenant admins' update.
+- `TOKEN_SIGNING_SECRET` is checked for presence only; a short or empty value
+  is accepted. Refusing one at boot stops an installation that runs with one.
+- The session cookie has no `secure` flag, no `max_age` and is not encrypted;
+  sign-out is a `GET`; signing out does not end the user's other open pages.
+- The CSP allows `unsafe-inline` and `unsafe-eval` (inline scripts in the root
+  layout, inline `onclick` handlers, the Alpine build), so it is no backstop
+  against injected script.
+
+**Checked, not changed:** the Observatory's triggers are open to every user by
+design (decision 027), and installation-wide node metrics are shown to every
+member by design. LiveView's own frame limit is websock_adapter's 10 MB default.
+The forward acceptors stop calling `accept` at `max_connections` rather than
+refusing, the reverse listener's backlog is 128 by code, and a node started
+with `DISABLE_PROXY_SERVER=true` has no connection tracking for the reverse
+door.
+
 ---
 
 ## Checked and found sound
@@ -683,9 +751,9 @@ enforced).
 ## Not covered
 
 - Any runtime confirmation.
-- Masking per tool in MCP, GraphQL and JSON:API read actions; LiveView and `StreamBuffer` subscription authorisation; the body download controller.
+- Masking per tool in MCP and JSON:API read actions beyond the follow-up above; the body download controller.
 - `h1_to_h2_translator.ex` beyond response events and framing; mock serving and spy paths in the H2 codec; `PathSelector`; `BridgePolicy`.
-- `ConnectionAdmission` internals; the reverse door on a node started with `DISABLE_PROXY_SERVER=true`.
+- The reverse door on a node started with `DISABLE_PROXY_SERVER=true`.
 - `server_certificate_validation.ex`, `x509.ex`, the CA key migration and backfill modules, most of the endpoint certificate provisioner, the MCP certificate tools.
 - `data_redactor.ex`, `exchange_buffer.ex`, `http_exchange_recorder.ex` internals; WebSocket message masking; symlinks inside the storage root.
 - The web application in general.
