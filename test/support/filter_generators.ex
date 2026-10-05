@@ -125,7 +125,7 @@ defmodule ReactiveProxy.FilterGenerators do
   def http_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(filter_fields()), min_length: 0, max_length: 3, max_tries: 100),
           values <- fixed_map(Map.new(fields, fn field -> {field, value_gen(field)} end))
         ) do
       values
@@ -352,7 +352,11 @@ defmodule ReactiveProxy.FilterGenerators do
   def ws_message_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(ws_message_filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(ws_message_filter_fields()),
+              min_length: 0,
+              max_length: 3,
+              max_tries: 100
+            ),
           values <- fixed_map(Map.new(fields, fn field -> {field, ws_value_gen(field)} end))
         ) do
       values
@@ -460,7 +464,11 @@ defmodule ReactiveProxy.FilterGenerators do
   def ws_session_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(ws_session_filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(ws_session_filter_fields()),
+              min_length: 0,
+              max_length: 3,
+              max_tries: 100
+            ),
           values <-
             fixed_map(Map.new(fields, fn field -> {field, ws_session_value_gen(field)} end))
         ) do
@@ -547,7 +555,11 @@ defmodule ReactiveProxy.FilterGenerators do
   def certificate_error_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(ssl_filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(ssl_filter_fields()),
+              min_length: 0,
+              max_length: 3,
+              max_tries: 100
+            ),
           values <- fixed_map(Map.new(fields, fn field -> {field, ssl_value_gen(field)} end))
         ) do
       values
@@ -642,7 +654,11 @@ defmodule ReactiveProxy.FilterGenerators do
   def inbound_connection_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(conn_filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(conn_filter_fields()),
+              min_length: 0,
+              max_length: 3,
+              max_tries: 100
+            ),
           values <- fixed_map(Map.new(fields, fn field -> {field, conn_value_gen(field)} end))
         ) do
       values
@@ -745,7 +761,11 @@ defmodule ReactiveProxy.FilterGenerators do
   def pipeline_execution_filters_gen do
     gen all(
           fields <-
-            uniq_list_of(member_of(pipeline_filter_fields()), min_length: 0, max_length: 3),
+            uniq_list_of(member_of(pipeline_filter_fields()),
+              min_length: 0,
+              max_length: 3,
+              max_tries: 100
+            ),
           values <- fixed_map(Map.new(fields, fn field -> {field, pipeline_value_gen(field)} end))
         ) do
       values

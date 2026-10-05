@@ -6,8 +6,8 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   `[:reactive_proxy, :pipelines, :step, :error]`, recorded as failed or
   unavailable, and never keeps the pipeline's other steps from running.
   """
-  # Not async: the log lines are part of the contract, and the Runner's
-  # module log level is global — an async test resetting it on exit would
+  # async: false — the log lines are part of the contract, and the Runner's
+  # module log level is global: an async test resetting it on exit would
   # race these captures.
   use ExUnit.Case, async: false
 
