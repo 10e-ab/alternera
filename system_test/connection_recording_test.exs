@@ -671,13 +671,13 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
   end
 
   describe "inbound auth method recording" do
-    # Uses the seeded ip-mode proxy user's credentials (IP auth carries the
-    # request in ip mode); no equivalent in basic mode
+    # Authenticated by its source address, as the run's identity is in ip
+    # mode. It used to send a password that verifies for nobody as well, which
+    # the address carried; a presented credential that does not verify is now
+    # refused with 407 whatever the address (FWD-2 of
+    # docs/PROXY_SECURITY_REVIEW.md), so the request sends none.
     @tag :requires_ip_auth
-    test "records auth_method for authenticated HTTPS requests", %{
-      tenant: tenant,
-      proxy_user: proxy_user
-    } do
+    test "records auth_method for authenticated HTTPS requests", %{tenant: tenant} do
       before = NaiveDateTime.utc_now()
 
       {:ok, https_instance} = TestServer.start(scheme: :https)
@@ -690,11 +690,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingTest do
 
       url = TestServer.url(https_instance, "/auth-method-test")
 
-      {response, _test_id} =
-        SystemTestHelper.make_proxy_request(
-          to: url,
-          auth: "Basic " <> Base.encode64("#{proxy_user.username}:changeme123")
-        )
+      {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
 
       assert response.status == 200
 
