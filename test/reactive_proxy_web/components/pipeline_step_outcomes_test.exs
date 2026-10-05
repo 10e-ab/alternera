@@ -175,4 +175,43 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-2-response") =~ "boom"
     assert doc |> LazyHTML.query("#steps-3-response") |> Enum.count() == 0
   end
+
+  test "a body phase shows the skip reason and the plugin's summary, live or read back" do
+    doc =
+      render_steps([
+        %{
+          plugin: "map",
+          outcome: :skipped,
+          summary: %{},
+          response_body: %{outcome: :skipped, summary: %{reason: :not_json}}
+        },
+        %{
+          "plugin" => "map",
+          "outcome" => "skipped",
+          "summary" => %{},
+          "response_body" => %{"outcome" => "applied", "summary" => %{"items" => 1700}}
+        },
+        %{
+          plugin: "script",
+          outcome: :skipped,
+          summary: %{},
+          request_body: %{outcome: :applied, summary: %{time_us: 49_000}}
+        },
+        %{
+          plugin: "transform",
+          outcome: :skipped,
+          summary: %{},
+          request_body: %{outcome: :applied, summary: %{skipped: []}}
+        }
+      ])
+
+    assert doc
+           |> LazyHTML.query("#steps-1-response-body[data-body-outcome='skipped']")
+           |> Enum.count() == 1
+
+    assert text(doc, "#steps-1-response-body") =~ "(not_json)"
+    assert text(doc, "#steps-2-response-body") =~ "items: 1700"
+    assert text(doc, "#steps-3-request-body") =~ "time_us: 49.0 ms"
+    assert doc |> LazyHTML.query("#steps-4-request-body [data-body-summary]") |> Enum.count() == 0
+  end
 end

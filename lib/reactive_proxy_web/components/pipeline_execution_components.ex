@@ -1167,9 +1167,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
           bodies =
             for side <- [:request, :response],
-                body = phase_outcome(ExchangeChanges.step_body_outcome(step, side)),
+                recorded = ExchangeChanges.step_body_outcome(step, side),
+                body = phase_outcome(recorded),
                 body != nil,
-                do: Map.put(body, :side, side)
+                do: body |> Map.merge(body_details(recorded)) |> Map.put(:side, side)
 
           %{
             position: position,
@@ -1261,6 +1262,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
             ({body.reason})
           </span>
+          <span
+            :for={{key, value} <- body.entries}
+            data-body-summary={key}
+            class="ml-1 font-mono text-gray-600 dark:text-gray-300"
+          >
+            {key}: {value}
+          </span>
           <p :if={body.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
             {body.error}
           </p>
@@ -1287,6 +1295,49 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     }
 
   defp phase_outcome(_outcome), do: nil
+
+  # What a body phase's plugin recorded (`Pipelines.StepOutcomes` puts it in
+  # the entry's `summary`): the skip reason, when the entry has none of its
+  # own, and the other entries as `key: value` (a Map step's `items`, a
+  # Script step's `time_us`). An empty `skipped` says nothing.
+  defp body_details(%{} = recorded) do
+    summary =
+      case detail(recorded, :summary) do
+        %{} = summary -> summary
+        _ -> %{}
+      end
+
+    entries =
+      summary
+      |> Enum.map(fn {key, value} -> {to_string(key), value} end)
+      |> Enum.reject(fn {key, value} -> key == "reason" or value in [[], %{}, nil] end)
+      |> Enum.sort()
+      |> Enum.map(fn {key, value} -> {key, body_summary_value(key, value)} end)
+
+    reason = detail(recorded, :reason) || detail(summary, :reason)
+
+    %{reason: reason && to_string(reason), entries: entries}
+  end
+
+  defp body_summary_value("time_us", us) when is_integer(us) and us >= 1000,
+    do: "#{:erlang.float_to_binary(us / 1000, decimals: 1)} ms"
+
+  defp body_summary_value("time_us", us) when is_integer(us), do: "#{us} µs"
+
+  # A Transform step's skipped body actions: `append (not JSON)`.
+  defp body_summary_value("skipped", skipped) when is_list(skipped) do
+    Enum.map_join(skipped, ", ", fn
+      %{} = entry -> "#{detail(entry, :action)} (#{detail(entry, :reason)})"
+      other -> to_string_or_inspect(other)
+    end)
+  end
+
+  defp body_summary_value(_key, value), do: to_string_or_inspect(value)
+
+  defp to_string_or_inspect(value) when is_binary(value) or is_number(value) or is_atom(value),
+    do: to_string(value)
+
+  defp to_string_or_inspect(value), do: inspect(value)
 
   defp body_label(:request), do: "Request body"
   defp body_label(:response), do: "Response body"
@@ -1443,17 +1494,26 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
+  @body_plugins ~w(transform map script)
+
   defp body_step?(step, side, definition) when is_map(step) do
-    to_string(detail(step, :plugin)) == "transform" and
+    to_string(detail(step, :plugin)) in @body_plugins and
       (definition == nil or body_definition?(definition, side))
   end
 
   defp body_step?(_step, _side, _definition), do: false
 
+  # A Transform step with that direction and an action, or a Map or Script
+  # step with that direction (they have no list; the step itself is the
+  # body work).
   defp body_definition?(definition, side) when is_map(definition) do
     settings = detail(definition, :settings)
+    plugin = to_string(detail(definition, :plugin))
 
     case is_map(settings) && {detail(settings, :direction), detail(settings, :actions)} do
+      {direction, _list} when plugin in ["map", "script"] and not is_nil(direction) ->
+        to_string(direction) == to_string(side)
+
       {direction, list} when is_list(list) ->
         to_string(direction) == to_string(side) and list != []
 
