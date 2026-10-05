@@ -115,6 +115,12 @@ defmodule ReactiveProxy.MixProject do
       {:makeup_elixir, "~> 1.0"},
       {:makeup_json, "~> 1.0"},
 
+      # The Script pipeline plugin runs tenant-authored Lua in Luerl, a Lua 5.3
+      # implementation in pure Erlang: no NIF, so a script cannot take the VM
+      # down, and every call runs in a process with heap and time limits
+      # (`ReactiveProxy.Plugins.Script.Sandbox`).
+      {:luerl, "~> 1.5"},
+
       # Mint is used directly by ReplayExecutor, which needs
       # `case_sensitive_headers: true` for casing-faithful replays (Req
       # force-lowercases header names). The legacy WebSocket bridging path

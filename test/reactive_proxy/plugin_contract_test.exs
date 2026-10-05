@@ -38,6 +38,8 @@ defmodule ReactiveProxy.PluginContractTest do
     ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
     assert "rewrite" in ids
     assert "transform" in ids
+    assert "map" in ids
+    assert "script" in ids
     assert "configuration" in ids
     refute "request_transform" in ids
     refute "response_transform" in ids

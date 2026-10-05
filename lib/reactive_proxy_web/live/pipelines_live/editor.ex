@@ -374,15 +374,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp step_skipped(_step), do: []
 
-  # The settings a step added from the picker starts with. Rewrite and
-  # Transform need a direction. Rewrite starts on the request; Transform on
-  # the response when the exchange the pipeline was made from sent an empty
-  # request body (a GET), and on the request otherwise.
+  # The settings a step added from the picker starts with. Rewrite and the
+  # body plugins (Transform, Map, Script) need a direction. Rewrite starts
+  # on the request; a body plugin on the response when the exchange the
+  # pipeline was made from sent an empty request body (a GET), and on the
+  # request otherwise. A Script starts with a script that returns the body
+  # as it is.
   defp initial_settings("rewrite", _exchange),
     do: %{"direction" => "request", "rewrites" => []}
 
   defp initial_settings("transform", exchange),
     do: %{"direction" => transform_direction(exchange), "actions" => []}
+
+  defp initial_settings("map", exchange),
+    do: %{"direction" => transform_direction(exchange), "fields" => []}
+
+  defp initial_settings("script", exchange),
+    do: %{
+      "direction" => transform_direction(exchange),
+      "language" => "lua",
+      "source" => "return payload\n"
+    }
 
   defp initial_settings(_id, _exchange), do: %{}
 

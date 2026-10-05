@@ -1,0 +1,96 @@
+defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
+  @moduledoc """
+  What the Script plugin logs when a limit or an error stops a script (the
+  tenant, the pipeline and the step, never the body), and that a script
+  does not outlive the request that started it.
+
+  async: false — it raises the global log level the test build keeps at
+  :none, and counts the processes running Luerl.
+  """
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Plugins.Script
+
+  @context %{
+    tenant_id: "00000000-0000-0000-0000-0000000000aa",
+    pipeline_id: "00000000-0000-0000-0000-0000000000bb",
+    pipeline_name: "logging",
+    step: 4,
+    phase: :request_body
+  }
+
+  setup do
+    previous_level = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: previous_level) end)
+  end
+
+  defp run(source, body, limits \\ []) do
+    {:ok, opts} =
+      Script.init(%{"direction" => "request", "language" => "lua", "source" => source})
+
+    Script.run(body, opts, @context, limits)
+  end
+
+  test "an error is logged with tenant, pipeline, step and line, not the body" do
+    log =
+      capture_log(fn ->
+        assert {:skip, "error: line 2: " <> _} =
+                 run("local t = nil\nreturn t.x", ~s({"secret": "s3cr3t"}))
+      end)
+
+    assert log =~ "[warning]"
+    assert log =~ ~s{Script step 4 of pipeline "logging" (00000000-0000-0000-0000-0000000000bb)}
+    assert log =~ "tenant 00000000-0000-0000-0000-0000000000aa"
+    assert log =~ "request_body"
+    assert log =~ "line 2"
+    refute log =~ "s3cr3t"
+  end
+
+  test "a timeout and a memory kill are logged" do
+    log =
+      capture_log(fn ->
+        assert {:skip, :timeout} =
+                 run("while true do end", ~s({"secret": "s3cr3t"}), timeout_ms: 100)
+      end)
+
+    assert log =~ "ran past its 100 ms limit and was stopped"
+    refute log =~ "s3cr3t"
+
+    log =
+      capture_log(fn ->
+        assert {:skip, :memory_limit} = run("local s = 'x' while true do s = s .. s end", "{}")
+      end)
+
+    assert log =~ "went over its memory limit and was stopped"
+  end
+
+  test "a script stops when the process that asked for it goes away" do
+    before = luerl_processes()
+    caller = spawn(fn -> run("while true do end", "{}", timeout_ms: 60_000) end)
+
+    assert eventually(fn -> luerl_processes() -- before != [] end)
+    Process.exit(caller, :kill)
+    assert eventually(fn -> luerl_processes() -- before == [] end)
+  end
+
+  # Processes running Luerl code right now.
+  defp luerl_processes do
+    for pid <- Process.list(),
+        {:current_stacktrace, stack} <- [Process.info(pid, :current_stacktrace)],
+        Enum.any?(stack, fn {module, _f, _a, _loc} ->
+          module |> Atom.to_string() |> String.starts_with?("luerl")
+        end),
+        do: pid
+  end
+
+  defp eventually(check, tries \\ 100) do
+    cond do
+      check.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && eventually(check, tries - 1)
+    end
+  end
+end

@@ -10,6 +10,8 @@ defmodule ReactiveProxy.Plugins do
   @plugins [
     ReactiveProxy.Plugins.Rewrite,
     ReactiveProxy.Plugins.Transform,
+    ReactiveProxy.Plugins.Map,
+    ReactiveProxy.Plugins.Script,
     ReactiveProxy.Plugins.Configuration
   ]
 

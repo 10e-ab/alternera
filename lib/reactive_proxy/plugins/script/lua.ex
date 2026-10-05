@@ -1,0 +1,555 @@
+defmodule ReactiveProxy.Plugins.Script.Lua do
+  @moduledoc """
+  The Lua side of the Script plugin, on Luerl (Lua 5.3 in pure Erlang):
+  the prepared state a script runs in, the helpers it gets, and the
+  conversion of JSON into Lua values and back.
+
+  ## The prepared state
+
+  `prepare/1` builds, once per script (`Script.Cache` keeps it):
+  `:luerl.init/0`, the globals removed (`removed_globals/0`), the helpers
+  installed, and the script's chunk loaded. A Luerl state is an immutable
+  term, so every call starts from the prepared one and the state a call
+  leaves behind is dropped with the process that ran it: a global one call
+  sets is gone for the next, and one tenant's data is never in another's
+  state.
+
+  ## JSON in Lua
+
+  | JSON | Lua |
+  |---|---|
+  | object | table with string keys, metatable `json.object` |
+  | array | table with keys 1..n, metatable `json.array` |
+  | string, number, true, false | string, number (64-bit integer or float), boolean |
+  | null | `json.null`, a sentinel table that is not nil |
+
+  The metatables mark what a table was, so `{}` and `[]` survive the round
+  trip. Key order is not kept by Lua tables, so the order of every object
+  this module builds (from the body, from `json.decode`, from `obj`) is
+  kept beside the state (`:luerl.put_private/3`, keyed by the table) and
+  written back first; keys a script adds come after, in Luerl's order. A
+  key that appears twice in a JSON object keeps its first value. Luerl
+  collects garbage only when asked, and `collectgarbage` is removed, so a
+  table reference stays the same table for the whole call.
+
+  A table without a marker (a plain Lua constructor) is an array when its
+  keys are exactly 1..n, and an object otherwise; an empty one is an
+  object. Number keys of an object are written as strings.
+
+  ## Helpers
+
+    * `obj(k1, v1, k2, v2, ...)`: an object, keys in argument order; a nil
+      value is JSON null and its key is kept.
+    * `arr(...)`: an array of the arguments (nil is null); `arr()` is `[]`.
+    * `map(list, fn)`: an array of `fn(element, index)` over 1..n of
+      `list`; an element for which `fn` returns nil is left out.
+    * `json.null`, `json.decode(s)`, `json.encode(v)`.
+
+  Luerl and the helpers return 64-bit integers and floats as Erlang
+  integers and floats, and strings as binaries, so numbers and strings are
+  handed to `Jason` unchanged.
+  """
+
+  require Record
+
+  alias Jason.OrderedObject
+  alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.Script.Limits
+
+  Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
+
+  # The globals a script does not get: luerl_sandbox's list (io, file, os,
+  # package, require, load, loadfile, loadstring, dofile) plus what can
+  # print to the node's console, inspect or change the VM, or serialize a
+  # function. `string.dump` goes with the `string` table every string's
+  # metatable points at, so `("x"):dump()` is gone too.
+  @removed_globals [
+    ["io"],
+    ["file"],
+    ["os"],
+    ["package"],
+    ["require"],
+    ["load"],
+    ["loadfile"],
+    ["loadstring"],
+    ["dofile"],
+    ["print"],
+    ["debug"],
+    ["collectgarbage"],
+    ["string", "dump"]
+  ]
+
+  # Deeper than this, a table is taken to contain itself.
+  @max_depth 512
+
+  @markers :json_markers
+  @order :json_order
+
+  @typedoc "A script ready to run: plain Erlang terms, safe to keep in ETS."
+  @type prepared :: %{state: tuple(), chunk: term(), markers: markers()}
+
+  @type markers :: %{null: tuple(), object_mt: tuple(), array_mt: tuple()}
+
+  @doc "The global paths a script's state does not have."
+  @spec removed_globals() :: [[String.t()]]
+  def removed_globals, do: @removed_globals
+
+  @doc """
+  Parses `source` without running it. `:ok`, or `{:error, message}` naming
+  the line (`line 3: syntax error before: end`).
+  """
+  @spec check(String.t()) :: :ok | {:error, String.t()}
+  def check(source) when is_binary(source) do
+    case :luerl_comp.string(source, [:return]) do
+      {:ok, _chunk} -> :ok
+      {:error, errors, _warnings} -> {:error, compile_message(errors)}
+    end
+  end
+
+  @doc "Builds the prepared state for `source`: sandboxed, helpers in, chunk loaded."
+  @spec prepare(String.t()) :: {:ok, prepared()} | {:error, String.t()}
+  def prepare(source) when is_binary(source) do
+    st = Enum.reduce(@removed_globals, :luerl.init(), &remove_global/2)
+
+    st =
+      Enum.reduce(Limits.guarded(), st, fn {path, guard}, st ->
+        {guard, st} = :luerl.encode(guard, st)
+        {:ok, st} = :luerl.set_table_keys(path, guard, st)
+        st
+      end)
+
+    {null, st} = :luerl_heap.alloc_table([{"__name", "json.null"}], st)
+    {null_mt, st} = :luerl_heap.alloc_table([{"__name", "json.null"}], st)
+    {tostring, st} = :luerl.encode(&__MODULE__.lua_null_tostring/2, st)
+    {:ok, st} = :luerl.set_table_key(null_mt, "__tostring", tostring, st)
+    st = :luerl_heap.set_metatable(null, null_mt, st)
+    {object_mt, st} = :luerl_heap.alloc_table([{"__name", "json.object"}], st)
+    {array_mt, st} = :luerl_heap.alloc_table([{"__name", "json.array"}], st)
+    markers = %{null: null, object_mt: object_mt, array_mt: array_mt}
+
+    {decode, st} = :luerl.encode(&__MODULE__.lua_json_decode/2, st)
+    {encode, st} = :luerl.encode(&__MODULE__.lua_json_encode/2, st)
+
+    {json, st} =
+      :luerl_heap.alloc_table(
+        [{"null", null}, {"decode", decode}, {"encode", encode}, {"object", object_mt}] ++
+          [{"array", array_mt}],
+        st
+      )
+
+    st =
+      [
+        {"json", json},
+        {"obj", &__MODULE__.lua_obj/2},
+        {"arr", &__MODULE__.lua_arr/2},
+        {"map", &__MODULE__.lua_map/2}
+      ]
+      |> Enum.reduce(st, fn {name, value}, st ->
+        {value, st} = if is_function(value), do: :luerl.encode(value, st), else: {value, st}
+        {:ok, st} = :luerl.set_table_keys([name], value, st)
+        st
+      end)
+      |> then(&:luerl.put_private(@markers, markers, &1))
+      |> then(&:luerl.put_private(@order, %{}, &1))
+
+    case :luerl.load(source, st) do
+      {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
+      {:error, errors, _warnings} -> {:error, compile_message(errors)}
+    end
+  end
+
+  defp remove_global(path, st) do
+    {:ok, st} = :luerl.set_table_keys_dec(path, nil, st)
+    st
+  end
+
+  @doc """
+  Runs a prepared script on a decoded JSON body, building no string larger
+  than `max_string_bytes` (`Script.Limits`). `{:ok, json_binary}`;
+  `{:skip, :not_json}` for a body that is not JSON; `{:skip, :no_result}`
+  when the script returns nothing or nil; `:memory_limit` when the result
+  would be larger than the cap; `{:error, {:lua, message}}` for an error
+  in the script, with its line; `{:error, {:result, message}}` when what it
+  returned cannot be written as JSON.
+  """
+  @spec run(prepared(), binary(), pos_integer()) ::
+          {:ok, binary()}
+          | {:skip, :not_json | :no_result}
+          | :memory_limit
+          | {:error, {:lua | :result, String.t()}}
+  def run(%{state: st, chunk: chunk, markers: markers}, body, max_string_bytes) do
+    case JsonPath.decode(body) do
+      {:ok, json} ->
+        st = Limits.put_cap(st, max_string_bytes)
+        {payload, st} = to_lua(json, st, markers)
+        {:ok, st} = :luerl.set_table_keys(["payload"], payload, st)
+        call(chunk, st, markers)
+
+      {:error, _reason} ->
+        {:skip, :not_json}
+    end
+  end
+
+  defp call(chunk, st, markers) do
+    case :luerl.call_function(chunk, [], st) do
+      {:ok, [], _st} ->
+        {:skip, :no_result}
+
+      {:ok, [nil | _rest], _st} ->
+        {:skip, :no_result}
+
+      {:ok, [value | _rest], st} ->
+        encode_result(value, st, markers)
+
+      {:lua_error, error, st} ->
+        {:error, {:lua, error_message(error, st)}}
+    end
+  end
+
+  defp encode_result(value, st, markers) do
+    iodata = value |> from_lua(st, markers, Limits.cap(st)) |> Jason.encode_to_iodata!()
+
+    case Limits.check(:erlang.iolist_size(iodata), st) do
+      :ok -> {:ok, IO.iodata_to_binary(iodata)}
+      {:error, _message} -> :memory_limit
+    end
+  rescue
+    error -> {:error, {:result, Exception.message(error)}}
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  ## Errors
+
+  defp compile_message(errors) do
+    Enum.map_join(errors, "; ", fn
+      {line, module, error} -> "line #{line}: #{format_compile_error(module, error)}"
+      other -> inspect(other)
+    end)
+  end
+
+  defp format_compile_error(module, error) do
+    case module.format_error(error) do
+      [prefix, []] -> IO.chardata_to_string(prefix) <> "end of script"
+      message -> IO.chardata_to_string(message)
+    end
+  rescue
+    _error -> inspect(error)
+  end
+
+  # Luerl's message for the error, with the line of the innermost Lua frame
+  # the stack trace names.
+  defp error_message(error, st) do
+    message =
+      try do
+        error |> :luerl_lib.format_error() |> IO.chardata_to_string()
+      rescue
+        _error -> inspect(error, limit: 5)
+      end
+
+    case lua_line(st) do
+      nil -> message
+      line -> "line #{line}: #{message}"
+    end
+  end
+
+  defp lua_line(st) do
+    st
+    |> :luerl.get_stacktrace()
+    |> Enum.find_value(fn
+      {_name, _args, info} when is_list(info) -> Keyword.get(info, :line)
+      _frame -> nil
+    end)
+  rescue
+    _error -> nil
+  end
+
+  ## JSON → Lua
+
+  @doc false
+  # Builds Luerl tables straight from the decoded JSON (no intermediate
+  # maps), marking each with its metatable and recording each object's key
+  # order. Returns the Lua value and the state that holds its tables.
+  @spec to_lua(term(), tuple(), markers()) :: {term(), tuple()}
+  def to_lua(json, st, markers) do
+    orders = :luerl.get_private(@order, st)
+    {value, st, orders} = encode(json, st, orders, markers)
+    {value, :luerl.put_private(@order, orders, st)}
+  end
+
+  defp encode(%OrderedObject{values: values}, st, orders, markers) do
+    {entries, keys, st, orders} =
+      Enum.reduce(values, {[], [], st, orders}, fn {key, value}, {entries, keys, st, orders} ->
+        {value, st, orders} = encode(value, st, orders, markers)
+        {[{key, value} | entries], [key | keys], st, orders}
+      end)
+
+    # The entries are in reverse, so a key that appears twice is stored
+    # last with its first value, the one `JsonPath.fetch/2` reads.
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
+    {tref, st, Map.put(orders, tref, keys |> Enum.reverse() |> Enum.uniq())}
+  end
+
+  defp encode(list, st, orders, markers) when is_list(list) do
+    {entries, {_index, st, orders}} =
+      Enum.map_reduce(list, {1, st, orders}, fn value, {index, st, orders} ->
+        {value, st, orders} = encode(value, st, orders, markers)
+        {{index, value}, {index + 1, st, orders}}
+      end)
+
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    {tref, :luerl_heap.set_metatable(tref, markers.array_mt, st), orders}
+  end
+
+  defp encode(nil, st, orders, markers), do: {markers.null, st, orders}
+  defp encode(value, st, orders, _markers), do: {value, st, orders}
+
+  ## Lua → JSON
+
+  @doc false
+  # Reads a Lua value back as JSON terms Jason encodes: objects as
+  # `Jason.OrderedObject`, arrays as lists. Raises `ArgumentError` for what
+  # JSON cannot hold (a function, userdata, a boolean or table key), and
+  # throws `{:too_large, bytes}` once the strings and keys read pass
+  # `budget` bytes: a table can hold one long string many times over, and
+  # writing it out would cost that many bytes and the time to escape them.
+  @spec from_lua(term(), tuple(), markers(), non_neg_integer()) :: term()
+  def from_lua(value, st, markers, budget) do
+    ctx = %{st: st, markers: markers, orders: :luerl.get_private(@order, st), budget: budget}
+    {json, _left} = decode(value, ctx, 0, budget)
+    json
+  end
+
+  defp decode(_value, _ctx, depth, _budget) when depth > @max_depth,
+    do:
+      raise(
+        ArgumentError,
+        "nesting deeper than #{@max_depth} levels (a table that contains itself?)"
+      )
+
+  defp decode(value, ctx, _depth, budget) when is_binary(value),
+    do: {value, spend(budget, byte_size(value), ctx)}
+
+  defp decode(value, _ctx, _depth, budget)
+       when is_number(value) or is_boolean(value) or is_nil(value),
+       do: {value, budget}
+
+  defp decode({:tref, _index} = tref, %{markers: markers} = ctx, depth, budget) do
+    if tref == markers.null do
+      {nil, budget}
+    else
+      table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
+      indexed = :array.sparse_to_orddict(array)
+      keyed = :ttdict.to_list(dict)
+
+      if array?(meta, indexed, keyed, markers),
+        do: decode_array(indexed, keyed, ctx, depth, budget),
+        else: decode_object(tref, indexed, keyed, dict, ctx, depth, budget)
+    end
+  end
+
+  defp decode(value, _ctx, _depth, _budget) do
+    kind =
+      case elem(value, 0) do
+        kind when kind in [:funref, :erl_func, :erl_mfa] -> "a function"
+        :usdref -> "userdata"
+        other -> inspect(other)
+      end
+
+    raise ArgumentError, "#{kind} cannot be written as JSON"
+  end
+
+  defp spend(budget, bytes, ctx) when bytes > budget, do: throw({:too_large, ctx.budget})
+  defp spend(budget, bytes, _ctx), do: budget - bytes
+
+  defp array?(meta, _indexed, keyed, %{array_mt: meta}), do: Enum.all?(keyed, &index_key?/1)
+  defp array?(meta, _indexed, _keyed, %{object_mt: meta}), do: false
+  defp array?(_meta, [], [], _markers), do: false
+
+  defp array?(_meta, indexed, [], _markers),
+    do: indexed |> List.last() |> elem(0) == length(indexed)
+
+  defp array?(_meta, _indexed, _keyed, _markers), do: false
+
+  defp index_key?({key, _value}), do: is_integer(key) and key >= 1
+
+  # 1..n, the largest index naming n; an index without a value is null.
+  defp decode_array(indexed, keyed, ctx, depth, budget) do
+    entries = if keyed == [], do: indexed, else: Enum.sort(indexed ++ keyed)
+
+    values =
+      case List.last(entries) do
+        nil ->
+          []
+
+        {n, _value} when n == length(entries) ->
+          Enum.map(entries, &elem(&1, 1))
+
+        {n, _value} ->
+          present = Map.new(entries)
+          Enum.map(1..n, &Map.get(present, &1))
+      end
+
+    Enum.map_reduce(values, budget, &decode(&1, ctx, depth + 1, &2))
+  end
+
+  # The recorded key order first (the keys still there), then the keys the
+  # script added.
+  defp decode_object(tref, indexed, keyed, dict, ctx, depth, budget) do
+    order = Map.get(ctx.orders, tref, [])
+
+    ordered =
+      Enum.flat_map(order, fn key ->
+        case :ttdict.find(key, dict) do
+          {:ok, value} -> [{key, value}]
+          :error -> []
+        end
+      end)
+
+    added =
+      if length(ordered) == length(indexed) + length(keyed) do
+        []
+      else
+        known = MapSet.new(order)
+        Enum.reject(indexed ++ keyed, fn {key, _value} -> MapSet.member?(known, key) end)
+      end
+
+    {values, budget} =
+      Enum.map_reduce(ordered ++ added, budget, fn {key, value}, budget ->
+        key = object_key(key)
+        {value, budget} = decode(value, ctx, depth + 1, spend(budget, byte_size(key), ctx))
+        {{key, value}, budget}
+      end)
+
+    {%OrderedObject{values: values}, budget}
+  end
+
+  defp object_key(key) when is_binary(key), do: key
+  defp object_key(key) when is_integer(key), do: Integer.to_string(key)
+  defp object_key(key) when is_float(key), do: :erlang.float_to_binary(key, [:short])
+
+  defp object_key(key),
+    do: raise(ArgumentError, "a table key of type #{lua_type(key)} cannot be a JSON object key")
+
+  defp lua_type(key) when is_boolean(key), do: "boolean"
+  defp lua_type({:tref, _index}), do: "table"
+  defp lua_type(_key), do: "function"
+
+  ## Helpers, called by Luerl with the arguments and the state
+
+  @doc false
+  def lua_obj(args, st) do
+    markers = :luerl.get_private(@markers, st)
+
+    {entries, keys} =
+      args
+      |> pairs(st)
+      |> Enum.reduce({[], []}, fn {key, value}, {entries, keys} ->
+        key = helper_key(key, st)
+        value = if value == nil, do: markers.null, else: value
+        {[{key, value} | entries], [key | keys]}
+      end)
+
+    # Reversed entries again: a repeated key keeps its first value.
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
+    orders = :luerl.get_private(@order, st)
+    order = keys |> Enum.reverse() |> Enum.uniq()
+    {[tref], :luerl.put_private(@order, Map.put(orders, tref, order), st)}
+  end
+
+  defp pairs([], _st), do: []
+  defp pairs([key, value | rest], st), do: [{key, value} | pairs(rest, st)]
+
+  defp pairs([_odd], st),
+    do: lua_error("obj: keys and values must come in pairs (an odd number of arguments)", st)
+
+  defp helper_key(key, _st) when is_binary(key), do: key
+  defp helper_key(key, _st) when is_integer(key), do: Integer.to_string(key)
+  defp helper_key(key, _st) when is_float(key), do: :erlang.float_to_binary(key, [:short])
+  defp helper_key(_key, st), do: lua_error("obj: a key must be a string", st)
+
+  @doc false
+  def lua_arr(args, st) do
+    markers = :luerl.get_private(@markers, st)
+
+    entries =
+      args
+      |> Enum.with_index(1)
+      |> Enum.map(fn
+        {nil, index} -> {index, markers.null}
+        {value, index} -> {index, value}
+      end)
+
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    {[tref], :luerl_heap.set_metatable(tref, markers.array_mt, st)}
+  end
+
+  @doc false
+  def lua_map([{:tref, _index} = list, fun | _rest], st) do
+    markers = :luerl.get_private(@markers, st)
+    {values, st} = map_from(list, fun, 1, st, [])
+    entries = values |> Enum.reverse() |> Enum.with_index(1) |> Enum.map(fn {v, i} -> {i, v} end)
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    {[tref], :luerl_heap.set_metatable(tref, markers.array_mt, st)}
+  end
+
+  def lua_map(_args, st), do: lua_error("map: expects a table and a function", st)
+
+  defp map_from(list, fun, index, st, acc) do
+    case :luerl_heap.raw_get_table_key(list, index, st) do
+      nil ->
+        {acc, st}
+
+      element ->
+        {results, st} = :luerl_emul.functioncall(fun, [element, index], st)
+
+        acc =
+          case results do
+            [nil | _rest] -> acc
+            [] -> acc
+            [value | _rest] -> [value | acc]
+          end
+
+        map_from(list, fun, index + 1, st, acc)
+    end
+  end
+
+  @doc false
+  def lua_json_decode([text | _rest], st) when is_binary(text) do
+    case JsonPath.decode(text) do
+      {:ok, json} ->
+        {value, st} = to_lua(json, st, :luerl.get_private(@markers, st))
+        {[value], st}
+
+      {:error, error} ->
+        lua_error("json.decode: #{Exception.message(error)}", st)
+    end
+  end
+
+  def lua_json_decode(_args, st), do: lua_error("json.decode: expects a string", st)
+
+  @doc false
+  def lua_json_encode([value | _rest], st) do
+    markers = :luerl.get_private(@markers, st)
+    iodata = value |> from_lua(st, markers, Limits.cap(st)) |> Jason.encode_to_iodata!()
+
+    case Limits.check(:erlang.iolist_size(iodata), st) do
+      :ok -> {[IO.iodata_to_binary(iodata)], st}
+      {:error, message} -> lua_error("json.encode: #{message}", st)
+    end
+  rescue
+    error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
+      lua_error("json.encode: #{Exception.message(error)}", st)
+  catch
+    {:too_large, cap} -> lua_error("json.encode: the result would be over #{cap} bytes", st)
+  end
+
+  def lua_json_encode([], st), do: lua_error("json.encode: expects a value", st)
+
+  @doc false
+  def lua_null_tostring(_args, st), do: {["null"], st}
+
+  defp lua_error(message, st), do: :luerl_lib.lua_error({:error_message, message}, st)
+end

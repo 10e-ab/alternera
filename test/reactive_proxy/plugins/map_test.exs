@@ -1,0 +1,340 @@
+defmodule ReactiveProxy.Plugins.MapTest do
+  @moduledoc """
+  The Map plugin: settings checked and compiled by `init/1` (every refusal
+  names its field), and the mapping itself, with DataWeave's missing-field
+  semantics, defaults, constants, nested output keys, `each` over the root
+  or a nested array, `in_place` output, key order and duplicate keys kept,
+  and the skips.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Map, as: MapPlugin
+
+  @context %{
+    tenant_id: "00000000-0000-0000-0000-000000000000",
+    pipeline_id: "00000000-0000-0000-0000-000000000001",
+    pipeline_name: "map",
+    step: 0,
+    phase: :response_body
+  }
+
+  defp settings(fields, extra \\ %{}),
+    do: Map.merge(%{"direction" => "response", "fields" => fields}, extra)
+
+  defp init!(settings) do
+    assert {:ok, opts} = MapPlugin.init(settings)
+    opts
+  end
+
+  defp run(settings, body) do
+    MapPlugin.response_body(body, init!(settings), @context)
+  end
+
+  defp run!(settings, body) do
+    assert {:ok, out, summary} = run(settings, body)
+    {out, summary}
+  end
+
+  describe "init/1" do
+    test "is registered under the id map, free" do
+      assert {:ok, MapPlugin} = Plugins.fetch("map")
+      assert %{id: "map", name: "Map", feature: nil} = MapPlugin.__plugin__()
+    end
+
+    test "compiles paths into segments and literals into values" do
+      opts =
+        init!(
+          settings(
+            [
+              %{"to" => "code", "from" => "$.Item.Code"},
+              %{"to" => "source", "value" => ~s("erp")},
+              %{"to" => "price.list", "from" => "Price", "default" => "0"}
+            ],
+            %{"each" => "resultSet1"}
+          )
+        )
+
+      assert opts == %{
+               direction: :response,
+               each: ["resultSet1"],
+               output: :array,
+               missing: :null,
+               fields: 3,
+               tree: [
+                 {"code", {:from, ["Item", "Code"], :none}},
+                 {"source", {:value, "erp"}},
+                 {"price", {:object, [{"list", {:from, ["Price"], {:default, 0}}}]}}
+               ]
+             }
+    end
+
+    test "each: absent maps the root object, blank or $ make the root the array" do
+      assert %{each: nil} = init!(settings([]))
+      assert %{each: []} = init!(settings([], %{"each" => ""}))
+      assert %{each: []} = init!(settings([], %{"each" => "$"}))
+      assert %{each: ["a", "0", "b"]} = init!(settings([], %{"each" => "$.a.0.b"}))
+    end
+
+    test "requires a direction and picks the body phase from it" do
+      assert {:error, ["Map needs a direction: request or response"]} =
+               MapPlugin.init(%{"fields" => []})
+
+      assert {:error, [~s(Map direction must be request or response, got "both")]} =
+               MapPlugin.init(%{"direction" => "both"})
+
+      assert MapPlugin.requirements(init!(%{"direction" => "request"})) == [:request_body]
+      assert MapPlugin.requirements(init!(%{"direction" => "response"})) == [:response_body]
+    end
+
+    test "refuses a bad output, missing mode or unknown setting" do
+      assert {:error, [~s(Map output must be array or in_place, got "inline")]} =
+               MapPlugin.init(settings([], %{"output" => "inline"}))
+
+      assert {:error, [~s(Map missing must be null or omit, got "skip")]} =
+               MapPlugin.init(settings([], %{"missing" => "skip"}))
+
+      assert {:error, ["Unknown Map setting(s): mapping"]} =
+               MapPlugin.init(settings([], %{"mapping" => []}))
+
+      assert {:error, ["Map settings must be an object"]} = MapPlugin.init([])
+    end
+
+    test "refuses a field without or with both of from and value, naming it" do
+      assert {:error, ["field 2 (b): needs a from or a value"]} =
+               MapPlugin.init(settings([%{"to" => "a", "from" => "A"}, %{"to" => "b"}]))
+
+      assert {:error, ["field 1 (a): has both a from and a value; keep one"]} =
+               MapPlugin.init(settings([%{"to" => "a", "from" => "A", "value" => "1"}]))
+
+      assert {:error, ["field 1 (a): a default applies to a from, not to a value"]} =
+               MapPlugin.init(settings([%{"to" => "a", "value" => "1", "default" => "2"}]))
+
+      # A blank cell from the editor counts as absent.
+      assert %{fields: 1} = init!(settings([%{"to" => "a", "from" => "A", "value" => ""}]))
+    end
+
+    test "refuses a field without a to, a duplicate to, or two tos that clash" do
+      assert {:error, ["field 1: needs a to"]} = MapPlugin.init(settings([%{"from" => "A"}]))
+
+      assert {:error, ["field 2 (a): the same to as an earlier field"]} =
+               MapPlugin.init(
+                 settings([%{"to" => "a", "from" => "A"}, %{"to" => "a", "from" => "B"}])
+               )
+
+      assert {:error, ["field 2 (price.list): clashes with another field's to"]} =
+               MapPlugin.init(
+                 settings([
+                   %{"to" => "price", "from" => "P"},
+                   %{"to" => "price.list", "from" => "L"}
+                 ])
+               )
+
+      assert {:error, ["field 2 (price): clashes with another field's to"]} =
+               MapPlugin.init(
+                 settings([
+                   %{"to" => "price.list", "from" => "L"},
+                   %{"to" => "price", "from" => "P"}
+                 ])
+               )
+    end
+
+    test "refuses a field that is not an object or has an unknown key" do
+      assert {:error, ["field 1: expected an object, got \"a\""]} =
+               MapPlugin.init(settings(["a"]))
+
+      assert {:error, ["field 1 (a): unknown key(s) form"]} =
+               MapPlugin.init(settings([%{"to" => "a", "form" => "A"}]))
+
+      assert {:error, ["Map fields must be a list, got %{}"]} =
+               MapPlugin.init(settings(%{}))
+    end
+
+    test "accepts atom keys, as code writes them" do
+      assert %{fields: 1} =
+               init!(%{direction: "request", fields: [%{to: "a", from: "A"}]})
+    end
+
+    test "describe/1 words the step for the pipeline list" do
+      fields = Enum.map(1..30, &%{"to" => "f#{&1}", "from" => "F#{&1}"})
+
+      assert MapPlugin.describe(settings(fields, %{"each" => "resultSet1"})) ==
+               "Response: each of resultSet1 → 30 fields"
+
+      assert MapPlugin.describe(settings(Enum.take(fields, 1), %{"each" => ""})) ==
+               "Response: each of $ → 1 field"
+
+      assert MapPlugin.describe(%{"direction" => "request"}) == "Request: 0 fields"
+      assert MapPlugin.describe(%{}) == "No direction: 0 fields"
+    end
+  end
+
+  describe "mapping one object (no each)" do
+    test "the body becomes the mapped object, in the fields' order" do
+      {out, summary} =
+        run!(
+          settings([
+            %{"to" => "b", "from" => "B"},
+            %{"to" => "a", "from" => "A"},
+            %{"to" => "deep", "from" => "x.y.0"}
+          ]),
+          ~s({"A": 1, "B": "two", "x": {"y": [true]}})
+        )
+
+      assert out == ~s({"b":"two","a":1,"deep":true})
+      assert summary == %{}
+    end
+
+    test "a missing or null source gives null and keeps the key" do
+      {out, _} =
+        run!(
+          settings([%{"to" => "a", "from" => "A"}, %{"to" => "b", "from" => "B.C"}]),
+          ~s({"A": null})
+        )
+
+      assert out == ~s({"a":null,"b":null})
+    end
+
+    test "missing omit leaves the key out, and an object left empty goes too" do
+      fields = [
+        %{"to" => "a", "from" => "A"},
+        %{"to" => "nested.x", "from" => "X"},
+        %{"to" => "kept", "from" => "K"}
+      ]
+
+      {out, _} = run!(settings(fields, %{"missing" => "omit"}), ~s({"A": null, "K": 0}))
+      assert out == ~s({"kept":0})
+    end
+
+    test "a default applies to a missing or null source, before missing" do
+      fields = [
+        %{"to" => "a", "from" => "A", "default" => "0"},
+        %{"to" => "b", "from" => "B", "default" => ~s("none")},
+        %{"to" => "c", "from" => "C", "default" => "[]"},
+        %{"to" => "d", "from" => "D", "default" => "not json"}
+      ]
+
+      {out, _} = run!(settings(fields, %{"missing" => "omit"}), ~s({"B": null, "C": [1]}))
+      assert out == ~s({"a":0,"b":"none","c":[1],"d":"not json"})
+    end
+
+    test "a value is a JSON literal; text that is not JSON is a string" do
+      fields = [
+        %{"to" => "source", "value" => ~s("erp")},
+        %{"to" => "n", "value" => "42"},
+        %{"to" => "o", "value" => ~s({"k": [1, 2]})},
+        %{"to" => "s", "value" => "plain text"},
+        %{"to" => "z", "value" => "null"}
+      ]
+
+      {out, _} = run!(settings(fields), ~s({}))
+      assert out == ~s({"source":"erp","n":42,"o":{"k":[1,2]},"s":"plain text","z":null})
+    end
+
+    test "nested to paths build objects, placed where their first field is" do
+      fields = [
+        %{"to" => "price.list", "from" => "List"},
+        %{"to" => "name", "from" => "Name"},
+        %{"to" => "price.net", "from" => "Net"},
+        %{"to" => "price.tax.rate", "value" => "0.25"}
+      ]
+
+      {out, _} = run!(settings(fields), ~s({"Name": "x", "Net": 8, "List": 10}))
+      assert out == ~s({"price":{"list":10,"net":8,"tax":{"rate":0.25}},"name":"x"})
+    end
+
+    test "duplicate keys in the input are read by their first occurrence" do
+      {out, _} =
+        run!(settings([%{"to" => "a", "from" => "A"}]), ~s({"A": "first", "A": "second"}))
+
+      assert out == ~s({"a":"first"})
+    end
+
+    test "a root that is not an object skips" do
+      assert {:skip, :not_an_object} = run(settings([]), "[1, 2]")
+      assert {:skip, :not_an_object} = run(settings([]), "42")
+    end
+  end
+
+  describe "each" do
+    @fields [%{"to" => "id", "from" => "Id"}, %{"to" => "name", "from" => "Name"}]
+
+    test "maps every element of a nested array; the body becomes the array" do
+      body = ~s({"meta": 1, "data": {"items": [{"Id": 1, "Name": "a"}, {"Id": 2}]}})
+      {out, summary} = run!(settings(@fields, %{"each" => "data.items"}), body)
+
+      assert out == ~s([{"id":1,"name":"a"},{"id":2,"name":null}])
+      assert summary == %{items: 2}
+    end
+
+    test "maps the root array with $ or a blank each" do
+      for each <- ["$", ""] do
+        {out, summary} = run!(settings(@fields, %{"each" => each}), ~s([{"Id": 7}]))
+        assert out == ~s([{"id":7,"name":null}])
+        assert summary == %{items: 1}
+      end
+    end
+
+    test "a one-element array stays an array, and an empty one maps to []" do
+      {out, _} = run!(settings(@fields, %{"each" => "rows"}), ~s({"rows": [{"Id": 1}]}))
+      assert out == ~s([{"id":1,"name":null}])
+
+      assert {:ok, "[]", %{items: 0}} =
+               run(settings(@fields, %{"each" => "rows"}), ~s({"rows": []}))
+    end
+
+    test "an element that is not an object maps with every field missing" do
+      {out, _} = run!(settings(@fields, %{"each" => "rows"}), ~s({"rows": [3, null]}))
+      assert out == ~s([{"id":null,"name":null},{"id":null,"name":null}])
+    end
+
+    test "in_place replaces the array where it stands and keeps the rest intact" do
+      body =
+        ~s({"z": 1, "data": {"before": [], "items": [{"Id": 1, "X": 0}], "after": {"k": "v"}}, "a": null})
+
+      {out, summary} =
+        run!(settings(@fields, %{"each" => "data.items", "output" => "in_place"}), body)
+
+      assert out ==
+               ~s({"z":1,"data":{"before":[],"items":[{"id":1,"name":null}],"after":{"k":"v"}},"a":null})
+
+      assert summary == %{items: 1}
+    end
+
+    test "in_place through an array index and on the root" do
+      body = ~s({"pages": [{"rows": [{"Id": 1}]}, {"rows": [{"Id": 2}]}]})
+
+      {out, _} =
+        run!(settings(@fields, %{"each" => "pages.1.rows", "output" => "in_place"}), body)
+
+      assert out == ~s({"pages":[{"rows":[{"Id":1}]},{"rows":[{"id":2,"name":null}]}]})
+
+      {out, _} =
+        run!(settings(@fields, %{"each" => "$", "output" => "in_place"}), ~s([{"Id": 3}]))
+
+      assert out == ~s([{"id":3,"name":null}])
+    end
+
+    test "each that does not lead to an array skips" do
+      assert {:skip, :each_not_an_array} =
+               run(settings(@fields, %{"each" => "data"}), ~s({"data": {"Id": 1}}))
+
+      assert {:skip, :each_not_an_array} =
+               run(settings(@fields, %{"each" => "nope"}), ~s({"data": []}))
+
+      assert {:skip, :each_not_an_array} = run(settings(@fields, %{"each" => "$"}), ~s({}))
+    end
+  end
+
+  test "a body that is not JSON skips" do
+    assert {:skip, :not_json} = run(settings([]), "<xml/>")
+    assert {:skip, :not_json} = run(settings([]), "")
+  end
+
+  test "the request phase maps the same way" do
+    {:ok, opts} =
+      MapPlugin.init(%{"direction" => "request", "fields" => [%{"to" => "x", "from" => "X"}]})
+
+    assert {:ok, ~s({"x":1}), %{}} = MapPlugin.request_body(~s({"X": 1}), opts, @context)
+  end
+end

@@ -51,8 +51,8 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       step](pipelines.md#disabling-a-step).
 
       A plugin runs in the phases listed for it, and a step only in those
-      its settings ask for: a Rewrite or Transform step runs on the side its
-      `direction` names. A body phase runs only on a body the proxy can hold
+      its settings ask for: a Rewrite, Transform, Map or Script step runs on
+      the side its `direction` names. A body phase runs only on a body the proxy can hold
       within the tenant's limits.
 
       Each plugin's settings table lists the keys a step's `settings` object

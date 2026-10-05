@@ -1,0 +1,198 @@
+defmodule ReactiveProxy.Plugins.Script.Sandbox do
+  @moduledoc """
+  Runs one Script call in a process of its own, with limits. Scripts are
+  written by tenant admins and treated as untrusted.
+
+  The call process:
+
+    * gets `max_heap_size` with `kill: true`, so a script that allocates too
+      much is killed by the VM. `include_shared_binaries: true` makes the
+      limit count the reference-counted binaries the process holds: a Lua
+      string over 64 bytes is one, off the process heap, and without the
+      flag a doubling string (`s = s .. s`) grows without the limit ever
+      seeing it. `error_logger: false` keeps a kill out of the crash log;
+      it is logged by the plugin instead, once, without the body.
+    * gets a `min_heap_size` scaled to the body (two words per byte, within
+      a floor and half the maximum). A fresh process otherwise starts small
+      and collects garbage again and again while the decoded JSON and the
+      Lua tables grow; sized up front, decoding alone takes about 40% less
+      time.
+    * decodes the body, fetches or prepares the script's state
+      (`Script.Cache`), runs it (`Script.Lua.run/3`) and encodes the result,
+      all inside the limits, and sends back one binary.
+
+  The VM checks `max_heap_size` only when the process collects garbage,
+  and a string that Luerl doubles with `..` can grow in place, without a
+  collection. So a watchdog process, which starts the call process and
+  waits for it, also polls its heap and binaries every 10 ms and kills
+  it when they pass the limit. The watchdog kills it after the wall-clock
+  timeout too, and when the process that asked goes away first (a closed
+  connection), so no script outlives its request. It monitors rather than
+  links, so a call killed for its memory cannot take the request process
+  with it. What one library call can allocate at once is capped before it
+  happens (`Script.Limits`, a quarter of the limit).
+
+  The limits are module attributes, not tenant settings: 1 s, and a heap of
+  16 words per body byte, at least 16 Mi words (128 MiB on a 64-bit VM).
+  Measured, a 1.8 MB body of 1,700 objects of 30 fields mapped by a script
+  peaks between 15 and 16 Mi words.
+  """
+
+  alias ReactiveProxy.Plugins.Script.Cache
+  alias ReactiveProxy.Plugins.Script.Lua
+
+  @timeout_ms 1_000
+  @max_heap_floor_words 16 * 1024 * 1024
+  @max_heap_words_per_byte 16
+  @min_heap_floor_words 4_096
+  @min_heap_words_per_byte 2
+  @poll_ms 10
+
+  @type result ::
+          {:ok, binary()}
+          | {:skip, :not_json | :no_result}
+          | {:error, {:lua | :result | :crash, String.t()}}
+          | :timeout
+          | :memory_limit
+
+  @doc "The wall-clock limit of one call, in milliseconds."
+  @spec timeout_ms() :: pos_integer()
+  def timeout_ms, do: @timeout_ms
+
+  @doc "The memory limit of a call on a body of `body_bytes`, in words."
+  @spec max_heap_words(non_neg_integer()) :: pos_integer()
+  def max_heap_words(body_bytes),
+    do: max(@max_heap_floor_words, body_bytes * @max_heap_words_per_byte)
+
+  @doc """
+  Runs the script `source` (hashed `hash`) on `body` in a limited process.
+  `limits` overrides `:timeout_ms` and `:max_heap_words` (tests use small
+  ones) and `:cache` (the `Script.Cache` to use).
+  """
+  @spec run(String.t(), String.t(), binary(), keyword()) :: result()
+  def run(source, hash, body, limits \\ []) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
+
+    max_heap =
+      Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(byte_size(body)) end)
+
+    cache = Keyword.get(limits, :cache, Cache)
+    max_bytes = max_heap * :erlang.system_info(:wordsize)
+
+    spawn_opts = [
+      :monitor,
+      max_heap_size: %{
+        size: max_heap,
+        kill: true,
+        error_logger: false,
+        include_shared_binaries: true
+      },
+      min_heap_size: min_heap_words(byte_size(body), max_heap)
+    ]
+
+    job = fn -> work(source, hash, body, cache, div(max_bytes, 4)) end
+    caller = self()
+    ref = make_ref()
+    limits = %{timeout: timeout, max_bytes: max_bytes}
+
+    {watchdog, watchdog_monitor} =
+      spawn_monitor(fn -> watch(caller, ref, job, spawn_opts, limits) end)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(watchdog_monitor, [:flush])
+        result
+
+      {:DOWN, ^watchdog_monitor, :process, ^watchdog, reason} ->
+        {:error, {:crash, "the script's watchdog stopped: #{inspect(reason, limit: 5)}"}}
+    end
+  end
+
+  @doc false
+  # Two words per body byte, at least the floor, at most half the maximum.
+  @spec min_heap_words(non_neg_integer(), pos_integer()) :: pos_integer()
+  def min_heap_words(body_bytes, max_heap) do
+    (body_bytes * @min_heap_words_per_byte)
+    |> max(@min_heap_floor_words)
+    |> min(div(max_heap, 2))
+  end
+
+  defp watch(caller, ref, job, spawn_opts, limits) do
+    caller_monitor = Process.monitor(caller)
+    watchdog = self()
+
+    {worker, worker_monitor} =
+      :erlang.spawn_opt(fn -> send(watchdog, {ref, job.()}) end, spawn_opts)
+
+    deadline = System.monotonic_time(:millisecond) + limits.timeout
+
+    await(%{
+      caller: caller,
+      caller_monitor: caller_monitor,
+      worker: worker,
+      worker_monitor: worker_monitor,
+      ref: ref,
+      deadline: deadline,
+      max_bytes: limits.max_bytes
+    })
+  end
+
+  defp await(%{ref: ref, worker: worker, worker_monitor: worker_monitor} = w) do
+    caller_monitor = w.caller_monitor
+    remaining = w.deadline - System.monotonic_time(:millisecond)
+
+    receive do
+      {^ref, result} ->
+        send(w.caller, {ref, result})
+
+      {:DOWN, ^worker_monitor, :process, ^worker, :killed} ->
+        send(w.caller, {ref, :memory_limit})
+
+      {:DOWN, ^worker_monitor, :process, ^worker, reason} ->
+        send(w.caller, {ref, {:error, {:crash, crash_message(reason)}}})
+
+      {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
+        Process.exit(worker, :kill)
+    after
+      min(@poll_ms, max(remaining, 0)) ->
+        cond do
+          remaining <= 0 -> stop(w, :timeout)
+          memory(worker) > w.max_bytes -> stop(w, :memory_limit)
+          true -> await(w)
+        end
+    end
+  end
+
+  defp stop(w, result) do
+    Process.exit(w.worker, :kill)
+    send(w.caller, {w.ref, result})
+  end
+
+  # The heap and the reference-counted binaries the worker holds, in
+  # bytes: what `include_shared_binaries` counts, read without waiting for
+  # a garbage collection.
+  defp memory(worker) do
+    case Process.info(worker, [:total_heap_size, :binary]) do
+      [total_heap_size: words, binary: binaries] ->
+        words * :erlang.system_info(:wordsize) +
+          Enum.reduce(binaries, 0, fn {_id, size, _refs}, sum -> sum + size end)
+
+      nil ->
+        0
+    end
+  end
+
+  defp work(source, hash, body, cache, max_string_bytes) do
+    case Cache.fetch(hash, source, cache) do
+      {:ok, prepared} -> Lua.run(prepared, body, max_string_bytes)
+      {:error, message} -> {:error, {:lua, message}}
+    end
+  catch
+    kind, reason -> {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}
+  end
+
+  defp crash_message({exception, _stacktrace}) when is_exception(exception),
+    do: Exception.message(exception)
+
+  defp crash_message(reason), do: inspect(reason, limit: 5)
+end
