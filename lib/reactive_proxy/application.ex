@@ -194,10 +194,8 @@ defmodule ReactiveProxy.Application do
       # Uses :rest_for_one strategy internally to handle dependencies
       ReactiveProxy.Proxy.Supervisor,
 
-      # Web UI and GraphQL (depends on core + proxy infrastructure)
+      # Web UI (depends on core + proxy infrastructure)
       ReactiveProxyWeb.Endpoint,
-      {Absinthe.Subscription, ReactiveProxyWeb.Endpoint},
-      AshGraphql.Subscription.Batcher,
       {AshAuthentication.Supervisor, [otp_app: :reactive_proxy]}
     ]
 

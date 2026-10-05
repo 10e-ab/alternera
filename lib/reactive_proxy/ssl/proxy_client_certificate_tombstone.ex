@@ -18,7 +18,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertificateTombstone do
   `tenant_id` is a plain uuid, deliberately neither a foreign key nor
   attribute multitenancy: the row is looked up globally and must survive the
   tenant. System-only: no tenant role, super admin included, reads or writes
-  it, and it is exposed over no JSON:API, GraphQL or MCP surface.
+  it, and it is exposed over no JSON:API or MCP surface.
   """
 
   use Ash.Resource,

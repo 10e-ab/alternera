@@ -88,7 +88,7 @@ flowchart LR
 
     subgraph web["4. Web"]
         direction LR
-        EP["ReactiveProxyWeb.Endpoint"] ~~~ ABS["Absinthe.Subscription"] ~~~ GQLB["AshGraphql batcher"] ~~~ AUTH["AshAuthentication.Supervisor"]
+        EP["ReactiveProxyWeb.Endpoint"] ~~~ AUTH["AshAuthentication.Supervisor"]
     end
 
     subgraph rev["5. ReverseProxy.Supervisor"]

@@ -28,12 +28,6 @@ defmodule ReactiveProxyWeb.Router do
     plug ReactiveProxyWeb.Plugs.RequireEnabledKeyTenant
   end
 
-  pipeline :graphql do
-    plug :load_from_bearer
-    plug :set_actor, :user
-    plug AshGraphql.Plug
-  end
-
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -554,17 +548,6 @@ defmodule ReactiveProxyWeb.Router do
     pipe_through [:api, :hide_disabled_features]
 
     forward "/", ReactiveProxyWeb.AshJsonApiRouter
-  end
-
-  scope "/gql" do
-    pipe_through [:graphql]
-
-    forward "/playground", Absinthe.Plug.GraphiQL,
-      schema: Module.concat(["ReactiveProxyWeb.GraphqlSchema"]),
-      socket: Module.concat(["ReactiveProxyWeb.GraphqlSocket"]),
-      interface: :simple
-
-    forward "/", Absinthe.Plug, schema: Module.concat(["ReactiveProxyWeb.GraphqlSchema"])
   end
 
   scope "/", ReactiveProxyWeb do

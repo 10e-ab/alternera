@@ -169,11 +169,6 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
     # AshAuthentication's own callback forward. /auth itself has no handler
     # (404); the strategy routes live underneath it.
     {:*, "/auth"},
-    # GraphQL is deliberately not gated in the router: :graphql loads an actor
-    # if one is presented and Ash policies decide from there. A bare GET is a
-    # malformed query (400), not a rejection.
-    {:*, "/gql"},
-    {:*, "/gql/playground"},
     # First-run setup is deliberately unauthenticated (LiveUserAuth
     # :live_no_user). Once the installation is claimed it redirects to
     # /sign-in, so the reachable answer depends on installation state.
