@@ -391,8 +391,8 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   end
 
   # XML on both sides is diffed as the panes show it, pretty-printed one
-  # element per line (`XmlFormatter`, which drops comments and writes its
-  # own declaration): a raw line diff of an indented body against the
+  # element per line (`XmlFormatter`, which drops comments and keeps each
+  # side's own declaration, so adding or dropping one shows): a raw line diff of an indented body against the
   # compact XML a script writes marks every line changed. Anything else, or
   # XML that does not parse, is diffed as it is.
   defp comparable(before, after_body, content_type) do

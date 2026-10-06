@@ -32,7 +32,9 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterXmlDiffTest do
   end
 
   test "the same document, indented and compact, has no changed line" do
-    compact = ~s(<order id="7"><item sku="a">Book</item><item sku="b">Pen</item></order>)
+    compact =
+      ~s(<?xml version="1.0" encoding="UTF-8"?>) <>
+        ~s(<order id="7"><item sku="a">Book</item><item sku="b">Pen</item></order>)
 
     refute diff(@indented, compact, "application/xml") =~ ~r/^[+-] /m
   end
@@ -44,6 +46,14 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterXmlDiffTest do
     assert text =~ ~r/^-\s+<item sku="b">Pen<\/item>$/m
     assert text =~ ~r/^\+\s+<item sku="b">Pencil<\/item>$/m
     refute text =~ ~r/^[+-]\s+<item sku="a">/m
+  end
+
+  test "a dropped declaration shows as a change" do
+    compact = ~s(<order id="7"><item sku="a">Book</item><item sku="b">Pen</item></order>)
+    text = diff(@indented, compact, "application/xml")
+
+    assert text =~ ~r/^- <\?xml version="1.0" encoding="UTF-8"\?>$/m
+    refute text =~ ~r/^[+-]\s+<item/m
   end
 
   test "XML that does not parse is diffed as it is" do

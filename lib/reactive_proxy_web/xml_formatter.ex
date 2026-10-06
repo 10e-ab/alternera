@@ -15,10 +15,17 @@ defmodule ReactiveProxyWeb.XmlFormatter do
   Prettifies XML content with proper indentation.
   Returns {:ok, prettified_xml} or :error
 
+  The document's own XML declaration is kept as it is written, on the
+  first line, and none is added when the document has none: a pipeline
+  step that adds or drops the declaration shows as a change.
+
   ## Examples
 
       iex> XmlFormatter.prettify_xml("<root><item>value</item></root>")
-      {:ok, "<?xml version=\\"1.0\\"?>\\n<root>\\n  <item>value</item>\\n</root>"}
+      {:ok, "<root>\\n  <item>value</item>\\n</root>"}
+
+      iex> XmlFormatter.prettify_xml(~s(<?xml version="1.0" encoding="UTF-8"?><root/>))
+      {:ok, ~s(<?xml version="1.0" encoding="UTF-8"?>\\n<root/>)}
 
       iex> XmlFormatter.prettify_xml("not xml")
       :error
@@ -30,8 +37,7 @@ defmodule ReactiveProxyWeb.XmlFormatter do
         # Note: :xmerl_xml doesn't support direct indentation,
         # so we'll manually format the output
         formatted = format_xml_element(xml_element, 0)
-        prettified = "<?xml version=\"1.0\"?>\n#{formatted}"
-        {:ok, prettified}
+        {:ok, declaration(content) <> formatted}
 
       {:error, _reason} ->
         :error
@@ -43,6 +49,15 @@ defmodule ReactiveProxyWeb.XmlFormatter do
   end
 
   def prettify_xml(_), do: :error
+
+  # The declaration the document starts with, as written, and a line break;
+  # "" without one.
+  defp declaration(content) do
+    case Regex.run(~r/\A\s*(<\?xml\s[^?]*\?>)/, content) do
+      [_, declaration] -> declaration <> "\n"
+      nil -> ""
+    end
+  end
 
   @doc """
   Detects if content is likely XML based on content type or structure.

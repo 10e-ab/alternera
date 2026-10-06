@@ -8,10 +8,19 @@ defmodule ReactiveProxyWeb.XmlFormatterTest do
       xml = "<root><item>value</item></root>"
 
       assert {:ok, prettified} = XmlFormatter.prettify_xml(xml)
-      assert prettified =~ "<?xml version=\"1.0\"?>"
+      refute prettified =~ "<?xml"
       assert prettified =~ "<root>"
       assert prettified =~ "  <item>value</item>"
       assert prettified =~ "</root>"
+    end
+
+    test "keeps the document's own declaration as written, and adds none" do
+      with_declaration = ~s(<?xml version="1.0" encoding="UTF-8"?>\n<root><a/></root>)
+
+      assert {:ok, ~s(<?xml version="1.0" encoding="UTF-8"?>\n<root>) <> _} =
+               XmlFormatter.prettify_xml(with_declaration)
+
+      assert {:ok, "<root>" <> _} = XmlFormatter.prettify_xml("<root><a/></root>")
     end
 
     test "prettifies nested XML" do
