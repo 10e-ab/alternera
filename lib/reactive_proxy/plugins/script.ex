@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Plugins.Script do
   @moduledoc """
   Hands the JSON body of the request or of the response to a Lua script
-  and sends on what the script returns. For what the Map plugin cannot
-  express.
+  and sends on what the script returns: for reshaping a JSON body that
+  Transform's actions cannot express.
 
       %{"direction" => "response", "language" => "lua",
         "source" => "return map(payload.items, function(item) return obj(\\"id\\", item.Id) end)"}
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Plugins.Script do
     id: "script",
     name: "Script",
     description:
-      "Runs a Lua script on a JSON body and sends on what it returns: for mappings a Map step cannot express.",
+      "Runs a Lua script on a JSON body and sends on what it returns: for reshaping a body Transform's actions cannot express.",
     feature: nil
 
   require Logger

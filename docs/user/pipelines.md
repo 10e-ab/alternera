@@ -13,8 +13,7 @@ the upstream's response on the way back. Each step is run by a
 **plugin**: **Rewrite** changes the head of the request or of the
 response (headers, and on the request path, query, host and protocol),
 **Transform** changes the body of the request or of the response,
-**Map** reshapes a JSON body field by field, **Script** runs a Lua
-script on a JSON body, and **Configuration** replaces three tenant
+**Script** runs a Lua script on a JSON body, and **Configuration** replaces three tenant
 settings for the matched requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
@@ -70,7 +69,6 @@ requests and changes nothing.
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
-| Map           | `map`           | Maps a JSON body to a new shape with a list of fields, without code | none |
 | Script        | `script`        | Runs a Lua script on a JSON body and sends on what it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
@@ -385,64 +383,12 @@ switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
 
-## The Map plugin
-
-A **Map** step turns a JSON body into a new shape from a list of fields,
-without code: it renames, projects and restructures, the job a field
-mapping does on an integration platform. Like a Transform step it works on one side, its
-**Direction**, and only on a JSON body; the output is JSON too, because a
-body step cannot change the `Content-Type`.
-
-```json
-{"plugin": "map", "settings": {
-  "direction": "response",
-  "each": "resultSet1",
-  "output": "array",
-  "missing": "null",
-  "fields": [
-    {"to": "company_code", "from": "CompanyCode"},
-    {"to": "source", "value": "\"erp\""},
-    {"to": "price.list", "from": "ItemListPrice", "default": "0"}
-  ]}}
-```
-
-| Setting   | Editor | Meaning |
-|-----------|--------|---------|
-| `direction` | **Direction** | `request` or `response`, required |
-| `each`    | **Each (array path)** | Optional path to an array. With it, the fields map each element of that array; without it, the root object. `$` (or an empty `each` sent over the API) means the root itself is the array |
-| `output`  | **Output** | With `each`: `array`, the default, makes the body the array of mapped elements; `in_place` replaces the array where it stands and leaves the rest of the document as it was. Without `each` the body is the mapped object |
-| `missing` | **Missing source** | `null`, the default: a missing or null source gives `"to": null` and the key is kept. `omit`: the key is left out, and a nested object all of whose fields were left out goes too |
-| `fields[].to` | **To** | Required. The output key; a dot path (`price.list`) builds nested objects. Output keys come in the order of the list, a nested object where its first field is |
-| `fields[].from` | **Source** "from" | A path under the element (or the root without `each`), the dot paths of [body transformations](#body-transformations): `item.code`, `lines.0.qty`, a leading `$.` ignored |
-| `fields[].value` | **Source** "value" | A constant, read as JSON: `42` is a number, `"erp"` (with the quotes) a string, and text that is not JSON is taken as a string. A field has exactly one of `from` and `value` |
-| `fields[].default` | **Default** | Optional, for a `from` field: a JSON value used when the source is missing or null, before `missing` applies |
-
-An element without a field still gets
-the key, with null, and a one-element array gives a one-element array,
-never a bare object. A key that appears twice in the input is read by
-its first occurrence. A step is refused when you save it if two fields
-have the same `to`, if one `to` runs into another (`price` and
-`price.list`), or if a field has neither or both of `from` and `value`;
-the message names the field by position and `to`.
-
-In the editor each field is a row of **To**, a from/value select, the
-path or JSON value, and **Default**, with arrows to reorder and a bin to
-remove; **Add field** appends one. Mappings of thirty fields are normal,
-so **Paste rows** takes one `to = from` per line and **Append rows** adds
-them below the others; a line without `=` is named and skipped.
-
-The step is skipped, and the body goes on as it was, when the body is
-not JSON, when `each` does not lead to an array, or, without `each`,
-when the root is not an object. The [execution](#step-outcomes)
-records the reason (`not_json`, `each_not_an_array`, `not_an_object`),
-or, when the step ran with `each`, how many elements it mapped
-(`items`).
-
 ## The Script plugin
 
 A **Script** step hands a JSON body to a script in Lua and sends on what
-the script returns. It is for what a Map step cannot express:
-conditions, computed values, filtering, reshaping by data.
+the script returns. It is for what Transform's actions cannot express:
+renaming and projecting fields, conditions, computed values, filtering,
+reshaping by data.
 
 ```json
 {"plugin": "script", "settings": {"direction": "response", "language": "lua",
@@ -485,7 +431,8 @@ gets helpers:
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
 
-The mapping under [the Map plugin](#the-map-plugin) is, in Lua:
+A mapping that turns each element of the `resultSet1` array into an
+object of three renamed fields, and makes that array the body:
 
 ```
 return map(payload.resultSet1, function(item)
@@ -542,9 +489,9 @@ button when there is no JSON input. Switching **Request body** and
 `return payload`, when that input is not JSON) as long as you have not
 edited it; an edited source stays.
 
-A Map step costs about what decoding and writing the JSON costs. A
-Script step costs about twice that, most of it moving the data into Lua
-and back, so prefer Map where it is enough.
+A Script step costs about twice what decoding and writing the JSON
+costs, most of it moving the data into Lua and back, so prefer a
+Transform step where its actions are enough.
 
 ## The Configuration plugin [pro]
 
@@ -915,12 +862,12 @@ editor and not saved yet), the panel says it is no longer stored.
 
 **Add step...** lists the plugins this installation may use; picking one
 appends a step with empty settings: a Rewrite step on the request, a
-Transform, Map or Script step on the response when the pipeline was made
+Transform or Script step on the response when the pipeline was made
 from an exchange without a request body and on the request otherwise,
 and a Script step with a script that returns the body as it is
 ([generated from its input](#the-script-plugin) when that is JSON). Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
-for a Rewrite, Transform, Map or Script step by its direction, **Request** or
+for a Rewrite, Transform or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
 and down arrows to move it and a bin to remove it. Below the header,
 **Id & description** opens the step's id and description fields; they
@@ -937,7 +884,7 @@ preview shows each step's description under the step in its step lists.
 Below that the step shows
 its plugin's own form: the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) direction and list, the
-[Map](#the-map-plugin) fields, the [Script](#the-script-plugin) source,
+[Script](#the-script-plugin) source,
 or the [Configuration](#the-configuration-plugin) fields. With no steps the
 editor says "No steps. A pipeline without steps matches requests and
 changes nothing."
@@ -1068,8 +1015,8 @@ as failed with its error, unless the request already did.
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, left the body **unchanged** or were
 **skipped** (with the reason), and names any action that was skipped. A
-body step's own line shows what its plugin recorded: a Map step the
-`items` it mapped, a Script step its run time, and a skipped step its
+body step's own line shows what its plugin recorded: a Script step its
+run time, and a skipped step its
 reason (`not_json`, `timeout`, `error: line 3: …`).
 The bodies themselves, as sent and after the pipelines, are under
 **Changes on this exchange**.

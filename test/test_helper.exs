@@ -16,6 +16,13 @@
 # healthy run.
 ExUnit.configure(exclude: [:integration, :network], assert_receive_timeout: 500)
 
+# Install the experimental plugins (ReactiveProxy.Plugins, @experimental: the
+# Map plugin today) so their tests keep running. Set here rather than in
+# config/test.exs because no build ships them: compile-time readers, such as
+# the generated reference-plugins page, never see them, and only the runtime
+# registry (all/0, fetch/1, available/0) does.
+Application.put_env(:reactive_proxy, :experimental_plugins, true)
+
 ExUnit.start()
 
 # Only set sandbox mode if the Repos are started (not for --no-start)

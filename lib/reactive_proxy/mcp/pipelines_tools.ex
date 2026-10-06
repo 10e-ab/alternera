@@ -149,13 +149,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       - transform: changes the body of the request or of the response.
         settings: {"direction": "request|response", "actions": [<body action>...]}
         direction is required; an action has no "type".
-      - map: maps a JSON body to a new shape, field by field, without code.
-        settings: {"direction": "request|response", "each": "<path to an array>",
-                   "output": "array|in_place", "missing": "null|omit",
-                   "fields": [{"to": "a.b", "from": "<path>", "default": "<JSON>"} |
-                              {"to": "c", "value": "<JSON>"}...]}
-        Without each the root object is mapped; "$" makes the root the array.
-        A missing source gives null (missing "null", the default) or drops the key ("omit").
       - script: runs a Lua 5.3 script on a JSON body; what it returns is the new body.
         settings: {"direction": "request|response", "language": "lua", "source": "<Lua>"}
         The decoded body is the global payload. Helpers: obj(k1, v1, ...) (ordered
@@ -213,7 +206,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         {"action": "json_merge", "value": "{\\"debug\\": true}"}
         field is a dot path of object keys; a number addresses an array element.
 
-      Body transformations (transform, map and script steps) apply only while the
+      Body transformations (transform and script steps) apply only while the
       tenant has body_transformations_enabled on, and then cost something: the request or response is held in memory, up to
       body_inspect_max_bytes, decoded, rewritten, re-compressed with its own coding and
       sent with a new Content-Length. A body over that cap, a coding the proxy cannot

@@ -1,13 +1,15 @@
 defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
   @moduledoc """
-  The `reference-plugins` page of the user guide: every plugin installed in
-  `ReactiveProxy.Plugins`, with its id, display name, description, licence
+  The `reference-plugins` page of the user guide: every plugin
+  `ReactiveProxy.Plugins` ships, with its id, display name, description, licence
   feature, the phases it implements and the settings it takes (its
   `settings_schema/0`) — emitted as Markdown at compile time
   and built by `ReactiveProxyWeb.UserDocs` like a written page.
 
-  It lists `ReactiveProxy.Plugins.all/0`, not `available/0`: the page is
-  compiled once for every installation, so a gated plugin gets a ` [pro]`
+  It lists `ReactiveProxy.Plugins.shipped/0`, not `all/0` or `available/0`:
+  the page is compiled once for every installation, so an experimental
+  plugin (installed only with `:experimental_plugins` set) is never
+  documented, and a gated plugin gets a ` [pro]`
   heading, which the Free edition leaves out and the licensable edition
   shows with a badge. The settings table sits under an h3 below that
   heading, so it is gated with it.
@@ -51,7 +53,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       step](pipelines.md#disabling-a-step).
 
       A plugin runs in the phases listed for it, and a step only in those
-      its settings ask for: a Rewrite, Transform, Map or Script step runs on
+      its settings ask for: a Rewrite, Transform or Script step runs on
       the side its `direction` names. A body phase runs only on a body the proxy can hold
       within the tenant's limits.
 
@@ -60,7 +62,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       `settings` hold a key the table does not list is refused. A list of objects tells its entries apart by
       one key, and the tables below it give the fields of each kind.
 
-      """ <> Enum.map_join(ReactiveProxy.Plugins.all(), "\n", &section/1)
+      """ <> Enum.map_join(ReactiveProxy.Plugins.shipped(), "\n", &section/1)
   end
 
   @doc "The phases `plugin` implements, in the order they run (e.g. `[\"request head\"]`)."

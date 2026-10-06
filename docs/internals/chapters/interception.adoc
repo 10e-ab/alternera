@@ -435,13 +435,26 @@ A `{:halt, response, extras}` result, a WebSocket-message phase and
 plugins outside the release are reserved; the runner treats a halt as an
 invalid result.
 
-`ReactiveProxy.Plugins` is the registry: a compiled-in list holding
-`Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Map`, `Plugins.Script`
-and `Plugins.Configuration`.
-`all/0` returns it in display order, `fetch/1` finds a plugin by id, `licensed?/1` answers
-`true` for a plugin without a feature and otherwise asks
-`Licensing.feature_enabled?/1`, and `available/0` is the licensed subset
-the Add Step picker offers.
+`ReactiveProxy.Plugins` is the registry: two compiled-in lists. The
+shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
+`Plugins.Script` and `Plugins.Configuration`. The experimental ones,
+`Plugins.Map` today, are in the code base with their tests but not
+shipped: they are installed only while the application env key
+`:reactive_proxy, :experimental_plugins` is `true`, which no config file
+sets and `test/test_helper.exs` sets with `Application.put_env/3`, so
+they are installed in the test suite and nowhere else. `all/0` returns
+the shipped list, followed by the experimental one when the key is set,
+in display order; `fetch/1` finds a plugin of `all/0` by id;
+`licensed?/1` answers `true` for a plugin without a feature and
+otherwise asks `Licensing.feature_enabled?/1`; and `available/0` is the
+licensed subset of `all/0` the Add Step picker offers. The three read
+the key on every call, one `Application.get_env/3`, so it needs no
+recompile. With the key off an experimental plugin is a plugin that is
+not installed: not offered, a write that adds or changes
+one of its steps refused as not installed, a stored step of it shown as
+not installed and recorded `unavailable` when it would run. The
+generated `reference-plugins` page lists `shipped/0`, so it never
+documents one.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
@@ -492,8 +505,9 @@ the Add Step picker offers.
   migration before it, `20261005150000`, had split the single two-sided
   Transform plugin of the time (`transform`, settings `request` and
   `response`) into those two, one step per side.
-* *Map* (`map`) and *Script* (`script`), no feature, are body plugins
-  too: each takes a required `direction` and exports `request_body/3`
+* *Map* (`map`, experimental, so installed only with
+  `:experimental_plugins` set) and *Script* (`script`), no feature, are
+  body plugins too: each takes a required `direction` and exports `request_body/3`
   and `response_body/3`, and its `requirements/1` names its side's body
   phase (a Script step without a source names none). Map maps a JSON body
   with a declarative list of fields; Script runs a Lua chunk on it. Both
@@ -969,6 +983,12 @@ failed.
 
 [[map-and-script]]
 === The Map and Script plugins
+
+Map is an experimental plugin: `ReactiveProxy.Plugins` installs it only
+while `:reactive_proxy, :experimental_plugins` is `true`, which only the
+test suite sets, so in dev and prod a Map step is an unknown plugin's
+step. Its implementation, described below, stays in the code base with
+its tests until it ships.
 
 Both run in a body phase on the decoded body the codec holds within
 `body_inspect_max_bytes` (<<body-transformations>>), and both decode it
