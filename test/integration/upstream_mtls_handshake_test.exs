@@ -225,8 +225,14 @@ defmodule ReactiveProxy.Integration.UpstreamMtlsHandshakeTest do
                "expected a fast classified failure, took #{div(elapsed_us, 1000)}ms"
       end
 
-      events = srv.events.()
-      assert length(events) == 3
+      # The last attempt's server-side event can trail its client-side failure.
+      events =
+        TestHelpers.assert_eventually(fn ->
+          events = srv.events.()
+          assert length(events) == 3
+          events
+        end)
+
       assert Enum.all?(events, &match?({:handshake_error, _}, &1))
     end
 
