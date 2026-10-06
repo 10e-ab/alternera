@@ -354,7 +354,7 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
               %{"type" => "port", "value" => 443}
             ],
             request_transformations: [
-              %{"type" => "path", "new_path" => "/api/v2$1"}
+              %{"type" => "rewrite", "new_path" => "/api/v2$1"}
             ],
             response_transformations: [
               %{"type" => "headers", "add" => %{"X-Processed" => "true"}}
@@ -373,7 +373,7 @@ defmodule ReactiveProxy.Pipelines.PipelineConditionsTest do
 
       assert Enum.at(ReactiveProxy.PipelineFactory.request_transformations(updated_pipeline), 0)[
                "type"
-             ] == "path"
+             ] == "rewrite"
 
       assert Enum.at(ReactiveProxy.PipelineFactory.response_transformations(updated_pipeline), 0)[
                "add"

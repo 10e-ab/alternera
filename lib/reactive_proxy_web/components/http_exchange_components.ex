@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.TestExecutionComponents
@@ -2522,10 +2523,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:test, test)
       |> assign(:test_execution, test_execution)
       |> assign(:assertion_results, assertion_results)
-      |> assign(
-        :result_rows,
-        assertion_result_rows(assertion_results, test_execution, assigns)
-      )
+
+    {request_rows, response_rows} =
+      assertion_results
+      |> assertion_result_rows(test_execution, assigns)
+      |> Enum.split_with(fn {result, _ref, _shown} -> request_assertion_result?(result) end)
+
+    assigns =
+      assigns
+      |> assign(:request_rows, request_rows)
+      |> assign(:response_rows, response_rows)
 
     ~H"""
     <%!-- A collapsible group like the others in the Request column; its
@@ -2578,65 +2585,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </span>
           </div>
 
-          <%!-- Individual Assertion Results --%>
+          <%!-- Individual Assertion Results. A spy's results hold its
+                request and its response assertions in one list; each
+                result's `assertion_type` says which side it checked, so
+                they are drawn as two groups with their own counts. --%>
           <%= if @assertion_results["assertions"] do %>
-            <div class="mt-2 space-y-2">
-              <div class="flex items-center justify-between mb-1">
-                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Request Assertions:
-                </span>
-                <span class="text-xs text-gray-500 dark:text-gray-300">
-                  {Map.get(@assertion_results, "passed_count", 0)} passed, {Map.get(
-                    @assertion_results,
-                    "failed_count",
-                    0
-                  )} failed
-                </span>
-              </div>
-              <%!-- Grouped assertions count toward the totals above, so
-                        they are rendered here too. --%>
-              <%= for {result, peek_ref, peek_shown} <- @result_rows do %>
-                <div class={[
-                  "p-2 rounded border text-xs",
-                  if(result["passed"],
-                    do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
-                    else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
-                  )
-                ]}>
-                  <div class="flex items-start justify-between">
-                    <div class="flex-1">
-                      <div class="flex items-center gap-1 mb-1">
-                        <.icon
-                          name={if result["passed"], do: "hero-check-circle", else: "hero-x-circle"}
-                          class={[
-                            "w-3 h-3",
-                            if(result["passed"],
-                              do: "text-blue-600 dark:text-blue-400",
-                              else: "text-red-600 dark:text-red-400"
-                            )
-                          ]}
-                        />
-                        <span class="font-medium text-gray-700 dark:text-gray-300">
-                          {result["assertion_type"] || "Assertion"}
-                        </span>
-                        <MaskedValue.peek_button
-                          :if={peek_ref}
-                          ref={peek_ref}
-                          shown={peek_shown}
-                          target={@peek.target}
-                        />
-                      </div>
-                      <%!-- Named for the `peek_value` event when the
-                               result has masked values: the page swaps what
-                               is in it for the stored form and back. --%>
-                      <div data-peek-value={peek_ref}>
-                        <.assertion_result_values result={result} />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              <% end %>
-            </div>
+            <.assertion_result_group
+              :if={@request_rows != []}
+              id={"exchange-test-request-assertions-#{@exchange_id || @test.id}"}
+              label="Request assertions"
+              rows={@request_rows}
+              peek_target={@peek && @peek.target}
+            />
+            <.assertion_result_group
+              :if={@response_rows != []}
+              id={"exchange-test-response-assertions-#{@exchange_id || @test.id}"}
+              label="Response assertions"
+              rows={@response_rows}
+              peek_target={@peek && @peek.target}
+            />
           <% end %>
 
           <%!-- Execution timing. This showed the execution slice alone,
@@ -2803,9 +2770,83 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end)
   end
 
-  defp assertion_diff_class(:added), do: "block text-blue-400 bg-blue-900/20"
-  defp assertion_diff_class(:removed), do: "block text-red-400 bg-red-900/20"
-  defp assertion_diff_class(_), do: "block text-gray-400"
+  # One side's assertion results (request or response) with that side's
+  # passed and failed counts. Grouped assertions count toward them, so they
+  # are drawn here too.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :rows, :list, required: true
+  attr :peek_target, :any, default: nil
+
+  defp assertion_result_group(assigns) do
+    passed = Enum.count(assigns.rows, fn {result, _ref, _shown} -> result["passed"] == true end)
+
+    assigns =
+      assigns
+      |> assign(:passed_count, passed)
+      |> assign(:failed_count, length(assigns.rows) - passed)
+
+    ~H"""
+    <div id={@id} class="mt-2 space-y-2">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          {@label}:
+        </span>
+        <span id={"#{@id}-counts"} class="text-xs text-gray-500 dark:text-gray-300">
+          {@passed_count} passed, {@failed_count} failed
+        </span>
+      </div>
+      <%= for {result, peek_ref, peek_shown} <- @rows do %>
+        <div class={[
+          "p-2 rounded border text-xs",
+          if(result["passed"],
+            do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
+            else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
+          )
+        ]}>
+          <div class="flex items-start justify-between">
+            <div class="flex-1">
+              <div class="flex items-center gap-1 mb-1">
+                <.icon
+                  name={if result["passed"], do: "hero-check-circle", else: "hero-x-circle"}
+                  class={[
+                    "w-3 h-3",
+                    if(result["passed"],
+                      do: "text-blue-600 dark:text-blue-400",
+                      else: "text-red-600 dark:text-red-400"
+                    )
+                  ]}
+                />
+                <span class="font-medium text-gray-700 dark:text-gray-300">
+                  {result["assertion_type"] || "Assertion"}
+                </span>
+                <MaskedValue.peek_button
+                  :if={peek_ref}
+                  ref={peek_ref}
+                  shown={peek_shown}
+                  target={@peek_target}
+                />
+              </div>
+              <%!-- Named for the `peek_value` event when the
+                       result has masked values: the page swaps what
+                       is in it for the stored form and back. --%>
+              <div data-peek-value={peek_ref}>
+                <.assertion_result_values result={result} />
+              </div>
+            </div>
+          </div>
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  # A request-side assertion (`request_method`, `request_header`,
+  # `request_query`, `request_body`); everything else checked the response.
+  defp request_assertion_result?(%{"assertion_type" => "request_" <> _}), do: true
+  defp request_assertion_result?(_result), do: false
+
+  defp assertion_diff_class(type), do: ["block", DiffComponents.line_class(type, false)]
 
   @doc """
   What an assertion result says it expected and observed: its description,
@@ -2830,7 +2871,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <% end %>
     <%= if @result["expected"] || @result["actual"] do %>
       <div class="ml-4 mt-1">
-        <div class="max-h-64 overflow-auto bg-gray-900 rounded">
+        <div class="max-h-64 overflow-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded">
           <pre class="p-3 text-xs font-mono whitespace-pre-wrap break-words"><code><%= for {type, line} <- build_assertion_diff(@result["expected"], @result["actual"]) do %><span class={assertion_diff_class(type)}>{line}</span><% end %></code></pre>
         </div>
       </div>

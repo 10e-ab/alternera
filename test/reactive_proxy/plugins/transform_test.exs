@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Plugins.TransformTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Plugins.{Rewrite, Transform}
+  alias ReactiveProxy.Plugins.Transform.Body
   alias ReactiveProxy.Plugins.Transform.Head
 
   @context %{
@@ -73,9 +74,13 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
   describe "Rewrite types" do
     test "on the request: every head type Transform.Head applies" do
-      for type <- ~w(protocol rewrite_host headers path rewrite query) do
+      for type <- ~w(rewrite_host headers rewrite query) do
         assert {:ok, _} = Rewrite.init(request([%{"type" => type}])), type
       end
+
+      protocol = %{"type" => "protocol", "target_protocol" => "https"}
+      path = %{"type" => "path", "action" => "prefix", "value" => "/api"}
+      assert {:ok, _} = Rewrite.init(request([protocol, path]))
 
       url = %{"type" => "rewrite_url", "target_url" => "https://staging.example.com/v2"}
       assert {:ok, _} = Rewrite.init(request([url]))
@@ -121,6 +126,21 @@ defmodule ReactiveProxy.Plugins.TransformTest do
       assert {:error, [message]} = Rewrite.init(request([%{"type" => "add_header"}]))
       assert message =~ ~s{request rewrite 1: "add_header" is not a rewrite on the request}
       assert message =~ "headers, path"
+    end
+
+    test "refuses a protocol or path rewrite that would do nothing" do
+      assert {:error, [message]} =
+               Rewrite.init(request([%{"type" => "protocol", "target_protocol" => "ftp"}]))
+
+      assert message =~ ~s{target_protocol must be http or https, got "ftp"}
+
+      assert {:error, [message]} = Rewrite.init(request([%{"type" => "protocol"}]))
+      assert message =~ "target_protocol must be http or https, got nil"
+
+      assert {:error, [message]} =
+               Rewrite.init(request([%{"type" => "path", "action" => "suffix", "value" => "/x"}]))
+
+      assert message =~ "a path rewrite's action must be one of prefix, strip_prefix, rewrite"
     end
 
     test "keeps main's head grammar checks" do
@@ -288,5 +308,85 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
     assert Transform.describe(request_actions([])) == "Transform (request): none"
     assert Transform.describe(%{}) == "Transform (no direction): none"
+  end
+
+  # The generated reference documents `settings_schema/0`; these hold it to
+  # what `init/1` takes. A sample of each field the schema lists, by the
+  # entry kind and key where the value must be well-formed.
+  defp sample(_kind, %{type: :enum, values: [value | _]}), do: value
+  defp sample(_kind, %{type: :map}), do: %{"X-Sample" => "1"}
+  defp sample(_kind, %{type: :list, item: :string}), do: ["X-Sample"]
+  defp sample(_kind, %{key: "target_url"}), do: "https://staging.example.com/v2"
+  defp sample(_kind, %{key: "target_host"}), do: "staging.example.com:8443"
+  defp sample(_kind, %{key: "pattern"}), do: "a+"
+  defp sample(_kind, %{key: "field"}), do: "user.name"
+  defp sample("json_merge", %{key: "value"}), do: ~s({"debug": true})
+  defp sample(_kind, %{type: :string}), do: "/sample"
+
+  defp entry(tag, %{value: kind, fields: fields}, keep) do
+    for field <- fields, keep.(field), into: %{tag => kind}, do: {field.key, sample(kind, field)}
+  end
+
+  defp schema_field(plugin, key), do: Enum.find(plugin.settings_schema(), &(&1.key == key))
+
+  defp check_list_schema(plugin, list_key) do
+    %{item: %{tag: tag, variants: variants}} = schema_field(plugin, list_key)
+    directions = schema_field(plugin, "direction").values
+    settings = &%{"direction" => &1, list_key => [&2]}
+
+    for variant <- variants do
+      allowed = get_in(variant, [:only, "direction"]) || directions
+      full = entry(tag, variant, fn _ -> true end)
+      minimal = entry(tag, variant, & &1.required)
+
+      for direction <- directions do
+        if direction in allowed do
+          assert {:ok, _} = plugin.init(settings.(direction, full)),
+                 "#{variant.value} #{direction}"
+
+          assert {:ok, _} = plugin.init(settings.(direction, minimal)), "#{variant.value} minimal"
+        else
+          assert {:error, _} = plugin.init(settings.(direction, full)),
+                 "#{variant.value} #{direction}"
+        end
+      end
+
+      direction = hd(allowed)
+
+      for %{required: true, key: key} <- variant.fields do
+        assert {:error, _} = plugin.init(settings.(direction, Map.delete(full, key))),
+               "#{variant.value} without #{key}"
+      end
+
+      for %{type: :enum, key: key} <- variant.fields do
+        assert {:error, _} = plugin.init(settings.(direction, Map.put(full, key, "bogus"))),
+               "#{variant.value} #{key} bogus"
+      end
+    end
+
+    assert {:error, _} = plugin.init(%{"direction" => "sideways"})
+    assert {:error, _} = plugin.init(%{list_key => []}), "direction is required"
+    assert {:error, _} = plugin.init(settings.(hd(directions), %{tag => "bogus"}))
+    variants
+  end
+
+  describe "settings_schema/0" do
+    test "Rewrite: lists every type init/1 takes, on the directions it takes them" do
+      assert Enum.map(Rewrite.settings_schema(), & &1.key) == ["direction", "rewrites"]
+      variants = check_list_schema(Rewrite, "rewrites")
+
+      assert Enum.map(variants, & &1.value) == Rewrite.types("request")
+
+      assert for(v <- variants, not Map.has_key?(v, :only), do: v.value) ==
+               Rewrite.types("response")
+    end
+
+    test "Transform: lists every body action init/1 takes" do
+      assert Enum.map(Transform.settings_schema(), & &1.key) == ["direction", "actions"]
+      variants = check_list_schema(Transform, "actions")
+
+      assert Enum.map(variants, & &1.value) ==
+               Body.actions()
+    end
   end
 end

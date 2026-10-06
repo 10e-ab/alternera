@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.ConditionEvaluator
@@ -335,7 +336,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     case Map.get(test, :source_exchange_snapshot) do
       snapshot when is_map(snapshot) and map_size(snapshot) > 0 ->
         Logger.debug("[TestEditor] Using snapshot for exchange data")
-        build_data_from_snapshot(snapshot, test)
+
+        snapshot
+        |> build_data_from_snapshot(test)
+        |> put_spy_client_response_body(test, tenant_id, current_user)
 
       _ ->
         # No snapshot, fall back to live fetch
@@ -465,12 +469,45 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     test_type = Map.get(test, :type)
     test_response_body = Map.get(test, :response_text_body, "") || ""
 
-    if test_type == :probe and test_response_body != "" do
-      test_response_body
-    else
-      Map.get(exchange, :response_text_body) || ""
+    cond do
+      test_type == :probe and test_response_body != "" -> test_response_body
+      spy?(test) -> TestFromExchange.client_response_text_body(exchange) || ""
+      true -> Map.get(exchange, :response_text_body) || ""
     end
   end
+
+  # A spy evaluates the response after the pipelines' response steps, so an
+  # assertion it is given from the linked exchange starts from the body the
+  # client got: the rewritten one when a pipeline rewrote it
+  # (`TestFromExchange.client_response_text_body/1`). The snapshot keeps the
+  # body as the upstream sent it, so the exchange is read for that one value.
+  defp put_spy_client_response_body(data, test, tenant_id, current_user) do
+    exchange_id = Map.get(test, :created_from_request_id)
+
+    if spy?(test) and exchange_id do
+      case Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id) do
+        {:ok, exchange} ->
+          if RewrittenBodies.rewritten?(exchange, :response),
+            do: %{
+              data
+              | response_body: TestFromExchange.client_response_text_body(exchange) || ""
+            },
+            else: data
+
+        {:error, error} ->
+          Logger.warning(
+            "[TestEditor] Failed to load exchange #{exchange_id} for its rewritten " <>
+              "response body: #{inspect(error)}"
+          )
+
+          data
+      end
+    else
+      data
+    end
+  end
+
+  defp spy?(test), do: to_string(Map.get(test, :type)) == "spy"
 
   defp build_data_from_test(test) do
     test_response_body = Map.get(test, :response_text_body, "") || ""

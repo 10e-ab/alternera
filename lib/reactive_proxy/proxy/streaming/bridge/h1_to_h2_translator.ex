@@ -313,7 +313,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               },
               # Bridge body-assertion buffering (T103 post-T095 follow-up).
               # `nil` when not buffering; a `%{buf, size, cap, status,
-              # h1_headers, decoded_h2_headers, head_sent?}` map while a
+              # h1_headers, head_sent?}` map while a
               # spy with `response_body`/`response_binary_body`
               # assertions is held pending its full upstream body.
               # Mirrors `H1PoolForwarder.recv_spy_buffered_body/6`'s
@@ -1204,13 +1204,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             cap: cap,
             status: status,
             h1_headers: h1_headers,
-            decoded_h2_headers: decoded_h2_headers,
             head_sent?: false
           },
           response_status: status
       }
     else
-      emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?)
+      emit_response_head_immediately(state, status, h1_headers, end_stream?)
     end
   end
 
@@ -1218,7 +1217,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # framing per the current rules and appends `reactive-proxy-test-*` lines
   # when a spy matched but body assertions aren't present (or the response
   # has no body to assert on, e.g. 204/304/HEAD).
-  defp emit_response_head_immediately(state, status, h1_headers, decoded_h2_headers, end_stream?) do
+  defp emit_response_head_immediately(state, status, h1_headers, end_stream?) do
     {method, _target, _version} = state.request_line
     # Upcase to match `spy_needs_body_buffering?/3`'s HEAD check — keep the two
     # HEAD gates consistent so a lowercase `head` can't buffer-exclude on one
@@ -1247,7 +1246,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       end
 
     {h1_headers_out, state} =
-      maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out)
+      maybe_inject_bridge_spy_headers(state, status, h1_headers_out)
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
 
@@ -1429,20 +1428,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # function with a body-touching spy means the response has no body to
   # assert on (HEAD / 204 / 304 / end_stream-on-headers); eval against `<<>>`
   # is correct in that case.
-  defp maybe_inject_bridge_spy_headers(
-         %{spy_info: nil} = state,
-         _status,
-         _h2_headers,
-         h1_headers_out
-       ) do
+  #
+  # The spy evaluates the head the client receives: the pipelines' response
+  # steps have already run on `h1_headers_out`.
+  defp maybe_inject_bridge_spy_headers(%{spy_info: nil} = state, _status, h1_headers_out) do
     {h1_headers_out, state}
   end
 
-  defp maybe_inject_bridge_spy_headers(state, status, decoded_h2_headers, h1_headers_out) do
+  defp maybe_inject_bridge_spy_headers(state, status, h1_headers_out) do
     spy_info = state.spy_info
 
     {spy_status, assertion_results} =
-      SpyInjection.evaluate(spy_info, headers_for_eval(decoded_h2_headers, status), 0, <<>>)
+      SpyInjection.evaluate(spy_info, headers_for_eval(h1_headers_out, status), 0, <<>>)
 
     emit_evaluated_telemetry(state, spy_info)
 
@@ -1571,7 +1568,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         do: skip_response_rewrite(state, "body over the cap"),
         else: state
 
-    {head_headers, state} = evaluate_buffered_spy(state, sb, <<>>)
+    {head_headers, state} = evaluate_buffered_spy(state, sb, sb.h1_headers, <<>>)
     head = build_buffered_response_head(sb.status, head_headers)
 
     buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
@@ -1625,22 +1622,38 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       |> Enum.reverse()
       |> IO.iodata_to_binary()
 
-    {head_headers, state} = evaluate_buffered_spy(state, sb, body)
-
-    # A rule's response body transformation: the client gets the rewritten
-    # body, framed by its length; the spy above saw, and the recording
-    # keeps, the upstream's.
-    {state, payload, framing, sent_size} =
+    # A pipeline's response body transformation runs before the spy: the
+    # client gets the rewritten body, framed by its length, and the spy
+    # evaluates exactly that; the recording keeps the upstream's. A body the
+    # rewrite skips reaches the client, and the spy, as it came.
+    {state, rewritten} =
       case rewrite_buffered_body(state, sb.h1_headers, body) do
-        {:rewritten, state, new_body} ->
+        {:rewritten, state, new_body} -> {state, {:rewritten, new_body}}
+        {:as_is, state} -> {state, :as_is}
+      end
+
+    {eval_headers, eval_body} =
+      case rewritten do
+        {:rewritten, new_body} ->
+          {SpyInjection.with_content_length(sb.h1_headers, byte_size(new_body)), new_body}
+
+        :as_is ->
+          {sb.h1_headers, body}
+      end
+
+    {head_headers, state} = evaluate_buffered_spy(state, sb, eval_headers, eval_body)
+
+    {payload, framing, sent_size} =
+      case rewritten do
+        {:rewritten, new_body} ->
           head =
             build_buffered_response_head(sb.status, head_headers,
               content_length: byte_size(new_body)
             )
 
-          {state, [head, new_body], :content_length, byte_size(new_body)}
+          {[head, new_body], :content_length, byte_size(new_body)}
 
-        {:as_is, state} ->
+        :as_is ->
           head = build_buffered_response_head(sb.status, head_headers)
 
           payload =
@@ -1648,7 +1661,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
               ["0\r\n\r\n"]
 
-          {state, payload, :chunked, byte_size(body)}
+          {payload, :chunked, byte_size(body)}
       end
 
     # Enrich BEFORE the single flush write so an inbound close aborts with
@@ -1781,15 +1794,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     %{state | response_rewrite_outcome: {:skipped, reason}}
   end
 
-  # Evaluate the matched spy, if any, against a buffered body: the head's
-  # headers (with the spy lines when one ran) and the state with its result.
-  defp evaluate_buffered_spy(%{spy_info: nil} = state, sb, _body), do: {sb.h1_headers, state}
+  # Evaluate the matched spy, if any, against a buffered body and the
+  # headers that go with it (the pipelines' response steps already applied):
+  # the head's headers (with the spy lines when one ran) and the state with
+  # its result.
+  defp evaluate_buffered_spy(%{spy_info: nil} = state, sb, _eval_headers, _body),
+    do: {sb.h1_headers, state}
 
-  defp evaluate_buffered_spy(state, sb, body) do
+  defp evaluate_buffered_spy(state, sb, eval_headers, body) do
     {spy_status, results} =
       SpyInjection.evaluate(
         state.spy_info,
-        headers_for_eval(sb.decoded_h2_headers, sb.status),
+        headers_for_eval(eval_headers, sb.status),
         0,
         body
       )
@@ -1891,13 +1907,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  defp headers_for_eval(decoded_h2_headers, status) do
-    # `decoded_h2_headers` already carries `{":status", ...}` from the
-    # holder; guard for the defensive case where a future H2 lib variant
-    # strips it (mirrors the H1→H1 `status_pseudo/1` prepend).
-    case Enum.any?(decoded_h2_headers, fn {k, _} -> to_string(k) == ":status" end) do
-      true -> decoded_h2_headers
-      false -> [{":status", Integer.to_string(status)} | decoded_h2_headers]
+  defp headers_for_eval(headers, status) do
+    # The H1 head carries no `:status`; prepend it the way the H1→H1
+    # `status_pseudo/1` does.
+    case Enum.any?(headers, fn {k, _} -> to_string(k) == ":status" end) do
+      true -> headers
+      false -> [{":status", Integer.to_string(status)} | headers]
     end
   end
 

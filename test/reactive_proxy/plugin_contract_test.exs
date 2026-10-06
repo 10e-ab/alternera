@@ -94,12 +94,56 @@ defmodule ReactiveProxy.PluginContractTest do
         for opts <- bare_opts(@plugin), do: phases_return_declared_shapes(@plugin, opts)
       end
 
+      test "describes its settings as well-formed plain data, one entry per key" do
+        fields = call(@plugin, :settings_schema, [])
+        assert is_list(fields)
+        keys = Enum.map(fields, & &1.key)
+        assert keys == Enum.uniq(keys)
+        Enum.each(fields, &assert_schema_field/1)
+      end
+
       test "names an editor module and describes a step" do
         assert is_atom(call(@plugin, :editor, []))
         assert is_binary(call(@plugin, :describe, [%{}]))
       end
     end
   end
+
+  @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item]
+
+  defp assert_schema_field(field) do
+    assert Map.keys(field) -- @field_keys == [], inspect(field)
+    assert is_binary(field.key) and field.key != ""
+    assert is_boolean(field.required)
+    assert is_binary(field.description) and field.description != "", field.key
+
+    assert_field_type(field)
+  end
+
+  defp assert_field_type(%{type: :enum} = field) do
+    assert [_ | _] = field.values
+    assert Enum.all?(field.values, &is_binary/1)
+    assert Enum.all?(Map.get(field, :aliases, %{}), fn {_alias, v} -> v in field.values end)
+  end
+
+  defp assert_field_type(%{type: :integer, range: {min, max}}) do
+    assert is_integer(min) and is_integer(max) and min <= max
+  end
+
+  defp assert_field_type(%{type: :list, item: :string}), do: :ok
+
+  defp assert_field_type(%{type: :list, item: %{tag: tag, variants: [_ | _] = variants}}) do
+    assert is_binary(tag)
+    values = Enum.map(variants, & &1.value)
+    assert values == Enum.uniq(values)
+
+    for variant <- variants do
+      assert is_binary(variant.description) and variant.description != ""
+      Enum.each(variant.fields, &assert_schema_field/1)
+    end
+  end
+
+  defp assert_field_type(field), do: assert(field.type in [:string, :map], inspect(field))
 
   # A phase is called whether or not the settings ask for it: each must
   # keep the contract either way.

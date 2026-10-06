@@ -7,8 +7,13 @@ defmodule ReactiveProxyWeb.Components.DiffComponents do
 
   Two surfaces use it: the Tests page's stale-mock review modal and the
   pipeline editor's preview, which diffs a body before and after the
-  pipeline's steps. It renders light text and expects a dark container
-  (`bg-gray-900`).
+  pipeline's steps. The assertion diff in the expanded exchange's Test
+  Execution section colours its lines with `line_class/2` too.
+
+  Every line class carries its light and its `dark:` colours. The container
+  is the caller's; each one uses the same light panel with a dark
+  counterpart: `bg-gray-50 dark:bg-gray-900 border border-gray-200
+  dark:border-gray-700 rounded`.
   """
   use Phoenix.Component
 
@@ -74,11 +79,23 @@ defmodule ReactiveProxyWeb.Components.DiffComponents do
     """
   end
 
-  defp line_class(type, true) when type in [:added, :removed], do: "text-gray-500 line-through"
-  defp line_class(:added, _), do: "text-blue-400 bg-blue-900/20"
-  defp line_class(:removed, _), do: "text-red-400 bg-red-900/20"
-  defp line_class(:separator, _), do: "text-gray-600"
-  defp line_class(_, _), do: "text-gray-400"
+  @doc """
+  The classes of one diff line of `type` (`:added`, `:removed`,
+  `:separator` or anything else for an unchanged line); `ignored?` mutes a
+  changed line.
+  """
+  @spec line_class(atom(), boolean()) :: String.t()
+  def line_class(type, true) when type in [:added, :removed],
+    do: "text-gray-400 dark:text-gray-500 line-through"
+
+  def line_class(:added, _),
+    do: "text-blue-800 bg-blue-100 dark:text-blue-400 dark:bg-blue-900/20"
+
+  def line_class(:removed, _),
+    do: "text-red-800 bg-red-100 dark:text-red-400 dark:bg-red-900/20"
+
+  def line_class(:separator, _), do: "text-gray-400 dark:text-gray-600"
+  def line_class(_, _), do: "text-gray-700 dark:text-gray-400"
 
   defp filter_diff_context(lines, context) do
     indexed = Enum.with_index(lines)

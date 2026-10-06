@@ -202,5 +202,42 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
         assert gated? == (meta.feature != nil), meta.id
       end
     end
+
+    test "lists each plugin's settings, read from its settings_schema/0" do
+      page = page!("reference-plugins")
+
+      for plugin <- ReactiveProxy.Plugins.all(),
+          fields = plugin.settings_schema(),
+          fields != [] do
+        meta = plugin.__plugin__()
+        heading = "#{meta.name} settings"
+
+        # Under the plugin's h2, so a gated plugin's settings are gated too.
+        assert {3, _id, ^heading, gated?} =
+                 Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == heading end)
+
+        assert gated? == (meta.feature != nil)
+
+        for field <- fields do
+          row = Enum.find(rows(page.html), &(&1 =~ code(field.key)))
+          assert row, "no row for #{meta.id} #{field.key}"
+          assert row =~ cell(if field.required, do: "yes", else: "no")
+
+          for value <- Map.get(field, :values, []), do: assert(row =~ code(value))
+          for {alias, _} <- Map.get(field, :aliases, %{}), do: assert(row =~ code(alias))
+
+          with {min, max} <- Map.get(field, :range), do: assert(row =~ "#{min}–#{max}")
+
+          with %{variants: variants} <- Map.get(field, :item) do
+            for variant <- variants do
+              assert page.html =~ "<strong>#{code(variant.value)}</strong>",
+                     "no paragraph for #{meta.id} #{variant.value}"
+
+              for f <- variant.fields, do: assert(page.html =~ code(f.key))
+            end
+          end
+        end
+      end
+    end
   end
 end

@@ -16,8 +16,14 @@ response (headers, and on the request path, query, host and protocol),
 **Configuration** replaces three tenant settings for the matched
 requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
-spy matching, so a pipeline that rewrites the host or path changes what
-a mock sees.
+spy matching, but matching uses the address the client asked for: a
+rewritten host, path, query or URL does not change what a mock or spy
+sees, while headers a pipeline adds or changes (other than `Host`) do.
+On the way back the response steps run on whatever answered: the
+upstream, or a mock in its place
+([pipelines and a mock's answer](mocks.md#pipelines-and-a-mocks-answer)).
+They run before a spy checks the response, so a spy's response
+assertions see the response the client receives.
 
 ## Walkthrough: add a header for one host
 
@@ -153,8 +159,10 @@ regex host could match every request and have every body read.
 A **Rewrite** step changes the head of a message, a **Transform** step
 its body. Each works on one side, its **Direction**: **Request** (before
 the request is forwarded) or **Response** (before the response is
-returned). A new step starts on the request; the select at the top of
-the step switches it. A Rewrite step holds a list of `rewrites`, each
+returned). A new Rewrite step starts on the request. A new Transform
+step starts on the response when the pipeline was made from an exchange
+whose request had no body, and on the request otherwise. The select at
+the top of the step switches it. A Rewrite step holds a list of `rewrites`, each
 naming its `type`; a Transform step a list of `actions`, body actions
 that carry no type. The step's editor lists them under **Rewrites** or
 **Actions**, with an **Add rewrite...** or **Add action...** picker and
@@ -173,6 +181,16 @@ response rewrite 1: a Rewrite step on the response changes
 headers only, not "rewrite"" or "step 3: request action 1: a Transform
 action has no "type"; drop "type": "body"". A body action belongs in a
 Transform step and every other transformation in a Rewrite step.
+
+Switching a Rewrite step's direction in the editor keeps its rows. On the
+response a Rewrite changes headers only, so switching a step with a path,
+query, host, URL or protocol rewrite to **Response** marks each such row
+"Not applied on the response: a response Rewrite changes headers only."
+and shows a notice over the list with a **Remove them** button, which
+drops those rows and nothing else. Nothing is removed until you press it:
+saving with a marked row is refused with the message above, and switching
+back to **Request** makes the rows valid again. A Transform step's
+actions work on either side and are never marked.
 
 **Request Rewrite transformations** change the request head before it is
 forwarded:
@@ -248,7 +266,8 @@ for you. Through the API, an MCP
 tool or an import a request Rewrite step can also carry a `path` rewrite
 with action `prefix`,
 `strip_prefix` or `rewrite`, and a header `set`, which replaces a header
-case-insensitively.
+case-insensitively. [Plugins](reference-plugins.md) lists every field
+each kind of rewrite and body action takes.
 
 A WebSocket handshake is a request too, and request Rewrite steps
 apply to it before the upgrade: a pipeline can add a header to it or send
@@ -302,8 +321,14 @@ a 206 partial response, a HEAD, 204 or 304 response and a
 [execution](#executions) records whether its body transformations were
 applied, left the body unchanged, or were skipped and why.
 
+A mock's body is rewritten like an upstream's: a matching mock answers
+and its body goes through the response steps under the same conditions.
+
 Mocks and spies are matched, and the exchange is recorded, on the body as
-the client or the upstream sent it, not as the pipelines left it. The
+the client or the upstream (or the mock) sent it, not as the pipelines
+left it. A spy's
+response assertions are the exception: they run after the response
+steps, on the body and the `Content-Length` the client receives. The
 exchange keeps the body the pipelines produced as well: on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab an expanded exchange whose body
 a pipeline rewrote has an **After pipelines** / **Before pipelines**
@@ -571,7 +596,9 @@ exchange, the panel says it is no longer stored.
 
 **Add step...** lists the plugins this installation may use; picking one
 appends a step with empty settings (a Rewrite or Transform step on the
-request). Each step is headed with its position and plugin name, has up
+request). Each step is headed with its position and plugin name, followed
+for a Rewrite or Transform step by its direction, **Request** or
+**Response**, which follows the step's direction select; it has up
 and down arrows to move it and a bin to remove it, and below that shows
 its plugin's own form: the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) direction and list, or

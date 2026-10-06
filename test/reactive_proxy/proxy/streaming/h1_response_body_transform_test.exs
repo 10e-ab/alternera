@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestMatcher
 
   @buffered_event [:reactive_proxy, :streaming, :body_inspection, :buffered]
   @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
@@ -389,5 +391,111 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       )
 
     assert body == "data: x\n\n"
+  end
+
+  # A spy on GET /orders with these response assertions.
+  defp create_spy(tenant, assertions) do
+    {:ok, spy} =
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "spy #{System.unique_integer([:positive])}",
+        type: :spy,
+        enabled: true,
+        priority: 100,
+        status_code: 200,
+        conditions: %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => Map.put(path_condition("/orders"), "enabled", true)
+        },
+        assertions: %{"combinator" => "and", "groups" => [], "assertions" => assertions}
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    spy
+  end
+
+  defp body_contains(value),
+    do: %{
+      "id" => "body-#{System.unique_integer([:positive])}",
+      "type" => "response_body",
+      "operator" => "contains",
+      "value" => value,
+      "enabled" => true
+    }
+
+  defp header_equals(name, value),
+    do: %{
+      "id" => "header-#{System.unique_integer([:positive])}",
+      "type" => "response_header",
+      "header_name" => name,
+      "operator" => "equals",
+      "value" => value,
+      "enabled" => true
+    }
+
+  defp spy_result(head) do
+    case Regex.run(~r/\r\nreactive-proxy-test-result:\s*(\S+)/i, head) do
+      [_, result] -> result
+      nil -> flunk("no spy result header in #{inspect(head)}")
+    end
+  end
+
+  describe "a spy behind a pipeline's response steps" do
+    # The pipelines' response steps run before the spy: it evaluates the
+    # response the client receives, the rewritten body with its new length
+    # and the rewritten headers.
+    test "evaluates the transformed body and headers", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        %{"type" => "headers", "set" => %{"X-Rewritten" => "yes"}},
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      create_spy(tenant, [
+        body_contains(~s("b":2)),
+        header_equals("X-Rewritten", "yes"),
+        header_equals("Content-Length", "13")
+      ])
+
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
+      assert body == ~s({"a":1,"b":2})
+      assert spy_result(head) == "success"
+      assert declared_length(head) == byte_size(body)
+
+      # The exchange keeps the upstream's body, the rewritten one beside it.
+      recorded = await_recorded_exchange(tenant.id)
+      assert recorded.response == ~s({"a":1})
+      assert %{"response" => %{"text" => ~s({"a":1,"b":2})}} = recorded.rewritten
+    end
+
+    test "a header-only spy sees the rewritten Content-Length", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      tenant = allow_transformations(tenant)
+      create_spy(tenant, [header_equals("Content-Length", "13")])
+
+      {head, _body} = exchange(tenant, upstream_response(~s({"a":1})))
+      assert spy_result(head) == "success"
+    end
+
+    test "with the rewrite skipped, evaluates the body as forwarded", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      # body_transformations_enabled stays off: the body is not rewritten.
+      create_spy(tenant, [body_contains(~s({"a":1})), header_equals("Content-Length", "7")])
+
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
+      # Re-framed as chunked by the hold-back; the bytes are the upstream's.
+      assert body =~ ~s({"a":1})
+      refute body =~ ~s("b")
+      assert spy_result(head) == "success"
+    end
   end
 end

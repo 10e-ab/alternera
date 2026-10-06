@@ -53,6 +53,102 @@ defmodule ReactiveProxy.Plugins.Transform do
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)
 
+  @impl true
+  def settings_schema do
+    [
+      Settings.direction_field(),
+      %{
+        key: "actions",
+        type: :list,
+        required: false,
+        description:
+          "The body actions, applied in order to the decoded body. They run only while the tenant has `body_transformations_enabled` on, on a body within `body_inspect_max_bytes`; otherwise the body is forwarded untouched and the execution records the action as skipped.",
+        item: %{tag: "action", variants: Enum.map(Body.actions(), &variant/1)}
+      }
+    ]
+  end
+
+  # One variant per action `Body.actions/0` lists. An action without a
+  # clause here fails the schema test rather than going undocumented.
+  defp variant(action) do
+    {description, fields} = action_schema(action)
+    %{value: action, description: description, fields: fields}
+  end
+
+  defp action_schema("replace"),
+    do: {"Replaces the whole body.", [text_value("The new body.")]}
+
+  defp action_schema("append"),
+    do: {"Adds text after the body.", [text_value("The text to add.")]}
+
+  defp action_schema("prepend"),
+    do: {"Adds text before the body.", [text_value("The text to add.")]}
+
+  defp action_schema("regex_replace") do
+    {"Replaces every match of a regular expression. A pattern that exceeds the backtracking limit on a body is skipped.",
+     [
+       %{
+         key: "pattern",
+         type: :string,
+         required: true,
+         description: "The regular expression; it must compile."
+       },
+       %{
+         key: "replacement",
+         type: :string,
+         required: false,
+         description: "The replacement; `\\1` refers to a group. Empty when absent."
+       }
+     ]}
+  end
+
+  defp action_schema("json_set") do
+    {"Sets a field of a JSON object body, creating missing objects along the path.",
+     [
+       json_field(),
+       %{
+         key: "value",
+         type: :string,
+         required: false,
+         description:
+           "Read as JSON (`42` is a number, `\"42\"` a string); text that is not JSON is set as a string."
+       }
+     ]}
+  end
+
+  defp action_schema("json_remove"),
+    do: {"Removes a field of a JSON object body.", [json_field()]}
+
+  defp action_schema("json_merge") do
+    {"Merges a JSON object into the body's top-level object, nested objects recursively.",
+     [
+       %{
+         key: "value",
+         type: :string,
+         required: true,
+         description: "A JSON object, as text."
+       }
+     ]}
+  end
+
+  defp text_value(description),
+    do: %{
+      key: "value",
+      type: :string,
+      required: false,
+      description: description <> " Empty when absent."
+    }
+
+  defp json_field do
+    %{
+      key: "field",
+      type: :string,
+      required: true,
+      description:
+        "A dot path of object keys (`user.address.city`, a leading `$.` ignored); a number addresses an array element."
+    }
+  end
+
   defp run(body, actions) do
     {new_body, skipped} = Body.apply(body, actions)
     {:ok, new_body, %{skipped: skipped}}

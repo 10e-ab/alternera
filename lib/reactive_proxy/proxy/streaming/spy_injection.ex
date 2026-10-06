@@ -168,6 +168,23 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   end
 
   @doc """
+  The response headers a spy evaluates when a pipeline rewrote the body:
+  the upstream's framing (`Content-Length`, `Transfer-Encoding`) replaced by
+  the `content-length` of the rewritten body, which is how every codec
+  frames a rewritten body to the client. Pipelines' response steps run
+  before the spy, so the spy sees the response the client receives.
+  """
+  @spec with_content_length([{String.t(), String.t()}], non_neg_integer()) ::
+          [{String.t(), String.t()}]
+  def with_content_length(headers, length) do
+    headers
+    |> Enum.reject(fn {k, _} ->
+      String.downcase(to_string(k)) in ["content-length", "transfer-encoding"]
+    end)
+    |> Kernel.++([{"content-length", Integer.to_string(length)}])
+  end
+
+  @doc """
   Build the `[{name, value}]` list of `reactive-proxy-test-*` headers
   describing the spy result.
 

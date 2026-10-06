@@ -21,7 +21,10 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   space nor a control character. Either would change where a line of the
   head ends or what it means to the upstream that reads it. A
   `rewrite_url` target must be an absolute `http` or `https` URL with a
-  host, for the same reason. A step stored
+  host, for the same reason. A `protocol` rewrite's `target_protocol` and
+  a `path` rewrite's `action` must be values `Transform.Head` applies
+  (`Head.protocols/0`, `Head.path_actions/0`): any other would do
+  nothing. A step stored
   before the checks existed is refused when its pipeline is prepared and
   skipped as unavailable. `H1PoolForwarder` applies the same two checks
   when it rebuilds a request.
@@ -88,6 +91,155 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)
 
+  @impl true
+  def settings_schema do
+    [
+      Settings.direction_field(),
+      %{
+        key: "rewrites",
+        type: :list,
+        required: false,
+        description:
+          "The rewrites, applied in order. Each names its type; a response step takes headers only.",
+        item: %{tag: "type", variants: Enum.map(@request_types, &variant/1)}
+      }
+    ]
+  end
+
+  # One variant per type `types("request")` lists; a type taken on the
+  # request only says so. A type without a clause here fails the schema
+  # test rather than going undocumented.
+  defp variant(type) do
+    only = if type in @response_types, do: %{}, else: %{only: %{"direction" => ["request"]}}
+    {description, fields} = type_schema(type)
+    Map.merge(%{value: type, description: description, fields: fields}, only)
+  end
+
+  defp type_schema("protocol") do
+    {"Switches the request to another scheme; the port follows when it is the old scheme's default.",
+     [
+       %{
+         key: "target_protocol",
+         type: :enum,
+         required: true,
+         values: Head.protocols(),
+         description: "The scheme to send the request with."
+       }
+     ]}
+  end
+
+  defp type_schema("rewrite_host") do
+    {"Sends the request to another host; the Host header follows.",
+     [
+       %{
+         key: "target_host",
+         type: :string,
+         required: false,
+         description: "`host` or `host:port`."
+       }
+     ]}
+  end
+
+  defp type_schema("rewrite_url") do
+    {"Sends the request to another URL: scheme, host, port, path and query all come from it.",
+     [
+       %{
+         key: "target_url",
+         type: :string,
+         required: true,
+         description: "An absolute `http` or `https` URL with a host, without spaces."
+       }
+     ]}
+  end
+
+  defp type_schema("headers") do
+    {"Adds, sets, changes or removes headers. Names are matched without regard to case and keep the case they are written in.",
+     [
+       header_map("add", "Headers to add, name to value."),
+       header_map("set", "Headers to set, name to value, replacing any of the same name."),
+       header_map(
+         "modify",
+         "Headers to change, name to value; a header the message does not carry is not added."
+       ),
+       %{
+         key: "remove",
+         type: :list,
+         required: false,
+         item: :string,
+         description: "Names of headers to remove."
+       }
+     ]}
+  end
+
+  defp type_schema("path") do
+    {"Changes the path by an action.",
+     [
+       %{
+         key: "action",
+         type: :enum,
+         required: true,
+         values: Head.path_actions(),
+         description:
+           "`prefix` puts `value` in front of the path, `strip_prefix` removes it from the front, `rewrite` replaces the path with it."
+       },
+       %{
+         key: "value",
+         type: :string,
+         required: false,
+         description: "The prefix or the new path, without spaces or control characters."
+       }
+     ]}
+  end
+
+  defp type_schema("rewrite") do
+    {"Replaces the path.",
+     [
+       %{
+         key: "new_path",
+         type: :string,
+         required: false,
+         description:
+           "The new path, without spaces or control characters; a leading `/` is added when missing."
+       }
+     ]}
+  end
+
+  defp type_schema("query") do
+    {"Adds, changes or removes query parameters.",
+     [
+       %{
+         key: "add",
+         type: :map,
+         required: false,
+         description: "Parameters to add, name to value."
+       },
+       %{
+         key: "modify",
+         type: :map,
+         required: false,
+         description: "Parameters to set, name to value."
+       },
+       %{
+         key: "remove",
+         type: :list,
+         required: false,
+         item: :string,
+         description: "Names of parameters to remove."
+       }
+     ]}
+  end
+
+  defp header_map(key, description) do
+    %{
+      key: key,
+      type: :map,
+      required: false,
+      description:
+        description <>
+          " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and `${path}`."
+    }
+  end
+
   # The type first, so a body action reads as one; then the schema; then
   # what the rewrite writes into the head.
   defp problem(transformation, direction) do
@@ -122,11 +274,40 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   defp head_problem(transformation) do
     case value(transformation, "type", :type) do
-      "headers" -> header_name_problem(transformation)
-      "path" -> path_problem(value(transformation, "value", :value))
-      "rewrite" -> path_problem(value(transformation, "new_path", :new_path))
-      "rewrite_url" -> url_problem(value(transformation, "target_url", :target_url))
-      _other -> nil
+      "headers" ->
+        header_name_problem(transformation)
+
+      "protocol" ->
+        protocol_problem(value(transformation, "target_protocol", :target_protocol))
+
+      "path" ->
+        path_action_problem(transformation) ||
+          path_problem(value(transformation, "value", :value))
+
+      "rewrite" ->
+        path_problem(value(transformation, "new_path", :new_path))
+
+      "rewrite_url" ->
+        url_problem(value(transformation, "target_url", :target_url))
+
+      _other ->
+        nil
+    end
+  end
+
+  # A protocol or path rewrite outside these values would always do nothing.
+  defp protocol_problem(protocol) do
+    unless protocol in Head.protocols() do
+      "target_protocol must be #{Enum.join(Head.protocols(), " or ")}, got #{inspect(protocol)}"
+    end
+  end
+
+  defp path_action_problem(transformation) do
+    action = value(transformation, "action", :action)
+
+    unless action in Head.path_actions() do
+      "a path rewrite's action must be one of #{Enum.join(Head.path_actions(), ", ")}, " <>
+        "got #{inspect(action)}"
     end
   end
 

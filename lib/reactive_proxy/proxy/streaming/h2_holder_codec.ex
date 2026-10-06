@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     H2HostOverride,
     H2HpackCodecPair,
     InspectionBuffer,
+    MockResponseSteps,
     Recording,
     ResponsePipelineTransforms,
     SpyInjection,
@@ -521,11 +522,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # `release_stream` would drop the queue). Stored DECODED — HPACK
       # encoding is stateful and must happen in wire-emission order.
       pending_trailers: %{},
-      # %{sid => %{pipeline_meta: map(), spy_info: map() | nil}}.
-      # Populated in `dispatch_new_stream` after `run_pipeline_engine` /
-      # `run_test_executor` so all entry-creation sites (mock /
-      # deferred / holder / bridge) can stamp it on their stream
-      # entry. Dropped in `release_stream`.
+      # %{sid => %{pipeline_meta: map(), spy_info: map() | nil,
+      # record_id: String.t(), ...}}. Populated in `dispatch_new_stream`
+      # after `run_pipeline_engine` so all entry-creation sites (mock /
+      # deferred / holder / bridge) can stamp it on their stream entry and
+      # record under the stream's `record_id`. Dropped in `release_stream`.
       pending_pipeline_meta: %{},
       bytes_in: 0,
       bytes_out: 0,
@@ -1068,7 +1069,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # slept inside `run_test_executor/4` below, so a recording that stamps its
     # own clock would date the exchange after the sleep and report only the
     # tail — the client's wait would vanish from the row.
-    arrival = {DateTime.utc_now(), System.monotonic_time(:microsecond)}
+    #
+    # The stream's exchange id is minted with it, before anything runs: the
+    # pipelines see it as `request[:id]` (a failing step's log line and
+    # telemetry name the exchange by it), mock/spy matching hands it to the
+    # test execution, and every recording site records the stream under it —
+    # one id from HEADERS to the row, whichever way the stream is answered.
+    arrival = %{
+      arrived_at: DateTime.utc_now(),
+      arrived_mono: System.monotonic_time(:microsecond),
+      record_id: Uniq.UUID.uuid7()
+    }
 
     # The target is settled before anything reads the head: what follows
     # (pipelines, test matching, the recorded URL, the dial) takes it from
@@ -1078,7 +1089,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # T010: pipeline engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
-    case run_pipeline_engine(state, decoded, end_stream?) do
+    case run_pipeline_engine(state, decoded, end_stream?, arrival.record_id) do
       {:transformed, new_decoded, pipeline_meta} ->
         state = stash_pending_pipeline_meta(state, sid, pipeline_meta, nil, decoded, arrival)
         dispatch_after_pipelines(state, sid, new_decoded, end_stream?)
@@ -1107,8 +1118,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     else
       emit_body_match_skipped(state, decoded, cap)
       {headers, state} = apply_pipelines_without_body(state, sid, decoded, false)
-      original_decoded = pending_meta_for(state, sid).original_decoded
-      match = match_without_body(state, headers, original_decoded)
+      pending = pending_meta_for(state, sid)
+      match = match_without_body(state, headers, pending.original_decoded, pending.record_id)
       dispatch_match(state, sid, headers, false, match)
     end
   end
@@ -1121,7 +1132,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state,
       sid,
       decoded,
-      pipelines_with_body(state, decoded, end_stream?, :unavailable)
+      pipelines_with_body(state, decoded, end_stream?, :unavailable, stream_record_id(state, sid))
     )
   end
 
@@ -1140,7 +1151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # Mock/spy matching runs against the client's pre-rule identity (stashed by
     # `stash_pending_pipeline_meta/5` just above); the rewritten `decoded` still
     # drives upstream forwarding.
-    original_decoded = pending_meta_for(state, sid).original_decoded
+    %{original_decoded: original_decoded, record_id: record_id} = pending_meta_for(state, sid)
 
     # Auto-mock CREATE/UPDATE/DELETE requests must reach upstream so the
     # post-emit `AutoMockDispatch` hook (in `emit_recording/4`) captures the
@@ -1168,7 +1179,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
            state.tenant_id
          ),
          do: :no_match,
-         else: match_before_dispatch(state, decoded, original_decoded, end_stream?)
+         else: match_before_dispatch(state, decoded, original_decoded, end_stream?, record_id)
 
     case match do
       :read_body -> dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
@@ -1207,7 +1218,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       defer_phase_b(state, sid, decoded, cap, :evaluate)
     else
       emit_body_match_skipped(state, decoded, cap)
-      matched = match_head_without_body(state, decoded, original_decoded)
+
+      matched =
+        match_head_without_body(state, decoded, original_decoded, stream_record_id(state, sid))
+
       dispatch_executed(state, sid, decoded, end_stream?, matched)
     end
   end
@@ -1236,12 +1250,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # this match (`TestExecutor.execute_matched/5`) instead of repeating the whole
   # lookup, and a miss here is a miss for the same request the executor would
   # have built, so it short-circuits rather than looking twice.
-  defp match_before_dispatch(%{tenant_id: nil}, _decoded, _original_decoded, _end_stream?),
-    do: :no_match
+  defp match_before_dispatch(
+         %{tenant_id: nil},
+         _decoded,
+         _original_decoded,
+         _end_stream?,
+         _exchange_record_id
+       ),
+       do: :no_match
 
-  defp match_before_dispatch(state, decoded, original_decoded, end_stream?) do
-    exchange_record_id = Uniq.UUID.uuid7()
-
+  # `exchange_record_id` is the stream's own (`do_dispatch_new_stream/4`): a
+  # mock answered here records under it, and its test execution links to it.
+  defp match_before_dispatch(state, decoded, original_decoded, end_stream?, exchange_record_id) do
     pipeline_request =
       state
       |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
@@ -1265,8 +1285,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The head match of a stream whose body is there but will not be read: body
   # conditions fail.
-  defp match_head_without_body(state, decoded, original_decoded) do
-    case match_without_body(state, decoded, original_decoded) do
+  defp match_head_without_body(state, decoded, original_decoded, exchange_record_id) do
+    case match_without_body(state, decoded, original_decoded, exchange_record_id) do
       {:matched, _test, matched} -> matched
       :no_match -> :no_match
     end
@@ -1275,9 +1295,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # The same, answered as `match_before_dispatch/4` answers, for a stream that
   # goes through `dispatch_match/5`. An auto-mock mutation the client may
   # send (`AutoMockDispatch.mutation?/4`) never matches.
-  defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded), do: :no_match
+  defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded, _exchange_record_id),
+    do: :no_match
 
-  defp match_without_body(state, decoded, original_decoded) do
+  defp match_without_body(state, decoded, original_decoded, exchange_record_id) do
     if AutoMockDispatch.mutation?(
          original_decoded || decoded,
          state.reverse,
@@ -1286,8 +1307,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
        ) do
       :no_match
     else
-      exchange_record_id = Uniq.UUID.uuid7()
-
       pipeline_request =
         state
         |> build_test_request(decoded, <<>>, original_decoded, exchange_record_id)
@@ -1568,14 +1587,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          original_decoded,
          arrival
        ) do
-    {arrived_at, arrived_mono} = arrival
-
     entry = %{
       pipeline_meta: pipeline_meta || empty_pipeline_meta(),
       spy_info: spy_info,
       original_decoded: original_decoded,
-      arrived_at: arrived_at,
-      arrived_mono: arrived_mono
+      arrived_at: arrival.arrived_at,
+      arrived_mono: arrival.arrived_mono,
+      record_id: arrival.record_id
     }
 
     %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
@@ -1646,9 +1664,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       spy_info: nil,
       original_decoded: nil,
       arrived_at: nil,
-      arrived_mono: nil
+      arrived_mono: nil,
+      record_id: nil
     }
   end
+
+  # The exchange id minted with the stream (`do_dispatch_new_stream/4`), or
+  # nil for a stream that never got that far.
+  defp stream_record_id(state, sid), do: pending_meta_for(state, sid).record_id
+
+  # The id a stream records under: its own, or a fresh one for a stream
+  # recorded without one (refused before its HEADERS were dispatched).
+  defp recording_id(%{record_id: record_id}) when is_binary(record_id), do: record_id
+  defp recording_id(_pending), do: Uniq.UUID.uuid7()
 
   ## ── Phase B: streams held for their body ──────────────────────────────
 
@@ -1822,7 +1850,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, %{deferred?: true} = entry} ->
         {state, entry, body, body_match} = complete_held_body(state, sid, entry)
         headers = entry.deferred_headers
-        original_decoded = pending_meta_for(state, sid).original_decoded
+
+        %{original_decoded: original_decoded, record_id: record_id} =
+          pending_meta_for(state, sid)
 
         deferred_result =
           if AutoMockDispatch.mutation?(
@@ -1832,7 +1862,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                state.tenant_id
              ),
              do: :no_mock,
-             else: run_deferred_executor(state, headers, body, original_decoded, body_match)
+             else:
+               run_deferred_executor(
+                 state,
+                 headers,
+                 body,
+                 original_decoded,
+                 body_match,
+                 record_id
+               )
 
         case deferred_result do
           {:mock, mock_response} ->
@@ -1914,7 +1952,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # Apply the rules to a stream held for them (`body_match: :pipelines`), and
   # carry on with the headers they leave and their meta.
   defp apply_pipelines_to_held_stream(state, sid, entry, match_body) do
-    outcome = pipelines_with_body(state, entry.deferred_headers, false, match_body)
+    outcome =
+      pipelines_with_body(
+        state,
+        entry.deferred_headers,
+        false,
+        match_body,
+        stream_record_id(state, sid)
+      )
+
     {headers, state} = put_pipeline_outcome(state, sid, entry.deferred_headers, outcome)
 
     entry = %{
@@ -2026,15 +2072,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── Pipelines.Engine integration (T010) ──────────────────────────────
 
-  defp run_pipeline_engine(%{tenant_id: nil}, _headers, _end_stream?),
+  defp run_pipeline_engine(%{tenant_id: nil}, _headers, _end_stream?, _record_id),
     do: {:unchanged, empty_pipeline_meta()}
 
   # Returns `{:unchanged, pipeline_meta}`, `{:transformed, headers, pipeline_meta}`,
   # or `:read_body` when a rule's body condition decides
   # (`Pipelines.BodyMatch`): the stream is then held for its body and the
   # rules applied at END_STREAM (`pipelines_with_body/4`).
-  defp run_pipeline_engine(state, decoded_headers, end_stream?) do
-    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?)
+  defp run_pipeline_engine(state, decoded_headers, end_stream?, record_id) do
+    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, record_id)
 
     case PipelinesBodyMatch.decide(
            pipeline_request,
@@ -2059,11 +2105,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `{:ok, decoded}`, or `:unavailable` when the body could not be read, and
   # then body conditions fail. `decoded_headers` are the client's own, from
   # before any rule ran.
-  defp pipelines_with_body(%{tenant_id: nil}, _decoded_headers, _end_stream?, _match_body),
-    do: {:unchanged, empty_pipeline_meta()}
+  defp pipelines_with_body(
+         %{tenant_id: nil},
+         _decoded_headers,
+         _end_stream?,
+         _match_body,
+         _record_id
+       ),
+       do: {:unchanged, empty_pipeline_meta()}
 
-  defp pipelines_with_body(state, decoded_headers, end_stream?, match_body) do
-    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?)
+  defp pipelines_with_body(state, decoded_headers, end_stream?, match_body, record_id) do
+    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, record_id)
 
     pipeline_request
     |> PipelinesBodyMatch.with_body(state.tenant_id, match_body, pipeline_opts(state))
@@ -2078,10 +2130,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:unchanged, empty_pipeline_meta()}
   end
 
-  defp pipeline_request_for(state, decoded_headers, end_stream?) do
+  # `id` is the stream's exchange id (`do_dispatch_new_stream/4`): a failing
+  # step's log line and telemetry name the exchange by it
+  # (`Pipelines.Runner`), in the request phase from the request and in the
+  # later ones from the execution data the engine builds from it.
+  defp pipeline_request_for(state, decoded_headers, end_stream?, record_id) do
     state
     |> build_pipeline_request(decoded_headers)
     |> put_has_body(decoded_headers, end_stream?)
+    |> Map.put(:id, record_id)
   end
 
   # Per-proxy-user pipeline-version pin — parity with
@@ -2298,9 +2355,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         do_emit_response_headers(state, sid, decoded, true)
 
       true ->
-        # A rule's response body transformation holds the body the way a
+        # A pipeline's response body transformation holds the body the way a
         # body-assertion spy does (`response_body_rewrite/3`); the spy, if
-        # any, still evaluates the upstream's own body.
+        # any, evaluates the rewritten body (`flush_spy_buffer/7`).
         {state, rewrite} = response_body_rewrite(state, sid, decoded)
 
         if rewrite != [] or spy_needs_body_buffering?(state, sid),
@@ -2636,14 +2693,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         do: <<>>,
         else: IO.iodata_to_binary(Enum.reverse(buffered_data_rev))
 
-    {state, decoded} = maybe_apply_spy_headers(state, sid, entry.buffered_headers, body_bin)
-
-    # A rule's response body transformation: the client gets the rewritten
-    # body; the spy above saw, and the recorder below keeps, the upstream's.
+    # A pipeline's response body transformation runs before the spy: the
+    # client gets the rewritten body with its new `content-length`, the spy
+    # evaluates exactly that, and the recorder below keeps the upstream's.
+    # A body the rewrite skips reaches the client, and the spy, as it came.
     {state, decoded, sent_bin} =
       if overflowed?,
-        do: {state, decoded, nil},
-        else: rewrite_buffered_response(state, sid, entry, decoded, body_bin)
+        do: {state, entry.buffered_headers, nil},
+        else: rewrite_buffered_response(state, sid, entry, entry.buffered_headers, body_bin)
+
+    {state, decoded} = maybe_apply_spy_headers(state, sid, decoded, sent_bin || body_bin)
 
     # The rewrite (and the spy evaluation above) updated the stream entry in
     # `state` — its rule meta now carries the outcome and the rewritten body
@@ -2878,12 +2937,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
-  defp run_deferred_executor(%{tenant_id: nil}, _headers, _body, _original, _body_match),
-    do: :no_mock
+  defp run_deferred_executor(
+         %{tenant_id: nil},
+         _headers,
+         _body,
+         _original,
+         _body_match,
+         _exchange_record_id
+       ),
+       do: :no_mock
 
-  defp run_deferred_executor(state, headers, body, original_decoded, body_match) do
-    exchange_record_id = Uniq.UUID.uuid7()
-
+  defp run_deferred_executor(
+         state,
+         headers,
+         body,
+         original_decoded,
+         body_match,
+         exchange_record_id
+       ) do
     # A held stream's HEADERS frame did not end it.
     pipeline_request =
       state
@@ -2910,12 +2981,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     Map.put(request, :has_body, has_body)
   end
 
-  # Pre-generate the exchange record id and expose it as `request[:id]` so a
-  # mock execution recorded inside TestExecutor links to the exchange row
-  # (`test_executions.http_exchange_id`). On a mock match the SAME id must be
-  # used as the recording `record_id` (see `serve_mock_stream/6`); for
-  # spy/no-match it is simply unused. Without this, mock executions record
-  # `http_exchange_id: nil` and the UI can't cross-link them.
+  # Expose the exchange record id as `request[:id]` so a mock execution
+  # recorded inside TestExecutor links to the exchange row
+  # (`test_executions.http_exchange_id`). On the dispatch paths it is the
+  # stream's own id, minted at HEADERS (`do_dispatch_new_stream/4`) and the
+  # one every recording site records the stream under; on a mock match the
+  # SAME id becomes the recording `record_id` (see `serve_mock_stream/6`).
+  # Without it, mock executions record `http_exchange_id: nil` and the UI
+  # can't cross-link them.
   defp build_test_request(state, headers, body, original_decoded, exchange_record_id) do
     state
     |> build_pipeline_request(headers)
@@ -3104,16 +3177,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{status: status, headers: mock_headers, body: body} =
       Map.merge(%{headers: %{}, body: <<>>}, mock_payload)
 
-    body_bin = body || <<>>
+    body_bin = mock_body_binary(body)
 
-    h2_response_headers =
-      [{":status", Integer.to_string(status)} | normalize_mock_headers(mock_headers)]
+    %{
+      pipeline_meta: pipeline_meta,
+      spy_info: spy_info,
+      original_decoded: original_decoded,
+      arrived_at: arrived_at,
+      arrived_mono: arrived_mono
+    } = pending_meta_for(state, sid)
+
+    # The matched pipelines' response steps run on the mock's answer as on
+    # an upstream's (`MockResponseSteps`); the recording keeps the mock's
+    # own body as the response body.
+    {pipeline_meta, regular_headers, served_body} =
+      MockResponseSteps.apply(pipeline_meta, normalize_mock_headers(mock_headers), body_bin,
+        tenant_id: state.tenant_id,
+        status: status,
+        method: h2_header_value(request_headers, ":method"),
+        cap: inspection_cap_bytes(state),
+        label: "H2HolderCodec"
+      )
+
+    h2_response_headers = [{":status", Integer.to_string(status)} | regular_headers]
 
     case H2HpackCodecPair.encode(state.hpack, h2_response_headers) do
       {:ok, header_block, hpack} ->
         state = %{state | hpack: hpack}
 
-        end_stream_on_headers? = body_bin == <<>>
+        end_stream_on_headers? = served_body == <<>>
 
         state =
           send_inbound(state, headers_frames(state, sid, header_block, end_stream_on_headers?))
@@ -3129,16 +3221,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             # large mock bodies to a strict default-window client is a separate
             # follow-up — it needs the synchronous mock-serve path to buffer +
             # drain like the upstream path does.)
-            send_mock_body_framed(state, sid, body_bin)
+            send_mock_body_framed(state, sid, served_body)
           end
-
-        %{
-          pipeline_meta: pipeline_meta,
-          spy_info: spy_info,
-          original_decoded: original_decoded,
-          arrived_at: arrived_at,
-          arrived_mono: arrived_mono
-        } = pending_meta_for(state, sid)
 
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
 
@@ -3150,10 +3234,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         request_content_type = h2_header_value(request_headers, "content-type")
 
-        # Reuse the id pre-generated in `run_test_executor/4` (threaded via
-        # mock_test_meta) so the mock's test_executions row links here.
+        # The id the match ran under (threaded via mock_test_meta) — the
+        # stream's own, minted at HEADERS — so the mock's test_executions row
+        # and a failing pipeline step's log line both name this row.
         record_id =
-          (mock_test_meta && Map.get(mock_test_meta, :exchange_record_id)) || Uniq.UUID.uuid7()
+          (mock_test_meta && Map.get(mock_test_meta, :exchange_record_id)) ||
+            recording_id(pending_meta_for(state, sid))
 
         rec =
           Recording.start_stream(
@@ -3210,6 +3296,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         if inbound_end_stream?, do: release_stream(state, sid), else: state
     end
   end
+
+  # A mock body over the inline threshold is stored on disk and arrives from
+  # `TestExecutor.create_response/1` as `{:stream_file, path, size}`; the
+  # stream sends whole DATA frames, so it is read into memory here, as the
+  # H1 door does (`H1PoolForwarder.resolve_mock_body/1`).
+  defp mock_body_binary(nil), do: <<>>
+  defp mock_body_binary(bin) when is_binary(bin), do: bin
+
+  defp mock_body_binary({:stream_file, path, _size}) do
+    case File.read(path) do
+      {:ok, bin} ->
+        bin
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H2HolderCodec] mock body file read failed #{inspect(path)}: #{inspect(reason)}"
+        )
+
+        <<>>
+    end
+  end
+
+  defp mock_body_binary(other), do: to_string(other)
 
   # Emit a mock response body as one or more DATA frames, each <= the peer's
   # MAX_FRAME_SIZE; the final frame carries END_STREAM.
@@ -5080,7 +5189,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       rec =
         Recording.start_stream(
           request_headers: restore_original_pseudos(decoded_headers, original_decoded),
-          record_id: Uniq.UUID.uuid7(),
+          record_id: recording_id(pending_meta_for(state, inbound_sid)),
           url: url,
           on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
           threshold: BodyStorage.inline_threshold(),
@@ -5485,7 +5594,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         rec =
           Recording.start_stream(
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
-            record_id: Uniq.UUID.uuid7(),
+            record_id: recording_id(pending_meta_for(state, inbound_sid)),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
             threshold: BodyStorage.inline_threshold(),
@@ -5643,7 +5752,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     rec =
       Recording.start_stream(
         request_headers: refusal.decoded_headers,
-        record_id: Uniq.UUID.uuid7(),
+        record_id: recording_id(pending_meta_for(state, inbound_sid)),
         url: url,
         on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
         threshold: BodyStorage.inline_threshold(),
@@ -7842,8 +7951,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # `TestExecutor.evaluate_mock_request_assertions/3`); it only colours
       # the recorded exchange.
       assertion_failed: Map.get(meta, :assertion_failed, false),
-      # Stamped by `run_test_executor/4` — must become the recording record_id
-      # so the execution row's `http_exchange_id` points at a real exchange.
+      # The id the match ran under — the stream's own on the dispatch paths,
+      # a fresh one from `run_test_executor/4` — must become the recording
+      # record_id so the execution row's `http_exchange_id` points at a real
+      # exchange.
       exchange_record_id: Map.get(mock_response, :exchange_record_id)
     }
   end

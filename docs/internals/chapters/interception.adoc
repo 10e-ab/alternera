@@ -80,7 +80,9 @@ handshake matched is evaluated against the answer the client got, the
 `101` or a declined upgrade's status, headers and relayed body, and leaves
 its test execution (`WebSocketUpgrade.put_pipeline_fields/2`,
 `put_spy_test_info/6`). What does not apply to a WebSocket: the response
-phase of the pipelines does not run, the spy's result headers are not
+phase of the pipelines does not run on the upstream's answer (a mock's
+answer to a handshake is an ordinary response and goes through it), the
+spy's result headers are not
 added to the response (a `101` head goes to the client as the upstream
 wrote it), the handoff claims no `StreamBudget` slot (the session holds a
 tenant connection slot for its whole life, and the budget is sized for
@@ -110,7 +112,8 @@ flowchart TD
     BI -->|no| OUTC{"mock / spy / none"}
     BUF --> OUTC
     UHM --> OUTC
-    OUTC -->|"mock matched"| SERVE2["serve mock, record execution"]
+    OUTC -->|"mock matched"| MRT["response phase (pipelines)<br/>on the mock's answer"]
+    MRT --> SERVE2["serve mock, record execution"]
     OUTC -->|"spy matched"| SPY["forward with spy_info"]
     OUTC -->|none| FWD["forward normally"]
     SPY --> RT1["request body phase (pipelines)"]
@@ -136,7 +139,11 @@ post-pipeline request,
 and auto-mock creation keys on the same reverted identity as recording.
 Spies are matched at the same point as mocks but act on
 the *response*: the codec forwards the request with the spy attached and
-evaluates the assertions once the upstream head is in.
+evaluates the assertions on the response after the pipelines' response
+steps, so a spy sees what the client receives. A mock answers in the
+upstream's place and its answer goes through the same response steps
+(<<mock-response-steps>>): request steps, matching, the upstream or the
+mock, the response steps, the spy if one matched, the client.
 
 [[body-matching]]
 === Matching on the request body
@@ -372,6 +379,24 @@ the licence feature that gates the plugin, or `nil`, and defines
   pick.
 * `editor/0` and `describe/1` serve the pipelines page: the step's
   LiveComponent and a one-line summary of its settings.
+* `settings_schema/0` describes the settings `init/1` takes as plain
+  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
+  `:map` or `:list`), `required`, `description`, and by type `values` and
+  `aliases` (older spellings an enum still reads, each to today's value),
+  `range` (`{min, max}`, inclusive) or `item`, which is `:string` or the
+  objects of a list told apart by one key: `%{tag: "type", variants:
+  [...]}`, each variant with its `value`, `description`, `fields` and an
+  optional `only` (`%{"direction" => ["request"]}`) limiting it to
+  settings whose other keys hold those values. The `reference-plugins`
+  page of the user guide is generated from it
+  (`ReactiveProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  build it from the constants their `init/1` checks against
+  (`Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
+  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
+  `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
+  listed type, action and value to `init/1` and checks that a value
+  outside the schema and a missing required field are refused. `use
+  ReactiveProxy.Plugin` defines it as `[]` for a plugin that does not.
 
 A `{:halt, response, extras}` result, a WebSocket-message phase and
 plugins outside the release are reserved; the runner treats a halt as an
@@ -400,7 +425,9 @@ the Add Step picker offers.
   first, then the entry by `Plugins.Transform.Transformation.changeset/2`,
   then the head grammar above; a `rewrite_url` target must also be an
   absolute `http` or `https` URL with a host and no space or control
-  character. A Transform action is refused when it
+  character, a `protocol` rewrite's `target_protocol` one of
+  `Transform.Head.protocols/0` and a `path` rewrite's `action` one of
+  `Transform.Head.path_actions/0`, since any other would do nothing. A Transform action is refused when it
   carries a `type` and checked by `Plugins.Transform.Body.validate/1`.
   Rewrite exports `request/3` and `response/3`, which run
   `Plugins.Transform.Head`, and its `requirements/1` names `:request` for
@@ -491,10 +518,17 @@ emitted as the telemetry event `[:reactive_proxy, :pipelines, :step,
 :error]` (no handler in the application attaches to it), recorded as
 `:failed`, and the message continues as it was before that step. The
 exchange is the request's `id` in the request phase and the
-`exchange_id` the engine put in the execution data in later phases; the
-pipeline request the H1 pool forwarder and the holder codec build carries
-no `id`, so their lines read `exchange unknown` unless Logger metadata
-holds an `exch_id`. A step that ran is `:applied`. The
+`exchange_id` the engine put in the execution data in later phases. Both
+are the id the exchange row is recorded under: the H1 pool forwarder
+mints it when it reads the request head (`exchange_record_id`, kept
+across a pool retry), the holder codec when a stream's HEADERS arrive
+(the stream's `record_id` in `pending_pipeline_meta`), and each puts it
+in the pipeline request as `id`. The codec hands the same id to mock and
+spy matching and records the stream under it on every path, mock,
+forwarded, bridged or refused, so the log line, the telemetry, a mock's
+`test_executions.http_exchange_id` and the row agree. A pipeline request
+without an `id` (a preview, a test) logs `exchange unknown` unless Logger
+metadata holds an `exch_id`. A step that ran is `:applied`. The
 licence check costs nothing for Rewrite and Transform, which have no
 feature; for a
 Configuration step it is a `Licensing.feature_enabled?/1` call per matched
@@ -681,16 +715,28 @@ a new `Content-Length` in place of the original framing.
 * Response: the hold-back spies with body assertions use
   (`recv_spy_buffered_body/6` on H1, `begin_spy_buffering/4` on H2, the
   `spy_buffer` of `H1ToH2Translator`) also holds a body a pipeline rewrites.
-  The spy still evaluates the upstream's own body. Under the cap the client
-  gets the rewritten body framed by its length; over it the hold-back
-  turns into the pass-through it already was, and the body goes untouched.
+  The rewrite runs first and the spy evaluates its result: the rewritten
+  body, and the head with the steps' header changes and the new
+  `content-length` (`SpyInjection.with_content_length/2` on H1 and the
+  bridge, `put_content_length/2` on H2). Under the cap the client gets the
+  rewritten body framed by its length; over it the hold-back turns into
+  the pass-through it already was, the body goes untouched, and the spy
+  evaluates against an empty body as it does for any body over the cap. A
+  rewrite that does not apply (an unknown coding, a decoded body over the
+  cap, no transformation that changes it) leaves the spy the body as
+  forwarded, which is the upstream's.
   The translator reports the outcome on its `:exchange_done` summary
   (`response_body_rewrite`) because it runs in a process of its own.
+* Mock: a mock's answer is whole in memory, so nothing is held back;
+  `Streaming.MockResponseSteps.apply/4` runs the header phase and then the
+  body phase on it under the same gates (<<mock-response-steps>>).
 
 Tests are matched, and the exchange is recorded, on the body the client or
 the upstream sent: the request side keeps it as `:original_request_body`
 (H1) or records the held bytes (H2), and the response side records what
-arrived. The rewritten body is recorded too, decoded, so the monitor and a
+arrived. A spy's assertions are the exception on the response side: they
+run after the rewrite, so its test execution holds the result of
+evaluating the rewritten body. The rewritten body is recorded too, decoded, so the monitor and a
 pipeline execution can show the body before and after the pipelines: the
 codec puts it in `pipeline_meta` with `BodyRewrite.put_rewritten/4` (the H1→H2
 translator returns it on its summary as `response_rewritten_body`),
@@ -719,9 +765,10 @@ The response headers are recorded as returned, after the response steps.
 When the steps changed them, the codec puts the headers it handed to the
 steps into `pipeline_meta.original_response` (`Proxy.OriginalResponse`):
 the H1 pool forwarder in `maybe_apply_response_transformations/4`, the
-holder codec in `maybe_apply_response_transformations/3`, and the H1-to-H2
+holder codec in `maybe_apply_response_transformations/3`, the H1-to-H2
 translator on its summary (`response_original_h1_headers`), which
-`emit_bridge_recording/4` moves into the pipeline meta.
+`emit_bridge_recording/4` moves into the pipeline meta, and
+`MockResponseSteps.apply/4` for a mock's answer, with the mock's headers.
 `Streaming.Recording` drops pseudo-headers and redacts them as it redacts
 the returned ones, and the recorder stores them in
 `http_exchanges.original_response` as `"headers"`; nil when no step
@@ -1072,7 +1119,9 @@ assertion does not apply to; a body that cannot be read answers 400 or
 413 and closes the connection.
 
 A matched spy rides the real exchange: `SpyInjection.evaluate/4` runs the
-assertions against the upstream response and its result is serialised
+assertions against the response as the client receives it, after the
+pipelines' response steps (headers and, when held, body; see
+<<body-transformations>>), and its result is serialised
 into `reactive-proxy-test-*` header lines spliced into the response head
 before it is forwarded. The same evaluation is shared by the H1 codec, the
 H1-to-H2 translator and the H2 codec, so a spy means the same thing on
@@ -1088,6 +1137,43 @@ coding, corrupt stream, over cap) evaluates against an empty body rather
 than against compressed bytes. A crashed evaluation reports `failure`
 with the crash reason, never a false `success`.
 
+[[mock-response-steps]]
+==== Response steps on a mock's answer
+
+A mock answers in the upstream's place, and its answer goes through the
+matched pipelines' response steps as the upstream's does. Both doors that
+serve a mock call `Streaming.MockResponseSteps.apply/4` with the
+pipeline meta, the mock's header list and its whole body, after
+`TestExecutor` built the response and re-compressed it for the client
+(<<serving-a-compressed-mock>>): the H1 pool forwarder in
+`mock_response_after_steps/3`, which `serve_url_header_mock/3` (after the
+request body is drained) and `serve_body_matcher_mock/4` call, and the
+holder codec in `serve_mock_stream/6`. No other path serves a mock with
+pipelines in play: the H1-to-H2 bridge and the reverse ingress hand a
+request to these two before a mock is matched, and the fully mocked
+CONNECT island (`Proxy.Connect`) runs no pipelines.
+
+The header phase runs first, through
+`ResponsePipelineTransforms.apply_recorded/2`, as on an upstream head. The
+body phase follows, for a pipeline with a step that asks for the response
+body, under the gates an upstream body passes: the tenant's
+`body_transformations_enabled`, a body at all (not `HEAD`, not `204` or
+`304`, not empty), not a `206`, not `text/event-stream`. `BodyRewrite.rewrite/5`
+then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
+runs the steps and encodes the result with the same coding, so a mock
+served gzip-compressed is rewritten and compressed again. The H1 door
+frames the result from its own length (`build_mock_response_bytes/4`);
+the H2 door sends DATA frames and no `content-length`. The status and
+the response delay are the mock's.
+
+The returned pipeline meta carries what an upstream exchange records: the
+steps' outcomes on each execution (`StepOutcomes.record/3`,
+`BodyRewrite.record_outcome/3`), the mock's headers in `original_response`
+when a step changed them, and the rewritten body in `rewritten_bodies`.
+The exchange records the headers the client got and the mock's own body
+as the response body, the mock being that exchange's upstream.
+
+[[serving-a-compressed-mock]]
 ==== Serving a compressed mock
 
 A mock built from a response the recorder decompressed stores plaintext
@@ -1208,6 +1294,24 @@ writes those itself. Replay strips the prefix outright so a replayed
 exchange cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is
 not one of the control headers below also becomes a label on the created
 test.
+
+A mock is built from the response before the pipelines, because serving it
+runs the response steps again (<<mock-response-steps>>): a mock made from
+the headers the client got would carry a header a step appends twice.
+`TestFromExchange.pre_pipeline_response_headers/1` gives the exchange's
+`original_response` headers when a step changed them and the recorded
+headers otherwise; `response_headers/3` filters those for a mock, and
+`response_content_encoding/2` reads the coding to re-apply from them. The
+body needs nothing: the response body columns already hold the body
+before the pipelines. Every surface that builds a test from an exchange
+goes through these, `AutoMockCreator` included. A spy goes the other way:
+it evaluates the response after the steps, so its stored headers stay as
+recorded, and a response-body assertion generated from the exchange is
+written against `TestFromExchange.client_response_text_body/1`, the
+rewritten body when `rewritten_bodies` has one: the
+`auto-response-body` assertion `AutoMockCreator` writes and refreshes on
+an UPDATE, and the value the test editor fills in when a response
+assertion is added to a spy.
 
 [cols="2,3"]
 |===

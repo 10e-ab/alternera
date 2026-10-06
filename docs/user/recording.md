@@ -301,9 +301,11 @@ spins until the response arrives.
   connection ids with **Show →** buttons that switch to the
   [Connections](app:/monitor?monitor_tab=connections) tab.
 - **Test Execution** — when a test matched: its name, type, priority and
-  result, the request assertions as "N passed, M failed" with expected
-  and actual values, the **Test ID** with **Edit**, and the **Execution
-  ID** with **Show**.
+  result, the assertion results in a **Request assertions** and a
+  **Response assertions** group (a spy has both, a mock only the first),
+  each with its own "N passed, M failed" and the expected and actual
+  values, the **Test ID** with **Edit**, and the **Execution ID** with
+  **Show**.
 - **Request Content** — **Headers**, **Trailing Headers**, **Query
   Parameters** and the request body.
 - **Response Summary** — **Status**, **Responded At**, **Body Size**.
@@ -330,7 +332,8 @@ rewrote a body, that body gets an **After pipelines** / **Before
 pipelines** switch: **After pipelines** (shown first) is the body the
 pipelines turned it into, masked the same way as the recorded body but
 without a peek button or **Raw**; **Before pipelines** is the body as the
-client or the upstream sent it. A body after the pipelines
+client or the upstream sent it — for an exchange a mock answered, the
+mock's own body. A body after the pipelines
 that could not be stored says it could not be read.
 
 The request headers, URL and method are the ones forwarded, after the
@@ -340,8 +343,11 @@ redacted and masked like the recorded ones; the
 [pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
 starts from it. The response headers are the ones returned to the
 client; when a pipeline changed them, the exchange also keeps the headers
-as the upstream sent them (`original_response`), redacted and masked the
-same way, and the preview starts its response from those.
+as the upstream (or the mock that answered) sent them
+(`original_response`), redacted and masked the same way, and the preview
+starts its response from those. **Create Mock** builds the mock from
+those headers and the body before the pipelines, because a mock's answer
+goes through the response steps again when it is served.
 
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**

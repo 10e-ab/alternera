@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Pipelines.Cache do
   (`{tenant_id, :pipelines}`, `{tenant_id, :eval_mode}`, …).
   """
 
+  alias ReactiveProxy.Pipelines.Evaluator
+
   # ETS table for caching pipelines per tenant
   @pipelines_cache_table :pipelines_cache
 
@@ -23,6 +25,11 @@ defmodule ReactiveProxy.Pipelines.Cache do
 
   @doc """
   Clears the pipelines cache for a specific tenant or all tenants.
+
+  For one tenant it drops what `Pipelines.Engine` reads (`{tenant_id,
+  :pipelines}`, plus the bare `tenant_id` key older entries used) and the
+  tenant's host-pipelines cache, as a `{:pipeline_changed, tenant_id}`
+  broadcast does. The tenant's evaluation mode is left alone.
   """
   def clear(tenant_id \\ :all) do
     case tenant_id do
@@ -30,7 +37,9 @@ defmodule ReactiveProxy.Pipelines.Cache do
         :ets.delete_all_objects(@pipelines_cache_table)
 
       tenant_id when is_binary(tenant_id) ->
+        :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines})
         :ets.delete(@pipelines_cache_table, tenant_id)
+        Evaluator.invalidate_host_pipelines_cache(tenant_id)
     end
 
     :ok

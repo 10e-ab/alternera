@@ -18,6 +18,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestMatcher
+
   # Answers with the body, headers and status the test put in the request's
   # `x-answer` header (as a term), so each test chooses the upstream response.
   defmodule AnswerPlug do
@@ -167,5 +170,85 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     assert {"206", _headers, "part"} =
              fetch(ctx, 206, [{"content-range", "bytes 0-3/10"}], "part")
+  end
+
+  # A spy on GET /orders with these response assertions.
+  defp create_spy(tenant, assertions) do
+    {:ok, spy} =
+      Test
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "spy #{System.unique_integer([:positive])}",
+        type: :spy,
+        enabled: true,
+        priority: 100,
+        status_code: 200,
+        conditions: %{
+          "1" => %{"type" => "method", "value" => "GET", "enabled" => true},
+          "2" => Map.put(path_condition("/orders"), "enabled", true)
+        },
+        assertions: %{"combinator" => "and", "groups" => [], "assertions" => assertions}
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+    spy
+  end
+
+  defp body_contains(value),
+    do: %{
+      "id" => "body-#{System.unique_integer([:positive])}",
+      "type" => "response_body",
+      "operator" => "contains",
+      "value" => value,
+      "enabled" => true
+    }
+
+  defp header_equals(name, value),
+    do: %{
+      "id" => "header-#{System.unique_integer([:positive])}",
+      "type" => "response_header",
+      "header_name" => name,
+      "operator" => "equals",
+      "value" => value,
+      "enabled" => true
+    }
+
+  describe "a spy behind a pipeline's response steps" do
+    # The pipelines' response steps run before the spy: it evaluates the
+    # response the client receives, the rewritten body with its new length
+    # and the rewritten headers.
+    test "evaluates the transformed body and headers", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        %{"type" => "headers", "set" => %{"x-rewritten" => "yes"}},
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      create_spy(ctx.tenant, [
+        body_contains(~s("b":2)),
+        header_equals("x-rewritten", "yes"),
+        header_equals("content-length", "13")
+      ])
+
+      {"200", headers, body} = fetch(ctx, 200, [], ~s({"a":1}))
+      assert body == ~s({"a":1,"b":2})
+      assert header(headers, "content-length") == "13"
+      assert header(headers, "reactive-proxy-test-result") == "success"
+    end
+
+    test "with the rewrite skipped, evaluates the body as forwarded", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      # body_transformations_enabled stays off: the body is not rewritten.
+      create_spy(ctx.tenant, [body_contains(~s({"a":1})), header_equals("content-length", "7")])
+
+      {"200", headers, body} = fetch(ctx, 200, [], ~s({"a":1}))
+      assert body == ~s({"a":1})
+      assert header(headers, "reactive-proxy-test-result") == "success"
+    end
   end
 end

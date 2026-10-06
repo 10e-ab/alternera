@@ -198,7 +198,10 @@ The editor opens pre-filled:
   "Created from exchange <id>".
 - **Labels** — `host`, `method`, `test-seq` when the request carried
   `REACTIVE-PROXY-TEST-SEQ`, and `test-id` when the id was adopted.
-- **Response** — for a mock, the recorded status, headers and body. A
+- **Response** — for a mock, the recorded status, headers and body as
+  they were before the [pipelines'](pipelines.md) response steps, which
+  run again on the mock's answer
+  ([pipelines and a mock's answer](mocks.md#pipelines-and-a-mocks-answer)). A
   response the recorder decompressed is stored as plain text and the
   original coding is prefilled in **Serve compressed as** so the mock
   can be re-compressed when served

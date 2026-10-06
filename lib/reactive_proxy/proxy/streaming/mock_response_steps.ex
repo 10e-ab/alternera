@@ -1,0 +1,152 @@
+defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
+  @moduledoc """
+  Runs the matched pipelines' response steps on a mock's answer, so a mock
+  and an upstream answer the same request the same way: request steps,
+  matching, the upstream or the mock answers, the response steps, the
+  client.
+
+  The codecs that serve mocks (`H1PoolForwarder`, `H2HolderCodec`) hand over
+  the mock response as they are about to send it: its status, its header
+  list (framing headers already gone) and its whole body, after the
+  serve-time re-compression. The header phase runs first
+  (`ResponsePipelineTransforms.apply_recorded/2`), then the body phase
+  (`BodyRewrite.rewrite/5`) under the gates an upstream response passes:
+  the tenant's `body_transformations_enabled`, a body to rewrite (not a
+  `HEAD`, a `204` or a `304`, not empty), not a `206`, not an event
+  stream, and the tenant's `body_inspect_max_bytes`. A compressed body is
+  decoded, rewritten and encoded again with the same coding.
+
+  The pipeline meta comes back with what the recorder writes for an
+  upstream exchange: the steps' outcomes on each pipeline execution, the
+  headers before the steps in `original_response` when a step changed
+  them, and the rewritten body, decoded, in `rewritten_bodies`. The codec
+  records the mock's own body as the response body, the way it records the
+  upstream's.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.OriginalResponse
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite
+  alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
+
+  @type headers :: [{String.t(), String.t()}]
+
+  @doc """
+  Applies the response steps of `pipeline_meta`'s applied pipelines to a
+  mock response. Returns `{pipeline_meta, headers, body}`: the headers and
+  body to send, and the meta to record. Without applied pipelines, or
+  without a body in memory, the response comes back as it was.
+
+  Options: `:tenant_id`, `:status` (integer), `:method`, `:cap` (decoded
+  bytes a body may hold), `:label` (a log prefix).
+  """
+  @spec apply(map() | nil, headers(), binary() | term(), keyword()) ::
+          {map() | nil, headers(), binary() | term()}
+  def apply(%{applied_pipelines: [_ | _] = applied} = pipeline_meta, headers, body, opts)
+      when is_binary(body) do
+    {new_headers, outcomes} = ResponsePipelineTransforms.apply_recorded(headers, applied)
+
+    pipeline_meta =
+      pipeline_meta
+      |> update_pipelines(&StepOutcomes.record(&1, :response, outcomes))
+      |> put_original_response(headers, new_headers)
+
+    {pipeline_meta, body} = rewrite_body(pipeline_meta, new_headers, body, opts)
+    {pipeline_meta, new_headers, body}
+  end
+
+  def apply(pipeline_meta, headers, body, _opts), do: {pipeline_meta, headers, body}
+
+  defp rewrite_body(pipeline_meta, headers, body, opts) do
+    case BodyRewrite.pipelines_for(pipeline_meta.applied_pipelines, :response) do
+      [] ->
+        {pipeline_meta, body}
+
+      pipelines ->
+        case skip_reason(headers, body, opts) do
+          nil -> run_rewrite(pipeline_meta, pipelines, headers, body, opts)
+          reason -> {record_outcome(pipeline_meta, {:skipped, reason}), body}
+        end
+    end
+  end
+
+  defp skip_reason(headers, body, opts) do
+    status = Keyword.get(opts, :status)
+
+    cond do
+      not ReactiveProxy.Settings.body_transformations_enabled?(Keyword.get(opts, :tenant_id)) ->
+        "body transformations are off for this tenant"
+
+      Keyword.get(opts, :method) == "HEAD" or status in [204, 304] or body == <<>> ->
+        "response has no body"
+
+      status == 206 ->
+        "partial content"
+
+      event_stream?(headers) ->
+        "event stream"
+
+      true ->
+        nil
+    end
+  end
+
+  defp run_rewrite(pipeline_meta, pipelines, headers, body, opts) do
+    encoding = header_value(headers, "content-encoding")
+
+    case BodyRewrite.rewrite(body, encoding, Keyword.fetch!(opts, :cap), pipelines, :response) do
+      {:ok, new_body, rewritten, outcomes} ->
+        pipeline_meta =
+          pipeline_meta
+          |> record_outcome({:applied, outcomes})
+          |> BodyRewrite.put_rewritten(
+            :response,
+            rewritten,
+            header_value(headers, "content-type")
+          )
+
+        {pipeline_meta, new_body}
+
+      {:unchanged, outcomes} ->
+        {record_outcome(pipeline_meta, {:unchanged, outcomes}), body}
+
+      {:skip, reason} ->
+        Logger.info(
+          "[#{Keyword.get(opts, :label, "MockResponseSteps")}] mock response body " <>
+            "transformation skipped: #{reason}"
+        )
+
+        {record_outcome(pipeline_meta, {:skipped, reason}), body}
+    end
+  end
+
+  defp record_outcome(pipeline_meta, outcome),
+    do: update_pipelines(pipeline_meta, &BodyRewrite.record_outcome(&1, :response, outcome))
+
+  # Both lists the recorder may read carry the executions.
+  defp update_pipelines(pipeline_meta, fun) do
+    pipeline_meta
+    |> Map.update(:applied_pipelines, [], fun)
+    |> Map.update(:matching_pipelines, [], fun)
+  end
+
+  defp put_original_response(pipeline_meta, before_headers, after_headers) do
+    case OriginalResponse.changed(before_headers, after_headers) do
+      nil -> pipeline_meta
+      original -> Map.put(pipeline_meta, :original_response, original)
+    end
+  end
+
+  defp event_stream?(headers) do
+    case header_value(headers, "content-type") do
+      nil -> false
+      value -> value |> String.downcase() |> String.starts_with?("text/event-stream")
+    end
+  end
+
+  defp header_value(headers, name) do
+    Enum.find_value(headers, fn {k, v} -> if String.downcase(k) == name, do: v end)
+  end
+end

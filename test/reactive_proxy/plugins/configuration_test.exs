@@ -81,4 +81,44 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
     assert text =~ "safe"
     assert Configuration.describe(%{}) =~ "No overrides"
   end
+
+  describe "settings_schema/0" do
+    # The generated reference documents it; this holds it to what init/1 takes.
+    test "lists exactly the keys, values, aliases and range init/1 takes" do
+      schema = Configuration.settings_schema()
+      assert Enum.map(schema, & &1.key) == Configuration.Overrides.keys()
+      assert Enum.all?(schema, &(&1.required == false))
+
+      for %{type: :enum, key: key, values: values, aliases: aliases} <- schema do
+        assert values != []
+
+        for value <- values do
+          assert {:ok, %{} = opts} = Configuration.init(%{key => value}), "#{key} #{value}"
+          assert Atom.to_string(Map.fetch!(opts, String.to_existing_atom(key))) == value
+        end
+
+        for {alias, value} <- aliases do
+          assert value in values
+          assert {:ok, opts} = Configuration.init(%{key => alias}), "#{key} #{alias}"
+          assert Atom.to_string(Map.fetch!(opts, String.to_existing_atom(key))) == value
+        end
+
+        assert {:error, _} = Configuration.init(%{key => "bogus"}), key
+      end
+
+      for key <- Configuration.Overrides.keys(),
+          spelling <- Configuration.Overrides.no_override() do
+        assert {:ok, %{}} == Configuration.init(%{key => spelling}), "#{key} #{inspect(spelling)}"
+      end
+
+      %{type: :integer, range: {min, max}} = Enum.find(schema, &(&1.key == "timeout_ms"))
+      assert {min, max} == {1_000, 600_000}
+
+      for ms <- [min, max],
+          do: assert({:ok, %{timeout_ms: ^ms}} = Configuration.init(%{"timeout_ms" => ms}))
+
+      for ms <- [min - 1, max + 1],
+          do: assert({:error, _} = Configuration.init(%{"timeout_ms" => ms}))
+    end
+  end
 end

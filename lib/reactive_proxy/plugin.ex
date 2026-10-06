@@ -49,6 +49,12 @@ defmodule ReactiveProxy.Plugin do
   raises, throws or exits makes its step unavailable: logged, never run,
   and the pipeline's other steps still run and compile.
 
+  `settings_schema/0` describes the settings `init/1` takes, as plain data
+  (`t:schema_field/0`): the `reference-plugins` page of the user guide is
+  generated from it. Build it from the constants `init/1` checks against,
+  so the two cannot drift; a test per plugin holds them together. A plugin
+  that does not define it describes no settings (`[]`).
+
   ## Reserved
 
   `{:halt, response, extras}` (a plugin that answers the request itself), a
@@ -91,6 +97,51 @@ defmodule ReactiveProxy.Plugin do
           feature: atom() | nil
         }
 
+  @typedoc """
+  One settings key a plugin takes, for the generated reference.
+
+    * `key` — the stored key.
+    * `type` — `:enum` (one of `values`), `:integer` (within `range`,
+      inclusive), `:string`, `:map` (an object of names to values) or
+      `:list` (of `item`).
+    * `required` — whether `init/1` refuses the settings without it.
+    * `values` — the values an `:enum` takes.
+    * `aliases` — other spellings an `:enum` accepts, each to the value it
+      is read as (an older vocabulary).
+    * `range` — `{min, max}` of an `:integer`.
+    * `item` — what a `:list` holds: `:string`, or objects told apart by
+      one key (`t:schema_variants/0`).
+  """
+  @type schema_field :: %{
+          required(:key) => String.t(),
+          required(:type) => :enum | :integer | :string | :map | :list,
+          required(:required) => boolean(),
+          required(:description) => String.t(),
+          optional(:values) => [String.t()],
+          optional(:aliases) => %{String.t() => String.t()},
+          optional(:range) => {integer(), integer()},
+          optional(:item) => :string | schema_variants()
+        }
+
+  @typedoc """
+  The objects of a list, told apart by the value of their `tag` key
+  (`"type"`, `"action"`). Each variant has its own fields besides the tag;
+  `only` limits it to settings whose other keys hold one of the listed
+  values (`%{"direction" => ["request"]}`), and is absent when the variant
+  is always taken.
+  """
+  @type schema_variants :: %{
+          tag: String.t(),
+          variants: [
+            %{
+              required(:value) => String.t(),
+              required(:description) => String.t(),
+              required(:fields) => [schema_field()],
+              optional(:only) => %{String.t() => [String.t()]}
+            }
+          ]
+        }
+
   @callback __plugin__() :: metadata()
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
   @callback requirements(opts()) :: [phase()]
@@ -100,6 +151,7 @@ defmodule ReactiveProxy.Plugin do
   @callback response_body(binary(), opts(), context()) :: body_result()
   @callback editor() :: module()
   @callback describe(settings()) :: String.t()
+  @callback settings_schema() :: [schema_field()]
 
   @optional_callbacks request: 3, response: 3, request_body: 3, response_body: 3
 
@@ -125,16 +177,31 @@ defmodule ReactiveProxy.Plugin do
     end
   end
 
-  # The default `requirements/1`, for a plugin that does not define one: the
-  # request phase when the plugin has it.
+  # The defaults for a plugin that does not define its own: `requirements/1`
+  # names the request phase when the plugin has it, and `settings_schema/0`
+  # describes no settings.
   defmacro __before_compile__(env) do
-    unless Module.defines?(env.module, {:requirements, 1}) do
-      phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
+    requirements =
+      unless Module.defines?(env.module, {:requirements, 1}) do
+        phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
-      quote do
-        @impl ReactiveProxy.Plugin
-        def requirements(_opts), do: unquote(phases)
+        quote do
+          @impl ReactiveProxy.Plugin
+          def requirements(_opts), do: unquote(phases)
+        end
       end
+
+    schema =
+      unless Module.defines?(env.module, {:settings_schema, 0}) do
+        quote do
+          @impl ReactiveProxy.Plugin
+          def settings_schema, do: []
+        end
+      end
+
+    quote do
+      unquote(requirements)
+      unquote(schema)
     end
   end
 end

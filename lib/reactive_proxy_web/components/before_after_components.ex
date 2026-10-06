@@ -231,7 +231,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       <p :if={not @changed?} id={"#{@id}-unchanged"} class="text-gray-500 dark:text-gray-300">
         Unchanged
       </p>
-      <div :if={@changed?} class="max-h-80 overflow-y-auto bg-gray-900 rounded">
+      <div
+        :if={@changed?}
+        class="max-h-80 overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
+      >
         <DiffComponents.colorized_diff
           id={"#{@id}-diff"}
           diff={@diff}

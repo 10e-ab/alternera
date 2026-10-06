@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
   message, so it is handled before any event the page sends after it.
+  A step's header names its position and plugin, and, when its settings
+  carry a `direction` (Rewrite, Transform), that side as a badge.
 
   A stored step whose plugin is not licensed is shown read-only with a note
   and can be removed, never edited; one whose plugin is not installed
@@ -1066,6 +1068,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end)
   end
 
+  # The side a step works on, shown after its name in the step header: the
+  # settings' `direction` (Rewrite and Transform), nil for a step whose
+  # settings have none (Configuration) or an invalid one.
+  defp step_side(%{"direction" => side}) when side in ["request", "response"], do: side
+  defp step_side(_settings), do: nil
+
   # The ordered step list with the Add step picker. A step whose plugin is
   # installed and licensed mounts that plugin's editor; any other stored step
   # is shown read-only with a note, and can only be moved or removed.
@@ -1088,8 +1096,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     <div id="pipeline-steps">
       <div class="flex items-center justify-between mb-3">
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
+        <%!-- ResetPicker puts it back to "Add step..." after a choice: the
+             server cannot, LiveView never patches a focused input. --%>
         <select
           id="pipeline-add-step-picker"
+          phx-hook="ResetPicker"
           name="step_plugin"
           phx-change="add_step"
           phx-target={@myself}
@@ -1120,8 +1131,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           class="p-3 border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"
         >
           <div class="flex items-center justify-between gap-2 mb-2">
-            <span class="text-sm font-medium text-gray-800 dark:text-gray-200">
-              {index + 1}. {plugin_name(step.plugin)}
+            <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+              <span>{index + 1}. {plugin_name(step.plugin)}</span>
+              <span
+                :if={step_side(step.settings)}
+                id={"pipeline-step-#{index}-side"}
+                data-side={step_side(step.settings)}
+                class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+              >
+                {String.capitalize(step_side(step.settings))}
+              </span>
             </span>
             <div class="flex items-center gap-1">
               <button

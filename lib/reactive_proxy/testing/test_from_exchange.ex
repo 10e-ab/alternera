@@ -51,9 +51,13 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       one the proxy created from the same call.
   """
 
+  require Logger
+
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.OriginalResponse
+  alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -334,7 +338,12 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       carries it into the mock's `response_content_encoding`, and the executor
       re-applies it at serve time for clients that accept it.
 
-  Every other type keeps the headers exactly as recorded. A spy's stored
+  A mock starts from the headers before the pipelines' response steps
+  (`pre_pipeline_response_headers/1`), because its answer goes through
+  those steps again when it is served.
+
+  Every other type keeps the headers exactly as recorded, as the client got
+  them. A spy's stored
   response headers are never emitted — they are the reference
   `ResponseDiffer.diff_headers/2` compares live traffic against, and the live
   samples come out of the same recording pipeline. Any creation-time filtering
@@ -360,7 +369,8 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       when is_map(headers) do
     stripped = stripped_names(tenant_id)
 
-    headers
+    exchange
+    |> pre_pipeline_response_headers()
     |> Enum.reject(fn {name, value} ->
       reserved_header?(name) or DataRedactor.redacted?(value) or
         String.downcase(to_string(name)) in stripped
@@ -374,6 +384,50 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   end
 
   def response_headers(_exchange, _type, _tenant_id), do: %{}
+
+  @doc """
+  The response headers before the pipelines' response steps: the
+  exchange's `original_response` when a step changed them
+  (`Proxy.OriginalResponse`), its recorded headers otherwise.
+
+  A mock is built from these. A mock's answer goes through the matched
+  pipelines' response steps when it is served, as an upstream's does, so a
+  mock built from the headers the client got would have the steps applied
+  twice: a header a step appends would be appended again.
+  """
+  @spec pre_pipeline_response_headers(map()) :: map()
+  def pre_pipeline_response_headers(exchange) do
+    OriginalResponse.headers_of_exchange(exchange) || Map.get(exchange, :response_headers) || %{}
+  end
+
+  @doc """
+  The response body as the client got it, for an assertion on a spy: the
+  body a pipeline's body transformation rewrote (`Proxy.RewrittenBodies`)
+  when the exchange has one, its response body otherwise.
+
+  A spy evaluates the response after the pipelines' response steps, so an
+  assertion generated from the exchange is written against what the client
+  received. A rewritten body that cannot be read falls back to the recorded
+  one, with a warning.
+  """
+  @spec client_response_text_body(map()) :: String.t() | nil
+  def client_response_text_body(exchange) do
+    case RewrittenBodies.read(exchange, :response) do
+      {:ok, body, _content_type} ->
+        body
+
+      :none ->
+        Map.get(exchange, :response_text_body)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[TestFromExchange] Rewritten response body of exchange #{inspect(Map.get(exchange, :id))} " <>
+            "cannot be read (#{inspect(reason)}); using the recorded body"
+        )
+
+        Map.get(exchange, :response_text_body)
+    end
+  end
 
   defp stripped_names(tenant_id) do
     tenant_id
@@ -406,7 +460,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   def response_content_encoding(exchange, :mock) do
     if Map.get(exchange, :response_body_decompressed) == true do
       case HeaderUtils.get_header_case_insensitive(
-             Map.get(exchange, :response_headers) || %{},
+             pre_pipeline_response_headers(exchange),
              "content-encoding"
            ) do
         value when is_binary(value) ->

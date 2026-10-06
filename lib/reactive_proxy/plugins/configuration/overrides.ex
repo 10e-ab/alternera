@@ -40,21 +40,20 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   # Today's values are `RetryPolicy`'s own list, so the policies a step may
   # name and the policies the forwarder honours cannot drift apart.
-  @retry_policies Map.merge(
-                    Map.new(RetryPolicy.policies(), &{Atom.to_string(&1), &1}),
-                    # 2025-10 vocabulary.
-                    %{"none" => :disabled, "safe_methods" => :safe}
-                  )
+  @retry_values Map.new(RetryPolicy.policies(), &{Atom.to_string(&1), &1})
+  # 2025-10 vocabulary.
+  @retry_legacy %{"none" => :disabled, "safe_methods" => :safe}
+  @retry_policies Map.merge(@retry_values, @retry_legacy)
 
-  @protocols %{
-    "http1" => :http1,
-    "http2" => :http2,
-    # 2025-10 vocabulary, plus the two aliases the editor once wrote.
+  @protocol_values %{"http1" => :http1, "http2" => :http2}
+  # 2025-10 vocabulary, plus the two aliases the editor once wrote.
+  @protocol_legacy %{
     "http1_only" => :http1,
     "http2_only" => :http2,
     "http2_preferred" => :http2,
     "prefer_http2" => :http2
   }
+  @protocols Map.merge(@protocol_values, @protocol_legacy)
 
   # "Use tenant default" spellings that mean "no override" rather than a value.
   @no_override ["", "auto", "default", "tenant_default"]
@@ -79,6 +78,29 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @doc "The settings keys this module owns, as stored (strings)."
   @spec keys() :: [String.t()]
   def keys, do: @keys
+
+  @doc """
+  Today's values of an enumerated key (`retry_policy`,
+  `protocol_preference`), in the order `RetryPolicy` and the editor list
+  them.
+  """
+  @spec values(String.t()) :: [String.t()]
+  def values("retry_policy"), do: Enum.map(RetryPolicy.policies(), &Atom.to_string/1)
+  def values("protocol_preference"), do: @protocol_values |> Map.keys() |> Enum.sort()
+
+  @doc """
+  The older spellings an enumerated key still reads, each to today's value
+  it stands for.
+  """
+  @spec aliases(String.t()) :: %{String.t() => String.t()}
+  def aliases("retry_policy"), do: Map.new(@retry_legacy, fn {k, v} -> {k, Atom.to_string(v)} end)
+
+  def aliases("protocol_preference"),
+    do: Map.new(@protocol_legacy, fn {k, v} -> {k, Atom.to_string(v)} end)
+
+  @doc "The spellings that mean \"use the tenant setting\" rather than a value."
+  @spec no_override() :: [String.t()]
+  def no_override, do: @no_override
 
   @doc "Bounds of `timeout_ms`, inclusive."
   @spec timeout_bounds() :: {pos_integer(), pos_integer()}

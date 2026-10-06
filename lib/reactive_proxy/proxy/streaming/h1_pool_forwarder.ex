@@ -68,6 +68,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     H2cUpgrade,
     Http1Head,
     InspectionBuffer,
+    MockResponseSteps,
     Recording,
     ResponsePipelineTransforms,
     SpyInjection,
@@ -1314,15 +1315,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # forwarded), so unlike `serve_url_header_mock/3` there's no drain step.
   # Returns `:keep_alive` or `:close`.
   defp serve_body_matcher_mock(state, parsed, mock_response, raw_body) do
-    response = TestExecutor.create_response(mock_response)
+    {parsed, status_int, resp_headers, served_body, body_bin} =
+      mock_response_after_steps(state, parsed, TestExecutor.create_response(mock_response))
 
-    %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
-      response
-
-    body_bin = resolve_mock_body(body)
-    status_int = status || 200
     keep_alive? = parsed.keep_alive?
-    response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
+
+    response_bytes =
+      build_mock_response_bytes(status_int, resp_headers, served_body, keep_alive?)
 
     acc =
       state
@@ -1747,21 +1746,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # tagged recording and fire the AutoMockDispatch hook against the
   # synthesized exchange view. Mirrors `H2HolderCodec.serve_mock_stream/5`.
   defp serve_url_header_mock(state, parsed, mock_response) do
-    response = TestExecutor.create_response(mock_response)
-
-    %ReactiveProxy.Proxy.Response{status: status, headers: resp_headers, body: body} =
-      response
-
-    body_bin = resolve_mock_body(body)
-    status_int = status || 200
-
-    # Build the start-line + headers block. `Connection: close` semantics
-    # follow the inbound request — H2HolderCodec's mock path leaves the
-    # H2 stream open for keep-alive; here we honor `parsed.keep_alive?`
-    # so the next request can pipeline on the same TCP socket.
-    keep_alive? = parsed.keep_alive?
-    response_bytes = build_mock_response_bytes(status_int, resp_headers, body_bin, keep_alive?)
-
     # Drain inbound request body BEFORE writing the response, so the
     # client's body bytes don't get parsed as the start of the next
     # request on a keep-alive socket. Best-effort — on socket errors
@@ -1776,6 +1760,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       send_error_safe(state, 400)
       {:served, :close, state}
     else
+      {parsed, status_int, resp_headers, served_body, body_bin} =
+        mock_response_after_steps(state, parsed, TestExecutor.create_response(mock_response))
+
+      # Build the start-line + headers block. `Connection: close` semantics
+      # follow the inbound request — H2HolderCodec's mock path leaves the
+      # H2 stream open for keep-alive; here we honor `parsed.keep_alive?`
+      # so the next request can pipeline on the same TCP socket.
+      response_bytes =
+        build_mock_response_bytes(status_int, resp_headers, served_body, parsed.keep_alive?)
+
       serve_url_header_mock_response(
         state,
         parsed,
@@ -1785,7 +1779,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         status_int,
         resp_headers,
         body_bin,
-        keep_alive? and drain_outcome == :complete
+        parsed.keep_alive? and drain_outcome == :complete
       )
     end
   end
@@ -1838,6 +1832,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         {:served, :close, state}
     end
+  end
+
+  # The mock's answer after the matched pipelines' response steps
+  # (`MockResponseSteps`), the same steps an upstream answer goes through:
+  # `{parsed, status, headers, body to send, mock body}`. `parsed` carries
+  # the steps' outcomes, the headers before them and the rewritten body for
+  # the recording; the exchange records the mock's own body as the response
+  # body, as it records an upstream's.
+  defp mock_response_after_steps(state, parsed, %ReactiveProxy.Proxy.Response{} = response) do
+    status = response.status || 200
+    mock_body = resolve_mock_body(response.body)
+
+    {pipeline_meta, headers, served_body} =
+      MockResponseSteps.apply(
+        Map.get(parsed, :pipeline_meta),
+        mock_resp_headers_list(response.headers),
+        mock_body,
+        tenant_id: state.tenant_id,
+        status: status,
+        method: parsed.method,
+        cap: inspection_buf_cap(state),
+        label: "H1PoolForwarder"
+      )
+
+    parsed =
+      if pipeline_meta, do: Map.put(parsed, :pipeline_meta, pipeline_meta), else: parsed
+
+    {parsed, status, headers, served_body, mock_body}
   end
 
   # Drain the request body into a recording accumulator for a mock-served
@@ -6081,9 +6103,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # evaluate against the real bytes — mirrors H2HolderCodec's
         # `begin_spy_buffering`/`flush_spy_buffer` path.
         #
-        # A rule's response body transformation holds the body the same way
-        # (`response_body_rewrite/5`): the spy, if any, still evaluates the
-        # upstream's own body, and the client gets the rewritten one.
+        # A pipeline's response body transformation holds the body the same
+        # way (`response_body_rewrite/5`). The response steps run before the
+        # spy: the spy, if any, evaluates the rewritten body the client gets.
         {parsed, rewrite} = response_body_rewrite(state, parsed, conn, status, resp_headers)
 
         if rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) do
@@ -6362,63 +6384,83 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #     then send head + single chunk + terminator in one write.
   defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, bufstate) do
     if bufstate.head_sent? do
-      parsed = skip_response_body_rewrite(parsed, "body over the cap")
-
-      case send_inbound(state, "0\r\n\r\n") do
-        :ok ->
-          finalize_exchange(state, conn, parsed, resp_headers, acc, status)
-
-        {:error, reason} ->
-          # Head + chunks are already on the wire; only the chunked terminator
-          # failed. Don't splice a 502 after them — record + close (no
-          # post-response error write).
-          Logger.warning(
-            "[H1PoolForwarder] spy chunked terminator send failed after head " <>
-              "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
-          )
-
-          emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason})
-          {:close, {:close, state, status}}
-      end
+      finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status)
     else
       body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
-
-      {head_headers, acc, spied?} =
-        evaluate_buffered_spy(parsed, acc, resp_headers, status, body)
-
-      {parsed, payload} =
-        case rewrite_response_body(state, parsed, resp_headers, body) do
-          {:rewritten, parsed, new_body} ->
-            head =
-              build_buffered_response_head(status, head_headers, parsed.keep_alive?,
-                content_length: byte_size(new_body)
-              )
-
-            {parsed, [head, new_body]}
-
-          {:as_is, parsed} ->
-            head = build_buffered_response_head(status, head_headers, parsed.keep_alive?)
-
-            {parsed,
-             [head] ++
-               if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
-               ["0\r\n\r\n"]}
-        end
-
-      case send_inbound(state, payload) do
-        :ok ->
-          if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
-          finalize_exchange(state, conn, parsed, resp_headers, acc, status)
-
-        {:error, reason} ->
-          # The head never reached the client.
-          emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason},
-            termination_phase: :awaiting_response_head
-          )
-
-          {:error, reason}
-      end
+      finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body)
     end
+  end
+
+  # Overflow leg: head and leading chunks are on the wire; end the stream.
+  defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status) do
+    parsed = skip_response_body_rewrite(parsed, "body over the cap")
+
+    case send_inbound(state, "0\r\n\r\n") do
+      :ok ->
+        finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+      {:error, reason} ->
+        # Head + chunks are already on the wire; only the chunked terminator
+        # failed. Don't splice a 502 after them — record + close (no
+        # post-response error write).
+        Logger.warning(
+          "[H1PoolForwarder] spy chunked terminator send failed after head " <>
+            "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+        )
+
+        emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason})
+        {:close, {:close, state, status}}
+    end
+  end
+
+  # Buffered leg. The pipelines' response steps run before the spy: the spy
+  # evaluates the response the client receives, the rewritten body framed by
+  # its new Content-Length, or the body as forwarded when nothing rewrote it.
+  defp finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body) do
+    {parsed, sent_body, eval_headers} =
+      case rewrite_response_body(state, parsed, resp_headers, body) do
+        {:rewritten, parsed, new_body} ->
+          {parsed, {:rewritten, new_body},
+           SpyInjection.with_content_length(resp_headers, byte_size(new_body))}
+
+        {:as_is, parsed} ->
+          {parsed, {:as_is, body}, resp_headers}
+      end
+
+    {head_headers, acc, spied?} =
+      evaluate_buffered_spy(parsed, acc, eval_headers, status, elem(sent_body, 1))
+
+    payload = buffered_payload(status, head_headers, parsed.keep_alive?, sent_body)
+
+    case send_inbound(state, payload) do
+      :ok ->
+        if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
+        finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+      {:error, reason} ->
+        # The head never reached the client.
+        emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason},
+          termination_phase: :awaiting_response_head
+        )
+
+        {:error, reason}
+    end
+  end
+
+  # A rewritten body goes out with its Content-Length, one as forwarded
+  # re-framed as chunked (see `recv_spy_buffered_body/6`).
+  defp buffered_payload(status, head_headers, keep_alive?, {:rewritten, new_body}) do
+    head =
+      build_buffered_response_head(status, head_headers, keep_alive?,
+        content_length: byte_size(new_body)
+      )
+
+    [head, new_body]
+  end
+
+  defp buffered_payload(status, head_headers, keep_alive?, {:as_is, body}) do
+    head = build_buffered_response_head(status, head_headers, keep_alive?)
+    [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
   end
 
   ## ── Response body phase (pipeline steps) ──────────────────────────
@@ -7349,15 +7391,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # No-op when nothing was stashed.
   #
   # Used by BOTH auto-mock creation and mock/spy matching: a `rewrite_host`
-  # (erp.local:443 -> localhost:8112) or `path`/`rewrite_url` rule mutates
+  # (erp.local:443 -> localhost:8112) or `path`/`rewrite_url` rewrite mutates
   # `parsed` in place, so without this the matcher would evaluate conditions
   # against the rewritten upstream target while every test authored from a
   # recorded exchange carries the original client URL — the two could never
   # agree and the test never fired. The path reverts via `recorded_path/1`
   # (the same source `start_recording/2` records from), keeping matching and
-  # recording consistent — and at parity with H2's identity revert. Rule-
-  # added/modified headers other than Host are preserved, so header matchers
-  # still see the post-rule request.
+  # recording consistent — and at parity with H2's identity revert.
+  # Headers a pipeline added or modified, other than Host, are preserved, so
+  # header matchers still see the request as the pipelines left it.
   defp with_original_identity(request_data, parsed) do
     case Map.get(parsed, :original_host) do
       nil ->

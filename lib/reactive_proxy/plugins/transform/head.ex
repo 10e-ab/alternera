@@ -8,6 +8,17 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
 
+  @protocols ~w(http https)
+  @path_actions ~w(prefix strip_prefix rewrite)
+
+  @doc "The schemes a `protocol` rewrite switches to (`target_protocol`)."
+  @spec protocols() :: [String.t()]
+  def protocols, do: @protocols
+
+  @doc "The actions of a `path` rewrite."
+  @spec path_actions() :: [String.t()]
+  def path_actions, do: @path_actions
+
   @typedoc """
   A rewrite as `prepare/1` leaves it: a `headers` rewrite split into its
   four lists, any other type with the stored map it is applied from. Plain
@@ -163,7 +174,7 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
 
   defp apply_protocol_transformation(request, _), do: request
 
-  defp rewrite_protocol(request, target_protocol) when target_protocol in ["http", "https"] do
+  defp rewrite_protocol(request, target_protocol) when target_protocol in @protocols do
     current_host = request[:host] || HttpUtils.get_host_from_request(request)
     current_path = request[:path] || extract_path_from_url(request[:url]) || "/"
     current_query = request[:query_string] || extract_query_from_url(request[:url])

@@ -46,12 +46,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   restore), the rows are rebuilt from it. Keys of a row the editor does not
   edit (`set`, from the API) are kept as they are.
 
+  Switching a Rewrite step's direction keeps its rows. A row the new
+  direction does not take (on the response a Rewrite changes headers only,
+  `Plugins.Rewrite.types/1`) is flagged where it is, and a notice over the
+  list offers to remove them all (`remove_disallowed`); nothing is dropped
+  without that click. Saving with a flagged row is refused, as before, with
+  the step's error message. Switching back makes the rows valid again. A
+  Transform step's actions work on both sides and are never flagged.
+
   Under the list, one note says what a body transformation costs, or that
   the tenant has body transformations off.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Plugins.Rewrite
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.Editor
 
@@ -126,7 +135,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   # The direction select. The change carries the form's inputs; the select
   # is named after this step. The rows are kept: a row the new direction
-  # does not take is refused when the pipeline is saved.
+  # does not take is flagged (`disallowed?/3`) and refused when the
+  # pipeline is saved, until it is removed or the direction switched back.
   def handle_event("direction", params, socket) do
     case Map.get(params, "#{socket.assigns.prefix}-direction") do
       direction when direction in ["request", "response"] ->
@@ -176,6 +186,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       when field in ["target_protocol"] do
     value = Map.get(params, "value", "")
     change_row(socket, row, &Map.put(&1, field, value))
+  end
+
+  # The notice's "Remove them": drops every row the step's direction does
+  # not take, and keeps the typed entry rows of the others.
+  def handle_event("remove_disallowed", _params, socket) do
+    %{plugin: plugin, side: side} = socket.assigns
+
+    kept =
+      socket.assigns
+      |> transformations()
+      |> Enum.with_index()
+      |> Enum.reject(fn {row, _at} -> disallowed?(plugin, side, row) end)
+
+    entries =
+      kept
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {{_row, old}, new} ->
+        case Map.fetch(socket.assigns.entries, old) do
+          {:ok, lists} -> [{new, lists}]
+          :error -> []
+        end
+      end)
+      |> Map.new()
+
+    socket |> assign(:entries, entries) |> changed(Enum.map(kept, &elem(&1, 0)))
   end
 
   def handle_event("remove", %{"row" => row}, socket) do
@@ -472,6 +507,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   defp transformations(_settings), do: []
 
+  # Whether a row is one the step's side does not take: a Rewrite on the
+  # response changes headers only (`Plugins.Rewrite.types/1`). A type
+  # neither side takes is left to the save's own message. Every Transform
+  # action works on both sides.
+  defp disallowed?("rewrite", side, %{"type" => type}),
+    do: type in Rewrite.types("request") and type not in Rewrite.types(side)
+
+  defp disallowed?(_plugin, _side, _row), do: false
+
+  # The flag on a disallowed row and the notice over the list.
+  defp disallowed_reason("response"),
+    do: "Not applied on the response: a response Rewrite changes headers only."
+
+  defp disallowed_reason(side), do: "Not applied on the #{side}."
+
   # The rows as rendered: a Transform step's entries carry no `type` (they
   # are all body actions), so they are shown as body rows. Only the
   # rendering sees the added `type`; what is stored never has it.
@@ -577,6 +627,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       })
       |> assign(:input_class, @input_class)
 
+    assigns =
+      assign(
+        assigns,
+        :disallowed,
+        assigns.rows
+        |> Enum.with_index()
+        |> Enum.filter(fn {row, _at} -> disallowed?(assigns.plugin, side, row) end)
+        |> MapSet.new(&elem(&1, 1))
+      )
+
     ~H"""
     <div id={@id} data-step-editor={@plugin} data-side={@side} class="space-y-4">
       <p
@@ -620,13 +680,45 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
           </select>
         </div>
 
+        <div
+          :if={MapSet.size(@disallowed) > 0}
+          id={"#{@prefix}-disallowed-notice"}
+          role="alert"
+          class="mb-2 flex items-center justify-between gap-3 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 rounded text-xs text-amber-800 dark:text-amber-200"
+        >
+          <span class="flex items-center gap-1.5">
+            <.icon
+              name="hero-exclamation-triangle"
+              class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+            />
+            {disallowed_count(MapSet.size(@disallowed), @side)}
+          </span>
+          <button
+            :if={!@read_only}
+            type="button"
+            id={"#{@prefix}-remove-disallowed"}
+            phx-click="remove_disallowed"
+            phx-target={@myself}
+            class="shrink-0 px-2 py-1 text-xs font-medium rounded border border-amber-400 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
+          >
+            Remove them
+          </button>
+        </div>
+
         <p :if={@rows == []} class="text-xs text-gray-500 dark:text-gray-300">None</p>
 
         <div class="space-y-2">
           <div
             :for={{transformation, row} <- Enum.with_index(@rows)}
             id={"#{@prefix}-#{@side}-#{row}"}
-            class="p-2 bg-gray-50 dark:bg-gray-900/40 rounded"
+            data-disallowed={MapSet.member?(@disallowed, row)}
+            class={[
+              "p-2 rounded",
+              if(MapSet.member?(@disallowed, row),
+                do: "bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800",
+                else: "bg-gray-50 dark:bg-gray-900/40"
+              )
+            ]}
           >
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
@@ -644,6 +736,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
                 <.icon name="hero-trash" class="h-3 w-3" />
               </button>
             </div>
+
+            <p
+              :if={MapSet.member?(@disallowed, row)}
+              id={"#{@prefix}-#{@side}-#{row}-disallowed"}
+              class="mb-2 text-xs text-amber-700 dark:text-amber-300"
+            >
+              {disallowed_reason(@side)}
+            </p>
 
             <.row_fields
               transformation={transformation}
@@ -674,6 +774,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     </div>
     """
   end
+
+  defp disallowed_count(1, side),
+    do: "1 rewrite is not applied on the #{side}; saving refuses it."
+
+  defp disallowed_count(count, side),
+    do: "#{count} rewrites are not applied on the #{side}; saving refuses them."
 
   # One text field of a row: named and identified `<id_prefix>-<suffix>`,
   # reporting through `change` as it is typed.

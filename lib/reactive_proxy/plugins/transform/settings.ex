@@ -68,6 +68,18 @@ defmodule ReactiveProxy.Plugins.Transform.Settings do
   @spec directions() :: [String.t()]
   def directions, do: @directions
 
+  @doc "The `direction` key, for a plugin's `settings_schema/0`."
+  @spec direction_field() :: ReactiveProxy.Plugin.schema_field()
+  def direction_field do
+    %{
+      key: "direction",
+      type: :enum,
+      required: true,
+      values: @directions,
+      description: "The message the step changes, and so the one phase it runs in."
+    }
+  end
+
   @doc ~s{"<Name> (<direction>): N <noun>(s)", or "<Name> (<direction>): none".}
   @spec describe(term(), shape()) :: String.t()
   def describe(settings, %{name: name, key: key, noun: noun}) when is_map(settings) do

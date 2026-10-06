@@ -81,8 +81,11 @@ timing fields, and the connection-level context, and
 (`record_exchange_async/4` is the same commit for the WebSocket-upgrade
 exchange). Building includes redaction (below) and deciding where each
 body lives. The row's UUIDv7 primary key is not minted here: the codec
-generated it when it first saw the request head, which is what lets the
-pending broadcast and the completed row be the same row. The id is also
+generated it when it first saw the request head (the H1 forwarder when it
+reads the head, the holder codec when a stream's HEADERS arrive, before
+the pipelines run), which is what lets the pending broadcast and the
+completed row be the same row, and what a failing pipeline step and a
+mock's test execution name the exchange by. The id is also
 what makes retries idempotent: every insert runs with `on_conflict: :nothing`,
 so a row that landed before a crash or a partial flush is a no-op on
 replay.

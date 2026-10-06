@@ -55,6 +55,49 @@ defmodule ReactiveProxy.Plugins.Configuration do
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
 
+  # Every key is optional: an absent one, or one holding a "use the tenant
+  # setting" spelling (`Overrides.no_override/0`), leaves the tenant's value.
+  @impl true
+  def settings_schema do
+    {min, max} = Overrides.timeout_bounds()
+
+    [
+      enum_field(
+        "retry_policy",
+        "Replaces the tenant's `retry_policy`: which requests the proxy retries after a connection error."
+      ),
+      %{
+        key: "timeout_ms",
+        type: :integer,
+        required: false,
+        range: {min, max},
+        description:
+          "Replaces the tenant's `read_timeout_ms`: the longest wait between two chunks of data from the upstream, in milliseconds. A string of digits is read as the number. " <>
+            keeps_tenant_setting()
+      },
+      enum_field(
+        "protocol_preference",
+        "Replaces the tenant's `outbound_protocol_preference`: the protocol the proxy prefers on its connections to the upstream."
+      )
+    ]
+  end
+
+  defp enum_field(key, description) do
+    %{
+      key: key,
+      type: :enum,
+      required: false,
+      values: Overrides.values(key),
+      aliases: Overrides.aliases(key),
+      description: description <> " " <> keeps_tenant_setting()
+    }
+  end
+
+  defp keeps_tenant_setting do
+    spellings = for s <- Overrides.no_override(), s != "", do: "`#{s}`"
+    "#{Enum.join(spellings, ", ")} or an empty value keep the tenant's setting."
+  end
+
   @impl true
   def describe(settings) do
     case Overrides.parse(settings) do
