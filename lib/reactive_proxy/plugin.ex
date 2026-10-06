@@ -25,11 +25,21 @@ defmodule ReactiveProxy.Plugin do
 
   ## Callbacks
 
-  `init/1` runs on every write (to validate), when the interpreted pipeline
-  cache fills, and in the compiler. It is pure: no database, no licence
-  check, no logging of values. Its result must be plain data — the compiler
-  embeds it in the generated module as a literal, so no pids, functions,
-  references or compiled regexes.
+  `init/1` runs on every write (to validate) and refuses settings with any
+  entry or key it cannot use. It is pure: no database, no licence check, no
+  logging of values. Its result must be plain data — the compiler embeds
+  the prepared settings in the generated module as a literal, so no pids,
+  functions, references or compiled regexes.
+
+  `load/1` prepares settings as stored, when the interpreted pipeline cache
+  fills, in the compiler and in the preview. It is lenient where `init/1`
+  is strict: it skips the entries or keys it cannot use (one stored before
+  a check existed, a value from an older vocabulary) and returns
+  `{:ok, opts, skipped}`, `skipped` naming each with the reason, so the
+  step's other entries still apply. It refuses only settings with nothing
+  usable left. The runner logs every skipped entry and records it on the
+  step's outcome (`skipped_entries`). The default calls `init/1` and skips
+  nothing; a plugin whose settings hold separable entries overrides it.
 
   The four phases are optional. `request/3` and `response/3` see the message
   head and return it, changed or not, with optional `directives` (handling
@@ -45,7 +55,7 @@ defmodule ReactiveProxy.Plugin do
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
   catches around each call, so a plugin may raise, throw or exit; the
   failure is logged with the pipeline, the step and the exchange, the step
-  is recorded as failed and the exchange continues. An `init/1` that
+  is recorded as failed and the exchange continues. A `load/1` that
   raises, throws or exits makes its step unavailable: logged, never run,
   and the pipeline's other steps still run and compile.
 
@@ -144,6 +154,7 @@ defmodule ReactiveProxy.Plugin do
 
   @callback __plugin__() :: metadata()
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
+  @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
   @callback requirements(opts()) :: [phase()]
   @callback request(map(), opts(), context()) :: head_result()
   @callback response(map(), opts(), context()) :: head_result()
@@ -177,10 +188,32 @@ defmodule ReactiveProxy.Plugin do
     end
   end
 
+  @doc """
+  `load/1`'s default: the result of `init/1` with nothing skipped. The
+  injected default calls `init/1` through `apply/3`, so a plugin whose
+  `init/1` only ever succeeds (or only ever fails or raises) is not flagged
+  by the type checker for a clause that can never match.
+  """
+  @spec load_via_init({:ok, opts()} | {:error, [String.t()]}) ::
+          {:ok, opts(), [String.t()]} | {:error, [String.t()]}
+  def load_via_init({:ok, opts}), do: {:ok, opts, []}
+  def load_via_init({:error, messages}), do: {:error, messages}
+
   # The defaults for a plugin that does not define its own: `requirements/1`
-  # names the request phase when the plugin has it, and `settings_schema/0`
-  # describes no settings.
+  # names the request phase when the plugin has it, `settings_schema/0`
+  # describes no settings, and `load/1` is `init/1` skipping nothing.
   defmacro __before_compile__(env) do
+    load =
+      unless Module.defines?(env.module, {:load, 1}) do
+        quote do
+          @impl ReactiveProxy.Plugin
+          # Called through `apply/3` so the type checker does not judge the
+          # match against what this plugin's `init/1` can return.
+          def load(settings),
+            do: ReactiveProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
+        end
+      end
+
     requirements =
       unless Module.defines?(env.module, {:requirements, 1}) do
         phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
@@ -202,6 +235,7 @@ defmodule ReactiveProxy.Plugin do
     quote do
       unquote(requirements)
       unquote(schema)
+      unquote(load)
     end
   end
 end

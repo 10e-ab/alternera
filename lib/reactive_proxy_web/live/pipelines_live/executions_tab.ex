@@ -12,7 +12,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   require Ash.Query
   import Ash.Expr
 
-  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -659,13 +658,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   defp load_changes(socket, execution) do
     case load_exchange(socket, execution.exchange_id) do
       {:ok, exchange} ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        %{tenant_id: tenant_id} = socket.assigns
 
-        ExchangeChanges.build(
-          exchange,
-          exchange_executions(socket, execution),
-          MaskingAccess.scope(user, tenant_id)
-        )
+        # Masked by the tenant's lists for every viewer, as the monitor's
+        # Changes panel is (`ExchangeChanges` moduledoc): the answer is kept
+        # in `:changes` and would outlive an unmask permission.
+        ExchangeChanges.build(exchange, exchange_executions(socket, execution), tenant_id)
 
       state ->
         %{state: state, pipeline_count: 1}

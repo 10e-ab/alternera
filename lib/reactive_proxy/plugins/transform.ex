@@ -36,6 +36,10 @@ defmodule ReactiveProxy.Plugins.Transform do
   @impl true
   def init(settings), do: Settings.init(settings, @shape, &problem/2)
 
+  # A stored step: the actions `init/1` would refuse are skipped and named.
+  @impl true
+  def load(settings), do: Settings.load(settings, @shape, &problem/2)
+
   @impl true
   def requirements(%{direction: :request, actions: [_ | _]}), do: [:request_body]
   def requirements(%{direction: :response, actions: [_ | _]}), do: [:response_body]

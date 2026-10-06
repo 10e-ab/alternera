@@ -169,7 +169,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     Enum.flat_map(steps, fn step ->
       case Pipelines.Step.normalize(step) do
         {:ok, %{"plugin" => plugin, "settings" => settings}} ->
-          [new_step(plugin, settings)]
+          [plugin |> new_step(settings) |> Map.put(:stored, stored_skipped(plugin, settings))]
 
         :error ->
           Logger.warning(
@@ -182,6 +182,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp editor_steps(_steps), do: []
+
+  # A stored step is loaded leniently for traffic (`ReactiveProxy.Plugin`'s
+  # `load/1`): the entries its plugin cannot use are skipped. Kept with the
+  # settings they were worked out for, so the note goes once the step is
+  # edited.
+  defp stored_skipped(plugin_id, settings) do
+    skipped =
+      with {:ok, plugin} <- Plugins.fetch(plugin_id),
+           {:ok, _opts, skipped} <- plugin.load(settings) do
+        skipped
+      else
+        _unavailable_or_unusable -> []
+      end
+
+    %{settings: settings, skipped: skipped}
+  end
+
+  defp step_skipped(%{stored: %{settings: settings, skipped: skipped}, settings: settings}),
+    do: skipped
+
+  defp step_skipped(_step), do: []
 
   # The settings a step added from the picker starts with. Rewrite and
   # Transform need a direction. Rewrite starts on the request; Transform on
@@ -1199,6 +1220,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 body_note={index == @body_note_index}
                 notify={@myself}
               />
+              <.skipped_entries index={index} skipped={step_skipped(step)} />
             <% {:unlicensed, plugin} -> %>
               <div id={"pipeline-step-#{index}-unlicensed"} class="text-sm space-y-1">
                 <p class="text-gray-700 dark:text-gray-300">{plugin.describe(step.settings)}</p>
@@ -1239,6 +1261,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     >
       <li :for={error <- @errors}>{error}</li>
     </ul>
+    """
+  end
+
+  # The entries of a stored step that traffic skips, under the step.
+  attr :index, :integer, required: true
+  attr :skipped, :list, required: true
+
+  defp skipped_entries(assigns) do
+    ~H"""
+    <div
+      :if={@skipped != []}
+      id={"pipeline-step-#{@index}-skipped"}
+      class="mt-2 text-xs text-amber-700 dark:text-amber-300"
+    >
+      <p>
+        {length(@skipped)} {if length(@skipped) == 1,
+          do: "entry is not applied",
+          else: "entries are not applied"}: {Enum.join(@skipped, "; ")}
+      </p>
+      <p class="text-gray-500 dark:text-gray-300">
+        The step's other entries apply. Fix or remove the entry to save a change to this step.
+      </p>
+    </div>
     """
   end
 

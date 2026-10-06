@@ -53,6 +53,53 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
     refute Matcher.matches?(match, %{request | path: "/orders/43"})
   end
 
+  test "an exchange a pipeline rewrote seeds from the request the client sent" do
+    # The recorded url/method are the head as forwarded; original_request is
+    # the client's, kept because a pipeline changed it.
+    {:ok, pipeline} =
+      PipelineFromExchange.seed(
+        exchange(%{
+          method: "PUT",
+          url: "https://backend.internal:9000/v2/orders/42",
+          original_request: %{
+            "method" => "post",
+            "url" => "https://API.Example.com:8443/orders/42?debug=1",
+            "headers" => %{"host" => "API.Example.com:8443"}
+          }
+        }),
+        @tenant
+      )
+
+    assert pipeline.host_pattern == "api.example.com"
+    assert pipeline.name == "POST api.example.com/orders/42"
+
+    assert pipeline.conditions == [
+             %{"type" => "method", "value" => "POST"},
+             %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"}
+           ]
+  end
+
+  test "without an original request the recorded url and method are the seed" do
+    for original <- [nil, %{}] do
+      {:ok, pipeline} =
+        PipelineFromExchange.seed(exchange(%{original_request: original}), @tenant)
+
+      assert pipeline.host_pattern == "api.example.com"
+      assert pipeline.name == "POST api.example.com/orders/42"
+    end
+  end
+
+  test "an original request without a host falls back to the recorded url" do
+    {:ok, pipeline} =
+      PipelineFromExchange.seed(
+        exchange(%{original_request: %{"method" => "GET", "url" => "/orders/42"}}),
+        @tenant
+      )
+
+    assert pipeline.host_pattern == "api.example.com"
+    assert pipeline.name == "POST api.example.com/orders/42"
+  end
+
   test "an exchange without a response is a source too" do
     assert {:ok, _} =
              PipelineFromExchange.seed(

@@ -103,8 +103,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           of `parsed.pipeline_meta.applied_pipelines` that carry
           `response_transformations`). Mirrors the H1→H1 path's
           `maybe_apply_response_transformations/4`: header mutations
-          are applied to the H1 response header list before the head is
-          serialized and emitted. Summary carries the transformed list
+          are applied to the final H1 response header list before the
+          head is serialized and emitted; an interim (1xx) head is
+          forwarded untouched. Summary carries the transformed list
           back to the owner as `:response_h1_headers` so the recording
           reflects what the inbound client saw (FR-020 parity).
   """
@@ -1396,6 +1397,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers, state}
   end
 
+  # An interim (1xx) head goes out as the upstream sent it, as the H1
+  # forwarder and the holder codec forward one: the steps transform the
+  # final response, and running them here would put the interim head's
+  # headers on record as the original response.
+  defp maybe_apply_response_transformations(state, status, h1_headers)
+       when status in 100..199 do
+    {h1_headers, state}
+  end
+
   defp maybe_apply_response_transformations(state, _status, h1_headers) do
     if Runner.needs_phase?(state.applied_pipelines, :response) do
       # Duplicate- and casing-preserving application lives in
@@ -2185,6 +2195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         response_h2_headers: [],
         response_h1_headers: nil,
         response_original_h1_headers: nil,
+        response_step_outcomes: %{},
         response_body_size: 0,
         recording_buffer: %{state.recording_buffer | bytes: [], size: 0}
     }

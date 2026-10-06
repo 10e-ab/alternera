@@ -7,6 +7,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
   a plain label instead of the modal's section heading. The changes are computed when the row's full exchange is
   loaded, so a collapsed row carries none of it, and an exchange no pipeline
   applied to shows neither.
+
+  An exchange a pipeline applied to shows the changes even without pipeline
+  executions (not written yet, or not recorded): the exchange's own
+  `original_request` and `rewritten_bodies` give the request and body diffs.
+  A panel built before the executions may arrive is provisional and is not
+  cached, so the row shows the full panel once they exist.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -14,9 +20,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.PipelineFactory
+  import Ecto.Query, only: [from: 2]
 
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
 
   @original "https://rowchanges.example.test/old"
@@ -44,7 +53,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         priority: 10
       })
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
+    {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, pipeline: pipeline}
   end
 
   defp exchange(tenant, attrs) do
@@ -83,6 +92,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         applied_pipeline_ids: [ctx.pipeline.id]
       })
 
+    record_execution(ctx, ex)
+    ex
+  end
+
+  defp record_execution(ctx, ex) do
     PipelineExecution
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: ctx.tenant.id,
@@ -101,8 +115,58 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       success: true
     })
     |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+  end
+
+  # An exchange a pipeline changed whose executions were not recorded: the
+  # request head before the pipelines and the rewritten request body are
+  # on the exchange itself.
+  defp exchange_without_executions(ctx) do
+    ex =
+      exchange(ctx.tenant, %{
+        method: "POST",
+        pipelines_applied: true,
+        applied_pipeline_ids: [ctx.pipeline.id],
+        request_headers: %{"content-type" => "text/plain"},
+        original_request: %{
+          "method" => "POST",
+          "url" => @original,
+          "headers" => %{"content-type" => "text/plain"}
+        },
+        request_storage_type: :inline_text,
+        request_text_body: "before the pipeline",
+        request_body_size: 19,
+        request_content_type: "text/plain"
+      })
+
+    {1, _} =
+      Repo.update_all(
+        from(e in "http_exchanges",
+          where:
+            e.id == type(^ex.id, Ecto.UUID) and e.tenant_id == type(^ctx.tenant.id, Ecto.UUID)
+        ),
+        set: [
+          rewritten_bodies: %{
+            "request" => %{
+              "storage_type" => "inline_text",
+              "text" => "after the pipeline",
+              "content_type" => "text/plain",
+              "size" => 18
+            }
+          }
+        ]
+      )
 
     ex
+  end
+
+  defp assert_changes_without_executions(view, id) do
+    changes = "#exchange-pipeline-changes-#{id}"
+
+    assert has_element?(view, "#resp-section-#{id} #{changes}[data-state='ok']")
+    assert view |> element("#{changes}-request-url") |> render() =~ "/old"
+    assert has_element?(view, "#{changes}-request-body[data-changed='true']")
+    assert view |> element("#{changes}-request-body-diff") |> render() =~ "after the pipeline"
+    refute has_element?(view, "#{changes}-request-none")
   end
 
   defp assert_pipelines_in_response_column(view, id) do
@@ -210,6 +274,104 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       assert has_element?(view, "#resp-section-#{ex.id}")
       refute has_element?(view, "#exchange-applied-pipelines-#{ex.id}")
       refute has_element?(view, "#exchange-pipeline-changes-#{ex.id}")
+    end
+  end
+
+  describe "without pipeline executions" do
+    test "the monitor shows the request and body changes the exchange records", ctx do
+      ex = exchange_without_executions(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, ex.id)
+      toggle_monitor_row(view, ex.id)
+
+      assert_changes_without_executions(view, ex.id)
+    end
+
+    test "the search page shows the request and body changes the exchange records", ctx do
+      ex = exchange_without_executions(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
+      assert_row_rendered(view, ex.id)
+
+      render_click(view, "toggle_expand", %{"id" => ex.id})
+      assert_changes_without_executions(view, ex.id)
+    end
+
+    test "a row expanded before its executions exist shows the full panel once they do", ctx do
+      ex =
+        exchange(ctx.tenant, %{
+          pipelines_applied: true,
+          applied_pipeline_ids: [ctx.pipeline.id]
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, ex.id)
+      toggle_monitor_row(view, ex.id)
+
+      # Nothing on the exchange itself records a change yet: the panel says so.
+      assert has_element?(view, "#exchange-pipeline-changes-#{ex.id}[data-state='ok']")
+      assert has_element?(view, "#exchange-pipeline-changes-#{ex.id}-request-none")
+      refute has_element?(view, "#exchange-pipeline-changes-#{ex.id}-request-url")
+
+      record_execution(ctx, ex)
+
+      toggle_monitor_row(view, ex.id)
+      toggle_monitor_row(view, ex.id)
+
+      assert view |> element("#exchange-pipeline-changes-#{ex.id}-request-url") |> render() =~
+               "/new"
+    end
+  end
+
+  describe "ExchangePipelineChanges.put/3" do
+    defp loaded(ex, tenant) do
+      HttpExchange
+      |> Ash.get!(ex.id, tenant: tenant.id, authorize?: false)
+    end
+
+    test "a recent exchange without executions gets a provisional panel; with them, a final one",
+         ctx do
+      ex =
+        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+
+      row = ExchangePipelineChanges.put(loaded(ex, ctx.tenant), ctx.user, ctx.tenant.id)
+
+      assert %{state: :ok, pipeline_count: 1, provisional?: true} = row.pipeline_changes
+      assert ExchangePipelineChanges.provisional?(row)
+
+      record_execution(ctx, ex)
+      row = ExchangePipelineChanges.put(loaded(ex, ctx.tenant), ctx.user, ctx.tenant.id)
+
+      assert %{state: :ok, pipeline_count: 1} = row.pipeline_changes
+      refute ExchangePipelineChanges.provisional?(row)
+    end
+
+    test "an exchange stored long ago without executions gets a final panel", ctx do
+      ex =
+        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+
+      long_ago = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+      row =
+        ex
+        |> loaded(ctx.tenant)
+        |> Map.put(:created_at, long_ago)
+        |> ExchangePipelineChanges.put(ctx.user, ctx.tenant.id)
+
+      assert %{state: :ok, pipeline_count: 1, provisional?: false} = row.pipeline_changes
+      refute ExchangePipelineChanges.provisional?(row)
+    end
+
+    test "an exchange no pipeline applied to gets no panel", ctx do
+      row =
+        ctx.tenant
+        |> exchange(%{})
+        |> loaded(ctx.tenant)
+        |> ExchangePipelineChanges.put(ctx.user, ctx.tenant.id)
+
+      assert row.pipeline_changes == nil
+      refute ExchangePipelineChanges.provisional?(row)
     end
   end
 

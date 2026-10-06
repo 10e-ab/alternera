@@ -13,9 +13,20 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
   A pipeline acts on the request, so an exchange without a response (an
   aborted one, one still in flight) is as good a source as a completed one.
   Only the URL is needed.
+
+  A pipeline matches the request as the client sent it, before any pipeline
+  ran, while an exchange records its head as forwarded, after them. So the
+  seed is taken from the original head (`Proxy.OriginalRequest.of_exchange/1`,
+  kept when a pipeline changed the head) when there is one, and from the
+  recorded `url` and `method` otherwise: a pipeline that rewrote the host or
+  the path would else make the seed match the rewritten request, which never
+  reaches the engine.
   """
 
+  require Logger
+
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Proxy.OriginalRequest
 
   @name_max 120
 
@@ -25,9 +36,11 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
   """
   @spec seed(map(), String.t()) :: {:ok, Pipeline.t()} | {:error, String.t()}
   def seed(exchange, tenant_id) do
-    case parse_url(Map.get(exchange, :url)) do
+    {url, method} = client_head(exchange)
+
+    case parse_url(url) do
       {:ok, host, path} ->
-        method = exchange |> Map.get(:method) |> to_string() |> String.upcase()
+        method = method |> to_string() |> String.upcase()
 
         {:ok,
          %Pipeline{
@@ -44,6 +57,33 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
 
       :error ->
         {:error, "That request has no URL with a host, so there is nothing to match on."}
+    end
+  end
+
+  # The URL and method the client sent: the original head's when a
+  # pipeline changed the head and its URL has a host, the recorded ones
+  # otherwise.
+  defp client_head(exchange) do
+    recorded = {Map.get(exchange, :url), Map.get(exchange, :method)}
+
+    case OriginalRequest.of_exchange(exchange) do
+      %{url: url, method: method} ->
+        case parse_url(url) do
+          {:ok, _host, _path} ->
+            {url, method || elem(recorded, 1)}
+
+          :error ->
+            Logger.warning(
+              "Exchange #{inspect(Map.get(exchange, :id))} keeps an original request " <>
+                "without a URL with a host (#{inspect(url)}); seeding the pipeline " <>
+                "from the request as forwarded"
+            )
+
+            recorded
+        end
+
+      nil ->
+        recorded
     end
   end
 

@@ -64,6 +64,66 @@ defmodule ReactiveProxy.Plugins.Transform.Settings do
 
   def init(_settings, %{name: name}, _check), do: {:error, ["#{name} settings must be an object"]}
 
+  @doc """
+  Prepares a stored step's settings leniently (`ReactiveProxy.Plugin`'s
+  `load/1`): an unknown key and an entry the plugin's check refuses are
+  skipped, each named in `skipped` with the message `init/3` would refuse
+  it with, and the rest is prepared as `init/3` prepares it. Settings
+  without a usable direction, a list that is not a list, or a list whose
+  every entry is skipped are refused: nothing of the step could apply.
+  """
+  @spec load(term(), shape(), check()) ::
+          {:ok, opts(), [String.t()]} | {:error, [String.t()]}
+  def load(settings, %{name: name, key: key, noun: noun} = shape, check)
+      when is_map(settings) do
+    unknown =
+      settings
+      |> Map.keys()
+      |> Enum.map(&to_string/1)
+      |> Kernel.--(["direction", Atom.to_string(key)])
+
+    unknown_skipped =
+      case known_keys(unknown, name) do
+        :ok -> []
+        {:error, message} -> [message]
+      end
+
+    with {:ok, direction} <- direction(value(settings, "direction", :direction), name),
+         {:ok, kept, skipped} <- load_list(list(settings, key), direction, shape, check) do
+      {:ok, %{:direction => direction_atom(direction), key => kept}, unknown_skipped ++ skipped}
+    else
+      {:error, messages} when is_list(messages) -> {:error, messages}
+      {:error, message} -> {:error, [message]}
+      {:none_usable, skipped} -> {:error, unknown_skipped ++ none_usable(skipped, noun)}
+    end
+  end
+
+  def load(_settings, %{name: name}, _check), do: {:error, ["#{name} settings must be an object"]}
+
+  defp load_list(nil, _direction, _shape, _check), do: {:ok, [], []}
+
+  defp load_list(list, direction, %{noun: noun}, check) when is_list(list) do
+    {kept, skipped} =
+      list
+      |> Enum.with_index(1)
+      |> Enum.reduce({[], []}, fn {entry, position}, {kept, skipped} ->
+        case problem(entry, direction, check) do
+          nil -> {[entry | kept], skipped}
+          problem -> {kept, ["#{direction} #{noun} #{position}: #{problem}" | skipped]}
+        end
+      end)
+
+    case {Enum.reverse(kept), Enum.reverse(skipped)} do
+      {[], [_ | _] = skipped} -> {:none_usable, skipped}
+      {kept, skipped} -> {:ok, kept, skipped}
+    end
+  end
+
+  defp load_list(_other, direction, %{noun: noun}, _check),
+    do: {:error, ["#{direction} #{noun}s must be a list"]}
+
+  defp none_usable(skipped, noun), do: skipped ++ ["no #{noun} is usable"]
+
   @doc "The directions a step can have."
   @spec directions() :: [String.t()]
   def directions, do: @directions

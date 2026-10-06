@@ -67,6 +67,35 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
     })
   end
 
+  test "an exchange a pipeline rewrote seeds from the request the client sent", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    exchange =
+      exchange!(tenant, %{
+        url: "https://backend.internal/v2/users/1",
+        original_request: %{
+          "method" => "PATCH",
+          "url" => "https://api.example.com/users/1?verbose=1",
+          "headers" => %{"host" => "api.example.com"}
+        }
+      })
+
+    conn =
+      post_from_exchange(conn, tenant, key_for(tenant, :tenant_admin), %{
+        "exchange_id" => exchange.id
+      })
+
+    assert %{"data" => %{"attributes" => attributes}} = json_response(conn, 201)
+    assert attributes["name"] == "PATCH api.example.com/users/1"
+    assert attributes["host_pattern"] == "api.example.com"
+
+    assert attributes["conditions"] == [
+             %{"type" => "method", "value" => "PATCH"},
+             %{"type" => "path", "pattern" => "/users/1", "operator" => "equals"}
+           ]
+  end
+
   test "creates a pipeline matching the exchange's host, method and path", %{
     conn: conn,
     tenant: tenant

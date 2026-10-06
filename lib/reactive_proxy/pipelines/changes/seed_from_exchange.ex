@@ -2,8 +2,9 @@ defmodule ReactiveProxy.Pipelines.Changes.SeedFromExchange do
   @moduledoc """
   Fills a `:create_from_exchange` changeset from a recorded exchange
   (`Pipelines.PipelineFromExchange.seed/2`, the seed the editor opens on
-  from the monitor and Search): the exchange's host as the host pattern, a
-  method and a path condition, and no steps. The action's `name`, `enabled` and `priority` arguments
+  from the monitor and Search): the host the client sent as the host
+  pattern, a method and a path condition (the head before the pipelines,
+  when one changed it), and no steps. The action's `name`, `enabled` and `priority` arguments
   replace the seed's when given.
 
   Runs after `SetTenantFromRoute`, so the exchange is read in the tenant the

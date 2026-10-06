@@ -8,8 +8,10 @@ defmodule ReactiveProxy.Plugins.Configuration do
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1"}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
-  2025-10 legacy vocabulary. A value it cannot read is refused rather than
-  guessed at.
+  2025-10 legacy vocabulary. A value it cannot read is refused on a write
+  rather than guessed at. A stored step is loaded leniently (`load/1`): an
+  unreadable value or an unknown key is skipped, logged and recorded on the
+  step's outcome, and the readable overrides apply.
 
   The plugin never changes the message. Its request phase hands the parsed
   values to the forwarder as directives; when several steps set the same
@@ -47,6 +49,27 @@ defmodule ReactiveProxy.Plugins.Configuration do
   end
 
   def init(_settings), do: {:error, ["Configuration settings must be an object"]}
+
+  # A stored step: an unknown key or an unreadable value is skipped and
+  # named, the readable overrides apply. Nothing readable left (and
+  # something skipped) is refused, so the step shows unavailable.
+  @impl true
+  def load(settings) when is_map(settings) do
+    unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(Overrides.keys())
+    {overrides, invalid} = Overrides.parse(settings)
+
+    skipped =
+      Enum.map(unknown, &"Unknown Configuration setting: #{&1}") ++
+        Enum.map(invalid, &"Unreadable configuration value: #{Overrides.describe_invalid(&1)}")
+
+    if overrides == %{} and skipped != [] do
+      {:error, skipped}
+    else
+      {:ok, overrides, skipped}
+    end
+  end
+
+  def load(settings), do: init(settings)
 
   @impl true
   def request(request, overrides, _context),

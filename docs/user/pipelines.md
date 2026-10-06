@@ -534,7 +534,10 @@ opens the editor on a pipeline that matches requests like that one: the
 request's host as the **Host Pattern** (an exact match), a method and a
 path condition (the query string is left out), the method and URL as
 the **Name**, and no steps: add the ones it should run; nothing is created
-until you save, and **Cancel** goes back to where you came from. A
+until you save, and **Cancel** goes back to where you came from. These
+come from the request as the client sent it: when a pipeline changed the
+host, path or method on the way out, the pipeline is seeded from the
+request before that change, which is what pipelines match on. A
 pipeline works on the request, so an exchange without a response is as
 good a starting point as a finished one. The item is offered to members
 with the `tenant_admin` role only.
@@ -619,6 +622,20 @@ edited. Saving refuses a new or changed step of such a plugin with "the
 Configuration plugin needs the configuration_plugin licence feature".
 A step naming a plugin that is not installed says so and must be removed
 before the pipeline can be saved.
+
+### Stored entries a step no longer takes
+
+A step saved by an older release can hold an entry the plugin refuses
+today: a Rewrite of a type it no longer takes, a header name that is not
+a valid one, a Configuration value it cannot read. Traffic skips only
+that entry and applies the step's others; a step with no usable entry
+left is not applied at all. The editor names the skipped entries under
+the step, for example "1 entry is not applied: request rewrite 2:
+"prefix" is not a rewrite on the request (it takes …)". The pipeline can
+still be saved with the step as it is; changing the step means fixing or
+removing the entry, since a new or changed step is checked in full. Each
+execution records the skipped entries under the step as
+`skipped_entries`.
 
 ### Saving
 

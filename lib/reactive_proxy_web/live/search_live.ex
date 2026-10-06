@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
@@ -4576,8 +4577,12 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Tree leaf expansion: fetch the full record on first expand (list rows lack
   # bodies/headers) and cache it in the tree_exchange_details assign.
+  # A record whose Changes panel was built before its pipeline executions
+  # were written (`ExchangePipelineChanges.provisional?/1`) is fetched again.
   defp maybe_fetch_tree_exchange_details(socket, exchange_id) do
-    if Map.has_key?(socket.assigns.tree_exchange_details, exchange_id) do
+    cached = Map.get(socket.assigns.tree_exchange_details, exchange_id)
+
+    if cached != nil and not ExchangePipelineChanges.provisional?(cached) do
       socket
     else
       case fetch_detailed_row(socket, exchange_id) do

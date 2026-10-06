@@ -103,4 +103,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
              "response" => %{"text" => "seen from upstream", "size" => 18}
            } = recorded.rewritten
   end
+
+  # Pipeline executions are written through the `:traffic_repo` app env,
+  # which the test config points at the sandboxed `Repo`.
+  defp await_execution_summary(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.Repo.query(
+        "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[summary]]}} ->
+        summary
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_execution_summary(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no pipeline execution recorded: #{inspect(other)}")
+    end
+  end
+
+  # A HEAD response carries no body even when the upstream ends it with an
+  # empty DATA frame rather than on its head: the response body steps are
+  # skipped, and the execution says why.
+  test "a HEAD response's body steps are recorded as skipped", ctx do
+    authority =
+      start_raw_upstream(fn _request ->
+        [{:headers, [{":status", "200"}, {"content-length", "5"}], false}, {:data, <<>>, true}]
+      end)
+
+    request = [
+      {":method", "HEAD"},
+      {":scheme", "http"},
+      {":authority", authority},
+      {":path", "/orders"}
+    ]
+
+    conn = send_request(connect(ctx.tenant.id, auth_info: %{}), 1, request)
+    {_conn, "200", body, headers} = read_response(conn, 1)
+
+    assert body == ""
+    assert {"content-length", "5"} in headers
+
+    assert %{
+             "body" => %{
+               "response" => %{"status" => "skipped", "reason" => "response has no body"}
+             }
+           } =
+             await_execution_summary(ctx.tenant.id)
+  end
 end

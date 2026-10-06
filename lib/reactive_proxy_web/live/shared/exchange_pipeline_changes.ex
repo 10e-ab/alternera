@@ -12,38 +12,69 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
   here, so it costs nothing.
 
   The changes are `ReactiveProxyWeb.Components.ExchangeChanges.build/3` over
-  every pipeline execution recorded for the exchange, masked for the viewer
-  (`MaskingAccess.scope/2`) — the same view the Pipeline Executions modal
-  shows.
+  what the exchange records and every pipeline execution recorded for it
+  (none is needed, see `put/3`), masked by the tenant's
+  lists for every viewer — the same view the Pipeline Executions modal
+  shows. A viewer `ReactiveProxy.MaskingAccess.unmasked?/2` allows still gets the masked
+  form: the row is cached (`expanded_exchange_cache`, the search result
+  caches) and outlives the permission, and the panes beside the panel show
+  the masked form too, with a peek for the single value
+  (`ReactiveProxyWeb.Live.Shared.MaskingReveal`). The panel has no peek.
   """
 
   require Ash.Query
   require Logger
 
-  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxyWeb.Components.ExchangeChanges
 
+  # How long after an exchange is stored its pipeline executions may still be
+  # on their way. They are written by a task started after the exchange is
+  # broadcast (`ExchangeBuffer`, `HttpExchangeRecorder`), retried with backoff
+  # on a failed insert; an exchange older than this that has none never gets
+  # any (its compiled version does not record executions).
+  @executions_grace_ms 120_000
+
   @doc """
   `exchange` (fully loaded, as an expanded row carries it) with
   `:pipeline_changes` set to its `ExchangeChanges.t()`, read as `actor` in
-  `tenant_id`. An exchange no pipeline applied to, or whose executions
-  cannot be read, gets `nil`: the row then shows no Changes panel.
+  `tenant_id`. An exchange no pipeline applied to gets `nil`: the row then
+  shows no Changes panel.
+
+  An exchange a pipeline applied to always gets a panel. What the exchange
+  records itself (`original_request`, `original_response`,
+  `rewritten_bodies`) is enough for the request head, the response headers
+  and the bodies; the executions, when there are any, add the steps'
+  outcomes and what an exchange recorded before those columns lacks. With
+  none (not written yet, or a compiled version that does not record them)
+  the panel covers `length(applied_pipeline_ids)` pipelines.
+
+  A panel built while the executions may still arrive is marked
+  `provisional?: true` (`provisional?/1`): the caller must not cache it, so
+  the next render builds it again.
   """
   @spec put(map(), term(), String.t() | nil) :: map()
   def put(exchange, actor, tenant_id) do
     Map.put(exchange, :pipeline_changes, changes(exchange, actor, tenant_id))
   end
 
+  @doc """
+  Whether `exchange`'s Changes panel (`put/3`) was built without pipeline
+  executions that may still be written: a row carrying one is not cached.
+  """
+  @spec provisional?(map()) :: boolean()
+  def provisional?(%{pipeline_changes: %{provisional?: true}}), do: true
+  def provisional?(_exchange), do: false
+
   defp changes(%{pipelines_applied: true, id: exchange_id} = exchange, actor, tenant_id)
        when is_binary(tenant_id) do
     case executions(exchange_id, actor, tenant_id) do
       {:ok, [_ | _] = executions} ->
-        ExchangeChanges.build(exchange, executions, MaskingAccess.scope(actor, tenant_id))
+        ExchangeChanges.build(exchange, executions, tenant_id)
 
       {:ok, []} ->
-        nil
+        without_executions(exchange, tenant_id, executions_may_arrive?(exchange))
 
       {:error, error} ->
         Logger.error(
@@ -51,11 +82,47 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
             "for its expanded row: #{inspect(error)}"
         )
 
-        nil
+        without_executions(exchange, tenant_id, true)
     end
   end
 
   defp changes(_exchange, _actor, _tenant_id), do: nil
+
+  defp without_executions(exchange, tenant_id, provisional?) do
+    exchange
+    |> ExchangeChanges.build([], tenant_id)
+    |> Map.put(:pipeline_count, length(applied_pipeline_ids(exchange)))
+    |> Map.put(:provisional?, provisional?)
+  end
+
+  defp applied_pipeline_ids(exchange) do
+    case Map.get(exchange, :applied_pipeline_ids) do
+      ids when is_list(ids) -> ids
+      _ -> []
+    end
+  end
+
+  # Executions may still be written for an exchange pipelines applied to
+  # that was stored within the grace period.
+  defp executions_may_arrive?(exchange) do
+    applied_pipeline_ids(exchange) != [] and
+      case stored_at(exchange) do
+        %DateTime{} = at ->
+          DateTime.diff(DateTime.utc_now(), at, :millisecond) < @executions_grace_ms
+
+        nil ->
+          false
+      end
+  end
+
+  defp stored_at(exchange) do
+    Enum.find_value([:created_at, :responded_at, :requested_at], fn field ->
+      case Map.get(exchange, field) do
+        %DateTime{} = at -> at
+        _ -> nil
+      end
+    end)
+  end
 
   # `pipeline_executions` is partitioned and refuses a read by `exchange_id`
   # alone; an execution is written at or after its exchange, so the

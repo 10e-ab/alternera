@@ -2199,27 +2199,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # Returns `{state, decoded}`: the stream's pipeline meta carries the
   # steps' response outcomes for the pipeline executions
   # (`Pipelines.StepOutcomes`).
+  #
+  # Only the final response head (the block carrying `:status`) runs the
+  # steps. The holder delivers upstream trailers as an end-of-stream
+  # `{:headers, decoded, true}` without `:status`; running the steps there
+  # too would put a `set` header into the trailers, replace the recorded
+  # `original_response` with the trailer list and record the outcomes again.
   defp maybe_apply_response_transformations(state, sid, decoded) do
     case Map.get(state.streams, sid) do
       %{pipeline_meta: %{applied_pipelines: applied} = pipeline_meta} = entry
       when is_list(applied) and applied != [] ->
-        {transformed, outcomes} = apply_response_transformations_to_decoded(decoded, applied)
-
-        if outcomes == %{} do
-          {state, transformed}
-        else
-          pipeline_meta =
-            pipeline_meta
-            |> Map.update(:applied_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
-            |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
-            |> put_original_response(decoded, transformed)
-
-          entry = %{entry | pipeline_meta: pipeline_meta}
-          {%{state | streams: Map.put(state.streams, sid, entry)}, transformed}
-        end
+        if find_pseudo(decoded, ":status") == nil,
+          do: {state, decoded},
+          else: apply_response_steps_to_head(state, sid, entry, pipeline_meta, decoded, applied)
 
       _ ->
         {state, decoded}
+    end
+  end
+
+  defp apply_response_steps_to_head(state, sid, entry, pipeline_meta, decoded, applied) do
+    {transformed, outcomes} = apply_response_transformations_to_decoded(decoded, applied)
+
+    if outcomes == %{} do
+      {state, transformed}
+    else
+      pipeline_meta =
+        pipeline_meta
+        |> Map.update(:applied_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
+        |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
+        |> put_original_response(decoded, transformed)
+
+      entry = %{entry | pipeline_meta: pipeline_meta}
+      {%{state | streams: Map.put(state.streams, sid, entry)}, transformed}
     end
   end
 
@@ -2371,7 +2383,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # The applied pipelines with a step that asks for the response body, when
   # it is to be rewritten for this response: `{state, pipelines}`, with
   # `[]` when there are none or the response is not rewritten (the setting
-  # is off; a 206, whose body is a part of a representation; an event
+  # is off; a response that carries no body — a HEAD, a 204, a 304 — even
+  # when the upstream ends it with an empty DATA frame rather than on the
+  # HEADERS; a 206, whose body is a part of a representation; an event
   # stream, which never ends). A skip is noted on the pipeline execution.
   defp response_body_rewrite(state, sid, decoded) do
     case response_transformations(state, sid) do
@@ -2379,12 +2393,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         {state, []}
 
       transformations ->
+        status = find_pseudo(decoded, ":status")
+
         skip_reason =
           cond do
             not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
               "body transformations are off for this tenant"
 
-            find_pseudo(decoded, ":status") == "206" ->
+            response_without_content?(Map.get(state.streams, sid, %{}), status) ->
+              "response has no body"
+
+            status == "206" ->
               "partial content"
 
             String.starts_with?(
@@ -2684,7 +2703,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          sid,
          entry,
          buffered_data_rev,
-         buffered_size,
+         _buffered_size,
          overflowed?,
          end_stream?
        ) do
@@ -2737,16 +2756,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # DATA flow through the normal path.
         buffered_iodata = Enum.reverse(buffered_data_rev)
 
+        # What the client gets is the rewritten body when there is one —
+        # also when the upstream's was empty (HEADERS, then an empty DATA
+        # frame or the trailers): the head above already declares its
+        # length. The recorder keeps the upstream's bytes either way.
+        buffered_bin = IO.iodata_to_binary(buffered_iodata)
+        out_bin = sent_bin || buffered_bin
+
         state =
-          if buffered_size > 0 do
-            buffered_bin = IO.iodata_to_binary(buffered_iodata)
-            state = send_data_with_flow_control(state, sid, sent_bin || buffered_bin, end_stream?)
-            capture_response_data_in_rec(state, sid, buffered_bin)
-          else
+          cond do
+            out_bin != <<>> ->
+              state = send_data_with_flow_control(state, sid, out_bin, end_stream?)
+              capture_response_data_in_rec(state, sid, buffered_bin)
+
             # Empty body — if end_stream, send an empty DATA frame
             # carrying END_STREAM. The flow-control helper handles
             # zero-length payloads fine.
-            if end_stream?, do: send_data_with_flow_control(state, sid, <<>>, true), else: state
+            end_stream? ->
+              send_data_with_flow_control(state, sid, <<>>, true)
+
+            true ->
+              state
           end
 
         release_when_end_stream(state, sid, end_stream?)
@@ -6443,7 +6473,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp response_without_content?(entry, status) do
     status in ["204", "304"] or
-      h2_header_value(Map.get(entry, :original_decoded, []), ":method") == "HEAD"
+      h2_header_value(Map.get(entry, :original_decoded) || [], ":method") == "HEAD"
   end
 
   # The request direction of the same rule (RFC 9113 §8.1.1): the client's

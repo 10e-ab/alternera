@@ -1,0 +1,278 @@
+defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
+  @moduledoc """
+  A stored step is loaded leniently: an entry or a key its plugin cannot use
+  is skipped, logged and recorded on the step's outcome, and the rest of the
+  step still applies, interpreted and compiled alike. A step with nothing
+  usable stays unavailable. Writes stay strict: a new or changed step with a
+  bad entry is refused with the plugin's message, and a stored step that is
+  left as it was does not block other edits.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Configuration
+  alias ReactiveProxy.Plugins.Rewrite
+
+  @rewrite %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [
+        %{"type" => "headers", "set" => %{"X-Kept" => "yes"}},
+        %{"type" => "prefix", "value" => "/v2"}
+      ]
+    }
+  }
+
+  @configuration %{
+    "plugin" => "configuration",
+    "settings" => %{"timeout_ms" => 60_000, "retry_policy" => "bogus"}
+  }
+
+  @request %{
+    method: "GET",
+    host: "api.example.com",
+    path: "/",
+    url: "http://api.example.com/",
+    headers: %{},
+    query_params: %{},
+    query_string: "",
+    scheme: "http",
+    port: 80
+  }
+
+  setup do
+    Licensing.put_test_override(:features, %{configuration_plugin: true})
+    on_exit(fn -> Licensing.delete_test_override(:features) end)
+    :ok
+  end
+
+  describe "load/1" do
+    test "Rewrite keeps the usable rewrites and names the skipped one" do
+      assert {:error, _} = Rewrite.init(@rewrite["settings"])
+
+      assert {:ok, opts, [skipped]} = Rewrite.load(@rewrite["settings"])
+      assert [%{"type" => "headers"}] = opts.rewrites
+      assert skipped =~ "request rewrite 2"
+      assert skipped =~ "prefix"
+    end
+
+    test "Configuration keeps the readable overrides and names the unreadable one" do
+      assert {:error, _} = Configuration.init(@configuration["settings"])
+
+      assert {:ok, %{timeout_ms: 60_000} = opts, [skipped]} =
+               Configuration.load(@configuration["settings"])
+
+      refute Map.has_key?(opts, :retry_policy)
+      assert skipped =~ ~s{retry_policy="bogus"}
+    end
+
+    test "Configuration skips an unknown key and keeps the rest" do
+      assert {:ok, %{timeout_ms: 30_000}, [skipped]} =
+               Configuration.load(%{"timeout_ms" => 30_000, "owner" => "team-a"})
+
+      assert skipped =~ "owner"
+    end
+
+    test "a step with nothing usable is refused as before" do
+      assert {:error, [_ | _]} =
+               Rewrite.load(%{
+                 "direction" => "request",
+                 "rewrites" => [%{"type" => "prefix", "value" => "/v2"}]
+               })
+
+      assert {:error, [_ | _]} = Configuration.load(%{"retry_policy" => "bogus"})
+      assert {:error, [_ | _]} = Rewrite.load(%{"rewrites" => []})
+    end
+
+    test "settings without a problem load as init/1 prepares them" do
+      settings = %{
+        "direction" => "request",
+        "rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]
+      }
+
+      assert {:ok, opts} = Rewrite.init(settings)
+      assert {:ok, ^opts, []} = Rewrite.load(settings)
+    end
+  end
+
+  describe "preparing a stored step" do
+    test "skips the unusable entry, logs it with the pipeline and the step, and records it" do
+      # Test logging is off (`config/test.exs`); this module's warnings are
+      # what is asserted.
+      Logger.put_module_level(Runner, :warning)
+      on_exit(fn -> Logger.delete_module_level(Runner) end)
+
+      log =
+        capture_log(fn ->
+          assert [step] =
+                   Runner.prepare([@rewrite], %{
+                     pipeline_id: "p-1",
+                     pipeline_name: "Legacy"
+                   })
+
+          assert step.error == nil
+          assert [skipped] = step.skipped
+          assert skipped =~ "prefix"
+
+          pipeline = %{id: "p-1", name: "Legacy", steps: [step]}
+          {request, _directives, [outcome]} = Runner.run_request(pipeline, @request)
+
+          assert request.headers["X-Kept"] == "yes"
+          assert outcome.outcome == :applied
+          assert outcome.skipped_entries == [skipped]
+        end)
+
+      assert log =~ "Legacy"
+      assert log =~ "p-1"
+      assert log =~ "step 0"
+      assert log =~ "request rewrite 2"
+    end
+
+    test "a step with nothing usable is unavailable" do
+      capture_log(fn ->
+        assert [%{error: [_ | _]}] =
+                 Runner.prepare([
+                   %{"plugin" => "configuration", "settings" => %{"retry_policy" => "bogus"}}
+                 ])
+      end)
+    end
+  end
+
+  describe "running, compiled and interpreted alike" do
+    defp stored_pipeline(tenant) do
+      %{
+        "id" => Ecto.UUID.generate(),
+        "name" => "Has legacy entries",
+        "tenant_id" => tenant,
+        "enabled" => true,
+        "priority" => 100,
+        "continue" => false,
+        "host_pattern" => "api.example.com",
+        "conditions" => [],
+        "steps" => [@rewrite, @configuration]
+      }
+    end
+
+    defp atomized(pipeline) do
+      %{
+        id: pipeline["id"],
+        name: pipeline["name"],
+        priority: 100,
+        continue: false,
+        host_pattern: "api.example.com",
+        conditions: [],
+        steps: pipeline["steps"]
+      }
+    end
+
+    test "the usable entries apply and the skipped ones are recorded" do
+      tenant = Ecto.UUID.generate()
+      pipeline = stored_pipeline(tenant)
+
+      capture_log(fn ->
+        assert {:ok, result} =
+                 Pipelines.Compiler.compile_pipelines(tenant, [pipeline], version: 1)
+
+        {compiled_request, [compiled]} = result.module_name.evaluate_cascade(@request)
+
+        assert {:ok, interpreted_request, [interpreted]} =
+                 Pipelines.Evaluator.evaluate(@request, tenant, [atomized(pipeline)],
+                   compiled_version_override: 0
+                 )
+
+        for {request, matched} <- [
+              {compiled_request, compiled},
+              {interpreted_request, interpreted}
+            ] do
+          assert request.headers["X-Kept"] == "yes"
+          assert matched.directives == %{timeout_ms: 60_000}
+
+          assert [
+                   %{outcome: :applied, skipped_entries: [rewrite_skipped]},
+                   %{outcome: :applied, skipped_entries: [configuration_skipped]}
+                 ] = matched.step_outcomes
+
+          assert rewrite_skipped =~ "prefix"
+          assert configuration_skipped =~ "retry_policy"
+        end
+
+        assert compiled.step_outcomes == interpreted.step_outcomes
+      end)
+    end
+  end
+
+  describe "writes stay strict" do
+    setup do
+      {:ok, tenant_id: ReactiveProxy.TestHelpers.create_tenant().id}
+    end
+
+    defp create_pipeline(tenant_id, steps) do
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant_id,
+        name: "Strict #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        steps: steps
+      })
+      |> Ash.create(authorize?: false, tenant: tenant_id)
+    end
+
+    defp edit(pipeline, attrs) do
+      pipeline
+      |> Ash.Changeset.for_update(:update, attrs)
+      |> Ash.update(authorize?: false, tenant: pipeline.tenant_id)
+    end
+
+    test "a new step with a bad entry is refused with the plugin's message",
+         %{tenant_id: tenant_id} do
+      for step <- [@rewrite, @configuration] do
+        assert {:error, error} = with_log_result(fn -> create_pipeline(tenant_id, [step]) end)
+        {:error, [message]} = Pipelines.Step.normalize(step) |> elem(1) |> init_messages()
+        assert Exception.message(error) =~ "step 1: #{message}"
+      end
+    end
+
+    test "a stored step with a bad entry left as it was does not block an edit",
+         %{tenant_id: tenant_id} do
+      header = %{
+        "plugin" => "rewrite",
+        "settings" => %{
+          "direction" => "request",
+          "rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]
+        }
+      }
+
+      {:ok, pipeline} = create_pipeline(tenant_id, [header])
+
+      {1, _} =
+        from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
+        |> Repo.update_all(set: [steps: [@rewrite, header]])
+
+      pipeline = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant_id)
+
+      assert {:ok, %{description: "edited"}} = edit(pipeline, %{description: "edited"})
+
+      assert {:ok, %{steps: [^header, @rewrite]}} =
+               with_log_result(fn -> edit(pipeline, %{steps: [header, @rewrite]}) end)
+
+      changed = put_in(@rewrite, ["settings", "rewrites"], [%{"type" => "prefix"}])
+      assert {:error, _} = with_log_result(fn -> edit(pipeline, %{steps: [changed]}) end)
+    end
+
+    defp init_messages(%{"plugin" => id, "settings" => settings}) do
+      {:ok, plugin} = ReactiveProxy.Plugins.fetch(id)
+      plugin.init(settings)
+    end
+
+    defp with_log_result(fun) do
+      {result, _log} = with_log(fun)
+      result
+    end
+  end
+end

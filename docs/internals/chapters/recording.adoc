@@ -578,7 +578,11 @@ The surfaces and where each applies the scope:
   before every query a viewer starts, not on the live-stream path, so a
   demoted viewer's live rows are matched under the old scope until their
   next query. The button is a literal icon span, since it renders inside
-  streams;
+  streams. The pipelines' Changes panel (`Components.ExchangeChanges`)
+  is built masked under the tenant id for every viewer too, on the
+  expanded row, in the Pipeline Executions modal and on the Executions
+  tab, since its answer is kept with the row; it has no peek button, and
+  a value masked on both sides reads as unchanged;
 * the replay modal holds the recorded value of every masked header and
   query row server-side and sends it, and sends a body with masked
   content as recorded, without the viewer seeing either. That is only

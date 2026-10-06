@@ -24,8 +24,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
       phase (`Runner.run_body/3`) when a step asks for it, under the same
       gate (`body_transformations_enabled`) and cap
       (`body_inspect_max_bytes`) the codecs apply. A body the exchange did
-      not store, stored still compressed, or over the cap is reported as
-      skipped with the reason.
+      not store, recorded only in part, stored still compressed, whose file
+      cannot be read or lies outside the tenant's storage
+      (`Proxy.RecordedBody`), or over the cap is reported as skipped with
+      the reason.
 
   Nothing is forwarded, recorded or written; a step that raises is caught
   by the runner as on live traffic. The result holds raw values: `mask/2`
@@ -40,6 +42,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.Pipelines.{Matcher, Runner}
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
+  alias ReactiveProxy.Proxy.RecordedBody
   alias ReactiveProxy.Settings
 
   @type body_result ::
@@ -336,55 +339,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
     end
   end
 
-  # The body as recorded, decoded: inline text, or the stored file. A body
-  # stored still content-encoded cannot be previewed without decoding it the
-  # way the codec would, so it is reported rather than guessed at.
+  # The body as recorded, in full and decoded (`Proxy.RecordedBody`): a
+  # body recorded only in part, stored still content-encoded, or whose file
+  # cannot be read (or lies outside the tenant's storage) is reported
+  # rather than previewed as if it were the whole body.
   defp stored_body(exchange, side) do
-    {text, file, decompressed, headers} =
-      case side do
-        :request ->
-          {Map.get(exchange, :request_text_body), Map.get(exchange, :request_body_file_path),
-           Map.get(exchange, :request_body_decompressed), Map.get(exchange, :request_headers)}
-
-        :response ->
-          {Map.get(exchange, :response_text_body), Map.get(exchange, :response_body_file_path),
-           Map.get(exchange, :response_body_decompressed), Map.get(exchange, :response_headers)}
-      end
-
-    cond do
-      encoded?(headers) and decompressed != true ->
-        {:error, "the recorded body is stored compressed"}
-
-      is_binary(text) ->
-        {:ok, text}
-
-      is_binary(file) ->
-        read_file(file)
-
-      true ->
-        {:error, "the exchange has no recorded body"}
+    case RecordedBody.read(exchange, side) do
+      {:ok, body} -> {:ok, body}
+      {:error, :none} -> {:error, "the exchange has no recorded body"}
+      {:error, reason} -> {:error, "the body " <> RecordedBody.describe(reason)}
     end
   end
-
-  defp read_file(file) do
-    case BodyStorage.retrieve_body(%{storage_type: :file, file_path: file}) do
-      {:ok, body} ->
-        {:ok, body}
-
-      {:error, reason} ->
-        Logger.warning("Preview: body file #{file} could not be read: #{inspect(reason)}")
-        {:error, "the recorded body file could not be read"}
-    end
-  end
-
-  defp encoded?(headers) when is_map(headers) do
-    Enum.any?(headers, fn {name, value} ->
-      String.downcase(to_string(name)) == "content-encoding" and
-        String.downcase(String.trim(to_string(value))) not in ["", "identity"]
-    end)
-  end
-
-  defp encoded?(_headers), do: false
 
   # -- masking --------------------------------------------------------------
 

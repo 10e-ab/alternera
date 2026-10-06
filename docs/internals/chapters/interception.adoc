@@ -314,10 +314,11 @@ that is not a token, a path with CR, LF, NUL or a space,
 `transfer-encoding`, a header name or value with CR, LF or NUL, and a
 header name that is not a lower-case token, and it resets the stream
 rather than dropping the change. `Plugins.Rewrite.init/1` checks header
-names and paths, so a step that fails them is refused when it is saved, and a step stored
-before the check existed is skipped as unavailable when its pipeline is
-prepared; the forwarder's checks hold the head to the grammar whatever
-produced it.
+names and paths, so a step that fails them is refused when it is saved. A
+step stored before the check existed is loaded leniently when its pipeline
+is prepared (`load/1`, below): the rewrite that fails is skipped and the
+step's others run. The forwarder's checks hold the head to the grammar
+whatever produced it.
 
 The response side holds the same line on framing.
 `ResponsePipelineTransforms.apply/2`, which every streaming path uses for
@@ -359,11 +360,22 @@ the licence feature that gates the plugin, or `nil`, and defines
 `requirements/1` that returns `[:request]` when the plugin exports
 `request/3` and `[]` otherwise.
 
-* `init/1` turns stored settings into prepared options, or refuses them
-  with `{:error, messages}`. It runs on every write, when the interpreted
-  cache fills and in the compiler, so it is pure: no database, no licence
-  check. Its result must be plain data, because the compiler embeds it in
-  the generated module as a literal.
+* `init/1` turns settings into prepared options, or refuses them with
+  `{:error, messages}` at the first entry or key it cannot use. It runs on
+  every write, to validate. It is pure: no database, no licence check.
+* `load/1` prepares stored settings, when the interpreted cache fills, in
+  the compiler and in the editor's preview. It is lenient where `init/1`
+  is strict: an entry or key the plugin cannot use (a Rewrite of a type
+  it no longer takes, a Configuration value from no vocabulary it reads)
+  is skipped and named, and it returns `{:ok, opts, skipped}`. It refuses
+  only settings with nothing usable left: no valid direction, a list
+  whose every entry is skipped, a Configuration step with no readable
+  override but something skipped. The default, injected by `use
+  ReactiveProxy.Plugin` for a plugin that does not define it, is `init/1`
+  skipping nothing. Rewrite and Transform share theirs
+  (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
+  overrides. The options of either must be plain data, because the
+  compiler embeds them in the generated module as a literal.
 * `request/3` and `response/3` take the message head, the prepared
   options and a context (tenant, pipeline id and name, step index, phase),
   and return `{:cont, message}` or `{:cont, message, extras}`, where
@@ -467,7 +479,8 @@ the Add Step picker offers.
   pipeline matches. The 2025-10 vocabulary (`none`, `safe_methods`,
   `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
   mapped onto today's values; an unknown key or a value the parser cannot
-  read makes `init/1` refuse the settings rather than guess. Its request
+  read makes `init/1` refuse the settings rather than guess, and `load/1`
+  skip that key and keep the rest. Its request
   phase never changes the message: it returns the parsed values as
   directives and as `summary.overrides`.
 
@@ -485,27 +498,37 @@ new or changed one is refused. An import writes with
 `ValidateSteps.import_context/0` in the changeset context, which keeps
 such a step as it came (logged at warning) so the pipeline lands whole;
 the import preview warns about each one, as it does about a dropped
-unlicensed step. A write that does not touch `steps` is not checked, so a
-pipeline holding a step its plugin no longer accepts can still be
-disabled.
+unlicensed step. A stored step whose settings its plugin's `init/1` now
+refuses (an entry stored before a check existed) has the same exemption,
+logged at warning: left as it was it does not block another change to the
+pipeline, and traffic loads it leniently; a changed one is checked in
+full. A write that does not touch `steps` is not checked, so a pipeline
+holding a step its plugin no longer accepts can still be disabled.
 
 ==== The runner
 
 `Pipelines.Runner` is the only caller of plugin phases. `prepare/2` turns
 stored steps into prepared ones once, given the pipeline's identity
-(tenant, pipeline id and name). A prepared step holds `plugin`, `module`,
-`feature` (the plugin's licence feature), `opts`, `error`, `contexts`
-(the context each phase in `needs` is called with) and `needs` (the
-phases its `requirements/1` name that the plugin exports): `module` is
-`nil` for a plugin that is not installed, and `error` holds why a step
-cannot run: not
-installed or settings its `init/1` refuses, each logged at warning, or an
-`init/1` or `requirements/1` that raised, threw or exited, logged at
-error. Preparing never re-raises, so one plugin cannot stop a cache fill
+(tenant, pipeline id and name), through each plugin's `load/1` (a module
+without one through `init/1`). A prepared step holds `plugin`, `module`,
+`feature` (the plugin's licence feature), `opts`, `error`, `skipped`,
+`contexts` (the context each phase in `needs` is called with) and `needs`
+(the phases its `requirements/1` name that the plugin exports): `module`
+is `nil` for a plugin that is not installed; `skipped` names the entries
+`load/1` skipped, each logged at warning with the pipeline and the step;
+and `error` holds why a step cannot run: not installed or settings with
+nothing usable left, each logged at warning, or a `load/1` or
+`requirements/1` that raised, threw or exited, logged at error. Preparing never re-raises, so one plugin cannot stop a cache fill
 or a compile; the step is unavailable and the pipeline's other steps run.
 The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context; a step with no
 licence feature costs no licence lookup.
+
+Every outcome of a step with `skipped` entries carries them as
+`skipped_entries`, and `Pipelines.Engine` copies them into the step's entry
+of the execution summary, so the record says what of a step was not
+applied; the pipeline editor shows them under a stored step that is
+unchanged.
 
 In every phase steps run in list order. A step with an `error` is skipped
 as `:unavailable`; a step whose plugin `licensed?/1` refuses is skipped
@@ -556,8 +579,16 @@ three); `Pipelines.StepOutcomes.record/3` folds its outcomes into the
 pipeline meta the recorder reads: the step's `summary.steps` entry gains
 a `response` record, and a `:failed` step makes the row `success: false`
 with `step <plugin> (response): <error>` unless the request phase already
-failed. The bridge translator sends its outcomes home on the exchange
-summary (`response_step_outcomes`). The body phases are folded in the
+failed. The phase runs on the final head only: an interim (1xx) head,
+such as a `103 Early Hints`, goes to the client as the upstream sent it on
+every path (the H1 forwarder skips interim heads before it reads the
+final one, the holder codec emits them verbatim, the bridge translator
+returns before the steps for a 1xx status), so neither its headers nor a
+step's outcomes on it reach the recording. The bridge translator sends its
+outcomes home on the exchange summary (`response_step_outcomes`); its 502
+for a spy-buffered response that aborts before any byte reached the client
+clears them with the upstream's original headers, since the summary
+describes what the client saw. The body phases are folded in the
 same way by `BodyRewrite.record_outcome/3`, under `request_body` and
 `response_body` (<<body-rewrite-outcomes>>).
 
@@ -725,6 +756,11 @@ a new `Content-Length` in place of the original framing.
   rewrite that does not apply (an unknown coding, a decoded body over the
   cap, no transformation that changes it) leaves the spy the body as
   forwarded, which is the upstream's.
+  On H2 an empty upstream body that does not end on the head (HEADERS,
+  then an empty END_STREAM DATA frame, or the trailers) is rewritten like
+  any other, and `flush_spy_buffer/7` sends the rewritten bytes the head
+  declares. A HEAD, 204 or 304 response is never rewritten, whichever
+  way the upstream frames it (`response_without_content?/2`).
   The translator reports the outcome on its `:exchange_done` summary
   (`response_body_rewrite`) because it runs in a process of its own.
 * Mock: a mock's answer is whole in memory, so nothing is held back;
@@ -762,6 +798,13 @@ every row carries the key, nil when no pipeline changed the head.
 `MaskApiResults` masks its headers and URL query on API reads.
 
 The response headers are recorded as returned, after the response steps.
+The steps run on the final response head only, never on the upstream's
+trailers, which reach the client as the upstream sent them. The holder
+delivers the trailers as an end-of-stream HEADERS block, so the holder
+codec's `maybe_apply_response_transformations/3` passes a block without
+`:status` through untouched; the H1 pool forwarder and the H1-to-H2
+translator receive trailers apart from the head and never hand them to
+the steps.
 When the steps changed them, the codec puts the headers it handed to the
 steps into `pipeline_meta.original_response` (`Proxy.OriginalResponse`):
 the H1 pool forwarder in `maybe_apply_response_transformations/4`, the
@@ -806,8 +849,12 @@ failed.
 pipeline that matches requests like it: the URL's host, lower-cased, as
 the host pattern (a plain host is an exact, case-insensitive match), a
 `method` and a `path` (`equals`) condition, the method and host and path
-as the name, and no steps. Only the URL is needed, so an exchange without a response is a
-source too. The editor opens on it from **Create Pipeline**
+as the name, and no steps. The URL and method are the client's: the
+original head (`Proxy.OriginalRequest.of_exchange/1`) when a pipeline
+changed the head and its URL has a host, the recorded `url` and `method`
+otherwise, since the exchange records the head as forwarded and a pipeline
+matches the head before the pipelines. Only the URL is needed, so an
+exchange without a response is a source too. The editor opens on it from **Create Pipeline**
 (`/pipelines/new?from_exchange=<id>`), and the `Pipeline`
 `:create_from_exchange` action (`POST .../pipelines/from-exchange`, MCP
 `create_pipeline_from_exchange`) creates it at once through
@@ -903,9 +950,11 @@ is unset also the headers (the Host header) and `:url`
 the headers, `:url` and `:scheme` (`HttpUtils.port_inputs_equal?/2`).
 A header rewrite leaves host and path derived once per request. Licensing is not baked in: the runner
 checks a gated step's feature per request, so a compiled Configuration
-step follows the installation's current licence. A step whose settings
-its plugin refused at compile time is embedded with its error and runs as
-`:unavailable`.
+step follows the installation's current licence. A step loaded with
+skipped entries is embedded with the usable rest and its `skipped` list,
+so compiled and interpreted evaluation apply and record the same; a step
+with nothing usable at compile time is embedded with its error and runs
+as `:unavailable`.
 
 The gain was measured, when pipelines were still called rules and
 matched the same way, on a tenant with 33 real ones, exact hosts and path

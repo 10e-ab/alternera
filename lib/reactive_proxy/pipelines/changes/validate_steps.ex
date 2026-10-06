@@ -21,6 +21,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
   logged, shown unavailable and never run (`Pipelines.Runner`). A new or
   changed step naming an unknown plugin is refused.
 
+  A stored step whose settings its plugin now refuses (an entry stored
+  before a check existed) gets the same exemption: left as it was it does
+  not block other edits, and traffic loads it leniently, skipping only the
+  entries the plugin cannot use (`ReactiveProxy.Plugin`'s `load/1`). A new
+  or changed step is checked in full.
+
   Only a write that changes `steps` is checked, so a pipeline holding a step
   its plugin no longer accepts stays editable and can be disabled.
   """
@@ -83,7 +89,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
     with {:ok, step} <- normalize(step) do
       case fetch_plugin(step) do
         {:ok, plugin} ->
-          with :ok <- init(plugin, step),
+          with :ok <- init(plugin, step, stored),
                :ok <- licensed(plugin, step, stored) do
             {:ok, step}
           end
@@ -128,10 +134,27 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
     end
   end
 
-  defp init(plugin, %{"settings" => settings}) do
+  # A stored step its plugin now refuses (an entry stored before a check
+  # existed) may stay as it is: traffic loads it leniently, skipping that
+  # entry (`Pipelines.Runner`). Changing it means fixing it.
+  defp init(plugin, %{"settings" => settings} = step, stored) do
     case plugin.init(settings) do
-      {:ok, _opts} -> :ok
-      {:error, messages} -> {:error, Enum.join(messages, "; ")}
+      {:ok, _opts} ->
+        :ok
+
+      {:error, messages} ->
+        message = Enum.join(messages, "; ")
+
+        if step in stored do
+          Logger.warning(
+            "Pipeline write keeps a stored #{plugin.__plugin__().id} step as it was, " <>
+              "although its plugin refuses it now: #{message}"
+          )
+
+          :ok
+        else
+          {:error, message}
+        end
     end
   end
 

@@ -186,11 +186,62 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
         response_body_decompressed: false
       })
 
-    assert {:skipped, "the recorded body is stored compressed"} =
+    assert {:skipped, "the body is stored compressed"} =
              run(pipeline([transform([], [append])]), compressed).bodies.response
 
     assert {:skipped, "the exchange has no recorded body"} =
              run(pipeline([transform([append])]), exchange(%{request_text_body: nil})).bodies.request
+  end
+
+  describe "the recorded body" do
+    @append %{"type" => "body", "action" => "append", "value" => "!"}
+
+    test "one recorded only in part is skipped, not previewed as if whole" do
+      truncated =
+        exchange(%{request_storage_type: :inline_text, request_is_truncated: true})
+
+      assert {:skipped, reason} =
+               run(pipeline([transform([@append])]), truncated).bodies.request
+
+      assert reason =~ "recorded only in part"
+    end
+
+    test "one stored as bytes is read from the binary column" do
+      binary =
+        exchange(%{
+          request_storage_type: :inline_binary,
+          request_text_body: nil,
+          request_binary_body: <<0, 1, 2>>
+        })
+
+      assert %{before: <<0, 1, 2>>, after: <<0, 1, 2, "!">>} =
+               run(pipeline([transform([@append])]), binary).bodies.request
+    end
+
+    test "a body file is read only inside the exchange's tenant storage" do
+      other = Ecto.UUID.generate()
+      dir = Path.join([ReactiveProxy.BodyStorage.storage_root(), "tenants", other])
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      path = Path.join(dir, "body.json")
+      File.write!(path, ~s({"qty":1}))
+
+      on_file = fn tenant_id ->
+        exchange(%{
+          tenant_id: tenant_id,
+          request_storage_type: :file,
+          request_text_body: nil,
+          request_body_file_path: path
+        })
+      end
+
+      assert %{before: ~s({"qty":1})} =
+               run(pipeline([transform([@append])], %{tenant_id: other}), on_file.(other)).bodies.request
+
+      # The same file, on an exchange of another tenant, is refused.
+      assert {:skipped, "the body could not be read"} =
+               run(pipeline([transform([@append])]), on_file.(@tenant)).bodies.request
+    end
   end
 
   test "a step whose plugin is not installed is unavailable, as on live traffic" do

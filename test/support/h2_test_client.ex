@@ -106,6 +106,97 @@ defmodule ReactiveProxy.H2TestClient do
   end
 
   @doc """
+  Starts a cleartext HTTP/2 upstream on a port-0 loopback listener that
+  frames its answers exactly as the test says, and returns its
+  `"127.0.0.1:port"` authority. Closed on exit.
+
+  For framing Bandit will not produce: it ends a bodiless response on its
+  HEADERS (and always does for a HEAD), so it cannot send a head and then an
+  empty END_STREAM DATA frame. `respond` gets each request's decoded headers
+  and returns the frames to answer with, in order: `{:headers, headers,
+  end_stream?}` or `{:data, bytes, end_stream?}`. The upstream ACKs
+  SETTINGS and PING and ignores every other frame.
+  """
+  def start_raw_upstream(respond) when is_function(respond, 1) do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listener)
+    acceptor = spawn(fn -> receive(do: (:go -> accept_raw(listener, respond))) end)
+    :ok = :gen_tcp.controlling_process(listener, acceptor)
+    send(acceptor, :go)
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    "127.0.0.1:#{port}"
+  end
+
+  defp accept_raw(listener, respond) do
+    case :gen_tcp.accept(listener) do
+      {:ok, sock} ->
+        pid = spawn(fn -> receive(do: (:go -> serve_raw(sock, respond))) end)
+        :ok = :gen_tcp.controlling_process(sock, pid)
+        send(pid, :go)
+        accept_raw(listener, respond)
+
+      {:error, _closed} ->
+        :ok
+    end
+  end
+
+  @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+  defp serve_raw(sock, respond) do
+    case :gen_tcp.recv(sock, byte_size(@h2_preface), @recv_timeout_ms) do
+      {:ok, @h2_preface} ->
+        :gen_tcp.send(sock, encode_frame(0x4, 0, 0, <<>>))
+        raw_loop(sock, respond, H2FrameRouter.new(), H2HpackCodecPair.new(4096, 4096))
+
+      other ->
+        raise "raw upstream: no HTTP/2 preface: #{inspect(other)}"
+    end
+  end
+
+  defp raw_loop(sock, respond, router, hpack) do
+    case :gen_tcp.recv(sock, 0) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(router, bytes)
+        hpack = Enum.reduce(frames, hpack, &raw_frame(sock, respond, &1, &2))
+        raw_loop(sock, respond, router, hpack)
+
+      {:error, _closed} ->
+        :gen_tcp.close(sock)
+    end
+  end
+
+  defp raw_frame(sock, _respond, {:settings, false, _}, hpack) do
+    :gen_tcp.send(sock, encode_frame(0x4, 0x1, 0, <<>>))
+    hpack
+  end
+
+  defp raw_frame(sock, _respond, {:ping, false, payload}, hpack) do
+    :gen_tcp.send(sock, encode_frame(0x6, 0x1, 0, payload))
+    hpack
+  end
+
+  defp raw_frame(sock, respond, {:headers, sid, _end_stream?, true, block}, hpack) do
+    {:ok, request, hpack} = H2HpackCodecPair.decode(hpack, block)
+
+    Enum.reduce(respond.(request), hpack, fn
+      {:headers, headers, end_stream?}, hpack ->
+        {:ok, out, hpack} = H2HpackCodecPair.encode(hpack, headers)
+        flags = if end_stream?, do: 0x5, else: 0x4
+        :gen_tcp.send(sock, encode_frame(0x1, flags, sid, out))
+        hpack
+
+      {:data, bytes, end_stream?}, hpack ->
+        flags = if end_stream?, do: 0x1, else: 0x0
+        :gen_tcp.send(sock, encode_frame(0x0, flags, sid, bytes))
+        hpack
+    end)
+  end
+
+  defp raw_frame(_sock, _respond, _frame, hpack), do: hpack
+
+  @doc """
   Spawns `H2HolderCodec.handle_connection/2` on the server end of a fresh
   loopback pair, transfers socket ownership to it, and completes the
   SETTINGS exchange. Returns the client `conn`; `conn.codec` is the codec's

@@ -24,10 +24,12 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   host, for the same reason. A `protocol` rewrite's `target_protocol` and
   a `path` rewrite's `action` must be values `Transform.Head` applies
   (`Head.protocols/0`, `Head.path_actions/0`): any other would do
-  nothing. A step stored
-  before the checks existed is refused when its pipeline is prepared and
-  skipped as unavailable. `H1PoolForwarder` applies the same two checks
-  when it rebuilds a request.
+  nothing. A write
+  with such a rewrite is refused. A step stored before a check existed is
+  loaded leniently (`load/1`): the rewrites it would refuse are skipped,
+  logged and recorded on the step's outcome, and the others apply; a step
+  with no usable rewrite is unavailable. `H1PoolForwarder` applies the same
+  two checks when it rebuilds a request.
   """
 
   use ReactiveProxy.Plugin,
@@ -59,6 +61,15 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   def init(settings) do
     with {:ok, opts} <- Settings.init(settings, @shape, &problem/2) do
       {:ok, Map.put(opts, :prepared, Head.prepare(opts.rewrites))}
+    end
+  end
+
+  # A stored step: the rewrites `init/1` would refuse are skipped and named,
+  # the others prepared as `init/1` prepares them.
+  @impl true
+  def load(settings) do
+    with {:ok, opts, skipped} <- Settings.load(settings, @shape, &problem/2) do
+      {:ok, Map.put(opts, :prepared, Head.prepare(opts.rewrites)), skipped}
     end
   end
 

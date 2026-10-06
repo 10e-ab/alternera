@@ -7,13 +7,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
   it — and every later call works on the prepared form:
 
       %{plugin: id, module: module | nil, feature: atom | nil, opts: term,
-        error: [String.t()] | nil, contexts: %{phase => context},
-        needs: [phase]}
+        error: [String.t()] | nil, skipped: [String.t()],
+        contexts: %{phase => context}, needs: [phase]}
+
+  Stored settings are loaded leniently (the plugin's `load/1`): an entry or
+  key the plugin cannot use is skipped and named in `skipped`, logged once
+  here with the pipeline and the step, and the step's other entries run.
+  Every outcome of the step carries the names as `skipped_entries`, so the
+  execution record says what was not applied. Writes stay strict: they go
+  through `init/1` (`Pipelines.Changes.ValidateSteps`).
 
   `module` is `nil` when the plugin is not installed; `error` holds the
-  reason a step cannot run (not installed, settings its plugin refuses, or
-  an `init/1` that raised, threw or exited — logged, never re-raised, so
-  one plugin cannot stop a cache fill or a compile).
+  reason a step cannot run (not installed, settings with nothing usable
+  left, or a `load/1` that raised, threw or exited — logged, never
+  re-raised, so one plugin cannot stop a cache fill or a compile).
   Everything a request would otherwise work out per step is worked out
   here: the plugin's licence `feature`, the phases the step runs in
   (`needs`: those its `requirements/1` name that the plugin exports) and
@@ -59,16 +66,18 @@ defmodule ReactiveProxy.Pipelines.Runner do
           feature: atom() | nil,
           opts: term(),
           error: [String.t()] | nil,
+          skipped: [String.t()],
           contexts: %{optional(phase()) => map()},
           needs: [phase()]
         }
 
   @type outcome :: %{
-          step: non_neg_integer(),
-          plugin: String.t() | nil,
-          outcome: :applied | :unlicensed | :unavailable | :failed | :skipped,
-          summary: map(),
-          error: String.t() | nil
+          required(:step) => non_neg_integer(),
+          required(:plugin) => String.t() | nil,
+          required(:outcome) => :applied | :unlicensed | :unavailable | :failed | :skipped,
+          required(:summary) => map(),
+          required(:error) => String.t() | nil,
+          optional(:skipped_entries) => [String.t()]
         }
 
   @type pipeline :: %{
@@ -127,7 +136,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   pipeline `identity` names. `prepare/2` calls it once it has found the
   plugin; tests call it with a plugin the registry does not list.
 
-  `init/1` and `requirements/1` are the plugin's own code, run while a cache
+  `load/1` and `requirements/1` are the plugin's own code, run while a cache
   fills or a tenant compiles, so a raise, a throw or an exit there is logged
   and makes the step unavailable rather than taking the fill or the compile
   down with it.
@@ -138,8 +147,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     feature = module.__plugin__().feature
 
     try do
-      case module.init(settings) do
-        {:ok, opts} ->
+      case load(module, settings) do
+        {:ok, opts, skipped} ->
+          log_skipped(skipped, id, index, identity)
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           needs = Enum.filter(module.requirements(opts), &(&1 in exported))
 
@@ -149,6 +159,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             feature: feature,
             opts: opts,
             error: nil,
+            skipped: skipped,
             contexts: Map.new(needs, &{&1, context(identity, index, &1)}),
             needs: needs
           }
@@ -176,6 +187,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # A module written against the contract before `load/1` existed (not
+  # through `use ReactiveProxy.Plugin`) is loaded strictly.
+  defp load(module, settings) do
+    if function_exported?(module, :load, 1) do
+      module.load(settings)
+    else
+      with {:ok, opts} <- module.init(settings), do: {:ok, opts, []}
+    end
+  end
+
+  defp log_skipped([], _id, _index, _identity), do: :ok
+
+  defp log_skipped(skipped, id, index, identity) do
+    Enum.each(skipped, fn entry ->
+      Logger.warning(
+        "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
+          "step #{index} (#{id}) has a stored entry its plugin cannot use; " <>
+          "it is skipped and the rest of the step runs: #{entry}"
+      )
+    end)
+  end
+
   defp unavailable(id, module, feature, errors) do
     %{
       plugin: id,
@@ -183,6 +216,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       feature: feature,
       opts: nil,
       error: errors,
+      skipped: [],
       contexts: %{},
       needs: []
     }
@@ -428,8 +462,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
     outcome(step, context.step, :failed, %{}, message)
   end
 
-  defp outcome(step, index, outcome, summary, error),
-    do: %{step: index, plugin: step.plugin, outcome: outcome, summary: summary, error: error}
+  defp outcome(step, index, outcome, summary, error) do
+    base = %{step: index, plugin: step.plugin, outcome: outcome, summary: summary, error: error}
+
+    # `skipped` is absent from a step built by hand, or prepared (and
+    # embedded by a compile) before lenient loading.
+    case step do
+      %{skipped: [_ | _] = skipped} -> Map.put(base, :skipped_entries, skipped)
+      _step -> base
+    end
+  end
 
   defp context(identity, index, phase) do
     %{

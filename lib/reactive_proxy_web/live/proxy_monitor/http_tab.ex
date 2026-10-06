@@ -2554,7 +2554,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
         if MapSet.member?(expanded_rows, exchange_id_str) do
           case load_expanded_exchange(exchange, current_user, tenant_id) do
-            {:ok, enriched} -> {enriched, Map.put(cache, exchange_id_str, enriched)}
+            {:ok, enriched} -> {enriched, cache_expanded(cache, exchange_id_str, enriched)}
             # Failed loads fall back to the base row and stay out of the
             # cache — the collapse path re-fetches from the DB instead.
             :error -> {exchange, cache}
@@ -3165,7 +3165,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           |> ExchangePipelineChanges.put(current_user, tenant_id)
 
         socket
-        |> update(:expanded_exchange_cache, &Map.put(&1, exchange_id, cached))
+        |> update(:expanded_exchange_cache, &cache_expanded(&1, exchange_id, cached))
         |> stream_insert(:http_exchanges, Map.put(cached, :expanded, true))
         # Clear the client-added queued-spinner class now that data is loaded.
         |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
@@ -3179,6 +3179,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         # collapses the row before it completes (force_restream_exchange).
         push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: true})
     end
+  end
+
+  # A row whose Changes panel was built before its pipeline executions were
+  # written (`ExchangePipelineChanges.provisional?/1`) stays out of the cache,
+  # so the next draw of the row (a redraw, a re-expand, a reload) builds the
+  # panel again; a collapse of it re-reads the base row instead.
+  defp cache_expanded(cache, exchange_id, exchange) do
+    if ExchangePipelineChanges.provisional?(exchange),
+      do: Map.delete(cache, exchange_id),
+      else: Map.put(cache, exchange_id, exchange)
   end
 
   # Re-insert exchange into stream from cache to trigger DOM update (used for

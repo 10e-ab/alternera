@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestMatcher
 
@@ -249,6 +250,123 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       {"200", headers, body} = fetch(ctx, 200, [], ~s({"a":1}))
       assert body == ~s({"a":1})
       assert header(headers, "reactive-proxy-test-result") == "success"
+    end
+  end
+
+  # A head without END_STREAM, then an empty DATA frame that ends the stream.
+  defp head_then_empty_data(headers),
+    do: fn _request -> [{:headers, headers, false}, {:data, <<>>, true}] end
+
+  defp raw_fetch(ctx, authority, method \\ "GET") do
+    request = [
+      {":method", method},
+      {":scheme", "http"},
+      {":authority", authority},
+      {":path", "/orders"}
+    ]
+
+    conn = send_request(connect(ctx.tenant.id), 1, request)
+    {_conn, status, body, headers} = read_response(conn, 1)
+    {status, headers, body}
+  end
+
+  describe "an upstream body that is empty but not on the head" do
+    # The upstream sends its head, then an empty DATA frame with
+    # END_STREAM: the rewritten body is sent, with the length its head
+    # already declares.
+    test "a rewrite of the empty body reaches the client", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "X"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      authority =
+        start_raw_upstream(head_then_empty_data([{":status", "200"}, {"content-length", "0"}]))
+
+      assert {"200", headers, "X"} = raw_fetch(ctx, authority)
+      assert header(headers, "content-length") == "1"
+    end
+
+    test "a spy evaluates the rewritten body the client gets", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "X"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      create_spy(ctx.tenant, [body_contains("X"), header_equals("content-length", "1")])
+
+      authority =
+        start_raw_upstream(head_then_empty_data([{":status", "200"}, {"content-length", "0"}]))
+
+      assert {"200", headers, "X"} = raw_fetch(ctx, authority)
+      assert header(headers, "reactive-proxy-test-result") == "success"
+    end
+
+    # Head, then the trailers with END_STREAM and no DATA at all: the
+    # rewritten body goes out before the trailers.
+    test "with trailers and no DATA, the rewritten body precedes the trailers", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "X"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      authority =
+        start_raw_upstream(fn _request ->
+          [
+            {:headers, [{":status", "200"}, {"content-length", "0"}], false},
+            {:headers, [{"x-trailer", "t"}], true}
+          ]
+        end)
+
+      request = [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", authority},
+        {":path", "/orders"}
+      ]
+
+      conn = send_request(connect(ctx.tenant.id), 1, request)
+
+      {{:headers, 1, false, true, block}, conn} = recv_content_frame(conn)
+      {:ok, head, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+      conn = %{conn | hpack: hpack}
+      assert header(head, "content-length") == "1"
+
+      {{:data, 1, false, "X", _}, conn} = recv_content_frame(conn)
+
+      {{:headers, 1, true, true, block}, conn} = recv_content_frame(conn)
+      {:ok, trailers, _hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+      assert header(trailers, "x-trailer") == "t"
+    end
+
+    # A HEAD response carries no body, whatever the upstream's framing: the
+    # rewrite is skipped and the head goes out as the upstream sent it.
+    test "a HEAD response is not given a body", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "X"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      authority =
+        start_raw_upstream(head_then_empty_data([{":status", "200"}, {"content-length", "5"}]))
+
+      assert {"200", headers, ""} = raw_fetch(ctx, authority, "HEAD")
+      assert header(headers, "content-length") == "5"
+    end
+
+    test "a 204 is not given a body", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "X"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      authority = start_raw_upstream(head_then_empty_data([{":status", "204"}]))
+
+      assert {"204", headers, ""} = raw_fetch(ctx, authority)
+      assert header(headers, "content-length") == nil
     end
   end
 end

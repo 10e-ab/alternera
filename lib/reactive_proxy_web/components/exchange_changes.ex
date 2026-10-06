@@ -26,8 +26,14 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       storage failure, an exchange recorded before bodies were kept) is
       reported as such.
 
-  Every value is masked for the viewer (`MaskingAccess.scope/2`) before it
-  is diffed, as the preview does.
+  Every value is masked by the tenant's lists before it is diffed, for
+  every viewer: the monitor and the search page keep a row only in its
+  masked form, and a viewer `ReactiveProxy.MaskingAccess.unmasked?/2`
+  allows reveals one value at a time with a peek
+  (`ReactiveProxyWeb.Live.Shared.MaskingReveal`), which this panel does not
+  offer. The answer is cached with the row, so an unmasked one would
+  outlive the viewer's permission. A value masked on both sides shows as
+  unchanged even when a pipeline changed it.
   """
   use Phoenix.Component
 
@@ -35,7 +41,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -55,12 +60,13 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
           required(:state) => :ok | :gone | :error,
           required(:pipeline_count) => non_neg_integer(),
           optional(:request) => map(),
-          optional(:response) => map()
+          optional(:response) => map(),
+          optional(:provisional?) => boolean()
         }
 
   @doc """
   Reads exchange `exchange_id` as `user` in `tenant_id` and answers its
-  changes (`build/3`), or `%{state: :gone}` / `%{state: :error}` when it is
+  changes (`build/3`), masked by the tenant's lists, or `%{state: :gone}` / `%{state: :error}` when it is
   no longer stored or cannot be read.
   """
   @spec load(String.t() | nil, [map()], term(), String.t()) :: t()
@@ -70,7 +76,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   def load(exchange_id, executions, user, tenant_id) do
     case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
       {:ok, exchange} ->
-        build(exchange, executions, MaskingAccess.scope(user, tenant_id))
+        build(exchange, executions, tenant_id)
 
       {:error, error} ->
         if not_found?(error) do
@@ -92,7 +98,15 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   @doc """
   The changes on `exchange` from its pipeline `executions`, masked under
-  `scope` (`MaskingAccess.scope/2`'s answer).
+  `scope` (a `t:ReactiveProxy.DataMasker.scope/0`). The monitor, the search
+  page and the Executions tab always pass the tenant id, never `:unmasked`
+  (see the moduledoc).
+
+  `executions` may be empty: the request head, the response headers and the
+  bodies come from the exchange itself (`original_request`,
+  `original_response`, `rewritten_bodies`); the executions add the steps'
+  outcomes, the URL of an exchange without `original_request` and the
+  response-header rows of one without `original_response`.
   """
   @spec build(map(), [map()], :unmasked | String.t() | nil) :: t()
   def build(exchange, executions, scope) do

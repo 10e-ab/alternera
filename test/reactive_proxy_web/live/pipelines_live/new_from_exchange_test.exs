@@ -68,6 +68,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
       {:ok, conn: sign_in(conn, tenant, "tenant_admin")}
     end
 
+    test "an exchange a pipeline rewrote seeds the request the client sent", ctx do
+      rewritten =
+        ListFixtures.create_http_exchange(ctx.tenant, %{
+          method: "PUT",
+          url: "https://backend.internal.test/v2/orders/7",
+          original_request: %{
+            "method" => "POST",
+            "url" => "https://Seed.Example.test/orders/7?debug=1",
+            "headers" => %{}
+          }
+        })
+
+      {:ok, view, _html} = live(ctx.conn, new_path(rewritten.id))
+
+      assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
+      assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
+      assert has_element?(view, "#pipeline-condition-item_1-pattern[value='/orders/7']")
+    end
+
     test "gets the editor seeded from the exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
 

@@ -381,6 +381,19 @@ opens:
 
 With several pipelines on one exchange this is their net effect.
 
+The panel is read from what the exchange itself records, so it shows
+even when the pipelines do not record executions, and on a row expanded
+the moment the exchange completes. The executions, when they are
+recorded, add why a body was not rewritten (a step that was skipped or
+failed); on an exchange recorded before `original_request` was kept they
+also give the URL before and after. An exchange whose pipelines changed
+nothing it records shows **No changes**.
+
+Every value here is masked, for an Administrator too, and there is no
+**Show value** button: use the one in the exchange's own headers and
+bodies. A header or parameter that is masked both before and after a
+pipeline changed it shows as unchanged.
+
 ### Ignoring a host or domain
 
 In **Record All** mode **Ignore Host** and **Ignore Domain** (the

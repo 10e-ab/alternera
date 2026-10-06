@@ -460,8 +460,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # monitor shows per exchange. It is repeated on every row of a cascade.
   #
   # `summary.steps` is one entry per step: its plugin, its outcome
-  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`) and the
-  # plugin's own summary. A failed step makes the row `success: false` and
+  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), the
+  # plugin's own summary and, for a stored step loaded leniently, the
+  # entries its plugin skipped (`skipped_entries`, `Pipelines.Runner`). A failed step makes the row `success: false` and
   # puts the first failure in `error_message`.
   #
   # Everything but the pipeline's own fields is the same for every row of a
@@ -539,7 +540,12 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   defp step_summary(outcome) do
     base = %{plugin: outcome.plugin, outcome: outcome.outcome, summary: outcome.summary}
-    if outcome.error, do: Map.put(base, :error, outcome.error), else: base
+    base = if outcome.error, do: Map.put(base, :error, outcome.error), else: base
+
+    case outcome do
+      %{skipped_entries: [_ | _] = skipped} -> Map.put(base, :skipped_entries, skipped)
+      _outcome -> base
+    end
   end
 
   defp build_url(request) do
