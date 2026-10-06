@@ -23,7 +23,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   or nil. The chunk must return a string, the new body byte for byte, or
   nothing; a second value, a string, is the message's new `Content-Type`
   (`return json.encode(v), "application/json"`). The body is never decoded for the script: JSON is the
-  script's own business, through `json.decode` and `json.encode`.
+  script's own business, through `json.decode` and `json.encode`, and XML
+  through the `xml` table.
 
   ## JSON in Lua
 
@@ -55,6 +56,16 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     * `map(list, fn)`: an array of `fn(element, index)` over 1..n of
       `list`; an element for which `fn` returns nil is left out.
     * `json.null`, `json.decode(s)`, `json.encode(v)`.
+    * `xml.decode(s)`, `xml.encode(node, opts)`, `xml.element(name, attrs,
+      children)`, `xml.find(node, path)`, `xml.findall(node, path)`,
+      `xml.text(node)`, `xml.attr(node, name)`, `xml.totable(node, opts)`.
+      An element is an object of `name`, `attrs` (an object, attribute
+      order kept like `obj`'s) and `children` (an array of elements and
+      strings), built by `to_lua/3` from `Script.Xml.decode/1`'s tree; the
+      writer, `xml.text` and `xml.totable` read it back with `from_lua/4`
+      (its string budget is the string cap) and hand it to `Script.Xml`.
+      `find` and `findall` walk the tables themselves, so what they return
+      is part of the tree, and a change to it is a change to the tree.
 
   Luerl and the helpers return 64-bit integers and floats as Erlang
   integers and floats, and strings as binaries, so numbers and strings are
@@ -66,6 +77,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias Jason.OrderedObject
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script.Limits
+  alias ReactiveProxy.Plugins.Script.Xml
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
 
@@ -92,6 +104,18 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   # Deeper than this, a table is taken to contain itself.
   @max_depth 512
+
+  # The `xml` table: `Script.Xml` does the parsing and writing.
+  @xml_helpers [
+    {"decode", &__MODULE__.lua_xml_decode/2},
+    {"encode", &__MODULE__.lua_xml_encode/2},
+    {"element", &__MODULE__.lua_xml_element/2},
+    {"find", &__MODULE__.lua_xml_find/2},
+    {"findall", &__MODULE__.lua_xml_findall/2},
+    {"text", &__MODULE__.lua_xml_text/2},
+    {"attr", &__MODULE__.lua_xml_attr/2},
+    {"totable", &__MODULE__.lua_xml_totable/2}
+  ]
 
   @markers :json_markers
   @order :json_order
@@ -148,9 +172,18 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         st
       )
 
+    {xml, st} =
+      Enum.reduce(@xml_helpers, {[], st}, fn {name, fun}, {entries, st} ->
+        {fun, st} = :luerl.encode(fun, st)
+        {[{name, fun} | entries], st}
+      end)
+
+    {xml, st} = :luerl_heap.alloc_table(Enum.reverse(xml), st)
+
     st =
       [
         {"json", json},
+        {"xml", xml},
         {"obj", &__MODULE__.lua_obj/2},
         {"arr", &__MODULE__.lua_arr/2},
         {"map", &__MODULE__.lua_map/2}
@@ -600,6 +633,226 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   def lua_json_encode([], st), do: lua_error("json.encode: expects a value", st)
+
+  ## XML helpers
+
+  @doc false
+  def lua_xml_decode([text | _rest], st) when is_binary(text) do
+    case Xml.decode(text) do
+      {:ok, root} ->
+        {value, st} = to_lua(root, st, :luerl.get_private(@markers, st))
+        {[value], st}
+
+      {:error, message} ->
+        lua_error("xml.decode: " <> message, st)
+    end
+  end
+
+  def lua_xml_decode(_args, st), do: lua_error("xml.decode: expects a string", st)
+
+  @doc false
+  def lua_xml_encode([node | rest], st) do
+    declaration? = truthy?(option(rest, "declaration", "xml.encode", st))
+
+    with {:ok, iodata} <- Xml.encode(read_tree(node, "xml.encode", st), declaration: declaration?),
+         :ok <- Limits.check(:erlang.iolist_size(iodata), st) do
+      {[IO.iodata_to_binary(iodata)], st}
+    else
+      {:error, message} -> lua_error("xml.encode: " <> message, st)
+    end
+  end
+
+  def lua_xml_encode([], st), do: lua_error("xml.encode: expects an element", st)
+
+  @doc false
+  def lua_xml_element([name | rest], st) when is_binary(name) do
+    if not Xml.name?(name), do: lua_error("xml.element: the name is not a valid XML name", st)
+    markers = :luerl.get_private(@markers, st)
+
+    {attrs, st} =
+      case Enum.at(rest, 0) do
+        nil -> new_object(st, markers)
+        {:tref, _index} = attrs -> {attrs, st}
+        _other -> lua_error("xml.element: attrs must be a table or nil", st)
+      end
+
+    {children, st} =
+      case Enum.at(rest, 1) do
+        nil ->
+          {children, st} = :luerl_heap.alloc_table([], st)
+          {children, :luerl_heap.set_metatable(children, markers.array_mt, st)}
+
+        # A table constructor with a nil in it (`{ a, nil, c }`) has a hole,
+        # which only an array-marked table reads past.
+        {:tref, _index} = children ->
+          if :luerl_heap.get_metatable(children, st) == nil,
+            do: {children, :luerl_heap.set_metatable(children, markers.array_mt, st)},
+            else: {children, st}
+
+        _other ->
+          lua_error("xml.element: children must be a table or nil", st)
+      end
+
+    {element, st} =
+      :luerl_heap.alloc_table([{"name", name}, {"attrs", attrs}, {"children", children}], st)
+
+    st = :luerl_heap.set_metatable(element, markers.object_mt, st)
+    orders = :luerl.get_private(@order, st)
+    order = ["name", "attrs", "children"]
+    {[element], :luerl.put_private(@order, Map.put(orders, element, order), st)}
+  end
+
+  def lua_xml_element(_args, st), do: lua_error("xml.element: expects a name (a string)", st)
+
+  defp new_object(st, markers) do
+    {tref, st} = :luerl_heap.alloc_table([], st)
+    st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
+    orders = :luerl.get_private(@order, st)
+    {tref, :luerl.put_private(@order, Map.put(orders, tref, []), st)}
+  end
+
+  @doc false
+  def lua_xml_find(args, st) do
+    case args |> path_matches("xml.find", st) |> Enum.take(1) do
+      [element] -> {[element], st}
+      [] -> {[nil], st}
+    end
+  end
+
+  @doc false
+  def lua_xml_findall(args, st) do
+    markers = :luerl.get_private(@markers, st)
+
+    entries =
+      args
+      |> path_matches("xml.findall", st)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {element, index} -> {index, element} end)
+
+    {tref, st} = :luerl_heap.alloc_table(entries, st)
+    {[tref], :luerl_heap.set_metatable(tref, markers.array_mt, st)}
+  end
+
+  # The elements at a path of child names below the node, lazily, in
+  # document order. The elements are the tables themselves, so a script
+  # that changes one changes the tree.
+  defp path_matches([{:tref, _index} = node, path | _rest], name, st) when is_binary(path) do
+    steps = String.split(path, "/")
+    if Enum.any?(steps, &(&1 == "")), do: lua_error("#{name}: the path has an empty step", st)
+
+    Enum.reduce(steps, [node], fn step, nodes ->
+      Stream.flat_map(nodes, &child_elements(&1, step, st))
+    end)
+  end
+
+  defp path_matches(_args, name, st),
+    do: lua_error("#{name}: expects an element and a path (a string)", st)
+
+  defp child_elements(node, step, st) do
+    case :luerl_heap.raw_get_table_key(node, "children", st) do
+      {:tref, _index} = children ->
+        Stream.unfold(1, fn index ->
+          case :luerl_heap.raw_get_table_key(children, index, st) do
+            nil -> nil
+            child -> {child, index + 1}
+          end
+        end)
+        |> Stream.filter(&named?(&1, step, st))
+
+      _none ->
+        []
+    end
+  end
+
+  defp named?({:tref, _index} = child, step, st) do
+    case :luerl_heap.raw_get_table_key(child, "name", st) do
+      name when is_binary(name) -> step == "*" or name == step
+      _other -> false
+    end
+  end
+
+  defp named?(_text, _step, _st), do: false
+
+  @doc false
+  def lua_xml_text([text | _rest], st) when is_binary(text), do: {[text], st}
+
+  def lua_xml_text([node | _rest], st) do
+    with {:ok, text} <- Xml.text(read_tree(node, "xml.text", st)),
+         :ok <- Limits.check(byte_size(text), st) do
+      {[text], st}
+    else
+      {:error, message} -> lua_error("xml.text: " <> message, st)
+    end
+  end
+
+  def lua_xml_text([], st), do: lua_error("xml.text: expects an element or a string", st)
+
+  @doc false
+  def lua_xml_attr([{:tref, _index} = node, name | _rest], st) when is_binary(name) do
+    markers = :luerl.get_private(@markers, st)
+
+    value =
+      case :luerl_heap.raw_get_table_key(node, "attrs", st) do
+        {:tref, _index} = attrs -> :luerl_heap.raw_get_table_key(attrs, name, st)
+        _none -> nil
+      end
+
+    {[if(value == markers.null, do: nil, else: value)], st}
+  end
+
+  def lua_xml_attr(_args, st),
+    do: lua_error("xml.attr: expects an element and a name (a string)", st)
+
+  @doc false
+  def lua_xml_totable([node | rest], st) do
+    arrays =
+      case option(rest, "arrays", "xml.totable", st) do
+        nil -> []
+        {:tref, _index} = arrays -> arrays |> read_tree("xml.totable", st) |> names(st)
+        _other -> lua_error("xml.totable: arrays must be a table of names", st)
+      end
+
+    case Xml.totable(read_tree(node, "xml.totable", st), arrays: arrays) do
+      {:ok, json} ->
+        {value, st} = to_lua(json, st, :luerl.get_private(@markers, st))
+        {[value], st}
+
+      {:error, message} ->
+        lua_error("xml.totable: " <> message, st)
+    end
+  end
+
+  def lua_xml_totable([], st), do: lua_error("xml.totable: expects an element", st)
+
+  defp names(list, st) when is_list(list) do
+    if Enum.all?(list, &is_binary/1),
+      do: list,
+      else: lua_error("xml.totable: arrays must be a table of names", st)
+  end
+
+  defp names(%OrderedObject{values: []}, _st), do: []
+  defp names(_other, st), do: lua_error("xml.totable: arrays must be a table of names", st)
+
+  # The value of `key` in the options table, the argument after the node.
+  defp option([], _key, _name, _st), do: nil
+  defp option([nil | _rest], _key, _name, _st), do: nil
+
+  defp option([{:tref, _index} = opts | _rest], key, _name, st),
+    do: :luerl_heap.raw_get_table_key(opts, key, st)
+
+  defp option(_rest, _key, name, st), do: lua_error("#{name}: options must be a table", st)
+
+  defp truthy?(value), do: value not in [nil, false]
+
+  # A Lua value read the way `json.encode` reads it: tables as ordered
+  # objects and lists, strings counted against the string cap.
+  defp read_tree(value, name, st) do
+    from_lua(value, st, :luerl.get_private(@markers, st), Limits.cap(st))
+  rescue
+    error in [ArgumentError] -> lua_error("#{name}: #{Exception.message(error)}", st)
+  catch
+    {:too_large, cap} -> lua_error("#{name}: the tree holds over #{cap} bytes of text", st)
+  end
 
   @doc false
   def lua_null_tostring(_args, st), do: {["null"], st}

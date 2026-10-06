@@ -214,6 +214,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
           For JSON, decode with <code class="font-mono">json.decode(body)</code>
           and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
         </p>
+        <p>
+          For XML, <code class="font-mono">xml.decode(body)</code>
+          gives an element tree (<code class="font-mono">name</code>, <code class="font-mono">attrs</code>, <code class="font-mono">children</code>) and
+          <code class="font-mono">xml.encode(tree)</code>
+          writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
+          <code class="font-mono">xml.element</code>
+          and <code class="font-mono">xml.totable</code>
+          (for JSON) work on it.
+        </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-3">

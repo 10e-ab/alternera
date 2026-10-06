@@ -32,6 +32,12 @@ defmodule ReactiveProxy.Plugins.Script do
   The helpers and the JSON ↔ Lua mapping are `Script.Lua`'s; the settings
   are checked by `Script.Settings`.
 
+  XML is the script's business too: `xml.decode(body)` parses it into an
+  element tree (`{name, attrs, children}`, with no DTD, no entities and
+  nothing fetched), `xml.encode(tree)` writes it back, and `xml.find`,
+  `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`
+  (to a JSON-friendly table) work on it; `Script.Xml` parses and writes.
+
   Every call runs in a process of its own with a heap limit and a 1 s
   wall-clock limit (`Script.Sandbox`), from a state prepared once per
   script and cached (`Script.Cache`). What a limit or an error stops is a
@@ -49,7 +55,7 @@ defmodule ReactiveProxy.Plugins.Script do
     id: "script",
     name: "Script",
     description:
-      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON or any other body.",
+      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body.",
     feature: nil
 
   require Logger
@@ -99,7 +105,7 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. The body is the global `body` (a string) and its Content-Type the global `content_type` (or nil). The script returns the new body as a string, or nil to leave it unchanged; any other result fails the step. A second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays. JSON goes through `json.decode(body)` and `json.encode(value)`. Each call has a 1 s and a memory limit. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. The body is the global `body` (a string) and its Content-Type the global `content_type` (or nil). The script returns the new body as a string, or nil to leave it unchanged; any other result fails the step. A second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays. JSON goes through `json.decode(body)` and `json.encode(value)`, XML through `xml.decode(body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. Each call has a 1 s and a memory limit. Without a source the step does nothing."
       }
     ]
   end

@@ -389,7 +389,8 @@ A **Script** step hands the body of the request or of the response to a
 script in Lua as a string, and sends on the string the script returns.
 It is for what Transform's actions cannot express: renaming and
 projecting fields, conditions, computed values, filtering, reshaping by
-data, and edits to a body that is not JSON at all (text, a form, CSV).
+data, and edits to a body that is not JSON at all (XML, text, a form,
+CSV).
 
 ```json
 {"plugin": "script", "settings": {"direction": "response", "language": "lua",
@@ -483,16 +484,6 @@ end)
 return json.encode(rows), "application/json"
 ```
 
-An XML body's `<price>` elements collected into JSON:
-
-```
-local prices = {}
-string.gsub(body, "<price>([^<]*)</price>", function(price)
-  prices[#prices + 1] = price
-end)
-return json.encode(obj("prices", prices)), "application/json"
-```
-
 ### JSON in a script
 
 `json.decode(body)` turns a JSON body into Lua values, and
@@ -562,6 +553,126 @@ return json.encode(map(payload.resultSet1, function(item)
 end))
 ```
 
+### XML in a script
+
+`xml.decode(body)` parses an XML body into an element tree, and
+`xml.encode(tree)` writes one back as the string to return. An element
+is a table of three fields:
+
+| Field | Holds |
+|-------|-------|
+| `name` | The element's name as written, prefix included: `"order"`, `"soap:Envelope"` |
+| `attrs` | The attributes, name to value, in the document's order (like `obj`) |
+| `children` | The child elements and the text between them, in document order; text is a string |
+
+```
+<order id="7"><item sku="a">2</item>
+</order>
+```
+
+decodes to an `order` element whose `attrs` are `id = "7"` and whose
+`children` are the `item` element and the string `"\n"`. Whitespace
+between elements is text like any other, kept so the document comes back
+as it was. Namespaces are not resolved: `xmlns` and `xmlns:x` are
+attributes like the others. `xml.decode` answers the root element; the
+XML declaration is not part of the tree.
+
+| Helper | Purpose |
+|--------|---------|
+| `xml.decode(s)` | An XML string to its root element |
+| `xml.encode(node)`, `xml.encode(node, {declaration = true})` | An element to an XML string; with `declaration`, it starts with `<?xml version="1.0" encoding="UTF-8"?>` and a line break |
+| `xml.element(name, attrs, children)` | A new element; `attrs` is an `obj(...)` or `nil`, `children` a table or `nil` |
+| `xml.find(node, "a/b")` | The first element at that path of child names below `node`, or `nil`; `*` matches any name |
+| `xml.findall(node, "a/*")` | All the elements at that path, as an array |
+| `xml.text(node)` | The element's text, its descendants' included, concatenated |
+| `xml.attr(node, name)` | The attribute's value, or `nil` |
+| `xml.totable(node)`, `xml.totable(node, {arrays = {"item"}})` | The element as a table for `json.encode` (below) |
+
+The elements `xml.find` and `xml.findall` return are part of the tree:
+change one and `xml.encode` writes the change. An order's `id` changed,
+its total replaced, and an element added:
+
+```
+local input = xml.decode(body)
+input.attrs.id = "8"
+local total = xml.find(input, "total")
+total.children = { "6" }
+table.insert(input.children, xml.element("note", obj("lang", "en"), { "thanks" }))
+return xml.encode(input)
+```
+
+An attribute set to `nil` or `json.null` is left out, and numbers are
+written as text. In `children`, a `nil` or an empty string is left out,
+and an array, such as the one `map` returns, is spliced in where it
+stands, so `{ title, map(rows, fn) }` writes the title and then each row. A plain table works as an element too
+(`{ name = "a", children = { "x" } }`), but its attributes come out in
+Lua's order; use `obj` to choose it.
+
+`xml.totable` turns an element into a table `json.encode` writes, so an
+XML response can be served as JSON:
+
+```
+local input = xml.decode(body)
+return json.encode(xml.totable(input)), "application/json"
+```
+
+The rules, applied to every element:
+
+- The result is `{ [root name] = value }`.
+- An element with no attributes and no child elements is its text
+  (`""` when empty): `<total>5</total>` is `"total": "5"`.
+- Any other element is an object: each attribute as `"@name"`, then
+  `"#text"` with its text when that is not only whitespace, then each
+  child element's name with its value, names in the order they first
+  appear.
+- A name that appears once is one value; a name that appears more than
+  once is an array. So one `<item>` gives an object where two give an
+  array; list the names that must always be arrays in `arrays`
+  (`xml.totable(input, {arrays = {"item"}})`).
+- Mixed content, text with elements between it, puts all its text in
+  `"#text"` and loses where the elements stood.
+
+```
+<order id="7"><item sku="a">2</item><item sku="b">3</item><total>5</total></order>
+```
+
+becomes
+
+```
+{"order":{"@id":"7","item":[{"@sku":"a","#text":"2"},{"@sku":"b","#text":"3"}],"total":"5"}}
+```
+
+`xml.encode(xml.decode(body))` gives the body back byte for byte when
+it is written the way `xml.encode` writes, and otherwise normalises it:
+
+- The XML declaration is gone; `{declaration = true}` writes the
+  standard one.
+- Comments and processing instructions are dropped.
+- A CDATA section becomes escaped text: `<![CDATA[<b>]]>` is written
+  `&lt;b&gt;`.
+- An empty element is written `<a/>`, `<a></a>` included; attributes are
+  double-quoted; spaces inside tags are dropped.
+- Text escapes `&`, `<` and `>`, so `x > y` is written `x &gt; y`;
+  attribute values escape `&`, `<`, `>`, `"`, tab and line breaks
+  (`&#9;`, `&#10;`). Character references (`&#65;`) are written as the
+  character.
+- XML turns a line break in an attribute value into a space and
+  `\r\n` in text into a line feed, before the script sees either.
+- Namespace declarations come first among an element's attributes.
+- Whitespace before and after the root element is dropped.
+- Whatever the document's encoding, the strings, and so the output, are
+  UTF-8.
+
+`xml.decode` refuses a document with a `DOCTYPE`: no DTD is read, no
+entity is declared or expanded, and nothing is fetched, so a document
+that names a file or a URL, or expands an entity a billion times, is a
+Lua error rather than a risk. So is a document that is not well-formed
+(the error names its line, never its content), one with content after
+the root element, and one nested deeper than 256 elements. As with
+`json.decode`, a step that sees other bodies too can call it under
+`pcall`. `xml.encode` raises an error for a name that is not an XML name
+and for text with characters XML cannot hold.
+
 ### Limits and failures
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
@@ -576,7 +687,7 @@ gone in the next. A call has limits:
 - **Memory**: sixteen machine words per byte of the body, at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
-  `json.encode`) that would build a string larger than a quarter of that
+  `json.encode`, `xml.encode`) that would build a string larger than a quarter of that
   stops with an error before it starts, and so does a returned string
   that large. The body itself counts once against the limit, and the
   string limit is at least 32 times the body, so `body` and a result
@@ -599,17 +710,70 @@ get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
 and neither does the script, so there is no input to build from). For a
-JSON object or array the script decodes the body into a `local payload`,
-has an `obj(...)` per object, keys in the input's order, and a
-`map(...)` per array of objects, and returns it through `json.encode`,
-so that as written it returns its input unchanged and every field is
-there to rename, drop or compute. Only key names go into it, never
-values. A key that is not a Lua name is read with brackets
-(`payload["temperature 2m"]`), and each nested object is read once into
-a `local` with `or {}`, so a body without it gives nulls rather than an
-error. For any other input (text, a form, bytes that are not text, JSON
-with no object in it) the script is `return body`, which sends it on as
-it is, and so it is when there is no input body at all.
+JSON object or array the script decodes the body into `local input`,
+builds `local output` with an `obj(...)` per object, keys in the input's
+order, and a `map(...)` per array of objects, and returns it through
+`json.encode` with the incoming `content_type`, so that as written it
+returns its input unchanged and every field is there to rename, drop or
+compute. Only key names go into it, never values. A key that is not a
+Lua name is read with brackets (`input["temperature 2m"]`), and each
+nested object is read once into a `local` with `or {}`, so a body
+without it gives nulls rather than an error.
+
+For an XML input the script decodes it with `xml.decode` and rebuilds
+the document's structure with `xml.element`, element names and
+attribute names only, never text or values, and returns
+`xml.encode(output)` with the incoming `content_type`:
+
+```
+<order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
+```
+
+gives
+
+```
+local input = xml.decode(body)
+local customer = xml.find(input, "customer")
+
+local output = xml.element("order", obj("id", xml.attr(input, "id")), {
+  customer and xml.element("customer", nil, { xml.text(customer) }),
+  map(xml.findall(input, "item"), function(item)
+    return xml.element("item", obj("sku", xml.attr(item, "sku")), { xml.text(item) })
+  end)
+})
+
+return xml.encode(output), content_type
+```
+
+- Attributes are `obj(...)` of `xml.attr` reads, in the document's
+  order, namespace declarations included.
+- An element with text gets `{ xml.text(element) }`; an empty one no
+  children.
+- A child element that appears once is read into a `local` and written
+  as `customer and xml.element(...)`, so a body without it leaves it out
+  rather than raising an error.
+- Same-named elements side by side are a `map` over
+  `xml.findall`, covering every attribute and child any of them has. The
+  array `map` returns is spliced into the children where it stands, and
+  a `nil` child is left out.
+- An element whose children cannot be rebuilt in their order, text among
+  its elements, or a name repeated apart (`<a/><b/><a/>`), copies them as
+  they are (`p.children`), with a comment saying why.
+- `{declaration = true}` is passed when the input starts with an XML
+  declaration.
+
+As written, the script returns the input as `xml.encode` writes it (see
+[the normalisations](#xml-in-a-script)), with the whitespace between the
+elements it rebuilds dropped: indentation goes, text inside an element
+stays, and an element whose children are copied keeps its whitespace.
+Elements one `map` rebuilds share one attribute list, so their
+attributes come in the order first seen. A document whose script would
+be over the 64 KiB a step takes gets `local output = input` instead,
+which returns the tree as it is. An input that is not XML, or has a
+`DOCTYPE`, gets `return body`. For any other input (text, a form,
+bytes that are not text, JSON with no object in it) the script is
+`return body`, which sends it on as it is, and so it is when there is
+no input body at all.
 
 **Generate from step input**, beside the language, builds that script
 again from the step's input as the steps before it are now; it asks

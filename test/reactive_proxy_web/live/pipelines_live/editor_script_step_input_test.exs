@@ -153,4 +153,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     assert source(view, 1) =~ ~s("qty", input.qty)
     assert source(view, 1) =~ ~s("customer", obj()
   end
+
+  test "Generate on an XML step input gives the XML starter", ctx do
+    xml = ~s(<order id="7"><item>2</item><total>5</total></order>)
+
+    exchange =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        method: "POST",
+        url: "https://script.example.com/orders",
+        status_code: 200,
+        request_headers: %{"content-type" => "application/xml"},
+        response_headers: %{"content-type" => "application/xml"},
+        request_text_body: xml,
+        request_content_type: "application/xml",
+        response_text_body: xml,
+        response_content_type: "application/xml",
+        client_ip: "127.0.0.1",
+        requested_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    view = add_script(ctx.conn, pipeline(ctx.tenant, exchange, []))
+
+    starter = """
+    local input = xml.decode(body)
+    local item = xml.find(input, "item")
+    local total = xml.find(input, "total")
+
+    local output = xml.element("order", obj("id", xml.attr(input, "id")), {
+      item and xml.element("item", nil, { xml.text(item) }),
+      total and xml.element("total", nil, { xml.text(total) })
+    })
+
+    return xml.encode(output), content_type
+    """
+
+    assert source(view, 0) == starter
+
+    name = "pipeline-step-0-source"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "return 1\n"})
+    view |> element("#pipeline-step-0-generate") |> render_click()
+    assert source(view, 0) == starter
+  end
 end

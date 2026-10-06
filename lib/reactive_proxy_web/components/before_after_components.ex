@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.XmlFormatter
 
   # How much of a body is shown; the rest is cut with a note.
   @body_display_max 16_384
@@ -376,8 +377,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       if text_body?(body.before) and text_body?(body.after),
         do: Map.get(body, :content_type)
 
-    body.before
-    |> ResponseDiffer.diff_bodies(body.after, content_type)
+    {before, after_body, content_type} = comparable(body.before, body.after, content_type)
+
+    before
+    |> ResponseDiffer.diff_bodies(after_body, content_type)
     |> String.split("\n")
     |> Enum.map_reduce(false, fn line, cut? ->
       if String.length(line) > max,
@@ -386,6 +389,26 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     end)
     |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
   end
+
+  # XML on both sides is diffed as the panes show it, pretty-printed one
+  # element per line (`XmlFormatter`, which drops comments and writes its
+  # own declaration): a raw line diff of an indented body against the
+  # compact XML a script writes marks every line changed. Anything else, or
+  # XML that does not parse, is diffed as it is.
+  defp comparable(before, after_body, content_type) do
+    with true <- xml?(content_type, before) and xml?(content_type, after_body),
+         {:ok, pretty_before} <- XmlFormatter.prettify_xml(before),
+         {:ok, pretty_after} <- XmlFormatter.prettify_xml(after_body) do
+      {pretty_before, pretty_after, "text/plain"}
+    else
+      _not_xml -> {before, after_body, content_type}
+    end
+  end
+
+  defp xml?(content_type, body) when is_binary(body),
+    do: XmlFormatter.xml_content?(content_type || "", body)
+
+  defp xml?(_content_type, _body), do: false
 
   defp body_display_max, do: @body_display_max
 

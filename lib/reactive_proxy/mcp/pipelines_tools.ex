@@ -162,7 +162,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         empty, over 256 bytes) fails the step.
         Helpers: obj(k1, v1, ...) (ordered
         object, nil is null), arr(...), map(list, fn) (nil drops the element),
-        json.null, json.decode, json.encode. Limits: 1 s and a memory cap per call;
+        json.null, json.decode, json.encode. XML: xml.decode(s) gives an
+        element {name, attrs, children} (attrs ordered, children elements and
+        strings; a DOCTYPE is refused), xml.encode(node[, {declaration = true}]),
+        xml.element(name, attrs, children), xml.find(node, "a/b") and
+        xml.findall(node, "a/*") (child-name paths), xml.text(node),
+        xml.attr(node, name), xml.totable(node[, {arrays = {"item"}}]) (for
+        JSON: "@attr", "#text", repeated names as arrays).
+        Limits: 1 s and a memory cap per call;
         a script stopped by either, or that errors, leaves the body as it was.
       - configuration: replaces tenant settings for matched requests.
         settings: {"retry_policy": "disabled|safe|idempotent|all_methods",

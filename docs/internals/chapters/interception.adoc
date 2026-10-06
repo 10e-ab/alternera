@@ -1065,8 +1065,8 @@ Both run in a body phase on the decoded body the codec holds within
 a Script's `json.decode` decodes what the script hands it, with
 `Jason.decode(body, objects: :ordered_objects)` (Map skips a body that
 does not decode; `json.decode` raises a Lua error): objects stay
-`Jason.OrderedObject`, which keeps key order and a key that appears twice
-(what XML will need), and decoding into ordered objects is faster than
+`Jason.OrderedObject`, which keeps key order and a key that appears twice,
+and decoding into ordered objects is faster than
 into maps. `Plugins.JsonPath` holds what they share with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
@@ -1125,7 +1125,7 @@ globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
 `string.dump` goes with the `string` table every string's metatable
 points at); `string.rep`, `string.format`, `string.gsub` and
 `table.concat` replaced by `Script.Limits`; the helpers `obj`, `arr`,
-`map` and the `json` table; and the chunk loaded. A Luerl state is an
+`map` and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
 immutable term. Every call copies the prepared one out of the table,
 runs on the copy and drops what it leaves, so a global one call sets is
 not there for the next, and one tenant's data is never in another's state.
@@ -1146,6 +1146,37 @@ null. A function, userdata or a boolean key cannot be JSON and is a Lua
 error in `json.encode`; a table nested deeper than 512 levels is taken
 to contain itself. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`.
+
+`xml.decode` (`Script.Lua.lua_xml_decode/2`) parses with
+`Plugins.Script.Xml.decode/1`, which drives `:xmerl_sax_parser.stream/2`
+with an event function and builds the element tree from the events: an
+element is a `Jason.OrderedObject` of `name`, `attrs` (an ordered object)
+and `children` (a list of elements and strings), the shape
+`json.decode` hands `to_lua/3`, which turns it into marked, ordered Lua
+tables the same way. `:xmerl_scan` is not used: it makes every name an
+atom, and atoms are never collected. The SAX parser hands names and
+text over as character lists, which become UTF-8 binaries, so a
+document creates no atom whatever it holds. As in `ReactiveProxy.SafeXml`
+(<<body-matching>>), the parser gets `external_entities: :none` and
+`:disallow_entities`, and the event function throws `{:refused,
+:doctype}` on `startDTD` or `endDTD`, so nothing is fetched and no entity
+is declared or expanded; it also throws on an element 257 levels deep
+(the cap, 256, keeps a decoded tree inside the 512 levels `from_lua/4`
+reads). Character data, ignorable whitespace and CDATA between two tags
+are merged into one string, whitespace-only text included; comments and
+processing instructions are dropped; the namespace declarations, which
+the SAX parser reports as `startPrefixMapping` events rather than
+attributes, are put back as `xmlns` attributes ahead of the others.
+Anything but whitespace after the root is refused. An error message
+carries the parser's line, never its reason, which can quote the
+document. `xml.encode`, `xml.text` and `xml.totable` read their argument
+with `from_lua/4`, its string budget the string cap, and hand the ordered
+objects to `Script.Xml`, which checks names against the XML `Name`
+production and text for characters XML forbids, and escapes as it
+writes; `xml.encode` checks its result against the cap like
+`json.encode`. `xml.find` and `xml.findall` walk the Luerl tables with
+`:luerl_heap.raw_get_table_key/3`, lazily, so `find` stops at the first
+match and both return the tables themselves.
 
 `Script.Sandbox.run/5` runs each call in a process of its own, spawned
 with:
@@ -1216,8 +1247,9 @@ exists as a separate, code-free plugin.
 
 `Plugins.Script.Starter.from_body/1` writes the starter script the editor
 offers. For a JSON object or array it is `from_json/1`'s: a chunk that
-decodes the body into `local payload = json.decode(body)`, rebuilds it
-and returns `json.encode(…)` of the rebuild, so a sample body comes back
+decodes the body into `local input = json.decode(body)`, rebuilds it into
+`local output` and returns `json.encode(output), content_type`, so a
+sample body comes back
 unchanged, built from its shape alone (key names, never values). An
 object is `obj(...)` with its keys in
 order; a key that is not a Lua name is read with brackets and every key is
@@ -1226,13 +1258,38 @@ into a `local … = parent.key or {}` at the top of its scope, so a body
 without it gives nulls instead of a Lua error; an array of objects is
 `map(list or {}, function(item) … end)` over the union of its elements'
 keys, first seen first; anything else is read as it is, and a body with
-no object to spell out is `return body`. `body`, `payload`,
-`content_type` and the helpers' names are reserved, so no generated
-local takes them. `from_json/1` answers
+no object to spell out is `return body`. `body`, `input`, `output`,
+`payload`, `content_type` and the helpers' names (`xml` included) are
+reserved, so no generated local takes them. `from_json/1` answers
 `:error` for a body that is not a JSON object or array, or a script over
-the 64 KiB source limit; `from_body/1` then answers `return body`, the
-pass-through, for any body that is not empty, and `:error` only for an
-empty one. `return body` is also `default_source/0`, the source of a step
+the 64 KiB source limit; `from_body/1` then tries `from_xml/1`. A body
+`Script.Xml.decode/1` parses gets a chunk that rebuilds its structure.
+`from_xml/1` first works out a shape for the root and, recursively, for
+the children of each name across all the elements one expression will
+spell: the union of their attribute names, first seen first, and a kind,
+`:empty`, `:text` (text, no child elements), `{:elements, groups}` (only
+whitespace text, each name's children side by side, `:one` or `:many`
+per name) or `{:copy, why}` (text among the elements, a name repeated
+apart, children in an order the union cannot keep, or text in some and
+elements in others). It then renders `xml.element(name, attrs,
+children)`: attributes as `obj` of `xml.attr` reads; `{ xml.text(x) }`
+for text; `x.children` under a comment for a copy; for elements a table
+of children, where a `:one` child is a local at the top of its scope,
+`local x = xml.find(parent, "x")` (`parent and …` when the parent is
+itself such a local), written as `x and xml.element(…)`, and a `:many`
+child is `map(xml.findall(parent, "x"), function(item) … end)`, its
+array spliced in by `Script.Xml.encode/2`, which also drops nil and
+empty children; `Script.Lua.lua_xml_element/2` marks an unmarked
+children table as an array, so the holes a nil child leaves in `{ a,
+nil, c }` read as nils rather than turning it into an object.
+`{declaration = true}` is added when the body starts with an XML
+declaration. As written the script returns `xml.encode` of the input's
+tree without the whitespace-only text of the elements it spells out
+(copied ones keep theirs), which the starter tests check through
+`Script.run/4`. A script over 64 KiB becomes `local output = input`,
+and a body that is not XML falls through to the next rule. Everything
+else that is not empty gets
+`return body`, the pass-through, and only an empty body is `:error`. `return body` is also `default_source/0`, the source of a step
 added without a sample: it leaves every byte as it was.
 
 The sample is the step's input: `Pipelines.Preview.step_input/4` runs
