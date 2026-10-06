@@ -134,18 +134,20 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 class={[
                   "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-center sm:px-6 sm:text-left",
                   if(@has_title, do: "pt-4", else: "pt-8 sm:pt-6"),
-                  if(@actions != [], do: "pb-20", else: "pb-4")
+                  if(@actions != [], do: "pb-28 sm:pb-20", else: "pb-4")
                 ]}
               >
                 {render_slot(@body)}
               </div>
               <%!-- The actions float over the bottom-right corner of the body
-                   instead of taking a full-width footer row; the body's pb-20
-                   lets its last line scroll clear of them. --%>
+                   instead of taking a full-width footer row. They wrap rather
+                   than overflow the panel; the body's bottom padding lets its
+                   last line scroll clear of one row on a wide screen and of
+                   two on a phone, where three or four buttons wrap. --%>
               <div
                 :if={@actions != []}
                 id={"#{@id}-actions"}
-                class="absolute bottom-3 right-6 z-10 flex flex-row-reverse items-center gap-3 rounded-lg bg-white/90 p-2 shadow-lg ring-1 ring-gray-900/10 backdrop-blur-sm dark:bg-gray-800/90 dark:ring-white/10"
+                class="absolute bottom-3 right-6 z-10 flex max-w-[calc(100%-3rem)] flex-row-reverse flex-wrap items-center gap-3 rounded-lg bg-white/90 p-2 shadow-lg ring-1 ring-gray-900/10 backdrop-blur-sm dark:bg-gray-800/90 dark:ring-white/10"
               >
                 {render_slot(@actions)}
               </div>

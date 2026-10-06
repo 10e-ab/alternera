@@ -84,8 +84,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalLayoutTest do
     refute present?(doc, "#m-body #m-actions")
     assert "absolute" in classes(doc, "#m-actions")
     assert "bottom-3" in classes(doc, "#m-actions")
+    # the buttons wrap inside the panel instead of overflowing it
+    assert "flex-wrap" in classes(doc, "#m-actions")
+    assert "max-w-[calc(100%-3rem)]" in classes(doc, "#m-actions")
     # room for the body's last line to scroll clear of the buttons
-    assert "pb-20" in classes(doc, "#m-body")
+    assert "pb-28" in classes(doc, "#m-body")
+    assert "sm:pb-20" in classes(doc, "#m-body")
   end
 
   test "the title sits above the body, outside it" do
@@ -107,7 +111,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalLayoutTest do
     doc = render_without_actions()
 
     refute present?(doc, "#m-actions")
-    refute "pb-20" in classes(doc, "#m-body")
+    refute "pb-28" in classes(doc, "#m-body")
     assert present?(doc, "#m-body p")
   end
 end
