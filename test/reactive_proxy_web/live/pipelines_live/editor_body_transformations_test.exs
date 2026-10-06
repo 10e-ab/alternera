@@ -281,7 +281,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
       for index <- [0, 1] do
         refute has_element?(view, "#pipeline-step-#{index}-body-transformation-off-note")
-        refute has_element?(view, "#pipeline-step-#{index}-body-transformation-cost-note")
       end
     end
 
@@ -304,8 +303,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
                view,
                "#pipeline-step-1-body-transformation-off-note a#pipeline-step-1-body-transformation-settings-link[href='/tenants/#{tenant.id}?tenants_tab=settings']"
              )
-
-      refute has_element?(view, "#pipeline-step-1-body-transformation-cost-note")
     end
 
     test "is shown once, under the first Transform step with an action", %{
@@ -313,17 +310,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{"request" => [@append], "response" => [@append]})
-
-      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
-
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-step-0-body-transformation-cost-note")
-      refute has_element?(view, "#pipeline-step-1-body-transformation-cost-note")
+      assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      refute has_element?(view, "#pipeline-step-1-body-transformation-off-note")
 
       # Without the first step's action, the second step carries it.
       view |> element("#pipeline-step-0-remove") |> render_click()
-      assert has_element?(view, "#pipeline-step-0-body-transformation-cost-note")
+      assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
     end
 
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
@@ -335,28 +329,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
     end
 
-    test "with body transformations on, says what it costs, shows the cap and the exceptions", %{
-      conn: conn,
-      tenant: tenant
-    } do
+    test "with body transformations on, shows no note", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{"request" => [@append]})
 
       # The cache entry is what the editor reads; write it last, after every
       # other write of the setup.
-      update_tenant_and_sync(tenant, %{
-        body_transformations_enabled: true,
-        body_inspect_max_bytes: 2_097_152
-      })
+      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      note = view |> element("#pipeline-step-0-body-transformation-cost-note") |> render()
-      assert note =~ "2 MB"
-      assert note =~ "re-compresses"
-      assert note =~ "The upstream gets nothing until the whole body has arrived"
-      assert note =~ "206"
-      assert note =~ "text/event-stream"
       refute has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      refute render(view) =~ "holds it in memory"
     end
   end
 

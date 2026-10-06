@@ -110,9 +110,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
       # Read on every update: the note under the list follows the tenant
-      # setting, and both reads are settings-cache lookups.
+      # setting, a settings-cache lookup.
       |> assign(:body_transformations_enabled, Settings.body_transformations_enabled?(tenant_id))
-      |> assign(:body_inspect_max_bytes, Settings.get_body_inspect_max_bytes(tenant_id))
 
     {:ok, socket}
   end
@@ -766,7 +765,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         side={@side}
         transformations={@rows}
         enabled={@body_transformations_enabled}
-        max_bytes={@body_inspect_max_bytes}
         tenant_id={@tenant_id}
       />
 
@@ -1179,33 +1177,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp body_value_placeholder("replace"), do: "The new body"
   defp body_value_placeholder(_action), do: "Text"
 
-  # The cap as the note shows it: megabytes once it reaches one (the default
-  # 1,048,576 reads "1 MB"), kilobytes below that.
-  defp format_size(bytes) when is_integer(bytes) and bytes >= 1_048_576 do
-    if rem(bytes, 1_048_576) == 0,
-      do: "#{div(bytes, 1_048_576)} MB",
-      else: "#{:erlang.float_to_binary(bytes / 1_048_576, decimals: 1)} MB"
-  end
-
-  defp format_size(bytes) when is_integer(bytes) and rem(bytes, 1024) == 0,
-    do: "#{div(bytes, 1024)} KB"
-
-  defp format_size(bytes) when is_integer(bytes),
-    do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
-
   @doc """
-  The one note under a Transform step's list when the step has a body
-  transformation: that it is skipped while the tenant has
-  body transformations off, or what applying it costs, and which bodies go
-  through untouched, while it is on. Renders nothing without a body
-  transformation. Every DOM id starts with `id_prefix`
+  The note under a Transform step's list when the step has a body
+  transformation and the tenant has body transformations off: that it is
+  skipped, with a link to the setting. Renders nothing otherwise. Every DOM id starts with `id_prefix`
   (`pipeline-step-<index>`); `side` is `"request"` or `"response"`.
   """
   attr :id_prefix, :string, required: true
   attr :side, :string, required: true
   attr :transformations, :list, required: true
   attr :enabled, :boolean, required: true
-  attr :max_bytes, :integer, required: true
   attr :tenant_id, :string, default: nil
 
   def body_transformation_note(assigns) do
@@ -1247,31 +1228,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
             </.link>
             <span :if={!@tenant_id}>Allow body transformations</span>
             in the tenant's Proxy Settings to apply them.
-          </p>
-        </div>
-      </div>
-    </div>
-    <div
-      :if={@body? and @enabled}
-      id={"#{@id_prefix}-body-transformation-cost-note"}
-      data-note="body-transformation-cost"
-      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
-    >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
-        </div>
-        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
-          <p>
-            To transform a body the proxy holds it in memory, up to the tenant's body inspection cap ({format_size(
-              @max_bytes
-            )}), decodes it, rewrites it and re-compresses it with its original coding before sending it on with a new Content-Length.
-          </p>
-          <p>
-            {if @side == "request", do: "The upstream", else: "The client"} gets nothing until the whole body has arrived, for every exchange this pipeline applies to.
-          </p>
-          <p>
-            Forwarded untouched: a body over the cap, a coding the proxy cannot decode, a request without a body, a 206 partial response, a HEAD, 204 or 304 response, and a text/event-stream response.
           </p>
         </div>
       </div>

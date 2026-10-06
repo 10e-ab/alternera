@@ -1637,9 +1637,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # The one step that carries the note on what body transformation costs
-  # (or that it is off): the first enabled Transform step with an action
-  # (a disabled one does not hold a body). The note is the same for every
+  # The one step that carries the note that body transformations are off
+  # for the tenant: the first enabled Transform step with an action (a
+  # disabled one does not hold a body). The note is the same for every
   # Transform step, so it is shown once.
   defp body_note_index(steps) do
     Enum.find_index(steps, fn step ->
