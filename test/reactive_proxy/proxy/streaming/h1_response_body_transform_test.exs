@@ -308,6 +308,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     refute "x-env" in original_names
   end
 
+  # `H1Connection` lowercases the parsed response header names; the
+  # recording keeps the names as the upstream sent them.
+  test "the recorded response headers keep the upstream's casing", %{tenant: tenant} do
+    exchange(tenant, upstream_response(~s({"a":1}), "X-Custom-Header: yes\r\n"))
+
+    {headers, nil} = await_response_heads(tenant.id)
+    assert headers["X-Custom-Header"] == "yes"
+    assert headers["Content-Type"] == "application/json"
+    refute Map.has_key?(headers, "x-custom-header")
+    refute Map.has_key?(headers, "content-type")
+  end
+
+  test "a response a step changed records both heads in the upstream's casing", %{
+    tenant: tenant
+  } do
+    create_pipeline(tenant, [path_condition("/orders")], [
+      %{"type" => "headers", "set" => %{"X-Env" => "staging"}}
+    ])
+
+    exchange(tenant, upstream_response(~s({"a":1}), "X-Custom-Header: yes\r\n"))
+
+    {headers, %{"headers" => original}} = await_response_heads(tenant.id)
+
+    for recorded <- [headers, original] do
+      assert recorded["X-Custom-Header"] == "yes"
+      assert recorded["Content-Type"] == "application/json"
+      refute Map.has_key?(recorded, "x-custom-header")
+    end
+
+    # A header the step added carries the transformer's (downcased) name.
+    assert headers["x-env"] == "staging"
+  end
+
   test "a response no step changed has no original headers", %{tenant: tenant} do
     exchange(tenant, upstream_response(~s({"a":1})))
     assert {_headers, nil} = await_response_heads(tenant.id)

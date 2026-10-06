@@ -955,6 +955,12 @@ the returned ones, and the recorder stores them in
 `http_exchanges.original_response` as `"headers"`; nil when no step
 changed the response head. The status is not kept, because no step
 changes it. `MaskApiResults` masks its headers on API reads.
+`H1Connection` hands the H1 pool forwarder the upstream's header list with
+names lower-cased; `recv_phase/4` keeps a map of the names as the raw head
+spells them (`response_header_case_map/1`), and both the recorded response
+headers and `original_response` take each name the upstream sent back from
+it (`restore_response_header_case/2`). A header a step added keeps the
+transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
 [[body-rewrite-outcomes]]
 A body is forwarded untouched when it is over the cap or the
