@@ -336,7 +336,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       rule_target = start_h1_upstream("https-rule-body")
       on_exit(fn -> :gen_tcp.close(rule_target.listener) end)
 
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "https requests only",
         host_pattern: ctx.host_a,
@@ -349,7 +349,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
         ]
       })
 
-      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
       %{rule_target: rule_target}
     end
 

@@ -226,7 +226,9 @@ defmodule ReactiveProxyWeb.CreatePipelineFromExchangeTest do
       view = open_monitor_row(log_in_user(ctx.conn, user), ctx.exchange)
       assert has_element?(view, menu_item(ctx.exchange))
 
-      MaskingFixtures.set_role(user, ctx.tenant, "log_viewer")
+      # Unannounced: the broadcast would reload the page (LV-1), and this is
+      # about the handler's own check on a page that is still open.
+      MaskingFixtures.set_role_unannounced(user, ctx.tenant, "log_viewer")
 
       log =
         capture_log(fn ->
