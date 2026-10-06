@@ -191,7 +191,10 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
         "\""
 
     exotic_b64 = Base.encode64(:crypto.strong_rand_bytes(40))
-    exotic_with_ws = "  leading and  trailing  "
+    # Interior runs of SP and an HTAB are valid and must arrive untouched.
+    # Leading or trailing whitespace makes the request malformed in HTTP/2
+    # (RFC 9113 §8.2.1); the next test pins that it is refused.
+    exotic_with_ws = "interior  double   spaces\tand a tab"
 
     headers = [
       {"signature", exotic_signature},
@@ -218,6 +221,24 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
 
     assert hdrs["x-spaces"] == exotic_with_ws,
            "whitespace-bearing header trimmed: #{inspect(hdrs["x-spaces"])}"
+  end
+
+  # A value with leading or trailing whitespace is malformed in HTTP/2 (RFC
+  # 9113 §8.2.1); an HTTP/1.1 origin would trim it while a rule matched it
+  # as written. The proxy resets the stream on arrival and never dials.
+  test "a header value with leading or trailing whitespace is refused" do
+    {upstream_port, server_task} = start_h2_capture_upstream(1, accept_timeout: 3_000)
+    {:ok, conn} = open_h2_through_connect_mitm("localhost", upstream_port)
+
+    {:ok, conn, ref} =
+      Mint.HTTP2.request(conn, "GET", "/padded", [{"x-spaces", "  padded  "}], nil)
+
+    assert {:reset, reason} = await_stream_end(conn, ref, 5_000)
+    assert reason == {:server_closed_request, :protocol_error}
+
+    assert %{streams: [], error: {:accept_failed, {:error, :timeout}}} =
+             Task.await(server_task, 10_000),
+           "the upstream was dialed for a malformed request"
   end
 
   test "DATA byte-equality across multiple streams of varying sizes" do
@@ -256,7 +277,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
 
       assert actual == expected,
              "DATA byte mismatch on stream #{i}: " <>
-               "expected_size=#{byte_size(expected)} got_size=#{if is_binary(actual), do: byte_size(actual), else: :nil}"
+               "expected_size=#{byte_size(expected)} got_size=#{if is_binary(actual), do: byte_size(actual), else: nil}"
     end)
   end
 
@@ -287,7 +308,8 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
     {:ok, _connect_resp} = :gen_tcp.recv(sock, 0, 5_000)
 
     {:ok, ssl_sock} =
-      :ssl.connect(sock,
+      :ssl.connect(
+        sock,
         [
           {:active, false},
           {:verify, :verify_none},
@@ -353,6 +375,22 @@ defmodule ReactiveProxy.SystemTest.StreamingH2AlpnFidelityTest do
             {:error, conn}
         end
       end
+    end
+  end
+
+  # Reads until `ref` completes or is reset: `{:done, conn}` or
+  # `{:reset, reason}` (the `Mint.HTTPError` reason).
+  defp await_stream_end(conn, ref, timeout) do
+    case Mint.HTTP2.recv(conn, 0, timeout) do
+      {:ok, conn, responses} ->
+        Enum.find_value(responses, fn
+          {:done, ^ref} -> {:done, conn}
+          {:error, ^ref, %Mint.HTTPError{reason: reason}} -> {:reset, reason}
+          _ -> nil
+        end) || await_stream_end(conn, ref, timeout)
+
+      {:error, _conn, reason, _responses} ->
+        {:connection_error, reason}
     end
   end
 
