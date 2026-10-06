@@ -2510,7 +2510,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # applied rule carries a response transformation (or the transforms are
   # a no-op) `raw_resp_head` passes through verbatim; otherwise the head
   # is rebuilt from the upstream's ORIGINAL status-line bytes plus the
-  # transformed list (untouched headers keep their list casing/order).
+  # transformed list (order kept; the names the upstream sent keep its
+  # casing, `restore_response_header_case/2`).
   #
   # Returns `{parsed, resp_headers, raw_resp_head}`: the head possibly
   # rewritten, and `parsed` carrying the steps' response outcomes for the
@@ -2524,7 +2525,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {parsed, resp_headers, raw_resp_head}
     else
       parsed = put_original_response(parsed, resp_headers, new_headers)
-      {parsed, new_headers, rebuild_resp_head(raw_resp_head, new_headers)}
+
+      {parsed, new_headers,
+       rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, new_headers))}
     end
   end
 
@@ -2566,8 +2569,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # `lowercased_name => original_case_name` for the upstream's response
   # head (status line dropped). `H1Connection` hands the forwarder the
   # header list with lowercased names, while the raw head keeps them as the
-  # upstream sent them; what the forwarder records from the list takes each
-  # name back from here. HTTP/1.1 only: H2 names are lowercase by spec.
+  # upstream sent them; what the forwarder records from the list, and a
+  # head it rebuilds from it, take each name back from here. HTTP/1.1
+  # only: H2 names are lowercase by spec.
   defp response_header_case_map(raw_resp_head) do
     case :binary.split(raw_resp_head, "\r\n") do
       [_status_line, block] -> original_header_case_map(block)
@@ -2576,7 +2580,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Names the upstream sent get its casing back; names it did not send (a
-  # step's new header) keep their own.
+  # step's new header, the spy's `reactive-proxy-test-*` lines) keep their own.
   defp restore_response_header_case(parsed, headers) do
     case Map.get(parsed, :response_header_case, %{}) do
       case_map when case_map == %{} ->
@@ -6156,8 +6160,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # generic error leg below records a 502 and the worker is dropped.
     case H1Connection.recv_response_head_skipping_interim(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
-        # `resp_headers` names are lowercased by the parse; the recording
-        # takes the upstream's own casing back from this map.
+        # `resp_headers` names are lowercased by the parse; the recording,
+        # and a head rebuilt from them, take the upstream's own casing back
+        # from this map.
         parsed = Map.put(parsed, :response_header_case, response_header_case_map(raw_resp_head))
 
         # T102 (response side): apply rule response-header transformations
@@ -6422,7 +6427,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {head_headers, rec, _spied?} =
           evaluate_buffered_spy(parsed, fold.rec, resp_headers, status, <<>>)
 
-        head = build_buffered_response_head(status, head_headers, parsed.keep_alive?)
+        head = build_buffered_response_head(parsed, status, head_headers)
 
         buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
@@ -6504,7 +6509,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {head_headers, acc, spied?} =
       evaluate_buffered_spy(parsed, acc, eval_headers, status, elem(sent_body, 1))
 
-    payload = buffered_payload(status, head_headers, parsed.keep_alive?, sent_body)
+    payload = buffered_payload(parsed, status, head_headers, sent_body)
 
     case send_inbound(state, payload) do
       :ok ->
@@ -6523,17 +6528,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A rewritten body goes out with its Content-Length, one as forwarded
   # re-framed as chunked (see `recv_spy_buffered_body/6`).
-  defp buffered_payload(status, head_headers, keep_alive?, {:rewritten, new_body}) do
+  defp buffered_payload(parsed, status, head_headers, {:rewritten, new_body}) do
     head =
-      build_buffered_response_head(status, head_headers, keep_alive?,
+      build_buffered_response_head(parsed, status, head_headers,
         content_length: byte_size(new_body)
       )
 
     [head, new_body]
   end
 
-  defp buffered_payload(status, head_headers, keep_alive?, {:as_is, body}) do
-    head = build_buffered_response_head(status, head_headers, keep_alive?)
+  defp buffered_payload(parsed, status, head_headers, {:as_is, body}) do
+    head = build_buffered_response_head(parsed, status, head_headers)
     [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
   end
 
@@ -6661,10 +6666,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # any pseudo-headers, preserves the rest in order (FR-020).
   # `resp_headers` already carries the spy lines (`SpyInjection.finalize_response_headers/5`).
   # With `content_length: n` the head frames the body by a Content-Length
-  # instead (a body a rule rewrote, sent whole).
-  defp build_buffered_response_head(status, resp_headers, keep_alive?, opts \\ []) do
+  # instead (a body a rule rewrote, sent whole). Header names keep the
+  # upstream's casing (`restore_response_header_case/2`), as on the
+  # streaming path, which relays the raw head.
+  defp build_buffered_response_head(parsed, status, resp_headers, opts \\ []) do
+    keep_alive? = parsed.keep_alive?
+
     filtered =
-      Enum.reject(resp_headers, fn {k, _} ->
+      parsed
+      |> restore_response_header_case(resp_headers)
+      |> Enum.reject(fn {k, _} ->
         dk = String.downcase(to_string(k))
 
         dk in ["content-length", "transfer-encoding", "connection"] or

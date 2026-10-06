@@ -531,4 +531,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert spy_result(head) == "success"
     end
   end
+
+  # The streaming path relays the upstream's raw head; a head the forwarder
+  # rebuilds (a held body, a rewritten one, a step's header change) keeps
+  # the names as the upstream wrote them too. `H1Connection` lowercases the
+  # parsed list, so the casing comes back from the raw head.
+  describe "header-name casing" do
+    @cased_extra "X-Custom-Header: A\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"
+
+    # `exchange/2` splits at the blank line, which takes the last line's CRLF.
+    defp assert_upstream_casing(head) do
+      head = head <> "\r\n"
+      assert head =~ "\r\nContent-Type: application/json\r\n"
+      assert head =~ "\r\nX-Custom-Header: A\r\n"
+      assert head =~ "\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"
+      refute head =~ "\r\ncontent-type:"
+      refute head =~ "\r\nx-custom-header:"
+      refute head =~ "\r\nset-cookie:"
+    end
+
+    test "the streaming path relays it", %{tenant: tenant} do
+      {head, _body} = exchange(tenant, upstream_response(~s({"a":1}), @cased_extra))
+      assert_upstream_casing(head)
+    end
+
+    test "a body rewrite keeps it", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("json_set", %{"field" => "b", "value" => "2"})
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1}), @cased_extra))
+      assert body == ~s({"a":1,"b":2})
+      assert_upstream_casing(head)
+    end
+
+    test "a spy holding the body keeps it", %{tenant: tenant} do
+      create_spy(tenant, [body_contains(~s({"a":1}))])
+
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1}), @cased_extra))
+      assert body =~ ~s({"a":1})
+      assert spy_result(head) == "success"
+      assert head =~ ~r/\r\nTransfer-Encoding: chunked\r\n/
+      assert_upstream_casing(head)
+    end
+
+    test "a response step's header change keeps it", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        %{"type" => "headers", "set" => %{"X-Custom-Header" => "B", "X-Added" => "1"}}
+      ])
+
+      {head, _body} = exchange(tenant, upstream_response(~s({"a":1}), @cased_extra))
+      head = head <> "\r\n"
+      assert head =~ "\r\nContent-Type: application/json\r\n"
+      assert head =~ "\r\nX-Custom-Header: B\r\n"
+      assert head =~ "\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"
+      # A name the upstream did not send is the step's, added lowercased
+      # (`ResponsePipelineTransforms`).
+      assert head =~ ~r/\r\nx-added: 1\r\n/i
+      refute head =~ "\r\nx-custom-header:"
+    end
+  end
 end
