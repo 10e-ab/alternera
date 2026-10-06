@@ -2581,8 +2581,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Names the upstream sent get its casing back; names it did not send (a
   # step's new header, the spy's `reactive-proxy-test-*` lines) keep their own.
+  # `recv_phase/4` sets the map for every response; a head built without it
+  # is a bug, so the access is assertive.
   defp restore_response_header_case(parsed, headers) do
-    case Map.get(parsed, :response_header_case, %{}) do
+    case parsed.response_header_case do
       case_map when case_map == %{} ->
         headers
 
