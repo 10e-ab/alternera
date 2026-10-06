@@ -34,7 +34,9 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     routes do
       base "/tenants/:tenant_id/http-exchanges"
       get :api_get
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
     end
 
     # Default fields to include in API responses
@@ -717,12 +719,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     # Users with any role in the tenant can read exchanges
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # Only system can create exchanges (from proxy server)
+    # Only the system creates exchanges (the recorder, bypass above). This
+    # said so and then authorized everyone.
     policy action_type(:create) do
-      authorize_if always()
+      forbid_if always()
     end
 
     # No membership role reaches `:admin`/`:owner` (the roles are

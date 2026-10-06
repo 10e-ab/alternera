@@ -152,6 +152,10 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
         # Listen socket closed — listener shutting down.
         :ok
 
+      # A client that reset before it was accepted; see `AcceptWorker`.
+      {:error, :econnaborted} ->
+        accept_loop(listen_socket, mode, worker_id)
+
       {:error, :emfile} ->
         Logger.error(
           "[ReverseProxy.Listener #{mode}/#{worker_id}] too many open files, backing off"

@@ -114,12 +114,13 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
 
     # Users can only access executions for pipelines in their tenants
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
+    # Pipeline executions are recorded by the system (bypass above); no user
+    # writes one.
     policy action_type(:create) do
-      # Pipeline executions are typically created by the system
-      authorize_if always()
+      forbid_if always()
     end
   end
 
@@ -127,6 +128,10 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
     # Partitioned traffic table: every read must be able to prune partitions.
     # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
     prepare ReactiveProxy.Proxy.Preparations.RequireTimeRange
+
+    # The URLs carry the request's query parameters; a user who sees the
+    # tenant's values masked sees them masked here too.
+    prepare ReactiveProxy.Pipelines.Preparations.MaskExecutionUrls
   end
 
   validations do

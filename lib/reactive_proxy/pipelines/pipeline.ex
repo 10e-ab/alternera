@@ -267,7 +267,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
     # Users can only access pipelines in their tenants
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # API-key actors need an effective tenant_admin role

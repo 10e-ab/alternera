@@ -83,6 +83,29 @@ defmodule ReactiveProxy.Accounts.SignInThrottleTest do
     end
   end
 
+  # A reset request is unauthenticated and mails the account, so without a
+  # limit anyone who knew an address could have the installation mail it as
+  # often as they liked.
+  describe "password reset requests" do
+    test "an account gets one per cooldown, counted whether or not it exists" do
+      config = Keyword.put(@config, :reset_cooldown_ms, 60_000)
+      identity = unique_identity()
+
+      assert SignInThrottle.reset_request(identity, config) == :ok
+      assert SignInThrottle.reset_request(identity, config) == :throttled
+      assert SignInThrottle.reset_request(String.upcase(identity), config) == :throttled
+      assert SignInThrottle.reset_request(unique_identity(), config) == :ok
+    end
+
+    test "nothing is held back while the throttle is off" do
+      config = @config |> Keyword.put(:reset_cooldown_ms, 60_000) |> Keyword.put(:enabled, false)
+      identity = unique_identity()
+
+      assert SignInThrottle.reset_request(identity, config) == :ok
+      assert SignInThrottle.reset_request(identity, config) == :ok
+    end
+  end
+
   describe "the sign-in action" do
     setup do
       ScopedEnv.put_test_override(:sign_in_throttle, @config)

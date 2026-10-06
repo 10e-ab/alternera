@@ -319,16 +319,9 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   end
 
   defp feed_message(%{message: %{pmd?: true} = msg} = state, chunk) do
-    case inflate_chunk(state, chunk, msg.inflated) do
-      {:ok, out, out_size} ->
-        %{
-          state
-          | message: %{
-              msg
-              | tee: BodyTee.capture(msg.tee, out),
-                inflated: msg.inflated + out_size
-            }
-        }
+    case inflate_chunk(state, chunk, msg) do
+      {:ok, msg} ->
+        %{state | message: msg}
 
       :ceiling ->
         Logger.warning(
@@ -354,8 +347,8 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
       if msg.pmd? do
         # RFC 7692: the on-wire message omits the trailing 00 00 FF FF —
         # append it to flush the inflate stream at message end.
-        case inflate_chunk(state, <<0x00, 0x00, 0xFF, 0xFF>>, msg.inflated) do
-          {:ok, out, _} -> {:ok, BodyTee.capture(msg.tee, out)}
+        case inflate_chunk(state, <<0x00, 0x00, 0xFF, 0xFF>>, msg) do
+          {:ok, msg} -> {:ok, msg.tee}
           other -> other
         end
       else
@@ -414,31 +407,35 @@ defmodule ReactiveProxy.Proxy.WebSocketFrameRecorder do
   # ---- incremental inflate ----
 
   # Feed one chunk of compressed bytes through the shared zlib context and
-  # return all output it produces now. `:zlib.safeInflate/2` yields one
-  # bounded slice per call, so output is drained slice-by-slice — memory
-  # stays flat even when a tiny input inflates enormously; the ceiling
-  # bounds the CPU spent doing so.
-  defp inflate_chunk(%{inflate: z, max_inflate_output: ceiling}, data, already) do
-    collect_inflate(z, :zlib.safeInflate(z, data), [], 0, ceiling - already)
+  # hand each slice of output to the message's tee as it is produced.
+  # `:zlib.safeInflate/2` yields one bounded slice per call, so memory stays
+  # flat even when a tiny input inflates enormously; the ceiling bounds the
+  # CPU spent doing so. The slices used to be gathered for the whole chunk
+  # first, which held up to the ceiling (16 MiB) at once for one 16 KiB
+  # input.
+  defp inflate_chunk(%{inflate: z, max_inflate_output: ceiling}, data, msg) do
+    collect_inflate(z, :zlib.safeInflate(z, data), msg, ceiling)
   catch
     kind, reason -> {:error, {kind, reason}}
   end
 
-  defp collect_inflate(z, {verb, out}, acc, size, budget) when verb in [:continue, :finished] do
+  defp collect_inflate(z, {verb, out}, msg, ceiling) when verb in [:continue, :finished] do
     out_size = IO.iodata_length(out)
+    inflated = msg.inflated + out_size
 
     cond do
-      size + out_size > budget ->
+      inflated > ceiling ->
         :ceiling
 
-      verb == :finished ->
-        {:ok, [acc, out], size + out_size}
-
       out_size == 0 ->
-        {:ok, acc, size}
+        {:ok, msg}
 
       true ->
-        collect_inflate(z, :zlib.safeInflate(z, []), [acc, out], size + out_size, budget)
+        msg = %{msg | tee: BodyTee.capture(msg.tee, out), inflated: inflated}
+
+        if verb == :finished,
+          do: {:ok, msg},
+          else: collect_inflate(z, :zlib.safeInflate(z, []), msg, ceiling)
     end
   end
 

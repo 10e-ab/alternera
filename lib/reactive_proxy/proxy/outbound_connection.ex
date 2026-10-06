@@ -44,7 +44,9 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
 
     routes do
       base "/tenants/:tenant_id/outbound-connections"
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
       get :read
     end
 
@@ -124,7 +126,7 @@ defmodule ReactiveProxy.Proxy.OutboundConnection do
     end
 
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     policy action_type([:create, :update]) do

@@ -34,7 +34,9 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     routes do
       base "/tenants/:tenant_id/websocket-messages"
-      index :api_read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
       get :api_get
     end
 
@@ -141,12 +143,13 @@ defmodule ReactiveProxy.Proxy.WebSocketMessage do
 
     # Users with any role in the tenant can read messages
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # Only system can create messages (from proxy server)
+    # Only the system creates messages (the recorder, bypass above). This
+    # said so and then authorized everyone.
     policy action_type(:create) do
-      authorize_if always()
+      forbid_if always()
     end
 
     # No membership role reaches `:admin`/`:owner` (see

@@ -735,12 +735,16 @@ codec's per-stream `pending_send` queue, and with them the stream's
 upstream side: an HTTP/1.1 pool worker held by a paused bridge translator,
 or a slot and unacknowledged window on a shared upstream HTTP/2
 connection. A `PING` inside the idle timeout keeps such a connection
-alive, so two bounds apply to the queues themselves. A queue that has sent
-no byte for the inbound send timeout (the same `inbound_send_timeout_ms`,
+alive, so two bounds apply to the queues themselves. A queue that has not
+moved for the inbound send timeout (the same `inbound_send_timeout_ms`,
 30 seconds) gets its stream reset with `RST_STREAM(CANCEL)` and its
 upstream side aborted, which returns the pool worker or resets the
 upstream stream; the connection and its other streams stay, and the
-exchange is recorded as aborted by the client. The codec arms one timer
+exchange is recorded as aborted by the client. Moving means sending 16 KiB
+(`@min_send_progress_bytes`, one frame at the default frame size) since
+the last stamp, or emptying the queue: counting any byte let a client that
+opened its window by one byte inside each timeout hold the stream, and the
+pool worker behind it, for as long as it went on. The codec arms one timer
 per stream with a queue, a drain only stamps the time, and the timer
 re-arms for what is left. And the queues of one connection together hold
 at most 64 MiB, four times the 16 MiB cap of a single stream: the stream
@@ -748,7 +752,7 @@ whose bytes would cross either cap is reset the same way. The sum needs
 its own cap because a stream's `StreamBudget` claim is released when the
 response's `END_STREAM` has been produced, while its bytes may still be
 queued, so the budget does not hold back a client that keeps its window
-closed and keeps opening streams. A client that drains a little within
+closed and keeps opening streams. A client that drains a frame within
 every timeout is not reset; what it can hold is bounded by the cap.
 
 The connection idle timeout is 30 seconds, or the tenant's
@@ -808,7 +812,10 @@ list is larger than 64 KiB, counted as RFC 9113 §6.5.2 counts it: name
 length plus value length plus 32 per field. That is the cap the HTTP/1.1
 doors put on a request head and on an upstream response head. Both hops
 advertise it as `SETTINGS_MAX_HEADER_LIST_SIZE`, the codec to clients and
-`H2Connector` to upstreams, and both enforce it: a request over it ends
+`H2Connector` to upstreams (which also sends `SETTINGS_ENABLE_PUSH = 0`:
+the holder refuses every `PUSH_PROMISE`, and left at the default an origin
+may send them at will, each costing a decode and a `RST_STREAM`), and both
+enforce it: a request over it ends
 the client connection with `GOAWAY(ENHANCE_YOUR_CALM)`, a response over it
 ends the upstream connection the same way and closes its streams. It is a
 connection error because the decoder state is not kept for a refused

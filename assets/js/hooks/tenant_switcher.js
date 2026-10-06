@@ -64,6 +64,14 @@ export function tenantSwitcherData() {
         }
       }
     },
+
+    // x-bind:style on each row; `$el` is the row. A method because Alpine's
+    // CSP build evaluates a dotted path only (see command_palette.js).
+    rowOutline() {
+      return this.activeIndex === parseInt(this.$el.dataset.tenantIndex, 10)
+        ? "outline: 2px solid rgb(96 165 250); outline-offset: -2px;"
+        : "";
+    },
   };
 }
 

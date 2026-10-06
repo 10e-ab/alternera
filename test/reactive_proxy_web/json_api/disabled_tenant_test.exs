@@ -59,20 +59,40 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
       assert json_response(conn, 200)["data"]["attributes"]["disabled"] == true
     end
 
-    test "PATCH /:id/basic can re-enable a disabled tenant, restoring sub-resource access",
-         ctx do
+    test "a super admin's PATCH /:id/basic re-enables a disabled tenant", ctx do
+      ReactiveProxy.Licensing.put_test_override(:features, %{super_admin_bypass: true})
       disable!(ctx.tenant)
       assert get(ctx.conn, sub_resource_path(ctx.tenant_id)).status == 403
 
-      body = %{
-        "data" => %{"type" => "tenant", "attributes" => %{"disabled" => false}}
-      }
+      super_admin = TestHelpers.create_user(%{is_super_admin: true})
 
-      conn = patch(ctx.conn, "/api/json/tenants/#{ctx.tenant_id}/basic", body)
+      conn =
+        ctx.conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer #{mint_api_key(super_admin, :super_admin)}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> patch("/api/json/tenants/#{ctx.tenant_id}/basic", enable_body())
+
       assert conn.status == 200
       assert json_response(conn, 200)["data"]["attributes"]["disabled"] == false
 
       assert get(ctx.conn, sub_resource_path(ctx.tenant_id)).status == 200
+    end
+
+    # Disabling a tenant suspends it. A tenant admin could undo a super
+    # admin's disable with this same PATCH.
+    test "a tenant admin's PATCH cannot change it, in either direction", ctx do
+      disable!(ctx.tenant)
+
+      conn = patch(ctx.conn, "/api/json/tenants/#{ctx.tenant_id}/basic", enable_body())
+      assert conn.status == 403
+      assert Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant_id, authorize?: false).disabled
+
+      other = TestHelpers.create_tenant()
+      TestHelpers.create_membership(ctx.admin, other)
+
+      body = %{"data" => %{"type" => "tenant", "attributes" => %{"disabled" => true}}}
+      assert patch(ctx.conn, "/api/json/tenants/#{other.id}/basic", body).status == 403
     end
   end
 
@@ -104,7 +124,40 @@ defmodule ReactiveProxyWeb.JsonApi.DisabledTenantTest do
     end
   end
 
+  # The router reads the tenant out of the path itself. A spelling it did not
+  # recognise left the request with no tenant at all, and every check above
+  # was skipped while Ash still cast the id and served the route.
+  describe "the tenant id's spelling" do
+    test "an upper-case tenant id is held to the same checks", ctx do
+      disable!(ctx.tenant)
+      upper = String.upcase(ctx.tenant_id)
+
+      conn = get(ctx.conn, sub_resource_path(upper))
+      assert conn.status == 403
+      assert %{"errors" => [%{"detail" => "This tenant is disabled"}]} = json_response(conn, 403)
+    end
+
+    test "an upper-case id of a tenant the key may not use is refused", ctx do
+      other = TestHelpers.create_tenant()
+
+      conn = get(ctx.conn, sub_resource_path(String.upcase(other.id)))
+      assert conn.status == 403
+    end
+
+    test "an upper-case id of the caller's own tenant is served", ctx do
+      assert get(ctx.conn, sub_resource_path(String.upcase(ctx.tenant_id))).status == 200
+    end
+
+    test "a tenant segment that is not a UUID is refused", ctx do
+      conn = get(ctx.conn, "/api/json/tenants/not-a-uuid/proxy-users")
+      assert conn.status == 400
+    end
+  end
+
   ## ── helpers ────────────────────────────────────────────────────────
+
+  defp enable_body,
+    do: %{"data" => %{"type" => "tenant", "attributes" => %{"disabled" => false}}}
 
   defp mint_api_key(user, role) do
     {:ok, api_key} =

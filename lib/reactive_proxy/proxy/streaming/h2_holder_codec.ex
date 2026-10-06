@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   alias ReactiveProxy.Proxy.Streaming.{
     BodyRewrite,
+    H1Grammar,
     H2ConnectionHolder,
     H2FlowControl,
     H2FrameRouter,
@@ -173,6 +174,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # operator who shortens it shortens it for H1 and CONNECT too. The `opts`
   # override still wins, which is how the tests pin a tiny value.
   @inbound_send_timeout 30_000
+
+  # What a window-queued response has to send within that timeout to count as
+  # moving: one frame at the default SETTINGS_MAX_FRAME_SIZE (see "stalled
+  # response queues").
+  @min_send_progress_bytes 16_384
 
   @doc """
   Run the codec for one inbound H2 connection. Blocks until the
@@ -507,9 +513,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       pending_send: %{},
       # %{sid => non_neg_integer} — running byte total of `pending_send[sid]`.
       pending_send_bytes: %{},
-      # %{sid => monotonic ms} — when `pending_send[sid]` last sent a byte (or
-      # became non-empty). An entry means a `{:send_stall_check, sid}` timer is
-      # armed for the stream; see `check_send_stall/2`.
+      # %{sid => {monotonic ms, bytes}} — when `pending_send[sid]` last made
+      # progress (or became non-empty), and what it has sent since. An entry
+      # means a `{:send_stall_check, sid}` timer is armed for the stream; see
+      # `check_send_stall/2`.
       pending_send_progress: %{},
       # MapSet of bridge sids we've told the translator to pause (response-side
       # backpressure, W2). Guarantees strictly-alternating pause/resume signals
@@ -1065,6 +1072,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The reverse door serves sites over the listener the client reached, so
+  # that is the scheme the stream is matched, recorded and forwarded as.
+  # `:scheme` is the client's to write: an `http` claim over the TLS listener
+  # was recorded as an http exchange.
+  defp pin_reverse_scheme(decoded, nil), do: decoded
+
+  defp pin_reverse_scheme(decoded, scheme) do
+    Enum.map(decoded, fn
+      {":scheme", _claimed} -> {":scheme", scheme}
+      field -> field
+    end)
+  end
+
+  defp reverse_scheme(%{reverse: nil}), do: nil
+  defp reverse_scheme(%{inbound_transport: :tls}), do: "https"
+  defp reverse_scheme(_state), do: "http"
+
   defp do_dispatch_new_stream(state, sid, decoded, end_stream?) do
     # When the proxy had this stream's request. A mock's response delay is
     # slept inside `run_test_executor/4` below, so a recording that stamps its
@@ -1085,8 +1109,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # The target is settled before anything reads the head: what follows
     # (pipelines, test matching, the recorded URL, the dial) takes it from
     # `:authority`, and must not disagree about which host that is.
-    decoded = resolve_forward_target(state, decoded)
+    decoded =
+      state |> resolve_forward_target(decoded) |> pin_reverse_scheme(reverse_scheme(state))
 
+    # A malformed request is refused before anything reads it. It used to be
+    # validated only when an upstream stream was opened, so the pipelines, the
+    # mock match and the recording all saw it first, and a request a mock
+    # answered was never validated at all. The post-pipeline request is checked
+    # again at upstream open (`do_open_holder_stream/8`, the bridge).
+    case HeaderTranslator.validate_request(decoded) do
+      :ok ->
+        dispatch_valid_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:error, reason} ->
+        Logger.warning(
+          "[H2HolderCodec] refusing stream #{sid}: malformed request (#{inspect(reason)})"
+        )
+
+        send_inbound_rst(state, sid, @h2_protocol_error)
+    end
+  end
+
+  defp dispatch_valid_stream(state, sid, decoded, end_stream?, arrival) do
     # T010: pipeline engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
@@ -4043,10 +4087,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
 
           # RFC 9113 §8.3: pseudo-header fields are defined only for the
-          # leading header block (`http2/8.1.2.1/3`).
+          # leading header block (`http2/8.1.2.1/3`); names and values are
+          # held to the header block's rules.
           match?({:error, _}, HeaderTranslator.validate_trailers(decoded)) ->
+            {:error, reason} = HeaderTranslator.validate_trailers(decoded)
+
             Logger.warning(
-              "[H2HolderCodec] pseudo-header in request trailers on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
+              "[H2HolderCodec] malformed request trailers (#{inspect(reason)}) on stream #{sid} " <>
+                "— RST_STREAM(PROTOCOL_ERROR)"
             )
 
             state = send_inbound_rst(state, sid, @h2_protocol_error)
@@ -4086,8 +4134,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       match?(%{pid: pid} when is_pid(pid), Map.get(entry, :bridge_translator)) ->
         H2ToH1Translator.feed_trailers(entry.bridge_translator, decoded)
 
+      # The bridge's translator drops the fields a trailer section may not
+      # carry (RFC 9110 §6.5.1); the holder path re-encodes onto a shared
+      # upstream connection and has to drop them too.
       not is_nil(Map.get(entry, :handle)) ->
-        _ = H2ConnectionHolder.send_trailers(entry.handle, decoded)
+        _ = H2ConnectionHolder.send_trailers(entry.handle, forwardable_trailers(decoded))
 
       true ->
         :ok
@@ -4099,6 +4150,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         else: Recording.append_request_headers(entry.rec, decoded)
 
     %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+  end
+
+  defp forwardable_trailers(decoded) do
+    forbidden = H1Grammar.forbidden_trailer_fields()
+    hop_set = HeaderTranslator.compute_hop_set(decoded)
+
+    Enum.reject(decoded, fn {k, _v} ->
+      lower = String.downcase(k)
+      lower in forbidden or lower in hop_set
+    end)
   end
 
   # HEADERS on a stream id we already opened-and-closed (or an out-of-
@@ -7349,29 +7410,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #
   # One timer per stream with a queue, not one per send: `drain_pending_for_stream/2`
   # only stamps the time, and the timer re-arms itself for what is left.
+  #
+  # Progress is a frame's worth of bytes (`@min_send_progress_bytes`) or the
+  # queue emptying, not any byte. Any byte used to do: a client that opened
+  # its window by one byte inside each `send_stall_ms` kept the stream, and
+  # the H1 pool worker or upstream slot behind it, for as long as it went on.
+  # The entry is `{stamp_ms, bytes_sent_since_stamp}`.
 
   # A queue that just went from empty to holding bytes starts its clock.
   defp watch_send_stall(state, sid, 0 = _already_queued) do
     if not Map.has_key?(state.pending_send_progress, sid),
       do: Process.send_after(self(), {:send_stall_check, sid}, state.send_stall_ms)
 
-    note_send_progress(state, sid, true)
+    stamp_send_progress(state, sid)
   end
 
   defp watch_send_stall(state, _sid, _already_queued), do: state
 
-  defp note_send_progress(state, sid, watched?) do
-    if watched? do
-      now = System.monotonic_time(:millisecond)
-      %{state | pending_send_progress: Map.put(state.pending_send_progress, sid, now)}
-    else
-      state
+  defp note_send_progress(state, sid, sent) when sent > 0 do
+    case Map.fetch(state.pending_send_progress, sid) do
+      {:ok, {stamp, drained}} ->
+        drained = drained + sent
+
+        if drained >= @min_send_progress_bytes or pending_empty?(state, sid) do
+          stamp_send_progress(state, sid)
+        else
+          %{
+            state
+            | pending_send_progress: Map.put(state.pending_send_progress, sid, {stamp, drained})
+          }
+        end
+
+      :error ->
+        state
     end
   end
 
+  defp note_send_progress(state, _sid, _sent), do: state
+
+  defp stamp_send_progress(state, sid) do
+    now = System.monotonic_time(:millisecond)
+    %{state | pending_send_progress: Map.put(state.pending_send_progress, sid, {now, 0})}
+  end
+
   defp check_send_stall(state, sid) do
-    idle_ms =
-      System.monotonic_time(:millisecond) - Map.get(state.pending_send_progress, sid, 0)
+    {stamp, _drained} = Map.get(state.pending_send_progress, sid, {0, 0})
+    idle_ms = System.monotonic_time(:millisecond) - stamp
 
     cond do
       not Map.has_key?(state.pending_send_progress, sid) ->
@@ -7477,7 +7561,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         case try_send_data_chunks(state, sid, bytes, es?) do
           {:sent, state} ->
-            state = note_send_progress(state, sid, true)
+            state = note_send_progress(state, sid, byte_size(bytes))
 
             # Made progress; keep draining. If this entry was the logical
             # end-of-stream and the queue is now empty, also release the stream.
@@ -7495,8 +7579,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             front = :queue.in_r({leftover, leftover_es?}, front)
 
             state
-            |> note_send_progress(sid, byte_size(leftover) < byte_size(bytes))
             |> put_pending_queue(sid, front, byte_size(leftover))
+            |> note_send_progress(sid, byte_size(bytes) - byte_size(leftover))
         end
     end
   end

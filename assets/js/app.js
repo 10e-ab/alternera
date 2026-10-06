@@ -28,7 +28,7 @@ import SuggestInput from "./hooks/suggest_input";
 import ResetPicker from "./hooks/reset_picker";
 import ResizableTable from "./hooks/resizable_table";
 import ObservatoryChart from "./hooks/observatory_chart";
-import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette";
+import { commandPaletteData, paletteButtonData, CommandPaletteHook } from "./hooks/command_palette";
 import { tenantSwitcherData, TenantSwitcherHook } from "./hooks/tenant_switcher";
 import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
@@ -72,6 +72,7 @@ window.ReactiveProxy.isMac = (navigator.userAgentData?.platform || navigator.pla
 document.addEventListener("alpine:init", () => {
   window.Alpine.data("commandPalette", commandPaletteData);
   window.Alpine.data("tenantSwitcher", tenantSwitcherData);
+  window.Alpine.data("paletteButton", paletteButtonData);
 });
 
 // Download hook to handle file downloads from LiveView
@@ -107,7 +108,9 @@ const DownloadHook = {
   }
 };
 
-// Alpine.js - vendored locally to satisfy CSP (no external CDN)
+// Alpine.js — the CSP build (@alpinejs/csp), vendored: it evaluates directive
+// expressions without eval, so the CSP needs no 'unsafe-eval'. It accepts a
+// dotted path only; put anything more in the component (hooks/*.js).
 import "../vendor/alpine.min.js";
 import topbar from "../vendor/topbar";
 import MishkaComponents from "../vendor/mishka_components.js";
@@ -1243,7 +1246,7 @@ const NotificationHook = {
           <p class="text-sm font-medium">${safeMessage}</p>
           ${linkHtml}
         </div>
-        <button type="button" aria-label="Dismiss notification" class="ml-4 text-white hover:text-gray-200" onclick="this.parentElement.parentElement.remove()">
+        <button type="button" aria-label="Dismiss notification" class="ml-4 text-white hover:text-gray-200" data-toast-dismiss>
           <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
           </svg>
@@ -1258,6 +1261,10 @@ const NotificationHook = {
     if (type === "error") {
       notification.setAttribute("role", "alert");
     }
+
+    // A listener, not an inline onclick: the CSP allows no inline handlers.
+    notification.querySelector("[data-toast-dismiss]")
+      .addEventListener("click", () => notification.remove());
 
     ensureToastRegion().appendChild(notification);
 

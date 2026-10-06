@@ -679,10 +679,21 @@
               create policy lets through (@can_claim_ip, read when the modal
               opens). The list below is the same for everyone. --%>
         <div class="mb-4">
-          <div :if={@can_claim_ip} class="flex flex-wrap sm:flex-nowrap gap-2">
+          <%!-- A form, so the two inputs travel with the submit; the button
+                used to copy them into phx-value-* with an inline onclick,
+                which the CSP refuses. --%>
+          <form
+            :if={@can_claim_ip}
+            id="add-ip-form"
+            phx-submit="add_ip_address"
+            phx-target={@myself}
+            class="flex flex-wrap sm:flex-nowrap gap-2"
+          >
+            <input type="hidden" name="proxy-user-id" value={@managing_ip_user.id} />
             <input
               type="text"
               id="new_ip_address"
+              name="ip"
               placeholder="Enter IP address (e.g., 192.168.1.100)"
               phx-keyup="clear_ip_error"
               phx-target={@myself}
@@ -697,23 +708,19 @@
             <input
               type="text"
               id="new_ip_description"
+              name="description"
               placeholder="Description (optional)"
               class="flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
             <button
-              phx-click="add_ip_address"
-              phx-target={@myself}
-              phx-value-proxy-user-id={@managing_ip_user.id}
-              phx-value-ip=""
-              phx-value-description=""
-              onclick="this.setAttribute('phx-value-ip', document.getElementById('new_ip_address').value); this.setAttribute('phx-value-description', document.getElementById('new_ip_description').value)"
+              type="submit"
               data-palette-section="Actions"
               data-palette-action
               class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
             >
               Add IP
             </button>
-          </div>
+          </form>
           <p
             :if={!@can_claim_ip}
             id="ip-claim-restricted"

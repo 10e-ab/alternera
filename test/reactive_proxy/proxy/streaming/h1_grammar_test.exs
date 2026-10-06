@@ -124,6 +124,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1GrammarTest do
                "expected #{inspect(v)} to be refused"
       end
     end
+
+    test "refuses a length no 64-bit signed integer holds" do
+      # The value is forwarded as written. A next hop that parses it into a
+      # 64-bit integer without an overflow check reads 2^64 + 5 as 5, and the
+      # rest of the body becomes a request we never saw.
+      assert H1Grammar.content_length_value("9223372036854775807") ==
+               {:ok, 9_223_372_036_854_775_807}
+
+      for v <- ["9223372036854775808", "18446744073709551621", String.duplicate("9", 4_000)] do
+        assert H1Grammar.content_length_value(v) == :error,
+               "expected #{String.slice(v, 0, 24)} to be refused"
+      end
+    end
   end
 
   describe "version_token/1" do

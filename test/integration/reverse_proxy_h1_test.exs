@@ -195,6 +195,20 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       assert upstream_connection_count(ctx.upstream) == 0
     end
 
+    test "a method that is not a token is 400", ctx do
+      # RFC 9110 §9.1: `method = token`. `:erlang.decode_packet` splits the
+      # line on any whitespace and the forwarder on SP only, so a tab in the
+      # method made the two read different targets from the same line.
+      assert {:ok, response} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "GET\t/a\tHTTP/1.1 / HTTP/1.1\r\nHost: #{ctx.host}\r\n\r\n"
+               )
+
+      assert response.status == 400
+      assert upstream_connection_count(ctx.upstream) == 0
+    end
+
     test "HTTP/1.x minor versions we do not implement are still served", ctx do
       # RFC 9112 §2.3: a recipient MAY process a higher 1.x minor as 1.1. The
       # version guard must not overreach into refusing them.
@@ -575,6 +589,40 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
       after
         close_client(client)
       end
+    end
+  end
+
+  # Rules match the scheme the client reached the site over. An absolute-form
+  # target names a scheme of its own, and the client chooses it: matched on
+  # that, `GET https://site/x` over the plaintext listener skipped every rule
+  # written for plaintext requests (an "if http, redirect to https" rule, for
+  # one) and was recorded as https.
+  describe "the scheme a reverse request is matched on" do
+    setup ctx do
+      rule_target = start_upstream!(body: "plaintext-rule")
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "plaintext requests only",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "scheme", "value" => "http"}],
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{rule_target.port}"}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      %{rule_target: rule_target}
+    end
+
+    test "is the listener's, whatever the target says", ctx do
+      assert {:ok, %{status: 200, body: "plaintext-rule"}} =
+               raw_h1_request(
+                 ctx.http_port,
+                 "GET https://#{ctx.host}/x HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+               )
     end
   end
 

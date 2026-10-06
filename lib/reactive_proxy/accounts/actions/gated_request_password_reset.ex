@@ -15,7 +15,13 @@ defmodule ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset do
   present it to the requester) would be pointless, and refusing loudly would
   reveal whether the address exists.
 
-  In either case the request succeeds silently — the same observable outcome
+  Also ignored when the address had a reset request inside the last
+  `reset_cooldown_ms` (`ReactiveProxy.Accounts.SignInThrottle.reset_request/2`,
+  60 s by default): the request is unauthenticated and mails the account, so
+  without a limit anyone who knew an address could have the installation
+  mail it as often as they liked.
+
+  In every case the request succeeds silently — the same observable outcome
   the stock implementation gives for an unknown email, so the endpoint
   reveals nothing. A licensed installation with email enabled delegates to
   the stock implementation unchanged.
@@ -25,6 +31,7 @@ defmodule ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset do
   require Logger
 
   alias AshAuthentication.Strategy.Password.RequestPasswordReset
+  alias ReactiveProxy.Accounts.SignInThrottle
 
   @impl true
   def run(input, opts, context) do
@@ -43,8 +50,22 @@ defmodule ReactiveProxy.Accounts.Actions.GatedRequestPasswordReset do
 
         :ok
 
+      SignInThrottle.reset_request(requested_identity(input)) == :throttled ->
+        Logger.warning(
+          "Ignored a password reset request: the same address asked again inside the cooldown"
+        )
+
+        :ok
+
       true ->
         RequestPasswordReset.run(input, opts, context)
+    end
+  end
+
+  defp requested_identity(input) do
+    case Ash.ActionInput.get_argument(input, :email) do
+      nil -> nil
+      email -> to_string(email)
     end
   end
 end

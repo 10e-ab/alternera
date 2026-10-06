@@ -37,8 +37,8 @@ This chapter gives the map. Later chapters follow each path in detail.
 
 | 4000
 | Web application (`ReactiveProxyWeb.Endpoint`)
-| The LiveView UI, the JSON:API under `/api` and `/api/json`, GraphQL under
-  `/gql`, the MCP server under `/mcp`, webhooks, the readiness probe
+| The LiveView UI, the JSON:API under `/api` and `/api/json`, the MCP
+  server under `/mcp`, webhooks, the readiness probe
   `GET /up` and the token-gated deep check `GET /health`
   (<<observability>>), and the tenant-scoped REST endpoints used by the
   system and load tests. In a production release the endpoint runs behind
@@ -70,7 +70,7 @@ flowchart LR
     subgraph node["One ReactiveProxy node"]
         FWD["Forward door :8888<br/>HttpProxyServer"]
         REV["Reverse door :8443 / :8080<br/>ReverseProxy.Listener"]
-        WEB["Web :4000<br/>LiveView · JSON:API · GraphQL · MCP"]
+        WEB["Web :4000<br/>LiveView · JSON:API · MCP"]
         CODECS["Streaming codecs<br/>H1PoolForwarder · H2HolderCodec · WebSocketRelay"]
         REC["Recording pipeline"]
     end
@@ -162,9 +162,7 @@ Every step names a chapter: <<inbound-lifecycle>>, <<interception>>,
   pools, memory and the runtime itself.
 * The same data is reachable programmatically: the JSON:API and the MCP
   tools an AI agent uses to search exchanges, fetch bodies, create tests
-  and run suites. GraphQL is mounted but exposes no resource; the schema
-  is still the AshGraphql scaffold with `domains: []`
-  (<<programmatic-surfaces>>).
+  and run suites (<<programmatic-surfaces>>).
 
 === Storage
 

@@ -34,8 +34,16 @@ defmodule ReactiveProxy.SafeXmlTest do
     end
 
     test "a body that is not XML is :malformed, and not logged" do
+      # The test config logs nothing, so SafeXml's level is raised here or
+      # the assertion would hold whatever it logged. capture_log/2 collects
+      # every process's lines and other async modules raise their own levels,
+      # so only this test's process, where SafeXml runs, is looked at.
+      Logger.put_module_level(SafeXml, :debug)
+      on_exit(fn -> Logger.delete_module_level(SafeXml) end)
+      me = self() |> :erlang.pid_to_list() |> to_string()
+
       log =
-        capture_log(fn ->
+        capture_log([metadata: [:pid]], fn ->
           for body <- [
                 "",
                 "plain text",
@@ -47,7 +55,7 @@ defmodule ReactiveProxy.SafeXmlTest do
           end
         end)
 
-      assert log == ""
+      assert log |> String.split("\n") |> Enum.filter(&String.contains?(&1, me)) == []
     end
   end
 

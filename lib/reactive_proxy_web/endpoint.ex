@@ -1,15 +1,20 @@
 defmodule ReactiveProxyWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :reactive_proxy
-  use Absinthe.Phoenix.Endpoint
 
-  # The session will be stored in the cookie and signed,
-  # this means its contents can be read but not tampered with.
-  # Set :encryption_salt if you would also like to encrypt it.
+  # The session is stored in the cookie, signed and encrypted. It carries the
+  # user's session token, which works as a bearer token too, so a cookie
+  # that was only signed let anyone holding it read the token out. It lives
+  # as long as that token (AshAuthentication's default, 14 days) and is
+  # `secure` where the endpoint is served over TLS (`config/prod.exs`).
+  # Changing these signs everyone out once.
   @session_options [
     store: :cookie,
     key: "_reactive_proxy_key",
     signing_salt: "nKUlLxDe",
-    same_site: "Lax"
+    encryption_salt: "q7Rk2vNc",
+    same_site: "Lax",
+    max_age: 14 * 24 * 60 * 60,
+    secure: Application.compile_env(:reactive_proxy, :secure_session_cookie, false)
   ]
 
   # WebSocket only — no longpoll transport (and no longPollFallbackMs in
@@ -21,10 +26,6 @@ defmodule ReactiveProxyWeb.Endpoint do
     # The drainer waits for connected LiveView clients to finish before
     # letting the Endpoint terminate. 5s is enough for graceful
     # disconnect; the proxy shutdown drain runs after this.
-    drainer: [shutdown: 5_000, batch_interval: 1_000]
-
-  socket "/ws/gql", ReactiveProxyWeb.GraphqlSocket,
-    websocket: true,
     drainer: [shutdown: 5_000, batch_interval: 1_000]
 
   # Serve at "/" the static files from "priv/static" directory.
@@ -78,7 +79,7 @@ defmodule ReactiveProxyWeb.Endpoint do
   def log_level(_), do: :info
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json, Absinthe.Plug.Parser, AshJsonApi.Plug.Parser],
+    parsers: [:urlencoded, :multipart, :json, AshJsonApi.Plug.Parser],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 

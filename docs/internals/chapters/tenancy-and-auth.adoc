@@ -32,8 +32,7 @@ settings that the rest of the system reads.
   `log_viewer`. Can be disabled without being deleted.
 
 | `Accounts.ApiKey`
-| Programmatic credential for JSON:API and MCP; the GraphQL endpoint takes
-  session bearer tokens only. Carries a role,
+| Programmatic credential for JSON:API and MCP. Carries a role,
   including `super_admin`, which only a super admin may mint and which
   cannot be scoped to a tenant; tenant keys carry a `tenant_id` and cannot
   exceed their creator's own role in that tenant, on the ladder super
@@ -81,7 +80,15 @@ clears the session. It cannot use the library's `clear_session/2`, which
 revokes for every authenticated resource and raises on `Tenant`, which
 has no token resource. A failed revocation is logged and the sign-out
 still completes. `GET /sign-out` is the library's confirmation page, so
-the navbar link sends the DELETE itself. The seeds create that admin
+the navbar link sends the DELETE itself. The session lives in the
+`_reactive_proxy_key` cookie, signed and encrypted, with a `max_age` of 14
+days (the session token's lifetime) and `secure` in production
+(`:secure_session_cookie`, compile-time): signed alone, the cookie let
+anyone holding it read the session token out and present it as a bearer
+token. The tokens are HS256 JWTs signed with `TOKEN_SIGNING_SECRET`; the
+release refuses to boot without it or with it empty, and
+`Accounts.SigningSecretCheck` logs and raises an installation
+notification at boot when it is shorter than 32 bytes. The seeds create that admin
 with an unusable random password, and the one-shot `/setup` page sets
 the first one; a completed setup or a password reset closes it.
 
@@ -104,7 +111,13 @@ not checked. A throttled attempt is not counted. The address comes from
 the socket for a LiveView submit and from AshAuthentication's
 `ash_authentication_request` context for the POST (its dispatcher replaces
 the conn's Ash context, so nothing set in the router survives), both
-resolved through `Plugs.ClientIp.resolve/2`. The counters are an ETS table
+resolved through `Plugs.ClientIp.resolve/2`. The same table holds a
+cooldown for password-reset requests: `Actions.GatedRequestPasswordReset`
+asks `SignInThrottle.reset_request/2` first, and an address that had a
+request in the last `reset_cooldown_ms` (60 seconds) is ignored the way an
+unknown address is, so a stranger who knows an address cannot have the
+installation mail it on demand. It is keyed the same hashed, lower-cased
+way and counted whether or not the account exists. The counters are an ETS table
 per node, written through the process; `Admin.reset_admin_password/1`
 empties it. The proxy port's `AuthRateLimiter` is a separate table, so
 one browser's mistyped passwords never block the proxy users behind the
@@ -259,7 +272,13 @@ stored tokens, so sessions minted before the disable stay dead even if the
 account is re-enabled, and broadcasts on `"user_status:<id>"`: an
 already-connected LiveView never re-runs the session lookup, so
 `LiveUserAuth` subscribes and redirects it to sign-in immediately instead
-of waiting for a socket reconnect.
+of waiting for a socket reconnect. The same topic carries `:access_changed`
+(`Changes.BroadcastAccessChanged`): a membership's role, `disabled` or
+`view_unmasked` changing, a membership removed, super-admin status
+changing, or a tenant disabled or changing what it masks. A LiveView
+decides at mount what the user may see and do and does not ask again, so
+`LiveUserAuth` reloads the page, which runs every check afresh. The actor
+who made the change is not told, so the page they saved it on stays.
 
 Recovery in Free mode is the server console, not email:
 `ReactiveProxy.Admin.reset_admin_password/0` prints a new password, and
@@ -698,14 +717,18 @@ apply it:
 nothing about the membership, so none of this is delayed by it.
 
 The resource policies that match a membership
-(`exists(tenant.memberships, ...)`, `relates_to_actor_via/1`) do not test
-`disabled`. For a key that is unreachable, since reach and the session
-plug refuse first. For a signed-in user it is closed at mount and on
-every tenant switch; a LiveView that was already open when the membership
-was disabled keeps passing those policies until it remounts. A create
-policy cannot match through the record, which does not exist yet, so
-`Pipeline` and `Test` read the membership with
-`Checks.ActorTenantMembership`, and that check does test `disabled`.
+(`exists(tenant.memberships, ...)`) require `disabled == false`, so a
+disabled membership is refused by the resources as well as at the entry
+points; a LiveView that was already open when the membership was disabled
+is reloaded besides (`:access_changed`, above).
+`policies/disabled_membership_policy_test.exs` fails on a membership
+expression without the filter, and on `relates_to_actor_via/1` through
+memberships, which cannot filter the row. A create policy cannot match
+through the record, which does not exist yet, so `Pipeline`, `Test`
+and `UserTenantMembership` read the membership with
+`Checks.ActorTenantMembership`, and that check tests `disabled` too.
+Creating a membership needs an enabled `tenant_admin` membership in that
+tenant; it was `actor_present()`, with the role left to the members tab.
 
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
 has an authentication block, and an API key's actor is its user.
@@ -891,9 +914,11 @@ each one otherwise costs an API key and tenant query pair. Disabling,
 re-roling or deleting a key must bite on the next request rather than at
 the end of that TTL, so `Changes.InvalidateApiKeyCache` drops the entries
 after the write commits. It invalidates by user, not by key: entries are
-keyed on the raw key, which never reaches the database, so a revoked key
-cannot be located from its record, and every cached key for that user is
-dropped and re-verified. It hangs off `ApiKey` updates and destroys, and
+keyed on a SHA-256 of the key (`cache_key/1`; the table is public, so it
+never holds a key as written), and the database holds a different hash of
+it, so a revoked key cannot be located from its record, and every cached
+key for that user is dropped and re-verified. A cached entry is also
+refused once its key's `expires_at` has passed. It hangs off `ApiKey` updates and destroys, and
 off the `User` destroy and `update_admin_status`, the action that carries
 `disabled`, and deliberately not off `record_sign_in` or preference
 writes, which fire during ordinary UI use.

@@ -368,7 +368,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
               socket
 
             conn ->
-              stream_insert(socket, :connections, conn)
+              stream_insert(socket, :connections, name_proxy_user(conn, socket))
           end
 
         row ->
@@ -636,6 +636,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   # visible to tenant_admin/test_admin only) — a raw proxy_users query here
   # bypassed the policy the rest of the monitor deliberately honors
   # (see http_tab.ex load_proxy_user_cached/3).
+  # A row's proxy-user name comes from the options above, which ProxyUser's
+  # read policy decided, never from the row: the rows are raw queries (and
+  # live broadcasts that carry the name), and a join on proxy_users showed
+  # the roster to a log_viewer the policy keeps it from. A viewer without the
+  # roster sees the id.
+  defp name_proxy_user(%{proxy_user_id: id} = row, socket) when is_binary(id) do
+    name = Enum.find_value(socket.assigns.proxy_user_options, fn {n, uid} -> uid == id && n end)
+    Map.put(row, :proxy_user_display_name, name)
+  end
+
+  defp name_proxy_user(row, _socket), do: Map.delete(row, :proxy_user_display_name)
+
   defp load_proxy_user_options(nil, _current_user), do: []
   defp load_proxy_user_options(_tenant_id, nil), do: []
 
@@ -791,7 +803,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       )
 
     {connections, has_next_page} = PaginationHelpers.sentinel_pagination(all_results, per_page)
-    {connections, has_next_page}
+    {Enum.map(connections, &name_proxy_user(&1, socket)), has_next_page}
   end
 
   # Either a lookback in minutes or an absolute `{from, to}` window. A custom
@@ -870,7 +882,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
          ) do
         if socket.assigns.conn_page == 1 do
           socket
-          |> stream_insert(:connections, conn_data, at: 0, limit: @page_size)
+          |> stream_insert(:connections, name_proxy_user(conn_data, socket),
+            at: 0,
+            limit: @page_size
+          )
           |> update(:conn_displayed_count, &min(&1 + 1, @page_size))
         else
           update(socket, :new_conn_count, &(&1 + 1))
@@ -887,6 +902,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         socket
 
       conn ->
+        conn = name_proxy_user(conn, socket)
+
         # Gate on the IMMUTABLE filters only: a row that never matched the
         # filtered view must not be inserted by its close event, but status
         # is deliberately not checked — a displayed row must still receive
@@ -1053,8 +1070,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   defp fetch_connection_by_id("inbound", id, tenant_id) do
     from(c in "inbound_connections",
       where: c.id == type(^id, :binary_id) and c.tenant_id == type(^tenant_id, :binary_id),
-      left_join: pu in "proxy_users",
-      on: pu.id == c.proxy_user_id,
       select: %{
         id: type(c.id, :string),
         connection_id: c.connection_id,
@@ -1081,7 +1096,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
         close_reason: c.close_reason,
         auth_method: c.auth_method,
         proxy_user_id: type(c.proxy_user_id, :string),
-        proxy_user_display_name: pu.display_name,
         total_request_count: c.total_request_count,
         bytes_sent: c.bytes_sent,
         bytes_received: c.bytes_received,
@@ -1173,8 +1187,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     |> order_by([c], desc: c.connected_at)
     |> limit(^limit)
     |> offset(^offset)
-    |> join(:left, [c], pu in "proxy_users", on: pu.id == c.proxy_user_id)
-    |> select([c, pu], %{
+    |> select([c], %{
       id: type(c.id, :string),
       connection_id: c.connection_id,
       connection_type: c.connection_type,
@@ -1213,7 +1226,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       goaway_error_code: c.goaway_error_code,
       tls_session_resumed: c.tls_session_resumed,
       proxy_user_id: type(c.proxy_user_id, :string),
-      proxy_user_display_name: pu.display_name,
       client_cert_fingerprint: c.client_cert_fingerprint,
       tls_to_proxy: c.tls_to_proxy
     })

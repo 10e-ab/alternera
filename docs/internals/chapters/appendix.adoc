@@ -70,7 +70,7 @@ The Observatory and conformance runners read their own set when a run starts:
 | `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `ECTO_IPV6`.
 
 | Secrets
-| `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET`, `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.
+| `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.
 
 | Web
 | `PHX_HOST`, `PHX_SERVER`, `PORT`, `WEB_TRUSTED_PROXIES`, `SIGN_IN_THROTTLE_ENABLED`, `LIVE_DASHBOARD_ENABLED`, `OBAN_DASHBOARD_ENABLED`, `TEST_MODE_ENABLED`, `MCP_EXPORT_DIR`.

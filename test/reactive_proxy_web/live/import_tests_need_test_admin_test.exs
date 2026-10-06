@@ -121,7 +121,7 @@ defmodule ReactiveProxyWeb.ImportTestsNeedTestAdminTest do
         view = preview(conn, user)
         assert has_element?(view, "#import-include-tests[checked]")
 
-        MaskingFixtures.set_role(user, tenant, "log_viewer")
+        MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
         log =
           capture_log(fn ->

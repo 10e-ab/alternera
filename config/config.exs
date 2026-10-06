@@ -15,8 +15,6 @@ config :ash_json_api,
   show_public_calculations_when_loaded?: false,
   authorize_update_destroy_with_error?: true
 
-config :ash_graphql, authorize_update_destroy_with_error?: true
-
 config :ash,
   allow_forbidden_field_for_relationships_by_default?: true,
   include_embedded_source_by_default?: false,
@@ -48,7 +46,6 @@ config :spark,
         :tokens,
         :postgres,
         :json_api,
-        :graphql,
         :resource,
         :code_interface,
         :actions,
@@ -69,7 +66,6 @@ config :spark,
       section_order: [
         :admin,
         :json_api,
-        :graphql,
         :resources,
         :policies,
         :authorization,

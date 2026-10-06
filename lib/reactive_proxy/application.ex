@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Application do
   use Application
   require Logger
 
+  alias ReactiveProxy.Accounts.SigningSecretCheck
   alias ReactiveProxy.Logging.FileLogFormat
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
@@ -194,10 +195,8 @@ defmodule ReactiveProxy.Application do
       # Uses :rest_for_one strategy internally to handle dependencies
       ReactiveProxy.Proxy.Supervisor,
 
-      # Web UI and GraphQL (depends on core + proxy infrastructure)
+      # Web UI (depends on core + proxy infrastructure)
       ReactiveProxyWeb.Endpoint,
-      {Absinthe.Subscription, ReactiveProxyWeb.Endpoint},
-      AshGraphql.Subscription.Batcher,
       {AshAuthentication.Supervisor, [otp_app: :reactive_proxy]}
     ]
 
@@ -214,6 +213,9 @@ defmodule ReactiveProxy.Application do
 
     case Supervisor.start_link(children, opts) do
       {:ok, _pid} = result ->
+        # A short TOKEN_SIGNING_SECRET is reported, not refused (yet).
+        Task.start(fn -> SigningSecretCheck.run() end)
+
         # Clean up stale WebSocket sessions from THIS instance's previous run.
         # Scoped to our own instance_id so, in a multi-instance deployment,
         # booting here never closes another instance's live sessions. Dead

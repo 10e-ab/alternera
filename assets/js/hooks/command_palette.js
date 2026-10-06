@@ -750,6 +750,104 @@ export function commandPaletteData() {
         }
       }
     },
+
+    // ── Template bindings ────────────────────────────────────────────────────
+    // Alpine runs on its CSP build, which evaluates a dotted path only: no
+    // operators, no call arguments. A path that ends on a function calls it
+    // with the component as `this` (x-for's `group` and `item` included) and,
+    // from x-on, the event as its argument. Anything more lives here.
+
+    onQueryInput(event) {
+      this.query = event.target.value;
+    },
+
+    noMatches() {
+      return this.visibleCount() === 0;
+    },
+
+    groupName() {
+      return this.group.name || "";
+    },
+
+    groupShortcut() {
+      return this.group.shortcut || "";
+    },
+
+    itemLabelLower() {
+      return this.item.label.toLowerCase();
+    },
+
+    itemRowClass() {
+      return this.isActive(this.item) ? "bg-blue-50 dark:bg-blue-900/30" : "";
+    },
+
+    selectThisItem() {
+      this.selectItem(this.item);
+    },
+
+    itemHasIcon() {
+      return !!this.item.iconClass;
+    },
+
+    itemIconClass() {
+      return (this.item.iconClass || "") + " w-4 h-4 flex-shrink-0";
+    },
+
+    itemIsPlainField() {
+      return !this.item.iconClass && this.item.kind === "field";
+    },
+
+    itemIsPlainButton() {
+      return !this.item.iconClass && this.item.kind === "button";
+    },
+
+    itemIsPlainLink() {
+      return !this.item.iconClass && this.item.kind === "link";
+    },
+
+    itemIsCheckbox() {
+      return this.item.kind === "checkbox";
+    },
+
+    itemIsExpand() {
+      return this.item.kind === "expand";
+    },
+
+    itemIsCollapse() {
+      return this.item.kind === "collapse";
+    },
+
+    itemShortcut() {
+      return this.item.shortcut || "";
+    },
+
+    itemHasNoShortcut() {
+      return !this.item.shortcut;
+    },
+
+    itemInputType() {
+      return this.item.inputType || "";
+    },
+
+    toggleHint() {
+      return this.isMac ? "⌘ K" : "Ctrl K";
+    },
+  };
+}
+
+// The header's palette button, a component of its own (it sits outside the
+// palette). Registered as Alpine.data('paletteButton', paletteButtonData).
+export function paletteButtonData() {
+  return {
+    isMac: window.ReactiveProxy?.isMac,
+
+    requestPalette() {
+      this.$dispatch("palette:open");
+    },
+
+    shortcutLabel() {
+      return this.isMac ? "Command K" : "Control K";
+    },
   };
 }
 

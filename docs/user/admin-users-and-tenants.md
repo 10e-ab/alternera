@@ -99,7 +99,9 @@ With the `multi_user` feature and [email enabled](#system): on the
 sign-in page click **Forgot your password?**, enter the account's email and press **Request reset
 link**. The **Reset your password** email carries a link to a page
 where you type the new password and press **Change password**; the
-reset also confirms the address, and a disabled account is refused. A
+reset also confirms the address, and a disabled account is refused. An
+address gets one reset email a minute; asking again sooner shows the same
+confirmation and sends nothing. A
 super admin can send the same email for someone else with **Send
 Password Reset** on [the user's page](#a-users-page). Without
 `multi_user` there is no email reset: the sign-in page shows the console

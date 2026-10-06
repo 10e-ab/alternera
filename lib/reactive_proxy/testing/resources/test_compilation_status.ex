@@ -119,7 +119,7 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
 
     # Users can only access compilation status for their tenants
     policy action_type(:read) do
-      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Tenant admins and test admins can manage compilation
@@ -129,7 +129,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end

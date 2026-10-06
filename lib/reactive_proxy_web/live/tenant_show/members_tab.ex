@@ -161,7 +161,10 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
           end
 
         {:error, reason} ->
-          Logger.error("Failed to find or create user for email #{email}: #{inspect(reason)}")
+          Logger.error(
+            "Failed to find or create user for email #{inspect(email)}: #{inspect(reason)}"
+          )
+
           socket = assign(socket, :add_member_error, reason)
           {:noreply, socket}
       end
@@ -587,11 +590,14 @@ defmodule ReactiveProxyWeb.TenantShow.MembersTab do
 
     case Ash.run_action(input, actor: current_user) do
       :ok ->
-        Logger.info("Sent invite/password setup email to #{user.email}")
+        Logger.info("Sent invite/password setup email to #{inspect(to_string(user.email))}")
         :ok
 
       {:error, error} ->
-        Logger.error("Failed to send invite email to #{user.email}: #{inspect(error)}")
+        Logger.error(
+          "Failed to send invite email to #{inspect(to_string(user.email))}: #{inspect(error)}"
+        )
+
         :error
     end
   end

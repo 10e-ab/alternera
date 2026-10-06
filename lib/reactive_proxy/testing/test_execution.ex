@@ -112,19 +112,18 @@ defmodule ReactiveProxy.Testing.TestExecution do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id)
+                       user_id == ^actor(:id) and disabled == false
                      )
                    )
     end
 
-    # For create, handled by multitenancy
-    policy action_type(:create) do
-      authorize_if always()
-    end
-
-    # For destroy, handled by multitenancy
-    policy action_type(:destroy) do
-      authorize_if always()
+    # Executions are written by the executors and removed by the cleanup jobs,
+    # both as the system actor (bypass above). These said `authorize_if
+    # always()` ("handled by multitenancy"), but multitenancy only scopes the
+    # row to a tenant; it let any signed-in user invent or delete any
+    # tenant's execution history.
+    policy action_type([:create, :destroy]) do
+      forbid_if always()
     end
   end
 

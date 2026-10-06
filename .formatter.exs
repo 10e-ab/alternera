@@ -6,8 +6,6 @@
     :ash_authentication,
     :ash_postgres,
     :ash_json_api,
-    :ash_graphql,
-    :absinthe,
     :ash_phoenix,
     :ash,
     :reactor,
@@ -16,6 +14,6 @@
     :phoenix
   ],
   subdirectories: ["priv/*/migrations"],
-  plugins: [Absinthe.Formatter, Spark.Formatter, Phoenix.LiveView.HTMLFormatter],
+  plugins: [Spark.Formatter, Phoenix.LiveView.HTMLFormatter],
   inputs: ["*.{heex,ex,exs}", "{config,lib,test}/**/*.{heex,ex,exs}", "priv/*/seeds.exs"]
 ]

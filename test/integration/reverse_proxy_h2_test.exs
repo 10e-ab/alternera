@@ -327,6 +327,57 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  # Rules match the scheme the client reached the site over. `:scheme` is the
+  # client's to write, and matched on as written, an `http` claim over the
+  # TLS listener skipped every rule written for https (and was recorded, and
+  # forwarded, as http).
+  describe "the scheme a reverse stream is matched on" do
+    setup ctx do
+      rule_target = start_h1_upstream("https-rule-body")
+      on_exit(fn -> :gen_tcp.close(rule_target.listener) end)
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "https requests only",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "scheme", "value" => "https"}],
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{rule_target.port}"},
+          %{"type" => "protocol", "target_protocol" => "http"}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      %{rule_target: rule_target}
+    end
+
+    test "is the listener's, whatever :scheme says", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "http"},
+          {":authority", ctx.host_a},
+          {":path", "/claimed-plaintext"}
+        ])
+
+      {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+
+      assert {status, body} == {"200", "https-rule-body"}
+      assert :counters.get(ctx.rule_target.hits, 1) == 1
+
+      assert_eventually(fn ->
+        assert [[url]] = exchange_rows(ctx.tenant.id, "/claimed-plaintext", "url")
+        assert String.starts_with?(url, "https://")
+      end)
+    end
+  end
+
   # A rule that leaves the target alone still has the `:authority` rebuilt
   # from the rule engine's request, which drops a default port. The rebuilt
   # text then differs from the client's, and that alone must not count as a

@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
     # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
     # the app to exit cleanly, then SIGKILLs. Budget breakdown:
-    #   - Phoenix socket drainers (LiveView, GraphQL, LiveReloader): ~5-13s
+    #   - Phoenix socket drainers (LiveView, LiveReloader): ~5-13s
     #   - Bandit HTTP server drain (port 4000): up to 5s
     #   - Proxy connection drain (port 8888): up to shutdown_drain_seconds + 3s
     #   - Other OTP children: ~2s

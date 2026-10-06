@@ -97,6 +97,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
              | :invalid_method
              | :invalid_path
              | :invalid_authority
+             | :invalid_scheme
              | :invalid_header_value}
   def validate_request(decoded) do
     {pseudo, regular} = split_pseudo(decoded)
@@ -144,7 +145,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   token (`field_name?/1`).
   """
   @spec validate_trailers([h2_header_pair()]) ::
-          :ok | {:error, :pseudo_in_trailers | :invalid_field_name}
+          :ok | {:error, :pseudo_in_trailers | :invalid_field_name | :invalid_header_value}
   def validate_trailers(decoded) do
     cond do
       Enum.any?(decoded, fn {k, _v} -> String.starts_with?(k, ":") end) ->
@@ -152,6 +153,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
       not Enum.all?(decoded, fn {k, _v} -> field_name?(k) end) ->
         {:error, :invalid_field_name}
+
+      Enum.any?(decoded, fn {_k, v} -> invalid_field_value?(v) end) ->
+        {:error, :invalid_header_value}
 
       true ->
         :ok
@@ -181,13 +185,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
     end
   end
 
-  # RFC 9113 §8.3.1: `:scheme` is required for every request except CONNECT.
-  defp validate_scheme(scheme, method) do
-    cond do
-      method == "CONNECT" -> :ok
-      is_binary(scheme) and scheme != "" -> :ok
-      true -> {:error, :missing_scheme}
-    end
+  # RFC 9113 §8.3.1: `:scheme` is required for every request except CONNECT,
+  # and it is a URI scheme (RFC 3986 §3.1: ALPHA *( ALPHA / DIGIT / "+" / "-"
+  # / "." )). It is built into the URL rules match on and the exchange is
+  # recorded under, as written.
+  defp validate_scheme(_scheme, "CONNECT"), do: :ok
+  defp validate_scheme(scheme, _method) when not is_binary(scheme), do: {:error, :missing_scheme}
+  defp validate_scheme("", _method), do: {:error, :missing_scheme}
+
+  defp validate_scheme(scheme, _method) do
+    if Regex.match?(~r/\A[A-Za-z][A-Za-z0-9+.\-]*\z/, scheme),
+      do: :ok,
+      else: {:error, :invalid_scheme}
   end
 
   # RFC 9113 §8.2.1: field names MUST be lowercase. An uppercase name is not
@@ -256,7 +265,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
 
   defp validate_path(path, method) do
     cond do
-      String.contains?(path, ["\r", "\n", " ", <<0>>]) ->
+      # The request-target is visible ASCII (RFC 9112 §3.2): no space, tab or
+      # other control character, which the HTTP/1.1 door refuses as well.
+      control_or_space?(path) ->
         {:error, :invalid_path}
 
       # RFC 9113 §8.3.1 / RFC 7230 §5.3: for non-CONNECT requests `:path` MUST be
@@ -306,13 +317,40 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # header-injection vector.
   defp validate_regular_fields(regular) do
     if Enum.any?(regular, fn {k, v} ->
-         forbidden_octet?(k) or String.contains?(k, ":") or forbidden_octet?(v)
+         forbidden_octet?(k) or String.contains?(k, ":") or invalid_field_value?(v)
        end) do
       {:error, :invalid_header_value}
     else
       :ok
     end
   end
+
+  # RFC 9113 §8.2.1: no CR, LF or NUL, and no SP or HTAB at either end; a
+  # value that starts or ends with one is malformed. A rule matched `admin `
+  # as written while an HTTP/1.1 origin, trimming OWS, read `admin`. The
+  # other control characters (all but HTAB, and DEL) are refused because the
+  # HTTP/1.1 door refuses them (`Http1Head.invalid_field_line?/1`), so a
+  # value means the same at both doors.
+  defp invalid_field_value?(value) when is_binary(value) do
+    forbidden_octet?(value) or edge_whitespace?(value) or control_char?(value)
+  end
+
+  defp invalid_field_value?(_value), do: false
+
+  defp edge_whitespace?(""), do: false
+
+  defp edge_whitespace?(value) do
+    :binary.first(value) in [?\s, ?\t] or :binary.last(value) in [?\s, ?\t]
+  end
+
+  defp control_char?(<<>>), do: false
+  defp control_char?(<<?\t, rest::binary>>), do: control_char?(rest)
+  defp control_char?(<<c, _rest::binary>>) when c < 0x20 or c == 0x7F, do: true
+  defp control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+
+  defp control_or_space?(<<>>), do: false
+  defp control_or_space?(<<c, _rest::binary>>) when c <= 0x20 or c == 0x7F, do: true
+  defp control_or_space?(<<_c, rest::binary>>), do: control_or_space?(rest)
 
   # RFC 9113 §8.3: detect a repeated pseudo-header name (`:method`, `:path`,
   # `:scheme`, `:authority`).

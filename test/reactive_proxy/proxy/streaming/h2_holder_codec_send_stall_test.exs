@@ -20,7 +20,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecSendStallTest do
 
   import ReactiveProxy.H2TestClient
 
-  alias ReactiveProxy.Proxy.Streaming.{H2HolderCodec, H2HolderRegistry, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.Streaming.{
+    H2FrameRouter,
+    H2HolderCodec,
+    H2HolderRegistry,
+    H2HpackCodecPair
+  }
+
   alias ReactiveProxy.Proxy.Streaming.Recording.Accumulator
 
   @cancel 0x8
@@ -123,6 +129,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecSendStallTest do
       conn = send_request(conn, 3, get_headers(authority, "/"))
 
       assert {_conn, "200", "hello", _headers} = read_response(conn, 3)
+    end
+  end
+
+  describe "a client that opens its window a byte at a time" do
+    setup do
+      ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+      Application.put_env(:reactive_proxy, :streaming_bridge_h2_to_h1, true)
+      on_exit(fn -> Application.delete_env(:reactive_proxy, :streaming_bridge_h2_to_h1) end)
+      :ok
+    end
+
+    # Any byte sent used to count as progress, so a WINDOW_UPDATE of 1 inside
+    # each send timeout kept the stream, and the upstream connection behind
+    # it, for as long as the client went on.
+    test "is reset after the send timeout all the same" do
+      port = start_bandit(BodyPlug)
+      authority = "127.0.0.1:#{port}"
+
+      conn =
+        connect(Ecto.UUID.generate(), upstream_scheme: :http, inbound_send_timeout_ms: 300)
+
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x4, 0, 0, <<0x4::16, 0::32>>))
+      conn = send_request(conn, 1, get_headers(authority, "/big"))
+
+      assert {{:headers, 1, false, true, _block}, conn} = recv_content_frame(conn)
+
+      deadline = System.monotonic_time(:millisecond) + 3_000
+      assert drip_until_reset(conn, deadline) == :reset
+    end
+  end
+
+  # A one-byte WINDOW_UPDATE every 100 ms, reading what comes back, until the
+  # stream is reset or the deadline passes.
+  defp drip_until_reset(conn, deadline) do
+    if System.monotonic_time(:millisecond) > deadline do
+      :still_open
+    else
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x8, 0, 1, <<0::1, 1::31>>))
+      Process.sleep(100)
+      drain_frames(conn, deadline)
+    end
+  end
+
+  defp drain_frames(conn, deadline) do
+    case :gen_tcp.recv(conn.sock, 0, 0) do
+      {:ok, bytes} ->
+        {:ok, frames, router} = H2FrameRouter.feed(conn.router, bytes)
+        conn = %{conn | router: router}
+
+        if Enum.any?(frames, &match?({:rst_stream, 1, @cancel}, &1)),
+          do: :reset,
+          else: drain_frames(conn, deadline)
+
+      {:error, :timeout} ->
+        drip_until_reset(conn, deadline)
     end
   end
 
@@ -251,9 +312,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecSendStallTest do
       state = upstream_data(state, 1, :binary.copy("x", 40_000))
 
       Process.sleep(80)
-      # The client opens the stream's window a little: part of the queue goes.
-      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 1, 1_000})
-      assert state.pending_send_bytes[1] == 39_000
+      # The client opens the stream's window by a frame: part of the queue
+      # goes. (Less than a frame is not progress; see the drip-feed test.)
+      state = H2HolderCodec.test_handle_inbound_frame(state, {:window_update, 1, 16_384})
+      assert state.pending_send_bytes[1] == 40_000 - 16_384
 
       assert_receive {:send_stall_check, 1}, 1_000
       state = H2HolderCodec.test_check_send_stall(state, 1)

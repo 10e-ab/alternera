@@ -106,6 +106,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectorTest do
       assert advertised <= 4_194_304
       assert H2Connector.initial_stream_recv_window() in 65_535..4_194_304
 
+      # Every PUSH_PROMISE is refused anyway (`H2ConnectionHolder`), so say
+      # so: left at the RFC default of 1, an origin may send them at will and
+      # each still costs an HPACK decode and a RST_STREAM.
+      assert Keyword.get(settings, :enable_push) == 0
+
       :gen_tcp.close(socket)
     end
   end

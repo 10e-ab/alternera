@@ -1294,6 +1294,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     }
   end
 
+  # A field the caller's role may not see (Scenario's field policy on the
+  # webhook token) is reported as absent rather than as a struct.
+  defp visible_field(%Ash.ForbiddenField{}), do: nil
+  defp visible_field(value), do: value
+
   defp format_scenario(scenario) do
     %{
       id: scenario.id,
@@ -1305,7 +1310,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       cron_schedule: scenario.cron_schedule,
       schedule_enabled: scenario.schedule_enabled,
       webhook_enabled: scenario.webhook_enabled,
-      webhook_token: scenario.webhook_token,
+      webhook_token: visible_field(scenario.webhook_token),
       last_executed_at: scenario.last_executed_at,
       last_execution_status: format_atom(scenario.last_execution_status),
       inserted_at: scenario.inserted_at,

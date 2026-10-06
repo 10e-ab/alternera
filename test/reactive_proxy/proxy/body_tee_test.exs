@@ -117,6 +117,43 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
     end
   end
 
+  # What the accumulator keeps must not hold a larger binary alive: a 64 KiB
+  # slice of a 16 MiB inflate output pinned all of it until the message
+  # ended. (Slices of 64 bytes or less are copies already, so the sizes here
+  # are larger.)
+  describe "what the accumulator holds" do
+    test "a prefix cut from a large chunk does not keep the chunk" do
+      big = :binary.copy("x", 1_000_000)
+
+      tee = BodyTee.init(on_overflow: :truncate, threshold: 4_096) |> BodyTee.capture(big)
+
+      assert held_bytes(tee) == 4_096
+    end
+
+    test "a chunk that is itself a slice of a larger binary is copied" do
+      read = :binary.copy("y", 1_000_000)
+      slice = binary_part(read, 0, 1_000)
+
+      tee = BodyTee.init(on_overflow: :truncate, threshold: 4_096) |> BodyTee.capture(slice)
+
+      assert held_bytes(tee) == 1_000
+    end
+
+    test "iodata past the threshold of a truncated tee is only counted" do
+      tee =
+        BodyTee.init(on_overflow: :truncate, threshold: 4)
+        |> BodyTee.capture("aaaa")
+        |> BodyTee.capture(["bb", ["ccc"]])
+
+      assert {:inline, "aaaa", 9, true} = BodyTee.finalize(tee)
+    end
+  end
+
+  # Bytes the accumulator keeps referenced, counting whole referenced binaries.
+  defp held_bytes(tee) do
+    tee.acc |> List.flatten() |> Enum.map(&:binary.referenced_byte_size/1) |> Enum.sum()
+  end
+
   describe "spill_to_file overflow" do
     test "spills to a file once threshold is exceeded; file contains all bytes",
          %{scratch: _scratch} do

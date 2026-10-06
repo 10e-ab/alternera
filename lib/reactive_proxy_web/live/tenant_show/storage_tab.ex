@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
 
   use ReactiveProxyWeb, :live_component
   require Logger
+  alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Partition.FileCleanup
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
@@ -148,7 +149,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
     # Guarded server-side, not only by hiding the section: a LiveView event can
     # be pushed by anything holding the socket, so template-only gating is not
     # an authorization boundary.
-    if socket.assigns.can_manage_tenant_data do
+    if manage_tenant_data?(socket) do
       do_save_retention_policies(params, socket)
     else
       notify_parent({:error, "You don't have permission to change retention policies"})
@@ -157,7 +158,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("trigger_cleanup_job", _params, socket) do
-    if socket.assigns.can_manage_tenant_data do
+    if manage_tenant_data?(socket) do
       do_trigger_cleanup_job(socket)
     else
       notify_parent({:error, "You don't have permission to run cleanup for this tenant"})
@@ -193,7 +194,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("confirm_cleanup", _params, socket) do
-    if socket.assigns.can_manage_tenant_data do
+    if manage_tenant_data?(socket) do
       do_confirm_cleanup(socket)
     else
       notify_parent({:error, "You don't have permission to delete stored files for this tenant"})
@@ -235,7 +236,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("drop_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.can_manage_tenant_data do
+    if manage_tenant_data?(socket) do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_droppable?(partition_name, socket.assigns.current_week) do
@@ -281,7 +282,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   def handle_event("truncate_partition", %{"partition" => partition_name}, socket) do
-    if socket.assigns.can_manage_tenant_data do
+    if manage_tenant_data?(socket) do
       case PartitionNaming.parse_partition_name(partition_name) do
         {:ok, %{table_type: table_type, period: %Period{} = period}} ->
           if partition_truncatable?(partition_name, socket.assigns.current_week) do
@@ -332,6 +333,15 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTab do
   end
 
   # Private helpers
+
+  # The assign says what the page offered when it mounted; the role is read
+  # again here because these events drop partitions and delete body files,
+  # and a page opened before a demotion is still connected until it reloads.
+  defp manage_tenant_data?(socket) do
+    %{can_manage_tenant_data: offered?, current_user: user, tenant: tenant} = socket.assigns
+
+    offered? and EffectiveRole.at_least?(user, tenant.id, :tenant_admin)
+  end
 
   defp do_confirm_cleanup(socket) do
     tenant = socket.assigns.tenant

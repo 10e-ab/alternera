@@ -2,7 +2,7 @@
 title: The API
 section: Programmatic access
 order: 62
-summary: API keys, the JSON:API surface every resource is exposed on, and the state of GraphQL.
+summary: API keys and the JSON:API surface every resource is exposed on.
 verified: "0.1.0"
 ---
 
@@ -108,7 +108,11 @@ Authorization: Bearer apikey_...
 ```
 
 A missing, unknown, expired or revoked key gets `401` with
-`{"error":"Unauthorized"}`; the three cases are not distinguished.
+`{"error":"Unauthorized"}`; the three cases are not distinguished. A key
+whose owner still has to replace a temporary password (one set at setup,
+by an administrator or from the console) gets `403` with
+`{"error":"Password change required"}` on `/api`, `/mcp` and the export
+and import routes until the owner signs in and changes it.
 Session cookies do not work on `/api`, and authenticated keys are cached
 for a minute (`REACTIVE_PROXY_API_KEY_CACHE_TTL_MS`), though revoking or
 deleting a key takes effect at once.
@@ -130,10 +134,15 @@ only in its own, even in a super admin's hands; a tenant-less key
 wherever its owner has an enabled membership, or everywhere for a super
 admin with the `super_admin_bypass` gate. Otherwise the answer is `403`
 with "You do not have access to this tenant", or `404` "Tenant not
-found". A disabled tenant answers `403` "This tenant is disabled" for
+found". A tenant id that is not a UUID answers `400`. The two routes
+without a tenant in the path, `GET /tenants` and `GET /users/search`,
+answer a tenant-bound key with its own tenant and that tenant's members
+only. A disabled tenant answers `403` "This tenant is disabled" for
 everything except reading the tenant record and the settings-group
-`PATCH` routes such as `/tenants/:id/basic`, which is how it is
-re-enabled over the API.
+`PATCH` routes such as `/tenants/:id/basic`, which is how a super admin
+re-enables it over the API. Whether a tenant is disabled is a super
+admin's to change: a `disabled` attribute from anyone else answers `403`,
+whichever way it points.
 
 Resources of a gated feature answer `403` without it: variables and
 writes to environments (`variables`), auth profiles (`auth_profiles`),
@@ -184,7 +193,11 @@ generated access certificate's private key once in the response `meta`.
 Index routes that paginate take `page[limit]` and `page[offset]` (default
 100, at most 1000 per page; the traffic resources — exchanges,
 connections, WebSocket messages, passthrough statistics, certificate
-errors — cap at 250). Every route, with its method and path, is on
+errors — cap at 250). The tests index and the traffic indexes take no
+`filter` or `sort` on their attributes: both would run on the stored
+values, which a reader who sees them masked could learn from the order or
+the match. A `sort` is ignored there; the exchange index has its own
+query parameters, below. Every route, with its method and path, is on
 [JSON:API routes](reference-json-api.md).
 
 The exchange index, `GET /tenants/:tenant_id/http-exchanges`, filters on
@@ -204,11 +217,3 @@ A few controllers sit beside the JSON:API and take the same key:
 `/api/tenants/:tenant_id/export`, the per-object export routes and
 `/import/validate` and `/import/apply` for
 [import and export](import-export.md#importing).
-
-## GraphQL
-
-There is no usable GraphQL API in this build. A GraphQL endpoint is
-mounted at `/gql` with a playground at `/gql/playground`, but its schema
-exposes no resources — only a placeholder `sayHello` query — and it
-authenticates with a browser session token, not an API key. Use the
-JSON:API or MCP instead.

@@ -1407,11 +1407,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   # Test Compilation Event Handlers
 
   def handle_event("compile_mocks", _params, socket) do
-    open_compile_modal(socket, :mock)
+    with_compiled_write(socket, "compile_mocks", fn -> open_compile_modal(socket, :mock) end)
   end
 
   def handle_event("compile_spies", _params, socket) do
-    open_compile_modal(socket, :spy)
+    with_compiled_write(socket, "compile_spies", fn -> open_compile_modal(socket, :spy) end)
   end
 
   def handle_event("close_compile_modal", _params, socket) do
@@ -1467,45 +1467,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   def handle_event("submit_compile", %{"compile" => params}, socket) do
-    cond do
-      not compiled_tests_licensed?() ->
-        {:noreply, refuse_unlicensed(socket, "submit_compile")}
-
-      socket.assigns.compiling ->
-        {:noreply, socket}
-
-      true ->
-        start_compile_from_modal(socket, params)
-    end
+    with_compiled_write(socket, "submit_compile", fn -> submit_compile(socket, params) end)
   end
 
   def handle_event("toggle_compiled_enabled", _params, socket) do
-    tenant_id = socket.assigns.tenant_id
-    current_status = socket.assigns.compilation_status
-    current_enabled = (current_status && current_status.compiled_enabled) || false
-    new_enabled = !current_enabled
-
-    # Only ENABLING compiled tests is licensed — disabling reverts to the free
-    # interpreted mode and must stay possible after a license lapse.
-    if not new_enabled or compiled_tests_licensed?() do
-      case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
-        {:ok, status} ->
-          socket =
-            socket
-            |> assign(:compilation_status, status)
-            |> notify_success(
-              if(new_enabled, do: "Compiled tests enabled", else: "Compiled tests disabled")
-            )
-
-          {:noreply, socket}
-
-        {:error, error} ->
-          Logger.error("Failed to toggle compiled_enabled: #{inspect(error)}")
-          {:noreply, notify_error(socket, "Failed to toggle compilation")}
-      end
-    else
-      {:noreply, refuse_unlicensed(socket, "toggle_compiled_enabled")}
-    end
+    with_compiled_write(socket, "toggle_compiled_enabled", fn ->
+      toggle_compiled_enabled(socket)
+    end)
   end
 
   def handle_event("select_version", %{"version" => version_str, "type" => type_str}, socket) do
@@ -1518,35 +1486,20 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, assign(socket, :selected_versions, selected_versions)}
   end
 
-  def handle_event(
-        "set_active_version",
-        %{"version" => version_str, "type" => type_str},
-        socket
-      ) do
-    tenant_id = socket.assigns.tenant_id
-    test_type = parse_test_type(type_str)
-    version = parse_version(version_str)
-
-    # Mirrors the MCP tool: only a non-nil version is licensed. Reverting to
-    # interpreted mode (nil) is the free-tier default and must stay open
-    # after the compiled_tests licence lapses.
-    if is_nil(version) or compiled_tests_licensed?() do
-      maybe_load_module(tenant_id, test_type, version)
-      handle_set_active_version_result(socket, tenant_id, test_type, version)
-    else
-      {:noreply,
-       socket
-       |> refuse_unlicensed("set_active_version (#{test_type} v#{version})")
-       |> load_compilation_status(preserve_selections: true)}
-    end
+  def handle_event("set_active_version", %{"version" => version_str, "type" => type_str}, socket) do
+    with_compiled_write(socket, "set_active_version", fn ->
+      set_active_version(socket, parse_test_type(type_str), parse_version(version_str))
+    end)
   end
 
   def handle_event("delete_version", %{"version" => version_str, "type" => type_str}, socket) do
-    if compiled_tests_licensed?() do
-      delete_version(socket, parse_test_type(type_str), String.to_integer(version_str))
-    else
-      {:noreply, refuse_unlicensed(socket, "delete_version")}
-    end
+    with_compiled_write(socket, "delete_version", fn ->
+      if compiled_tests_licensed?() do
+        delete_version(socket, parse_test_type(type_str), String.to_integer(version_str))
+      else
+        {:noreply, refuse_unlicensed(socket, "delete_version")}
+      end
+    end)
   end
 
   # The compiled source holds what the tests hold — response headers and
@@ -3028,6 +2981,13 @@ defmodule ReactiveProxyWeb.TestsLive do
     only None (Interpreted) can be applied.
     """
 
+  attr :writable, :boolean,
+    default: false,
+    doc: """
+    whether the viewer holds a test-writing role; without it the row shows
+    the versions and nothing that changes them
+    """
+
   attr :source_download, :boolean,
     default: false,
     doc: """
@@ -3052,7 +3012,7 @@ defmodule ReactiveProxyWeb.TestsLive do
     ~H"""
     <div id={"compile-row-#{@type_str}"} class="flex flex-wrap items-center gap-3">
       <button
-        :if={@licensed}
+        :if={@licensed and @writable}
         id={@button_id}
         phx-click={@compile_event}
         disabled={@compiling}
@@ -3100,7 +3060,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
         <%!-- Activate Button (when selected differs from active). Without the
               licence only None can be applied. --%>
-        <%= if @selected_version != @active_version and (@licensed or is_nil(@selected_version)) do %>
+        <%= if @writable and @selected_version != @active_version and
+              (@licensed or is_nil(@selected_version)) do %>
           <button
             type="button"
             id={"activate-version-#{@type_str}"}
@@ -3134,7 +3095,7 @@ defmodule ReactiveProxyWeb.TestsLive do
         <% end %>
 
         <%!-- Delete Version Button --%>
-        <%= if @licensed && @selected_version do %>
+        <%= if @writable && @licensed && @selected_version do %>
           <button
             type="button"
             id={"delete-version-#{@type_str}"}
@@ -3400,6 +3361,75 @@ defmodule ReactiveProxyWeb.TestsLive do
           {:error, _reason} ->
             socket
         end
+    end
+  end
+
+  defp submit_compile(socket, params) do
+    cond do
+      not compiled_tests_licensed?() ->
+        {:noreply, refuse_unlicensed(socket, "submit_compile")}
+
+      socket.assigns.compiling ->
+        {:noreply, socket}
+
+      true ->
+        start_compile_from_modal(socket, params)
+    end
+  end
+
+  defp toggle_compiled_enabled(socket) do
+    tenant_id = socket.assigns.tenant_id
+    current_status = socket.assigns.compilation_status
+    current_enabled = (current_status && current_status.compiled_enabled) || false
+    new_enabled = !current_enabled
+
+    # Only ENABLING compiled tests is licensed — disabling reverts to the free
+    # interpreted mode and must stay possible after a license lapse.
+    if not new_enabled or compiled_tests_licensed?() do
+      case TestsStorage.set_compiled_enabled(tenant_id, new_enabled) do
+        {:ok, status} ->
+          socket =
+            socket
+            |> assign(:compilation_status, status)
+            |> notify_success(
+              if(new_enabled, do: "Compiled tests enabled", else: "Compiled tests disabled")
+            )
+
+          {:noreply, socket}
+
+        {:error, error} ->
+          Logger.error("Failed to toggle compiled_enabled: #{inspect(error)}")
+          {:noreply, notify_error(socket, "Failed to toggle compilation")}
+      end
+    else
+      {:noreply, refuse_unlicensed(socket, "toggle_compiled_enabled")}
+    end
+  end
+
+  defp set_active_version(socket, test_type, version) do
+    tenant_id = socket.assigns.tenant_id
+
+    # Mirrors the MCP tool: only a non-nil version is licensed. Reverting to
+    # interpreted mode (nil) is the free-tier default and must stay open
+    # after the compiled_tests licence lapses.
+    if is_nil(version) or compiled_tests_licensed?() do
+      maybe_load_module(tenant_id, test_type, version)
+      handle_set_active_version_result(socket, tenant_id, test_type, version)
+    else
+      {:noreply,
+       socket
+       |> refuse_unlicensed("set_active_version (#{test_type} v#{version})")
+       |> load_compilation_status(preserve_selections: true)}
+    end
+  end
+
+  # Which compiled version answers live traffic is a test write, and
+  # `TestsStorage` writes as the system actor, so no resource policy stands
+  # behind these events: the role is read here, fresh, for each one.
+  defp with_compiled_write(socket, event, fun) do
+    case TestWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
+      :granted -> fun.()
+      access -> {:noreply, refuse_test_write(socket, event, access, "change compiled tests")}
     end
   end
 

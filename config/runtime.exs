@@ -930,10 +930,22 @@ if config_env() == :prod do
     secret_key_base: secret_key_base,
     live_view: [signing_salt: live_view_signing_salt]
 
-  config :reactive_proxy,
-    token_signing_secret:
-      System.get_env("TOKEN_SIGNING_SECRET") ||
-        raise("Missing environment variable `TOKEN_SIGNING_SECRET`!")
+  # An empty secret signs every token with a key anyone can reproduce. A
+  # short one is reported at boot and as an installation notification
+  # (`ReactiveProxy.Accounts.SigningSecretCheck`) rather than refused, so an
+  # installation that runs with one is not stopped by this deploy.
+  token_signing_secret =
+    case System.get_env("TOKEN_SIGNING_SECRET") do
+      nil ->
+        raise "Missing environment variable `TOKEN_SIGNING_SECRET`!"
+
+      secret ->
+        if String.trim(secret) == "",
+          do: raise("`TOKEN_SIGNING_SECRET` is empty; set it to at least 32 random bytes"),
+          else: secret
+    end
+
+  config :reactive_proxy, token_signing_secret: token_signing_secret
 
   # ## SSL Support
   #

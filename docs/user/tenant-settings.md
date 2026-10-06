@@ -598,6 +598,7 @@ characters.
 **Restore this version** inside the expanded row writes those
 values back through a normal update — a new version, not a rewind — and
 confirms with "Version restored successfully" or "Failed to restore
-version". Tick two rows and **Compare Selected** shows how the two change
+version". Whether the tenant is disabled is not restored: that stays with
+**Disable Tenant** / **Enable Tenant**. Tick two rows and **Compare Selected** shows how the two change
 sets differ, oldest first; a third tick replaces one of the two. **Load
 more...** fetches the next twenty.

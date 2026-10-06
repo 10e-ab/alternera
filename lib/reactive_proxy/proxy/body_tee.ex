@@ -153,6 +153,13 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   @spec capture(t(), binary() | iodata()) :: t()
   def capture(tee, bytes) when is_binary(bytes), do: capture_binary(tee, bytes)
 
+  # Past the threshold only the size counts, so iodata is not flattened for it.
+  def capture(%__MODULE__{mode: :memory, truncated?: true} = tee, iodata),
+    do: %{tee | total_size: tee.total_size + IO.iodata_length(iodata)}
+
+  def capture(%__MODULE__{mode: :discard} = tee, iodata),
+    do: %{tee | total_size: tee.total_size + IO.iodata_length(iodata)}
+
   def capture(tee, iodata) do
     capture_binary(tee, IO.iodata_to_binary(iodata))
   end
@@ -216,7 +223,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         # Fits entirely in memory.
         %{
           tee
-          | acc: [tee.acc, bytes],
+          | acc: [tee.acc, retain(bytes)],
             acc_size: tee.acc_size + bytes_size,
             total_size: new_total
         }
@@ -234,13 +241,23 @@ defmodule ReactiveProxy.Proxy.BodyTee do
 
         tee = %{
           tee
-          | acc: if(room > 0, do: [tee.acc, prefix], else: tee.acc),
+          | acc: if(room > 0, do: [tee.acc, retain(prefix)], else: tee.acc),
             acc_size: tee.acc_size + room,
             total_size: new_total
         }
 
         handle_overflow(tee, suffix)
     end
+  end
+
+  # The accumulator outlives the chunk it was handed, so it keeps a copy of a
+  # slice rather than the slice: a 64 KiB prefix of a 16 MiB inflate output,
+  # or a chunk cut out of a large socket read, otherwise holds all of it in
+  # memory until the body is finalized.
+  defp retain(bytes) do
+    if :binary.referenced_byte_size(bytes) > byte_size(bytes),
+      do: :binary.copy(bytes),
+      else: bytes
   end
 
   defp handle_overflow(%__MODULE__{on_overflow: :truncate} = tee, _suffix) do

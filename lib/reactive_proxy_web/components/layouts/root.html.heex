@@ -15,7 +15,9 @@
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>
     </script>
-    <script>
+    <%!-- Inline so they run before first paint; the CSP lets them through
+          on the request's nonce (ReactiveProxyWeb.Plugs.PutCspHeaders). --%>
+    <script nonce={assigns[:csp_nonce]}>
       (() => {
         const getSystemTheme = () => {
           return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
@@ -51,7 +53,7 @@
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
       })();
     </script>
-    <script>
+    <script nonce={assigns[:csp_nonce]}>
       // Apply saved table column widths before render to prevent flash
       (() => {
         const style = document.createElement('style');

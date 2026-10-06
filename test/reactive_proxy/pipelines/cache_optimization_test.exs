@@ -46,6 +46,13 @@ defmodule ReactiveProxy.Pipelines.CacheOptimizationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
+      # The create broadcast `{:pipeline_changed, tenant}` before returning,
+      # and the application's own engine (not this test's instance) deletes
+      # the tenant's cache entry when it gets to that message. On a loaded
+      # runner that came after the apply below had filled the entry; a round
+      # trip makes sure it is handled first.
+      _ = :sys.get_state(Pipelines.Engine)
+
       # Apply pipelines (should cache them internally)
       request = %{
         # Matches *.test.com

@@ -101,4 +101,27 @@ defmodule ReactiveProxyWeb.ScenariosEditorUrlTest do
 
     refute path =~ "scenario_id="
   end
+
+  # The editor shows the webhook token, which runs the scenario; it opened
+  # for any member who put `action=edit` in the URL.
+  test "a log viewer's edit URL does not open the editor", %{conn: conn, tenant: tenant} do
+    scenario = create_scenario(tenant)
+    viewer = create_user(%{})
+    create_membership(viewer, tenant, "log_viewer")
+
+    viewer =
+      Ash.update!(viewer, %{current_tenant_id: tenant.id},
+        action: :set_current_tenant,
+        authorize?: false
+      )
+
+    {:ok, _view, html} =
+      live(
+        log_in_user(recycle(conn), viewer),
+        "/tests?tests_tab=scenarios&action=edit&scenario_id=#{scenario.id}"
+      )
+
+    refute html =~ "/api/webhooks/scenarios/"
+    refute html =~ ~s(phx-click="regenerate_webhook_token")
+  end
 end

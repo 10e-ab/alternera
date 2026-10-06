@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabIpClaimTest do
 
       assert has_element?(view, "#ip-claim-restricted", @sentence)
       refute has_element?(view, "#new_ip_address")
-      refute has_element?(view, "button[phx-click='add_ip_address']")
+      refute has_element?(view, "#add-ip-form")
 
       assert has_element?(view, "button[phx-click='toggle_ip_address'][phx-value-id='#{row.id}']")
       assert has_element?(view, "button[phx-click='delete_ip_address'][phx-value-id='#{row.id}']")
@@ -110,11 +110,16 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTabIpClaimTest do
       view = open_ip_modal(ctx.conn, super_admin, ctx.tenant, ctx.proxy_user)
 
       assert has_element?(view, "#new_ip_address")
-      assert has_element?(view, "button[phx-click='add_ip_address']")
+      assert has_element?(view, "#add-ip-form")
       refute has_element?(view, "#ip-claim-restricted")
 
+      # Through the form itself: the proxy user's id rides in a hidden
+      # field and the two inputs are named, with no script involved.
       ip = unique_ip()
-      push_add_ip(view, ctx.proxy_user, ip)
+
+      view
+      |> form("#add-ip-form", %{"ip" => ip, "description" => "office"})
+      |> render_submit()
 
       refute has_element?(view, "#ip-error")
       assert row_count(ip) == 1

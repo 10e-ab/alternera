@@ -431,6 +431,13 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
 
   # Restore logic
 
+  # A tenant's `disabled` is a super admin's switch, not a setting a version
+  # restore brings back: replaying it let a tenant admin re-enable a tenant
+  # a super admin had disabled, and the `Tenant` policy now refuses the whole
+  # restore for anyone else if it is in the changes.
+  defp restore_skips?(ReactiveProxy.Accounts.Tenant, "disabled"), do: true
+  defp restore_skips?(_resource_module, _key), do: false
+
   defp apply_restore(socket, changes) do
     resource_module = version_to_resource_module(socket.assigns.version_module)
     resource_id = socket.assigns.resource_id
@@ -453,7 +460,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         params =
           changes
           |> Map.reject(fn {key, _val} ->
-            key in ["id", "tenant_id", "type"]
+            key in ["id", "tenant_id", "type"] or restore_skips?(resource_module, key)
           end)
           |> Enum.reduce(%{}, fn {key, val}, acc ->
             try do

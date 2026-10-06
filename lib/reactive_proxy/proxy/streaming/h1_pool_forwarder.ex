@@ -2413,6 +2413,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The client-facing scheme: what the CLIENT asked for, which is not always
   # the transport it asked over. Origin-form targets carry no scheme, so
   # there the inbound transport is the only evidence and remains the answer.
+  # The reverse door serves sites over the listener the client reached: what
+  # rules match on and what is recorded is that scheme. An absolute-form
+  # target names a scheme of its own, chosen by the client, and taking it
+  # (the forward door's rule) let `GET https://site/x` over the plaintext
+  # listener skip every rule written for plaintext requests and be recorded
+  # as https.
+  defp pin_reverse_scheme(parsed, %{reverse: reverse, inbound_transport: transport})
+       when not is_nil(reverse) do
+    Map.put(parsed, :original_scheme, if(transport == :tls, do: "https", else: "http"))
+  end
+
+  defp pin_reverse_scheme(parsed, _state), do: parsed
+
   defp original_scheme(target, inbound_transport) do
     case absolute_target_scheme(target) do
       nil -> if inbound_transport == :tls, do: "https", else: "http"
@@ -2959,6 +2972,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     case parse_request_head(head, state.inbound_transport) do
       {:ok, parsed} ->
+        parsed = pin_reverse_scheme(parsed, state)
+
         # When the proxy had the complete request. Everything the exchange
         # is timed against hangs off this: a mock's response delay is slept
         # before the recording starts, so a recorder that stamps its own
@@ -3141,6 +3156,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # sharing the guard would need its own call.
   defp validate_request_line_syntax(request_line, method, target) do
     cond do
+      # RFC 9110 §9.1: `method = token`. The line is split on SP only, so a
+      # tab, a bare CR or a separator stayed inside the method and went to the
+      # origin as written. At the reverse door `:erlang.decode_packet` splits
+      # on any whitespace, so `GET\t/a\tHTTP/1.1 /b HTTP/1.1` was routed as
+      # `/a` there and matched, recorded and forwarded as `/b` here.
+      not H1Grammar.token?(method) ->
+        {:error, :invalid_method}
+
       # RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT`. Read the RAW
       # line — `parse_request_line/1` matches a bare `"HTTP/" <> v` prefix, so
       # `HTTP/1`, `HTTP/ 1.1` and `HTTP/01.01` all reach here intact.

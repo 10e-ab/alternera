@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
   alias Ash.Resource.Info
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Policies.SuperAdminCheck
   require Logger
 
   # Field groups are NOT hand-copied here. They are derived from
@@ -599,28 +600,47 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
     attrs = drop_meaningless_nils(arguments)
 
-    case gate_licensed_fields(attrs, action_name) do
-      {:error, reason} ->
-        {:error, reason}
-
-      {:ok, attrs} ->
-        if map_size(attrs) == 0 do
-          {:ok, format_tenant_settings(tenant)}
-        else
-          case Ash.update(tenant, attrs, Keyword.put(opts, :action, action_name)) do
-            {:ok, updated} ->
-              {:ok, format_tenant_settings(updated)}
-
-            {:error, error} ->
-              Logger.error("Failed to update tenant (#{action_name}): #{inspect(error)}")
-              {:error, "Failed to update: #{inspect(error)}"}
-          end
-        end
+    with :ok <- gate_disabled_flag(attrs, context),
+         {:ok, attrs} <- gate_licensed_fields(attrs, action_name) do
+      apply_update(tenant, attrs, opts, action_name)
     end
   rescue
     error ->
       Logger.error("Error in #{action_name}: #{Exception.message(error)}")
       {:error, "Error processing request: #{Exception.message(error)}"}
+  end
+
+  # Disabling a tenant suspends it: the flag is a super admin's
+  # (`Tenant`'s policy), and this path runs with authorize?: false.
+  defp gate_disabled_flag(%{disabled: _}, context) do
+    actor = Map.get(context, :actor)
+
+    if SuperAdminCheck.match?(actor, %{}, []) do
+      :ok
+    else
+      Logger.warning(
+        "MCP update_tenant_basic refused: #{inspect(actor && Map.get(actor, :id))} " <>
+          "is not a super admin and may not change whether the tenant is disabled"
+      )
+
+      {:error, "Only a super admin can disable or re-enable a tenant"}
+    end
+  end
+
+  defp gate_disabled_flag(_attrs, _context), do: :ok
+
+  defp apply_update(tenant, attrs, _opts, _action_name) when map_size(attrs) == 0,
+    do: {:ok, format_tenant_settings(tenant)}
+
+  defp apply_update(tenant, attrs, opts, action_name) do
+    case Ash.update(tenant, attrs, Keyword.put(opts, :action, action_name)) do
+      {:ok, updated} ->
+        {:ok, format_tenant_settings(updated)}
+
+      {:error, error} ->
+        Logger.error("Failed to update tenant (#{action_name}): #{inspect(error)}")
+        {:error, "Failed to update: #{inspect(error)}"}
+    end
   end
 
   # An argument the caller left out is absent from `arguments`; one sent as

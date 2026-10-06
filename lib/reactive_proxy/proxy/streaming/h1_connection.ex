@@ -1451,6 +1451,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
 
   defp do_read_headers(conn, buffer, timeout_ms) do
     case :binary.match(buffer, "\r\n\r\n") do
+      # Measured here as well as below: a head that completes in the read that
+      # crosses the cap never reaches the `:nomatch` branch.
+      {pos, 4} when pos + 4 > @max_headers_size ->
+        {:error, :headers_too_large, conn}
+
       {pos, 4} ->
         headers = binary_part(buffer, 0, pos + 4)
         rest = binary_part(buffer, pos + 4, byte_size(buffer) - pos - 4)

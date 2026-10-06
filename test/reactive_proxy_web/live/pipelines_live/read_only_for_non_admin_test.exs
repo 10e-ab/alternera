@@ -453,7 +453,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       {:ok, view, _html} = live(log_in_user(conn, user), "/pipelines?pipelines_view=table")
 
       assert has_element?(view, "#pipeline-status-toggle-#{pipeline.id}")
-      MaskingFixtures.set_role(user, tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
       before = snapshot(tenant)
 
       log =

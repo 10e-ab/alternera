@@ -56,7 +56,6 @@ defmodule ReactiveProxy.MixProject do
       {:x509, "~> 0.9"},
       {:bcrypt_elixir, "~> 3.0"},
       {:picosat_elixir, "~> 0.2"},
-      {:absinthe_phoenix, "~> 2.0"},
       # `.formatter.exs` loads Spark.Formatter, and `mix precommit` runs `format`
       # under MIX_ENV=test — so sourceror has to be present in :test, not only
       # :dev. It used to arrive transitively through igniter, which made this
@@ -80,7 +79,6 @@ defmodule ReactiveProxy.MixProject do
       {:ash_authentication, "~> 4.10"},
       {:ash_postgres, "~> 2.0"},
       {:ash_json_api, "~> 1.0"},
-      {:ash_graphql, "~> 1.0"},
       {:ash_phoenix, "~> 2.0"},
       {:ash_paper_trail, "~> 0.5"},
       {:ash, "~> 3.7"},

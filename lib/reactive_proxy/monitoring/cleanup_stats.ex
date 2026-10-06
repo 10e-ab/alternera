@@ -57,7 +57,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
 
     # Tenant members can read cleanup stats for their tenant
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     # Only system can create cleanup stats (via background jobs)

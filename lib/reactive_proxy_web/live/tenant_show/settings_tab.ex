@@ -10,6 +10,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   require Logger
 
   alias Ash.Resource.Info, as: ResourceInfo
+  alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
@@ -223,8 +224,25 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   end
 
   def handle_event("force_apply_pools", _params, socket) do
-    tenant = socket.assigns.tenant
+    %{tenant: tenant, current_user: user} = socket.assigns
 
+    # Closes every upstream connection the tenant holds, so it needs the role
+    # the settings writes need. Read here: the page may have been opened
+    # before a demotion.
+    if EffectiveRole.at_least?(user, tenant.id, :tenant_admin) do
+      force_apply_pools(socket, tenant)
+    else
+      Logger.warning(
+        "Refused force_apply_pools for user #{inspect(user && user.id)} in tenant #{tenant.id}: " <>
+          "not a tenant admin"
+      )
+
+      notify_parent({:error, "You don't have permission to apply pool settings"})
+      {:noreply, socket}
+    end
+  end
+
+  defp force_apply_pools(socket, tenant) do
     # Force remove all pools for this tenant. New connections are
     # spawned lazily under the current settings.
     streaming_h1 = H1ConnectionPool.stop_tenant(tenant.id)

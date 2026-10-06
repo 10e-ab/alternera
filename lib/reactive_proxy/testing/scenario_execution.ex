@@ -105,13 +105,14 @@ defmodule ReactiveProxy.Testing.ScenarioExecution do
       authorize_if expr(
                      exists(
                        tenant.memberships,
-                       user_id == ^actor(:id) and role in [:tenant_admin, :test_admin]
+                       user_id == ^actor(:id) and disabled == false and
+                         role in [:tenant_admin, :test_admin]
                      )
                    )
     end
 
     policy action_type(:read) do
-      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id)))
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
   end
 

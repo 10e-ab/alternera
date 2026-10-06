@@ -329,9 +329,9 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
               label="Auth Method"
               value={String.upcase(to_string(@conn.auth_method))}
             />
-            <%!-- display_name resolves via a proxy_users join (DB rows) or
-                rides the open-broadcast (live rows); a deleted user's
-                connections fall back to the raw id --%>
+            <%!-- display_name is set by the page from the proxy users the
+                viewer may read (ProxyUser's read policy); a viewer without
+                that roster, or a deleted user's connection, shows the raw id --%>
             <.details_field
               :if={@conn[:proxy_user_id]}
               label="Proxy User"

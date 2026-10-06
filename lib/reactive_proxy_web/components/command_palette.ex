@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
       id="command-palette"
       phx-hook="CommandPalette"
       x-data="commandPalette"
-      x-on:keydown.window="handleKey($event)"
+      x-on:keydown.window="handleKey"
     >
       <%!-- Backdrop --%>
       <div
@@ -28,7 +28,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
         x-transition:leave="transition ease-in duration-150"
         x-transition:leave-start="opacity-100"
         x-transition:leave-end="opacity-0"
-        x-on:click="close()"
+        x-on:click="close"
         style="display: none"
         class="fixed inset-0 bg-black/40 z-40"
       />
@@ -62,36 +62,37 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
               <.icon name="hero-magnifying-glass" class="w-5 h-5 text-gray-400" />
             </span>
             <span
-              x-show="navFilterActive()"
+              x-show="navFilterActive"
               class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 flex-shrink-0"
             >
               Navigation
             </span>
             <span
-              x-show="actionsFilterActive()"
+              x-show="actionsFilterActive"
               class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 flex-shrink-0"
             >
               Actions
             </span>
             <span
-              x-show="filtersFilterActive()"
+              x-show="filtersFilterActive"
               class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex-shrink-0"
             >
               Filters
             </span>
             <span
-              x-show="rowsFilterActive()"
+              x-show="rowsFilterActive"
               class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex-shrink-0"
             >
               Table
             </span>
             <input
               x-ref="search"
-              x-model="query"
-              x-on:keydown.enter.prevent.stop="executeActive()"
-              x-on:keydown.arrow-up.prevent.stop="moveUp()"
-              x-on:keydown.arrow-down.prevent.stop="moveDown()"
-              x-on:keydown.escape.prevent.stop="close()"
+              x-bind:value="query"
+              x-on:input="onQueryInput"
+              x-on:keydown.enter.prevent.stop="executeActive"
+              x-on:keydown.arrow-up.prevent.stop="moveUp"
+              x-on:keydown.arrow-down.prevent.stop="moveDown"
+              x-on:keydown.escape.prevent.stop="close"
               type="text"
               placeholder="Search commands..."
               autocomplete="off"
@@ -105,49 +106,49 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
           <%!-- Items list — entirely client-side --%>
           <div id="palette-commands-list" class="max-h-96 overflow-y-auto py-2">
             <p
-              x-show="visibleCount() === 0"
+              x-show="noMatches"
               class="px-4 py-8 text-center text-sm text-gray-600 dark:text-gray-300"
             >
               No matching items
             </p>
 
-            <template x-for="group in getSections()">
+            <template x-for="group in getSections">
               <div>
                 <div
-                  x-show="group.name"
+                  x-show="groupName"
                   class="flex items-center justify-between px-4 pt-3 pb-1"
                 >
                   <span
-                    x-text="group.name"
+                    x-text="groupName"
                     class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase tracking-wider"
                   ></span>
                   <kbd
-                    x-show="group.shortcut"
-                    x-text="group.shortcut"
+                    x-show="groupShortcut"
+                    x-text="groupShortcut"
                     class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap"
                   ></kbd>
                 </div>
                 <template x-for="item in group.items">
                   <div
                     data-cmd
-                    x-bind:data-label="item.label.toLowerCase()"
-                    x-bind:class="isActive(item) ? 'bg-blue-50 dark:bg-blue-900/30' : ''"
+                    x-bind:data-label="itemLabelLower"
+                    x-bind:class="itemRowClass"
                     class="group relative mx-2 rounded-lg"
                   >
                     <button
                       type="button"
-                      x-on:click.stop="selectItem(item)"
+                      x-on:click.stop="selectThisItem"
                       class="flex items-center gap-3 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 w-full rounded-lg text-left hover:bg-gray-50 dark:hover:bg-gray-800/50"
                     >
                       <%!-- Icon extracted from element (links/buttons with hero icons) --%>
                       <span
-                        x-show="item.iconClass"
-                        x-bind:class="(item.iconClass || '') + ' w-4 h-4 flex-shrink-0'"
+                        x-show="itemHasIcon"
+                        x-bind:class="itemIconClass"
                         aria-hidden="true"
                       ></span>
                       <%!-- Pencil icon for input fields --%>
                       <svg
-                        x-show="!item.iconClass && item.kind === 'field'"
+                        x-show="itemIsPlainField"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -163,7 +164,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <%!-- Cursor icon for buttons --%>
                       <svg
-                        x-show="!item.iconClass && item.kind === 'button'"
+                        x-show="itemIsPlainButton"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -179,7 +180,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <%!-- Checkbox icon --%>
                       <svg
-                        x-show="item.kind === 'checkbox'"
+                        x-show="itemIsCheckbox"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -195,7 +196,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <%!-- Link icon --%>
                       <svg
-                        x-show="!item.iconClass && item.kind === 'link'"
+                        x-show="itemIsPlainLink"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -211,7 +212,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <%!-- Expand icon, a right arrow: a closed row or disclosure --%>
                       <svg
-                        x-show="item.kind === 'expand'"
+                        x-show="itemIsExpand"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -227,7 +228,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <%!-- Collapse icon, a down arrow: an open row or disclosure --%>
                       <svg
-                        x-show="item.kind === 'collapse'"
+                        x-show="itemIsCollapse"
                         xmlns="http://www.w3.org/2000/svg"
                         fill="none"
                         viewBox="0 0 24 24"
@@ -243,13 +244,13 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
                       </svg>
                       <span x-text="item.label" class="flex-1 truncate"></span>
                       <kbd
-                        x-show="item.shortcut"
-                        x-text="item.shortcut"
+                        x-show="itemShortcut"
+                        x-text="itemShortcut"
                         class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-700 whitespace-nowrap flex-shrink-0"
                       ></kbd>
                       <span
-                        x-show="!item.shortcut"
-                        x-text="item.inputType"
+                        x-show="itemHasNoShortcut"
+                        x-text="itemInputType"
                         class="text-xs text-gray-600 dark:text-gray-300 font-mono flex-shrink-0"
                       ></span>
                     </button>
@@ -299,7 +300,7 @@ defmodule ReactiveProxyWeb.Components.CommandPalette do
             </span>
             <span class="ml-auto hidden sm:flex items-center gap-1 text-gray-600 dark:text-gray-300 shrink-0">
               <kbd class="inline-flex px-1 py-0.5 font-mono bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded border border-gray-200 dark:border-gray-600 text-[10px]">
-                <span x-text="isMac ? '⌘ K' : 'Ctrl K'">⌘ K</span>
+                <span x-text="toggleHint">⌘ K</span>
               </kbd>
               toggle
             </span>

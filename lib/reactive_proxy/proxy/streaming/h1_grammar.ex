@@ -12,6 +12,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
   Everything here is a pure function over binaries: no sockets, no state.
   """
 
+  # 2^63 - 1, which takes 19 decimal digits. A longer value is refused before
+  # it is parsed, so a 64 KiB run of digits never becomes a bignum; that also
+  # refuses a value padded past 19 digits with leading zeros.
+  @max_framing_length 9_223_372_036_854_775_807
+  @max_framing_digits 19
+
   @tchar ~c"!#$%&'*+-.^_`|~"
   @ows [?\s, ?\t]
 
@@ -185,16 +191,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Grammar do
       content_length_value("5")      #=> {:ok, 5}
       content_length_value(" 5\t")   #=> {:ok, 5}
       content_length_value("+5")     #=> :error
+
+  A length above 2^63 - 1 is refused too (`within_framing_length/1`). The field goes to the
+  next hop as written, and a hop that reads it into a 64-bit integer without
+  an overflow check frames 2^64 + 5 as 5.
   """
   @spec content_length_value(term) :: {:ok, non_neg_integer} | :error
   def content_length_value(value) when is_binary(value) do
     case trim_ows(value) do
-      "" -> :error
-      trimmed -> if digits_only?(trimmed), do: {:ok, String.to_integer(trimmed)}, else: :error
+      "" ->
+        :error
+
+      trimmed ->
+        if byte_size(trimmed) <= @max_framing_digits and digits_only?(trimmed) do
+          within_framing_length(String.to_integer(trimmed))
+        else
+          :error
+        end
     end
   end
 
   def content_length_value(_), do: :error
+
+  @doc """
+  `{:ok, n}` when `n` is a body or chunk length either door accepts, at most
+  the largest 64-bit signed integer; `:error` otherwise. Shared by
+  `Content-Length` and the chunk-size line.
+  """
+  @spec within_framing_length(non_neg_integer) :: {:ok, non_neg_integer} | :error
+  def within_framing_length(n) when n <= @max_framing_length, do: {:ok, n}
+  def within_framing_length(_n), do: :error
 
   defp digits_only?(<<>>), do: true
   defp digits_only?(<<c, rest::binary>>) when c in ?0..?9, do: digits_only?(rest)

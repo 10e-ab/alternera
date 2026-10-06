@@ -603,6 +603,9 @@ defmodule ReactiveProxy.Conformance.Fixtures do
           {:error, why} -> {:error, hostname_taken_message(hostnames, 409, resp, why)}
         end
 
+      {:ok, 422, resp} ->
+        without_reserved_hostname(api, log, hostnames, attributes, reclaimed?, resp)
+
       {:ok, status, resp} ->
         {:error, hostname_taken_message(hostnames, status, resp, nil)}
 
@@ -610,6 +613,42 @@ defmodule ReactiveProxy.Conformance.Fixtures do
         error
     end
   end
+
+  # The installation reserves the hostname its dashboard is served on (a
+  # deployment with `PHX_HOST=localhost`, say). Every suite registers each
+  # name its driver might send and uses one, so the site goes up without the
+  # reserved name; a driver that needed it fails naming it.
+  defp without_reserved_hostname(api, log, hostnames, attributes, reclaimed?, resp) do
+    host = reserved_hostname(resp)
+
+    if host != nil and host in hostnames and length(hostnames) > 1 do
+      log.(
+        "[#{api.tag}] #{host} is reserved on this installation (the dashboard " <>
+          "is served on it); registering the reverse site without it"
+      )
+
+      create_site(api, log, List.delete(hostnames, host), attributes, reclaimed?)
+    else
+      {:error, "reverse-site create refused: 422 #{brief(resp)}"}
+    end
+  end
+
+  @doc false
+  # The hostname a 422 says the installation reserves, or nil for any other
+  # refusal. Public for its test.
+  @spec reserved_hostname(term()) :: String.t() | nil
+  def reserved_hostname(%{"errors" => errors}) when is_list(errors) do
+    Enum.find_value(errors, fn
+      %{"code" => "invalid_hostname", "meta" => %{"reason" => "reserved", "hostname" => host}}
+      when is_binary(host) ->
+        host
+
+      _ ->
+        nil
+    end)
+  end
+
+  def reserved_hostname(_resp), do: nil
 
   defp site_name(api), do: "conformance-#{api.tag}-#{System.unique_integer([:positive])}"
 

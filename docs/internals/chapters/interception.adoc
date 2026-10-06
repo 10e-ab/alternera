@@ -325,10 +325,14 @@ warning and the request is still forwarded. On HTTP/2 `H2HolderCodec`
 lower-cases the step's header names and the rewritten request then goes
 through `HeaderTranslator.validate_request/1`, on the direct path and
 before the bridge builds an HTTP/1.1 head from it. That refuses a method
-that is not a token, a path with CR, LF, NUL or a space,
-`transfer-encoding`, a header name or value with CR, LF or NUL, and a
-header name that is not a lower-case token, and it resets the stream
-rather than dropping the change. `Plugins.Rewrite.init/1` checks header
+that is not a token, a path with a space or a control character, a scheme
+outside the URI scheme grammar, `transfer-encoding`, a header name with
+CR, LF or NUL, a header value with CR, LF, NUL, another control character
+but HTAB, or SP or HTAB at either end, and a header name that is not a
+lower-case token, and it resets the stream rather than dropping the
+change. The client's own request goes through the same validator when its
+stream arrives, before the pipelines, the mock match and the recording
+read it; a request a mock answered used to be checked nowhere. `Plugins.Rewrite.init/1` checks header
 names and paths, so a step that fails them is refused when it is saved. A
 step stored before the check existed is loaded leniently when its pipeline
 is prepared (`load/1`, below): the rewrite that fails is skipped and the

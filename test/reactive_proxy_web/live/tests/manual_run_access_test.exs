@@ -264,7 +264,7 @@ defmodule ReactiveProxyWeb.Tests.ManualRunAccessTest do
       {:ok, view, _html} = live(conn, probes_path(probe))
       assert has_element?(view, run_probe_button(probe))
 
-      MaskingFixtures.set_role(user, tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
       log =
         capture_log(fn ->
@@ -286,7 +286,7 @@ defmodule ReactiveProxyWeb.Tests.ManualRunAccessTest do
       {:ok, view, _html} = live(conn, scenarios_path())
       assert has_element?(view, run_scenario_button(scenario))
 
-      MaskingFixtures.set_role(user, tenant, "log_viewer")
+      MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
       log =
         capture_log(fn ->

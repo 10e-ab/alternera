@@ -81,8 +81,8 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     {:ok, socket}
   end
 
-  # A normal update: copy the parent's assigns, initialise once, then apply
-  # the live action.
+  # Normal update: copy the parent's assigns, initialise once, then apply the
+  # live action (edit/new/index).
   defp apply_assigns(socket, assigns) do
     socket
     |> assign(:tenant_id, assigns.tenant_id)
@@ -91,25 +91,22 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     |> assign(:live_action, assigns[:live_action] || :index)
     |> assign(:scenario_id, assigns[:scenario_id])
     |> assign_run_access(assigns[:can_create_test] == true)
-    |> then(fn s ->
-      if s.assigns.initialized do
-        s
-      else
-        # Restore the expanded rows from the URL once, on first init only —
-        # later updates must not clobber the live local state. This runs
-        # before load_scenarios/1 so restored rows render expanded.
-        s
-        |> assign(:initialized, true)
-        |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
-        |> apply_url_params(assigns[:url_params] || %{})
-        |> subscribe_to_updates()
-        |> load_scenarios()
-      end
-    end)
-    |> then(fn s ->
-      # Handle live_action changes (edit/new/index)
-      apply_action(s, s.assigns.live_action, assigns[:scenario_id])
-    end)
+    |> initialize_once(assigns)
+    |> then(&apply_action(&1, &1.assigns.live_action, assigns[:scenario_id]))
+  end
+
+  defp initialize_once(%{assigns: %{initialized: true}} = socket, _assigns), do: socket
+
+  # Restore the expanded rows from the URL once, on first init only — later
+  # updates must not clobber the live local state. This runs before
+  # load_scenarios/1 so restored rows render expanded.
+  defp initialize_once(socket, assigns) do
+    socket
+    |> assign(:initialized, true)
+    |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
+    |> apply_url_params(assigns[:url_params] || %{})
+    |> subscribe_to_updates()
+    |> load_scenarios()
   end
 
   # A run of `scenario_id` finished (forwarded by the parent from the
@@ -286,7 +283,7 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
     socket
   end
 
-  defp apply_action(socket, :edit, scenario_id) when not is_nil(scenario_id) do
+  defp open_editor(socket, scenario_id) do
     case Ash.get(Scenario, scenario_id,
            actor: socket.assigns.current_user,
            tenant: socket.assigns.tenant_id
@@ -306,6 +303,28 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
         )
 
         send(self(), {:scenarios_tab_error, "Scenario not found"})
+        socket
+    end
+  end
+
+  # The editor shows the webhook token, which runs the scenario as a manual
+  # run would, so opening it needs the same role (the token is also withheld
+  # from other roles by the resource's field policy).
+  defp apply_action(socket, :edit, scenario_id) when not is_nil(scenario_id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case TestWriteAccess.check(user, tenant_id) do
+      :granted ->
+        open_editor(socket, scenario_id)
+
+      access ->
+        TestWriteAccess.log_refusal("ScenariosTab edit", user, tenant_id, access)
+
+        send(
+          self(),
+          {:scenarios_tab_error, TestWriteAccess.refusal_message(access, "edit scenarios")}
+        )
+
         socket
     end
   end

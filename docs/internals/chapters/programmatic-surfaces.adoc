@@ -21,16 +21,6 @@ test-mode flag, rather than by resource policies.
   `Accounts`, `SSL` and `Observatory` domains. OpenAPI at
   `/api/json/open_api`, Swagger UI at `/api/json/swaggerui`.
 
-| GraphQL
-| `/gql`
-| Wired but empty. `GraphqlSchema` is the AshGraphql scaffold with
-  `domains: []`: a sample `say_hello` query and no mutations or
-  subscriptions. The Absinthe socket, the GraphiQL playground at
-  `/gql/playground` and the subscription batcher are all mounted, so
-  exposing a domain is a small change, but today no resource is reachable
-  this way. Unlike the other surfaces the pipeline carries no API-key plug
-  and no authenticated-actor gate.
-
 | MCP
 | `/mcp`
 | The Model Context Protocol server, over a hundred tools, for AI agents
@@ -76,10 +66,14 @@ both were learned the hard way:
   private field.
 
 The tenant itself is resolved in the router, before any action runs.
-`AshJsonApiRouter` overrides `call/2` and reads `/tenants/<uuid>` out of
-the request path with a regex, because `forward/2` has already stripped
-`path_params` by the time this router is reached, then sets it as the Ash
-tenant. Two checks stand between the path and the action. An API-key
+`AshJsonApiRouter` overrides `call/2` and reads the segment after
+`tenants` out of `path_info`, because `forward/2` has already stripped
+`path_params` by the time this router is reached, casts it, and sets the
+canonical id as the Ash tenant. A segment that is not a UUID is answered
+400: a spelling the router did not recognise (it used a lower-case-only
+pattern) left a request with no tenant, so the checks below were skipped
+while Ash cast the same id and served the route. Two checks stand between
+the path and the action. An API-key
 request is pinned to the key's own tenant and refused for any other, super
 admin or not, so a leaked tenant key cannot be aimed elsewhere. Inside its
 tenant it reaches as far as its user does: the key's user must hold an
@@ -91,10 +85,24 @@ membership check for any tenant id; on the free tier the same actor falls
 back to the ordinary membership check. That bypass is why an id that
 matches no tenant reaches the next check at all. A disabled tenant then refuses
 everything except the tenant record's own management routes, which must
-stay reachable because that is how a tenant gets re-enabled. All four
+stay reachable because that is how a super admin re-enables a tenant
+(`Tenant`'s policy refuses a change to `disabled` from anyone else,
+`SystemController.update_tenant/2` and the MCP `update_tenant_basic` tool
+refuse it the same way, and a version restore leaves it out). All four
 outcomes fail closed and are distinguished in the response: forbidden,
 disabled, unknown and unreadable are not the same thing to whoever reads
-the log.
+the log. The two reads with no tenant in the path, `GET /tenants` and
+`GET /users/search`, never meet the first check, so
+`Preparations.ScopeToPinnedKeyTenant` narrows them to a pinned key's own
+tenant and that tenant's members.
+
+A client `filter` and `sort` run on the stored values, before a read
+preparation masks them, so the resources whose values are masked that
+way (the traffic resources and `Test`) set `derive_filter? false` and
+`derive_sort? false`. ash_json_api 1.7.1 reads the resource-level sort
+option under the key `:derive_sort`, so it has no effect; each of their
+index routes sets `derive_sort?: false` as well, and
+`derive_sort_routes_test.exs` holds them to it.
 
 Version history for resources that record it is exposed as sibling
 version routes only when the `version_history` feature is on. Only the
@@ -254,7 +262,8 @@ session must stick to one node.
   of. The system tests depend on the allowance: their runner key is bound to
   System Test, while a test that needs a tenant of its own creates one and
   configures it through these routes. The named
-  tenant may be disabled, which is how the `PATCH` can re-enable one;
+  tenant may be disabled, which is how a super admin's `PATCH` can
+  re-enable one;
   `Plugs.RequireEnabledKeyTenant` has already refused a key bound to a
   disabled tenant.
   `refresh-settings` and `pool-stats` name no tenant and are judged in the

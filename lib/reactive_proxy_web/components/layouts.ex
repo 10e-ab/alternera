@@ -187,14 +187,14 @@ defmodule ReactiveProxyWeb.Layouts do
       <%!-- Command palette button (centered) --%>
       <button
         type="button"
-        x-data="{ isMac: window.ReactiveProxy?.isMac }"
-        x-on:click="$dispatch('palette:open')"
+        x-data="paletteButton"
+        x-on:click="requestPalette"
         class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
         title="Open command palette"
         data-palette-exclude
       >
         <.icon name="hero-magnifying-glass" class="w-3.5 h-3.5" />
-        <span x-cloak x-text="isMac ? 'Command K' : 'Control K'" class="font-mono hidden lg:inline">
+        <span x-cloak x-text="shortcutLabel" class="font-mono hidden lg:inline">
           Command K
         </span>
       </button>
@@ -577,10 +577,10 @@ defmodule ReactiveProxyWeb.Layouts do
       id="tenant-switcher"
       phx-hook="TenantSwitcher"
       x-data="tenantSwitcher"
-      x-on:keydown="handleKey($event)"
+      x-on:keydown="handleKey"
     >
       <button
-        x-on:click="toggle()"
+        x-on:click="toggle"
         type="button"
         id="tenant-switcher-button"
         aria-label="Change tenant"
@@ -597,7 +597,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
       <div
         x-show="open"
-        x-on:click.away="close()"
+        x-on:click.away="close"
         x-transition:enter="transition ease-out duration-100"
         x-transition:enter-start="transform opacity-0 scale-95"
         x-transition:enter-end="transform opacity-100 scale-100"
@@ -617,7 +617,7 @@ defmodule ReactiveProxyWeb.Layouts do
               <div
                 data-tenant-item="true"
                 data-tenant-index={i}
-                x-bind:style="activeIndex === parseInt($el.dataset.tenantIndex, 10) ? 'outline: 2px solid rgb(96 165 250); outline-offset: -2px;' : ''"
+                x-bind:style="rowOutline"
               >
                 <%!-- The dropdown is phx-update="ignore", so these hrefs are
                       fixed at mount and would carry a URL the user has long
@@ -705,7 +705,7 @@ defmodule ReactiveProxyWeb.Layouts do
               <div
                 data-tenant-item="true"
                 data-tenant-index={length(@selectable_tenants)}
-                x-bind:style="activeIndex === parseInt($el.dataset.tenantIndex, 10) ? 'outline: 2px solid rgb(96 165 250); outline-offset: -2px;' : ''"
+                x-bind:style="rowOutline"
               >
                 <form
                   action={~p"/switch-tenant/#{@current_tenant.id}"}
