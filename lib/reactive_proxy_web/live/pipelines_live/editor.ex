@@ -18,8 +18,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
   message, so it is handled before any event the page sends after it.
-  A step's header names its position and plugin, and, when its settings
-  carry a `direction` (Rewrite, Transform), that side as a badge.
+  A step's header names its position, its step id (typed, or the one save
+  gives it) and its plugin, and, when its settings carry a `direction`
+  (Rewrite, Transform), that side as a badge. Under it, collapsed behind an
+  "Id & description" toggle (`step_meta/1`: client-side, shown on its own
+  while a field has an error or focus), the step's Id field, its step id
+  (`Pipelines.Step`): a step added from
+  the picker gets its default step id (`<plugin>-<n>`) at once; a stored
+  step shows its stored one. A cleared field shows as placeholder the step
+  id save will give the step (`Step.assign_ids/2`, the rule the resource
+  applies), and a step id that is not a slug or that another step has is
+  flagged under the field as it is typed. Under the Id, the step's
+  optional Description, checked as it is typed too. Each change
+  (`set_step_id`, `set_step_description`) keeps the typed value on the
+  step; the preview shows each step's description under it.
 
   A stored step whose plugin is not licensed is shown read-only with a note
   and can be removed, never edited; one whose plugin is not installed
@@ -312,8 +324,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp editor_steps(steps) when is_list(steps) do
     Enum.flat_map(steps, fn step ->
       case Pipelines.Step.normalize(step) do
-        {:ok, %{"plugin" => plugin, "settings" => settings}} ->
-          [plugin |> new_step(settings) |> Map.put(:stored, stored_skipped(plugin, settings))]
+        {:ok, %{"plugin" => plugin, "settings" => settings} = normalized} ->
+          [
+            plugin
+            |> new_step(settings, stored_text(normalized, "id"))
+            |> Map.put(:description, stored_text(normalized, "description"))
+            |> Map.put(:stored, stored_skipped(plugin, settings))
+          ]
 
         :error ->
           Logger.warning(
@@ -370,8 +387,119 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp transform_direction(_no_exchange), do: "request"
 
-  defp new_step(plugin, settings),
-    do: %{key: "s#{System.unique_integer([:positive])}", plugin: plugin, settings: settings}
+  defp new_step(plugin, settings, step_id),
+    do: %{
+      key: "s#{System.unique_integer([:positive])}",
+      plugin: plugin,
+      settings: settings,
+      step_id: step_id,
+      description: ""
+    }
+
+  # A stored step id or description as its field shows it: "" for none (a
+  # step stored before steps had ids then shows the id save gives it as
+  # its placeholder), a value that is not a string as text.
+  defp stored_text(step, key) do
+    case Map.fetch(step, key) do
+      {:ok, text} when is_binary(text) -> text
+      {:ok, other} -> inspect(other)
+      :error -> ""
+    end
+  end
+
+  # The step id each step has, or will get on save: the typed one, else the
+  # one `Step.assign_ids/2` gives it from the pipeline's stored steps, as
+  # the resource does.
+  defp effective_ids(steps, stored) do
+    steps
+    |> stored_steps()
+    |> Pipelines.Step.assign_ids(stored_step_list(stored))
+    |> Enum.map(&Pipelines.Step.id/1)
+  end
+
+  # The steps as save writes them: a step with a blank Id field gets the
+  # step id its placeholder shows, so a step stored before steps had ids
+  # gets one at the next save even when nothing else changed.
+  defp steps_with_ids(steps, stored),
+    do: Pipelines.Step.assign_ids(stored_steps(steps), stored_step_list(stored))
+
+  defp stored_step_list(steps) when is_list(steps) do
+    Enum.flat_map(steps, fn step ->
+      case Pipelines.Step.normalize(step) do
+        {:ok, step} -> [step]
+        :error -> []
+      end
+    end)
+  end
+
+  defp stored_step_list(_steps), do: []
+
+  # The live check of each step's Id field, index => message: the format
+  # (`Step.id_error/1`), then a step id an earlier step has. A blank field
+  # gets a step id on save and is not flagged.
+  defp id_errors(steps) do
+    {errors, _seen} =
+      steps
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, %{}}, fn {step, index}, {errors, seen} ->
+        step_id = String.trim(step.step_id || "")
+
+        cond do
+          step_id == "" ->
+            {errors, seen}
+
+          message = Pipelines.Step.id_error(step_id) ->
+            {Map.put(errors, index, sentence(message)), seen}
+
+          earlier = Map.get(seen, step_id) ->
+            {Map.put(
+               errors,
+               index,
+               "Id #{inspect(step_id)} is already used by step #{earlier}"
+             ), seen}
+
+          true ->
+            {errors, Map.put(seen, step_id, index + 1)}
+        end
+      end)
+
+    errors
+  end
+
+  # The live check of each step's Description field, index => message
+  # (`Step.description_error/1` on the description as it is stored).
+  defp description_errors(steps) do
+    steps
+    |> Enum.with_index()
+    |> Enum.reduce(%{}, fn {step, index}, errors ->
+      with {:ok, %{"description" => description}} <-
+             Pipelines.Step.normalize(%{
+               "plugin" => "-",
+               "description" => Map.get(step, :description)
+             }),
+           message when is_binary(message) <- Pipelines.Step.description_error(description) do
+        Map.put(errors, index, sentence(message))
+      else
+        _valid_or_blank -> errors
+      end
+    end)
+  end
+
+  # The description of each step by its effective step id, for the
+  # preview's step lists (`PipelineExecutionComponents.step_outcomes/1`).
+  defp step_descriptions(steps, stored) do
+    steps
+    |> steps_with_ids(stored)
+    |> Enum.reduce(%{}, fn step, acc ->
+      case {Pipelines.Step.id(step), Pipelines.Step.description(step)} do
+        {step_id, description} when is_binary(step_id) and is_binary(description) ->
+          Map.put_new(acc, step_id, description)
+
+        _without ->
+          acc
+      end
+    end)
+  end
 
   # A read-only editor (the member may not write pipelines) renders its fields
   # disabled and has no Save, so none of the editing events can come from the
@@ -457,7 +585,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   @impl true
-  def handle_event("save", %{"pipeline" => pipeline_params}, socket) do
+  def handle_event("save", %{"pipeline" => pipeline_params} = params, socket) do
     # The role is read again: the editor can have been open since before the
     # user's role changed.
     case PipelineWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
@@ -465,13 +593,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         # Include the current conditions and steps from the component state
         pipeline = socket.assigns.pipeline
 
+        # A step id or description typed just before Save may not have
+        # arrived as its own change yet; the submitted form carries it.
+        steps =
+          socket.assigns.steps
+          |> with_typed(:step_id, submitted(params, "step_id"))
+          |> with_typed(:description, submitted(params, "step_description"))
+
         complete_params =
           pipeline_params
           |> Map.put("conditions", pipeline.conditions)
-          |> Map.put("steps", stored_steps(socket.assigns.steps))
+          |> Map.put("steps", steps_with_ids(steps, pipeline.steps))
           |> Map.put("labels", pipeline.labels || %{})
 
-        save_pipeline(socket, pipeline.id, complete_params)
+        save_pipeline(assign(socket, :steps, steps), pipeline.id, complete_params)
 
       access ->
         {:noreply, refuse_write(socket, "save", access)}
@@ -486,9 +621,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     case Plugins.fetch(id) do
       {:ok, plugin} ->
         if Plugins.licensed?(plugin) do
+          %{steps: steps, pipeline: pipeline} = socket.assigns
+          taken = steps |> effective_ids(Map.get(pipeline, :steps)) |> Enum.reject(&is_nil/1)
+          step_id = Pipelines.Step.default_id(id, taken)
+
           steps =
-            socket.assigns.steps ++
-              [new_step(id, initial_settings(id, socket.assigns.preview_exchange))]
+            steps ++
+              [new_step(id, initial_settings(id, socket.assigns.preview_exchange), step_id)]
 
           {:noreply,
            socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
@@ -504,6 +643,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   def handle_event("add_step", _params, socket), do: {:noreply, socket}
+
+  # A step's Id or Description field: the form's change, `_target` naming
+  # the field (`step_id[<step key>]`, `step_description[<step key>]`). Kept
+  # as typed; save trims it.
+  def handle_event("set_step_id", params, socket),
+    do: set_step_field(socket, params, "step_id", :step_id)
+
+  def handle_event("set_step_description", params, socket),
+    do: set_step_field(socket, params, "step_description", :description)
 
   def handle_event("move_step", %{"index" => index, "direction" => direction}, socket) do
     steps = socket.assigns.steps
@@ -984,7 +1132,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       tenant_id: tenant_id,
       host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
       conditions: params["conditions"],
-      steps: stored_steps(steps)
+      steps: steps_with_ids(steps, pipeline.steps)
     }
   end
 
@@ -1115,9 +1263,65 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The steps in their stored form, in list order.
-  defp stored_steps(steps),
-    do: Enum.map(steps, &%{"plugin" => &1.plugin, "settings" => &1.settings})
+  # The steps in their stored form, in list order. A blank step id or
+  # description is left out: the resource gives the step its id.
+  defp stored_steps(steps) do
+    Enum.map(steps, fn step ->
+      %{"plugin" => step.plugin, "settings" => step.settings}
+      |> put_typed("id", Map.get(step, :step_id))
+      |> put_typed("description", Map.get(step, :description))
+    end)
+  end
+
+  defp put_typed(stored, key, value) do
+    case String.trim(value || "") do
+      "" -> stored
+      _text -> Map.put(stored, key, value)
+    end
+  end
+
+  defp set_step_field(socket, %{"_target" => [param, key]} = params, param, field) do
+    value = get_in(params, [param, key])
+
+    if is_binary(value) and Enum.any?(socket.assigns.steps, &(&1.key == key)) do
+      steps = with_typed(socket.assigns.steps, field, %{key => value})
+
+      {:noreply,
+       socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+    else
+      Logger.warning("PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
+      {:noreply, socket}
+    end
+  end
+
+  defp set_step_field(socket, params, param, _field) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored a #{param} change: #{inspect(params["_target"])}"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The steps with `field` set to the values typed into their fields, by
+  # step key.
+  defp with_typed(steps, _field, values) when map_size(values) == 0, do: steps
+
+  defp with_typed(steps, field, values) do
+    Enum.map(steps, fn step ->
+      case Map.fetch(values, step.key) do
+        {:ok, value} when is_binary(value) -> Map.put(step, field, value)
+        _not_typed -> step
+      end
+    end)
+  end
+
+  # The fields `param` of a submitted form (`<param>[<step key>]`).
+  defp submitted(params, param) do
+    case Map.get(params, param) do
+      %{} = values -> values
+      _none -> %{}
+    end
+  end
 
   # A refused save: a message that names a step ("step N: …", from
   # `Changes.ValidateSteps`) goes to that step, everything else to the
@@ -1418,6 +1622,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # installed and licensed mounts that plugin's editor; any other stored step
   # is shown read-only with a note, and can only be moved or removed.
   attr :steps, :list, required: true
+
+  attr :stored_steps, :list,
+    default: [],
+    doc: "The pipeline's stored steps, for the step ids save gives"
+
   attr :step_errors, :map, required: true
   attr :tenant_id, :string, default: nil
   attr :read_only, :boolean, required: true
@@ -1431,10 +1640,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:available, Plugins.available())
       |> assign(:last, length(assigns.steps) - 1)
       |> assign(:body_note_index, body_note_index(assigns.steps))
+      |> assign(:effective_ids, effective_ids(assigns.steps, assigns.stored_steps))
+      |> assign_field_errors()
 
     ~H"""
     <div id="pipeline-steps">
-      <div class="flex items-center justify-between mb-3">
+      <div class={[column_header_class(), "justify-between mb-4"]}>
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
         <%!-- ResetPicker puts it back to "Add step..." after a choice: the
              server cannot, LiveView never patches a focused input. --%>
@@ -1472,7 +1683,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         >
           <div class="flex items-center justify-between gap-2 mb-2">
             <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
-              <span>{index + 1}. {plugin_name(step.plugin)}</span>
+              <span id={"pipeline-step-#{index}-title"}>
+                {index + 1}. {Enum.at(@effective_ids, index)} · {plugin_name(step.plugin)}
+              </span>
               <span
                 :if={step_side(step.settings)}
                 id={"pipeline-step-#{index}-side"}
@@ -1523,6 +1736,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </div>
           </div>
 
+          <.step_meta index={index} error?={Map.has_key?(@field_errors, index)}>
+            <.step_id_field
+              index={index}
+              step={step}
+              placeholder={Enum.at(@effective_ids, index)}
+              error={field_error(@field_errors, index, :id)}
+              myself={@myself}
+            />
+            <.step_description_field
+              index={index}
+              step={step}
+              error={field_error(@field_errors, index, :description)}
+              myself={@myself}
+            />
+          </.step_meta>
+
           <%= case step_state(step.plugin) do %>
             <% {:ok, plugin} -> %>
               <.live_component
@@ -1531,7 +1760,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 index={index}
                 plugin={step.plugin}
                 settings={step.settings}
-                errors={Map.get(@step_errors, index, [])}
+                errors={settings_errors(@step_errors, index)}
                 tenant_id={@tenant_id}
                 read_only={@read_only}
                 json_paths={@json_paths}
@@ -1547,7 +1776,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
                 </p>
               </div>
-              <.step_errors index={index} errors={Map.get(@step_errors, index, [])} />
+              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
             <% :unavailable -> %>
               <p
                 id={"pipeline-step-#{index}-unavailable"}
@@ -1555,10 +1784,206 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               >
                 The plugin "{step.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
               </p>
-              <.step_errors index={index} errors={Map.get(@step_errors, index, [])} />
+              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
           <% end %>
         </div>
       </div>
+    </div>
+    """
+  end
+
+  # The errors of each step's Id and Description fields, index =>
+  # %{id: message | nil, description: message | nil}, only for a step with
+  # one: the live check first, else what the last save was refused with.
+  defp assign_field_errors(assigns) do
+    %{steps: steps, step_errors: step_errors} = assigns
+    id_errors = id_errors(steps)
+    description_errors = description_errors(steps)
+
+    field_errors =
+      for index <- 0..(length(steps) - 1)//1,
+          errors = %{
+            id: Map.get(id_errors, index) || saved_error(step_errors, index, "id "),
+            description:
+              Map.get(description_errors, index) ||
+                saved_error(step_errors, index, "description ")
+          },
+          errors.id || errors.description,
+          into: %{},
+          do: {index, errors}
+
+    assign(assigns, :field_errors, field_errors)
+  end
+
+  defp field_error(field_errors, index, field),
+    do: field_errors |> Map.get(index, %{}) |> Map.get(field)
+
+  # A step's Id and Description fields, collapsed under a toggle so a step
+  # shows its header (which names the step id) and its settings. The
+  # toggle flips `data-open` on the section client-side (`JS`, no round
+  # trip; LiveView keeps the attribute through later patches); the server
+  # marks a section whose fields have an error `data-error`, which shows it
+  # whatever the toggle says, and a focused field keeps it shown while it
+  # is edited (`focus-within` on the fields, not the section: the toggle
+  # keeps focus after a click, and would hold the fields open), also once
+  # its error is fixed.
+  attr :index, :integer, required: true
+  attr :error?, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp step_meta(assigns) do
+    assigns = assign(assigns, :section, "pipeline-step-#{assigns.index}-meta")
+
+    ~H"""
+    <div id={@section} data-error={@error? && "true"} class="group/meta mb-2">
+      <button
+        type="button"
+        id={"#{@section}-toggle"}
+        aria-controls={"#{@section}-fields"}
+        aria-expanded={to_string(@error?)}
+        phx-click={
+          JS.toggle_attribute({"data-open", "true"}, to: "##{@section}")
+          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+        }
+        class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+      >
+        <.icon
+          name="hero-chevron-right"
+          class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
+        /> Id &amp; description
+      </button>
+      <div
+        id={"#{@section}-fields"}
+        class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
+      >
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  # A save error about a step's id ("id …", `Changes.ValidateSteps`) shows
+  # under its Id field, one about its description ("description …") under
+  # that field; the others under its settings.
+  @own_field_prefixes ["id ", "description "]
+
+  defp saved_error(step_errors, index, prefix) do
+    step_errors
+    |> Map.get(index, [])
+    |> Enum.find(&String.starts_with?(&1, prefix))
+    |> case do
+      nil -> nil
+      message -> sentence(message)
+    end
+  end
+
+  # "id …" as a sentence: only the first letter changes.
+  defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+
+  defp settings_errors(step_errors, index) do
+    step_errors
+    |> Map.get(index, [])
+    |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
+  end
+
+  # A step's Id field. Its own `phx-change` (`set_step_id`) inside the
+  # pipeline form, which names the field in `_target`; save reads it from
+  # the submitted form too.
+  attr :index, :integer, required: true
+  attr :step, :map, required: true
+  attr :placeholder, :string, default: nil
+  attr :error, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp step_id_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label
+        for={"pipeline-step-#{@index}-id"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Id
+      </label>
+      <input
+        type="text"
+        id={"pipeline-step-#{@index}-id"}
+        name={"step_id[#{@step.key}]"}
+        value={@step.step_id}
+        placeholder={@placeholder}
+        maxlength={@max_length}
+        autocomplete="off"
+        spellcheck="false"
+        phx-change="set_step_id"
+        phx-target={@myself}
+        phx-debounce="300"
+        aria-invalid={to_string(@error != nil)}
+        aria-describedby={@error && "pipeline-step-#{@index}-id-error"}
+        class={[
+          "mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
+          if(@error,
+            do: "border-red-500 dark:border-red-400",
+            else: "border-gray-300 dark:border-gray-600"
+          )
+        ]}
+      />
+      <p
+        :if={@error}
+        id={"pipeline-step-#{@index}-id-error"}
+        role="alert"
+        class="mt-1 text-xs text-red-600 dark:text-red-400"
+      >
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  # A step's Description field, under its Id: `set_step_description`, as
+  # the Id field.
+  attr :index, :integer, required: true
+  attr :step, :map, required: true
+  attr :error, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp step_description_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label
+        for={"pipeline-step-#{@index}-description"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Description <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+      </label>
+      <textarea
+        id={"pipeline-step-#{@index}-description"}
+        name={"step_description[#{@step.key}]"}
+        rows="2"
+        maxlength={@max_length}
+        phx-change="set_step_description"
+        phx-target={@myself}
+        phx-debounce="300"
+        aria-invalid={to_string(@error != nil)}
+        aria-describedby={@error && "pipeline-step-#{@index}-description-error"}
+        class={[
+          "mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
+          if(@error,
+            do: "border-red-500 dark:border-red-400",
+            else: "border-gray-300 dark:border-gray-600"
+          )
+        ]}
+      >{Phoenix.HTML.Form.normalize_value("textarea", @step.description)}</textarea>
+      <p
+        :if={@error}
+        id={"pipeline-step-#{@index}-description-error"}
+        role="alert"
+        class="mt-1 text-xs text-red-600 dark:text-red-400"
+      >
+        {@error}
+      </p>
     </div>
     """
   end
@@ -1733,6 +2158,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The header row each editor column opens with: tall enough for the two
+  # activity lines (linked exchange, last match), content at its foot, so
+  # the first box of every column starts at the same height.
+  defp column_header_class, do: "min-h-11 flex items-end gap-2"
+
   @impl true
   def render(assigns) do
     assigns = assign(assigns, :preview_shown?, not is_nil(assigns.preview_exchange_id))
@@ -1763,20 +2193,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
           </button>
         <% end %>
-      </div>
-
-      <%!-- Source exchange and last match, read once the editor is connected. --%>
-      <div :if={@pipeline.id} class="-mt-2 mb-4">
-        <.live_component
-          module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
-          id={"pipeline-editor-activity-#{@pipeline.id}"}
-          id_prefix="pipeline-editor-activity"
-          pipeline_id={@pipeline.id}
-          source_exchange_id={@linked_exchange_id}
-          copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
-          tenant_id={@tenant_id}
-          current_user={@current_user}
-        />
       </div>
 
       <p
@@ -1839,8 +2255,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 )
               ]}
             >
-              <%!-- Left Column: Basic Fields + Conditions --%>
+              <%!-- Left Column: Basic Fields + Conditions. Each column opens
+                    with a header row of one height (`column_header_class/0`):
+                    the source exchange and last match here, Steps beside
+                    it, the preview selector in the third, so the boxes
+                    under them start level. --%>
               <div class="space-y-4">
+                <div class={column_header_class()}>
+                  <%!-- Read once the editor is connected. --%>
+                  <.live_component
+                    :if={@pipeline.id}
+                    module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
+                    id={"pipeline-editor-activity-#{@pipeline.id}"}
+                    id_prefix="pipeline-editor-activity"
+                    pipeline_id={@pipeline.id}
+                    source_exchange_id={@linked_exchange_id}
+                    copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
+                    tenant_id={@tenant_id}
+                    current_user={@current_user}
+                  />
+                </div>
                 <.linked_exchange_box
                   linked_exchange_id={@linked_exchange_id}
                   exchange_id_input={@exchange_id_input}
@@ -2386,6 +2820,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               <div class="space-y-4">
                 <.pipeline_steps
                   steps={@steps}
+                  stored_steps={Map.get(@pipeline, :steps) || []}
                   step_errors={@step_errors}
                   tenant_id={@tenant_id}
                   read_only={@read_only}
@@ -2422,19 +2857,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id="pipeline-editor-preview-column"
           class="min-w-0 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto"
         >
-          <PreviewPanel.selector
-            :if={@pipeline.id}
-            options={@preview_options}
-            selected={@preview_kind}
-            copy_at={@preview_copy_at}
-            current_user={@current_user}
-            target={@myself}
-          />
+          <div class={[column_header_class(), "mb-4"]}>
+            <PreviewPanel.selector
+              :if={@pipeline.id}
+              options={@preview_options}
+              selected={@preview_kind}
+              copy_at={@preview_copy_at}
+              current_user={@current_user}
+              target={@myself}
+            />
+          </div>
           <PreviewPanel.panel
             exchange_id={@preview_exchange_id}
             preview={@preview}
             copy_at={@preview_copy_at}
             current_user={@current_user}
+            descriptions={step_descriptions(@steps, Map.get(@pipeline, :steps))}
             target={@myself}
           />
         </aside>

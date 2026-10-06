@@ -80,6 +80,90 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
            ]
   end
 
+  test "an export carries the step ids and import keeps them", %{source: s, target: t} do
+    original =
+      create_pipeline(s, %{steps: [Map.put(@configuration, "id", "timeouts"), @request_rewrite]})
+
+    assert Enum.map(original.steps, & &1["id"]) == ["timeouts", "rewrite-1"]
+    assert yaml(original) =~ "timeouts"
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(yaml(original), t.id, :create_only)
+
+    assert [imported] = read_all(t)
+    assert Enum.map(imported.steps, & &1["id"]) == ["timeouts", "rewrite-1"]
+  end
+
+  test "an export carries step descriptions and import keeps them; a changed one is an update",
+       %{source: s, target: t} do
+    described = Map.put(@request_rewrite, "description", "Marks proxied\ntraffic")
+    original = create_pipeline(s, %{steps: [@configuration, described]})
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(yaml(original), t.id, :create_only)
+
+    assert [imported] = read_all(t)
+
+    assert [%{"id" => "configuration-1"}, %{"id" => "rewrite-1", "description" => text}] =
+             imported.steps
+
+    assert text == "Marks proxied\ntraffic"
+
+    assert {:ok, preview} = Importer.validate(yaml(original), s.id, mode: :update_existing)
+    assert preview.summary.pipelines.update == 0
+
+    changed = %{
+      original
+      | steps: List.update_at(original.steps, 1, &Map.put(&1, "description", "Other"))
+    }
+
+    assert {:ok, preview} = Importer.validate(yaml(changed), s.id, mode: :update_existing)
+    assert preview.summary.pipelines.update == 1
+  end
+
+  test "an export made before steps had ids imports with default ids", %{
+    source: s,
+    target: t
+  } do
+    original = create_pipeline(s, %{})
+    without_ids = %{original | steps: Enum.map(original.steps, &Map.delete(&1, "id"))}
+    document = yaml(without_ids)
+    refute document =~ "rewrite-1"
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(document, t.id, :create_only)
+
+    assert [imported] = read_all(t)
+
+    assert Enum.map(imported.steps, & &1["id"]) ==
+             ["configuration-1", "rewrite-1", "rewrite-2"]
+  end
+
+  test "an export without ids over the same pipeline is no change, and keeps the stored ids",
+       %{source: s} do
+    original =
+      create_pipeline(s, %{
+        steps: [@configuration, Map.put(@request_rewrite, "id", "via"), @response_rewrite]
+      })
+
+    without_ids = %{original | steps: Enum.map(original.steps, &Map.delete(&1, "id"))}
+    document = yaml(without_ids)
+
+    assert {:ok, preview} = Importer.validate(document, s.id, mode: :update_existing)
+    assert preview.summary.pipelines.update == 0
+
+    {:ok, _} =
+      original
+      |> Ash.Changeset.for_update(:update, %{steps: Enum.reverse(original.steps)})
+      |> Ash.update(authorize?: false, tenant: s.id)
+
+    assert {:ok, %{pipelines: %{updated: 1}}} =
+             Importer.apply_import(document, s.id, :update_existing)
+
+    assert [updated] = read_all(s)
+    assert Enum.map(updated.steps, & &1["id"]) == ["configuration-1", "via", "rewrite-1"]
+  end
+
   test "import updates the pipeline with the same id, even after a rename", %{source: s} do
     original = create_pipeline(s, %{})
     document = yaml(original)
@@ -137,6 +221,10 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
              Importer.apply_import(document, t.id, :create_only)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@request_rewrite, @response_rewrite]
+
+    assert imported.steps == [
+             Map.put(@request_rewrite, "id", "rewrite-1"),
+             Map.put(@response_rewrite, "id", "rewrite-2")
+           ]
   end
 end

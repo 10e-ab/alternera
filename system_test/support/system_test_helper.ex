@@ -90,6 +90,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       proxy_user_id: Map.get(ex, "proxy_user_id"),
       method: ex["method"],
       url: ex["url"],
+      forwarded_url: ex["forwarded_url"],
+      forwarded_host: ex["forwarded_host"],
       # API uses 'status', DB uses 'status_code'
       status_code: ex["status"],
       request_headers: ex["request_headers"] || %{},
@@ -1525,9 +1527,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         :ok
 
       {:error, error} ->
-        Logger.warning(
-          "HTTP request failed for pipelines cache invalidation: #{inspect(error)}"
-        )
+        Logger.warning("HTTP request failed for pipelines cache invalidation: #{inspect(error)}")
 
         :ok
     end

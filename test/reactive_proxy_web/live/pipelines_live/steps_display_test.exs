@@ -1,9 +1,10 @@
 defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
   @moduledoc """
-  The pipeline list shows each pipeline's steps by plugin name, in order,
-  with the plugin's one-line description as the title; a stored step whose
-  plugin is not licensed says it is not applied. The expanded details list
-  each step's settings.
+  The pipeline list shows each pipeline's steps by step id and plugin name,
+  in order, with the plugin's one-line description (and the step's own
+  description) as the title; a stored step whose plugin is not licensed
+  says it is not applied. The expanded details list each step's settings,
+  under its description.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -41,6 +42,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
           },
           %{
             "plugin" => "configuration",
+            "description" => "Slow upstream",
             "settings" => %{"retry_policy" => "safe", "timeout_ms" => 3000}
           }
         ]
@@ -60,17 +62,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       |> Enum.map(&LazyHTML.text/1)
       |> Enum.map(&String.trim/1)
 
-    assert names == ["Rewrite", "Configuration"]
+    assert names == ["rewrite-1 · Rewrite", "configuration-1 · Configuration"]
 
     assert has_element?(
              view,
              "[data-pipeline-steps] [title='Rewrite (request): 1 rewrite']"
            )
 
-    assert has_element?(
-             view,
-             "[data-pipeline-steps] [title='retry_policy safe, timeout_ms 3000']"
-           )
+    titles =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[data-pipeline-steps] > *")
+      |> LazyHTML.attribute("title")
+
+    assert "retry_policy safe, timeout_ms 3000\nSlow upstream" in titles
   end
 
   test "the expanded details list each step's settings", %{conn: conn, pipeline: pipeline} do
@@ -78,10 +84,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
-    assert html =~ "Step 1: Rewrite"
+    assert html =~ "Step 1: rewrite-1 · Rewrite"
     assert html =~ "/v2"
-    assert html =~ "Step 2: Configuration"
+    assert html =~ "Step 2: configuration-1 · Configuration"
     assert html =~ "3000"
+
+    assert view |> element("#pipeline-#{pipeline.id}-step-1-description") |> render() =~
+             "Slow upstream"
+
+    refute has_element?(view, "#pipeline-#{pipeline.id}-step-0-description")
   end
 
   test "unlicensed: a Configuration step is named as not applied", %{conn: conn} do

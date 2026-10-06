@@ -2,17 +2,59 @@ defmodule ReactiveProxy.Pipelines.Step do
   @moduledoc """
   One step of a pipeline, as stored in the pipeline's `steps` list:
 
-      %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => [...]}}
+      %{
+        "id" => "rewrite-1",
+        "description" => "Tags staging traffic",
+        "plugin" => "rewrite",
+        "settings" => %{"direction" => "request", "rewrites" => [...]}
+      }
 
-  `plugin` is a `ReactiveProxy.Plugins` id; `settings` belongs to that
-  plugin and is checked by its `init/1` on every write
+  `plugin` is a plugin id (`ReactiveProxy.Plugins`); `settings` belongs to
+  that plugin and is checked by its `init/1` on every write
   (`Pipelines.Changes.ValidateSteps`). Steps run in list order.
+
+  `id` is the step id, which identifies the step within its pipeline (not
+  to be confused with the plugin id in `plugin`): a slug of lowercase
+  letters, digits and `-`, starting with a letter or digit, at most 64
+  characters, unique within the pipeline. It is optional on every write: a
+  step without one gets `default_id/2` (`assign_ids/2`, run by
+  `ValidateSteps`), once, and keeps it — moving the step never changes it.
+  A step stored before step ids existed, or read from a version or a
+  compiled module made before then, has none; `display_id/2` stands in for
+  it.
+
+  `description` is optional free text about the step: trimmed, a blank one
+  is left out, at most 500 characters, no control characters but the line
+  break. It is not unique, does not identify the step and is not recorded
+  on executions.
+
+  Neither is part of the step as its plugin sees it (`definition/1`), so
+  changing either does not change the step.
   """
 
   @type t :: %{required(String.t()) => term()}
 
+  @max_id_length 64
+  @id_pattern ~r/^[a-z0-9][a-z0-9-]*$/
+  @max_description_length 500
+  # Any control character but the line feed (a description may run over
+  # several lines; `normalize/1` turns CR LF and a lone CR into one).
+  @description_control_characters ~r/[^\P{Cc}\n]/u
+
+  @doc "The longest step id a write accepts."
+  @spec max_id_length() :: pos_integer()
+  def max_id_length, do: @max_id_length
+
+  @doc "The longest step description a write accepts, in characters."
+  @spec max_description_length() :: pos_integer()
+  def max_description_length, do: @max_description_length
+
   @doc """
-  The stored form of a step: string keys, `settings` defaulting to `%{}`.
+  The stored form of a step: string keys, `settings` defaulting to `%{}`,
+  `id` and `description` trimmed and left out when absent or blank (a
+  description's line breaks as `\\n`). An id or description that is not a
+  string is kept as it came, for `id_error/1` or `description_error/1` to
+  refuse.
   Returns `:error` for anything that is not an object naming a plugin.
   """
   @spec normalize(term()) :: {:ok, t()} | :error
@@ -21,13 +63,227 @@ defmodule ReactiveProxy.Pipelines.Step do
     settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
 
     if is_binary(plugin) and plugin != "" and is_map(settings) do
-      {:ok, %{"plugin" => plugin, "settings" => stringify(settings)}}
+      normalized =
+        %{"plugin" => plugin, "settings" => stringify(settings)}
+        |> put_present("id", normalize_id(Map.get(step, "id", Map.get(step, :id))))
+        |> put_present(
+          "description",
+          normalize_description(Map.get(step, "description", Map.get(step, :description)))
+        )
+
+      {:ok, normalized}
     else
       :error
     end
   end
 
   def normalize(_step), do: :error
+
+  defp put_present(map, _key, nil), do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
+  defp normalize_id(nil), do: nil
+  defp normalize_id(id) when is_binary(id), do: blank_to_nil(String.trim(id))
+  defp normalize_id(other), do: other
+
+  defp normalize_description(nil), do: nil
+
+  defp normalize_description(description) when is_binary(description) do
+    description
+    |> String.replace(["\r\n", "\r"], "\n")
+    |> String.trim()
+    |> blank_to_nil()
+  end
+
+  defp normalize_description(other), do: other
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(text), do: text
+
+  @doc """
+  The step id, or nil when the step has none (absent, blank or not a
+  string). Takes a stored step, string or atom keys.
+  """
+  @spec id(term()) :: String.t() | nil
+  def id(%{} = step) do
+    case Map.get(step, "id", Map.get(step, :id)) do
+      id when is_binary(id) -> normalize_id(id)
+      _other -> nil
+    end
+  end
+
+  def id(_step), do: nil
+
+  @doc """
+  The step's description, or nil when it has none (absent, blank or not a
+  string). Takes a stored step, string or atom keys.
+  """
+  @spec description(term()) :: String.t() | nil
+  def description(%{} = step) do
+    case Map.get(step, "description", Map.get(step, :description)) do
+      description when is_binary(description) -> normalize_description(description)
+      _other -> nil
+    end
+  end
+
+  def description(_step), do: nil
+
+  @doc """
+  Why `id` is not a valid step id, or nil when it is.
+  """
+  @spec id_error(term()) :: String.t() | nil
+  def id_error(id) when is_binary(id) do
+    cond do
+      String.length(id) > @max_id_length ->
+        "id #{inspect(id)} is longer than #{@max_id_length} characters"
+
+      not Regex.match?(@id_pattern, id) ->
+        ~s(id #{inspect(id)} must be lowercase letters, digits and "-", starting with a letter or digit)
+
+      true ->
+        nil
+    end
+  end
+
+  def id_error(id), do: "id #{inspect(id)} must be a string"
+
+  @doc """
+  Why `description` is not a valid step description, or nil when it is.
+  Takes the description as `normalize/1` stores it.
+  """
+  @spec description_error(term()) :: String.t() | nil
+  def description_error(description) when is_binary(description) do
+    cond do
+      not String.valid?(description) ->
+        "description is not valid UTF-8 text"
+
+      String.length(description) > @max_description_length ->
+        "description is longer than #{@max_description_length} characters"
+
+      Regex.match?(@description_control_characters, description) ->
+        "description must not contain control characters other than a line break"
+
+      true ->
+        nil
+    end
+  end
+
+  def description_error(_description), do: "description must be a string"
+
+  @doc """
+  The id a new step of `plugin` (a plugin id) gets in a pipeline whose
+  steps already use the step ids `taken`: `<plugin>-<n>`, `n` the smallest
+  positive number for which no step has that id (counted per plugin:
+  `rewrite-1`, `transform-1`, `transform-2`). A plugin id that is not a
+  slug is made one (lowercase, other characters as `-`).
+  """
+  @spec default_id(String.t() | nil, Enumerable.t()) :: String.t()
+  def default_id(plugin, taken) do
+    base = id_base(plugin)
+    taken = MapSet.new(taken)
+
+    1
+    |> Stream.iterate(&(&1 + 1))
+    |> Stream.map(&"#{base}-#{&1}")
+    |> Enum.find(&(not MapSet.member?(taken, &1)))
+  end
+
+  # Leaves room for "-<n>" within the length limit.
+  defp id_base(plugin) do
+    base =
+      plugin
+      |> to_string()
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9-]+/, "-")
+      |> String.trim_leading("-")
+      |> String.slice(0, @max_id_length - 10)
+
+    if base == "", do: "step", else: base
+  end
+
+  @doc """
+  Gives every step without a step id one, in list order. A step identical
+  to one of `previous` (the pipeline's stored steps: same plugin and
+  settings) takes that step's id when no other step has it — the one at
+  its own position first, when several are identical — so a client that
+  sends the steps back without their ids keeps them. Every other step gets
+  its `default_id/2`, each seeing the ids given before it. Steps with an
+  id are kept as they are. Takes stored steps (`normalize/1`); anything
+  else is passed through.
+  """
+  @spec assign_ids([t()], [t()]) :: [t()]
+  def assign_ids(steps, previous \\ []) when is_list(steps) do
+    taken = steps |> Enum.map(&id/1) |> Enum.reject(&is_nil/1) |> MapSet.new()
+
+    {steps, taken} = keep_previous_ids(steps, previous, taken)
+
+    {with_ids, _taken} =
+      Enum.map_reduce(steps, taken, fn step, taken ->
+        if is_map(step) and is_nil(id(step)) do
+          id = default_id(plugin(step), taken)
+          {Map.put(step, "id", id), MapSet.put(taken, id)}
+        else
+          {step, taken}
+        end
+      end)
+
+    with_ids
+  end
+
+  defp keep_previous_ids(steps, [], taken), do: {steps, taken}
+
+  defp keep_previous_ids(steps, previous, taken) do
+    # Stored ids no step was given: {position, definition, id}.
+    available =
+      for {step, position} <- Enum.with_index(previous),
+          is_map(step),
+          id = id(step),
+          not MapSet.member?(taken, id),
+          do: {position, definition(step), id}
+
+    {steps, {_available, taken}} =
+      steps
+      |> Enum.with_index()
+      |> Enum.map_reduce({available, taken}, fn {step, position}, {available, taken} = acc ->
+        with true <- is_map(step) and is_nil(id(step)),
+             {_position, _definition, id} = entry <- previous_entry(available, step, position) do
+          {Map.put(step, "id", id), {List.delete(available, entry), MapSet.put(taken, id)}}
+        else
+          _with_id_or_new -> {step, acc}
+        end
+      end)
+
+    {steps, taken}
+  end
+
+  # The stored step identical to `step`: the one at its position when that
+  # one is, else the first.
+  defp previous_entry(available, step, position) do
+    definition = definition(step)
+    same = Enum.filter(available, fn {_position, other, _id} -> other == definition end)
+    Enum.find(same, &(elem(&1, 0) == position)) || List.first(same)
+  end
+
+  @doc """
+  The step id to show for a step: its own, or `<plugin>-<position>`
+  (1-based) for one stored, versioned or compiled before steps had ids.
+  """
+  @spec display_id(term(), pos_integer()) :: String.t()
+  def display_id(step, position) do
+    id(step) || "#{id_base(plugin(step))}-#{position}"
+  end
+
+  @doc """
+  The step as its plugin sees it: its plugin and settings, without the
+  step id and the description. Two steps with the same definition are the
+  same step to `ValidateSteps`' exemptions.
+  """
+  @spec definition(t()) :: t()
+  def definition(%{} = step),
+    do: Map.drop(step, ["id", :id, "description", :description])
+
+  defp plugin(%{} = step), do: Map.get(step, "plugin", Map.get(step, :plugin))
+  defp plugin(_step), do: nil
 
   defp stringify(%{} = map) when not is_struct(map),
     do: Map.new(map, fn {key, value} -> {to_string(key), stringify(value)} end)

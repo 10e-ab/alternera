@@ -33,11 +33,9 @@ defmodule ReactiveProxy.SystemTest.PipelineForwardedTargetTest do
 
   use ExUnit.Case, async: false
 
-  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Proxy.Authenticator
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.ProtocolRequestHelper
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -269,18 +267,12 @@ defmodule ReactiveProxy.SystemTest.PipelineForwardedTargetTest do
 
   ## ── helpers ────────────────────────────────────────────────────────────
 
-  # The test-exchanges API maps a fixed field list that does not carry the
-  # forwarded columns, so the row is read again from the database by id.
+  # The recorded exchange, forwarded columns included (the test-exchanges
+  # API carries them).
   defp recorded!(tenant_id, test_id) do
     found = SystemTestHelper.wait_for_exchange_by_test_id(tenant_id, test_id, timeout: 5_000)
     assert found != nil, "exchange #{test_id} was not recorded"
-
-    case HttpExchange
-         |> Ash.Query.filter(tenant_id == ^tenant_id and id == ^found.id)
-         |> Ash.read(authorize?: false, tenant: tenant_id) do
-      {:ok, [exchange]} -> exchange
-      other -> flunk("failed to read exchange #{found.id}: #{inspect(other)}")
-    end
+    found
   end
 
   defp assert_target(url, host, port, path, query, label) do

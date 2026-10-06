@@ -60,8 +60,10 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
 
       reordered = [@header, @unknown]
 
-      assert {:ok, %{steps: ^reordered}} =
+      assert {:ok, %{steps: steps}} =
                capture_log_result(fn -> edit(pipeline, %{steps: reordered}) end)
+
+      assert Enum.map(steps, &Map.delete(&1, "id")) == reordered
     end
 
     test "changing the unknown step's settings is refused", %{tenant_id: tenant_id} do

@@ -86,7 +86,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       assert attributes["enabled"] == true
       assert attributes["continue"] == true
       assert [%{"type" => "path", "pattern" => "/api"}] = attributes["conditions"]
-      assert attributes["steps"] == [@step]
+      assert attributes["steps"] == [Map.put(@step, "id", "rewrite-1")]
       assert attributes["labels"] == %{"team" => "payments"}
     end
 

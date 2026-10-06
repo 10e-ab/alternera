@@ -80,6 +80,79 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
              run(:get_pipeline, %{pipeline_id: id}, tenant)
   end
 
+  test "steps created without ids get defaults, and keep them when sent back without" do
+    tenant = TestHelpers.create_tenant()
+
+    append = %{
+      "plugin" => "transform",
+      "settings" => %{"direction" => "request", "actions" => []}
+    }
+
+    assert {:ok, %{id: id}} =
+             run(
+               :create_pipeline,
+               %{
+                 name: "named",
+                 host_pattern: "named.test",
+                 steps: [@header_step, append, append]
+               },
+               tenant
+             )
+
+    assert {:ok, %{steps: steps}} = run(:get_pipeline, %{pipeline_id: id}, tenant)
+    assert Enum.map(steps, & &1["id"]) == ["rewrite-1", "transform-1", "transform-2"]
+
+    assert {:ok, _} =
+             run(:update_pipeline, %{pipeline_id: id, steps: [append, @header_step]}, tenant)
+
+    assert {:ok, %{steps: steps}} = run(:get_pipeline, %{pipeline_id: id}, tenant)
+    assert Enum.map(steps, & &1["id"]) == ["transform-1", "rewrite-1"]
+
+    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
+    assert [first | _] = listed.steps
+    assert first =~ "transform-1 (transform): "
+  end
+
+  test "a step's description is stored and read back; an invalid one is the tool's error" do
+    tenant = TestHelpers.create_tenant()
+    described = Map.put(@header_step, "description", "Adds the header")
+
+    assert {:ok, %{id: id}} =
+             run(
+               :create_pipeline,
+               %{name: "described", host_pattern: "described.test", steps: [described]},
+               tenant
+             )
+
+    assert {:ok, %{steps: [%{"id" => "rewrite-1", "description" => "Adds the header"}]}} =
+             run(:get_pipeline, %{pipeline_id: id}, tenant)
+
+    too_long = Map.put(@header_step, "description", String.duplicate("a", 501))
+
+    assert {:error, error} =
+             run(
+               :create_pipeline,
+               %{name: "too long", host_pattern: "x.test", steps: [too_long]},
+               tenant
+             )
+
+    assert inspect(error) =~ "step 1: description is longer than 500 characters"
+  end
+
+  test "a step id that is not a slug is the tool's error" do
+    tenant = TestHelpers.create_tenant()
+    bad = Map.put(@header_step, "id", "Not OK")
+
+    assert {:error, error} =
+             run(
+               :create_pipeline,
+               %{name: "bad name", host_pattern: "x.test", steps: [bad]},
+               tenant
+             )
+
+    assert inspect(error) =~ "step 1: id"
+  end
+
   test "a refused step comes back as the tool's error, naming the step" do
     tenant = TestHelpers.create_tenant()
     bad = %{"plugin" => "nope", "settings" => %{}}

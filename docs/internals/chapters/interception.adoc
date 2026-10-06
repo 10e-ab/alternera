@@ -287,8 +287,20 @@ A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
 `description`, and an ordered list of `steps` (a jsonb column of
 `pipelines`). `continue` decides whether a matched pipeline ends the scan
 or lets lower priority pipelines also apply. A step is
-`%{"plugin" => id, "settings" => map}`: the id of an installed plugin and
-settings that belong to that plugin. A pipeline never answers a request
+`%{"id" => step_id, "description" => text, "plugin" => plugin_id,
+"settings" => map}`: a step id unique in the pipeline, an optional
+description, the plugin id of an installed plugin and settings that
+belong to that plugin. A step id is a slug (`^[a-z0-9][a-z0-9-]*$`) of at
+most 64 characters (`Pipelines.Step.id_error/1`), unique in the
+pipeline; a step written without one gets `<plugin>-<n>`, `n` the
+smallest number no step of the pipeline uses with that plugin yet
+(`Step.default_id/2`). Migration `20261006120000` gave every stored step
+an id that way, in step order; pipeline versions keep the steps as
+recorded, and readers stand `<plugin>-<position>` in for a missing step
+id (`Step.display_id/2`). A description is free text, trimmed (a blank
+one is left out), at most 500 characters, without control characters but
+the line feed (`Step.description_error/1`); it is not unique, not part
+of the step's identity and not prepared, run or recorded. A pipeline never answers a request
 itself; no plugin produces a response, and answering without an upstream
 is what mocks are for.
 
@@ -505,12 +517,26 @@ pipeline, and traffic loads it leniently; a changed one is checked in
 full. A write that does not touch `steps` is not checked, so a pipeline
 holding a step its plugin no longer accepts can still be disabled.
 
+The exemptions compare a step's plugin and settings only
+(`Step.definition/1`), so a stored step with another step id or
+description is still the stored step. A given step id that is not valid,
+or that an earlier step of the list has, is refused at that step ("step
+2: id …"), and so is a description that is not valid ("step 2:
+description …"), next to the plugin's errors. Once the list is accepted,
+`Step.assign_ids/2` gives every step written without a step id one, in
+list order: the id of an identical stored step (same plugin and
+settings) that no step of the list has, else its default. A step id is
+therefore given when its step is created and kept after, through a
+reorder and through a client (an MCP tool, an old export) that sends the
+steps back without ids.
+
 ==== The runner
 
 `Pipelines.Runner` is the only caller of plugin phases. `prepare/2` turns
 stored steps into prepared ones once, given the pipeline's identity
 (tenant, pipeline id and name), through each plugin's `load/1` (a module
-without one through `init/1`). A prepared step holds `plugin`, `module`,
+without one through `init/1`). A prepared step holds `plugin` (the
+plugin id), `id` (the stored step id, nil for a step without one), `module`,
 `feature` (the plugin's licence feature), `opts`, `error`, `skipped`,
 `contexts` (the context each phase in `needs` is called with) and `needs`
 (the phases its `requirements/1` name that the plugin exports): `module`
@@ -523,6 +549,13 @@ or a compile; the step is unavailable and the pipeline's other steps run.
 The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context; a step with no
 licence feature costs no licence lookup.
+
+Every outcome carries the step's `id` when it has one; a step prepared
+before step ids existed (embedded by an older compile) has no `id` key and
+its outcomes none. Every log line about a step names it as `<index>
+"<step id>" (<plugin>)`, such as `0 "transform-1" (transform)`,
+`<plugin>-<position>` standing in for a missing step id, and the
+telemetry event carries `step_id`.
 
 Every outcome of a step with `skipped` entries carries them as
 `skipped_entries`, and `Pipelines.Engine` copies them into the step's entry
@@ -578,8 +611,9 @@ bridge translator's or the holder codec's process
 three); `Pipelines.StepOutcomes.record/3` folds its outcomes into the
 pipeline meta the recorder reads: the step's `summary.steps` entry gains
 a `response` record, and a `:failed` step makes the row `success: false`
-with `step <plugin> (response): <error>` unless the request phase already
-failed. The phase runs on the final head only: an interim (1xx) head,
+with `step <step id> (<plugin>, response): <error>` (`step <plugin>
+(response): …` for a step without a step id) unless the request phase
+already failed. The phase runs on the final head only: an interim (1xx) head,
 such as a `103 Early Hints`, goes to the client as the upstream sent it on
 every path (the H1 forwarder skips interim heads before it reads the
 final one, the holder codec emits them verbatim, the bridge translator
@@ -637,11 +671,15 @@ the generated source.
 The engine's `with_execution_data/5` builds each row: `pipeline_id`,
 original and transformed URL, `execution_time_us` (the whole engine
 window, repeated on every row of a cascade), and a `summary` holding
-`steps`, one entry per step with its `plugin`, `outcome` and the plugin's
-own `summary` (and `error` for a failure), next to `cascaded`,
-`pipeline_order`, the evaluation time and mode and the compiled version.
-A failed step makes the row `success: false` and puts the first failure
-in `error_message`. Everything but the pipeline's own fields is the same
+`steps`, one entry per step with its `id` (the step id, when the prepared
+step has one), `plugin`, `outcome` and the plugin's own `summary` (and `error` for
+a failure), next to `cascaded`, `pipeline_order`, the evaluation time and
+mode and the compiled version. Interpreted and compiled evaluation fill
+it the same way, since the compiler embeds the steps as
+`Runner.prepare/2` returns them, step ids included. A failed step makes the
+row `success: false` and puts the first failure in `error_message` as
+`step <step id> (<plugin>): <error>` (`step <plugin>: …` without a step
+id). Everything but the pipeline's own fields is the same
 for every row of a request, both URLs included, so it is built once per
 request, and not at all when no pipeline fired. `save_pipeline_executions/3` writes the rows of one
 exchange in an unlinked task as one raw `TrafficRepo` insert through

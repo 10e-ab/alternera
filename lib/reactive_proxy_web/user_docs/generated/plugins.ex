@@ -34,11 +34,19 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
         "Every plugin a pipeline step can use: its id, what it changes and the settings it takes."
     ) <>
       """
-      A pipeline step names a plugin by its id and holds that plugin's
-      settings; see [Pipelines](pipelines.md) for how steps run. The plugin
-      checks a step's settings on every write, from the editor, the JSON:API,
-      MCP or an import, and a step it refuses is not saved. The id is what
-      an exported pipeline and the `steps` field of the APIs carry.
+      A pipeline step names a plugin by its plugin id and holds that
+      plugin's settings; see [Pipelines](pipelines.md) for how steps run.
+      The plugin checks a step's settings on every write, from the editor,
+      the JSON:API, MCP or an import, and a step it refuses is not saved. A
+      step's `plugin` key, in an exported pipeline and in the `steps` field
+      of the APIs, carries the plugin id listed below.
+
+      Besides `plugin` and `settings`, a step has a step id, `id`: optional
+      on every write, lowercase letters, digits and `-` (at most 64
+      characters), unique within the pipeline. A step without one gets
+      `<plugin id>-<n>` (`rewrite-1`, `transform-2`), and keeps that step id
+      when steps are reordered. A step may also carry a free-text
+      `description`; see [Step ids](pipelines.md#step-ids).
 
       A plugin runs in the phases listed for it, and a step only in those
       its settings ask for: a Rewrite or Transform step runs on the side its
@@ -68,7 +76,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
     "## #{meta.name}#{marker}\n\n" <>
       meta.description <>
       "\n\n" <>
-      Markdown.table(["Id", "Licence feature", "Phases"], [
+      Markdown.table(["Plugin id", "Licence feature", "Phases"], [
         [Markdown.code(meta.id), feature, Enum.join(phases(plugin), ", ")]
       ]) <> settings_section(meta.name, plugin.settings_schema())
   end

@@ -135,7 +135,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     <div
       :if={@options != []}
       id="pipeline-preview-selector"
-      class="mb-3 flex flex-wrap items-center gap-2 text-xs"
+      class="flex flex-wrap items-center gap-2 text-xs"
     >
       <span class="font-medium text-gray-700 dark:text-gray-300">Preview against:</span>
       <div
@@ -189,6 +189,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     doc: "when the preview runs against the copy of the linked exchange, its time"
 
   attr :current_user, :any, default: nil
+
+  attr :descriptions, :map,
+    default: %{},
+    doc: "step id => the step's description, shown under the step in the step lists"
+
   attr :target, :any, required: true
 
   def panel(assigns) do
@@ -264,12 +269,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         Could not read the exchange.
       </p>
 
-      <.result :if={match?({:ok, _}, @preview)} result={elem(@preview, 1)} />
+      <.result
+        :if={match?({:ok, _}, @preview)}
+        result={elem(@preview, 1)}
+        descriptions={@descriptions}
+      />
     </section>
     """
   end
 
   attr :result, :map, required: true
+  attr :descriptions, :map, default: %{}
 
   defp result(assigns) do
     ~H"""
@@ -321,6 +331,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         <PipelineExecutionComponents.step_outcomes
           id="pipeline-preview-request-steps"
           steps={@result.request_outcomes}
+          descriptions={@descriptions}
         />
       </div>
 
@@ -344,6 +355,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             :if={@result.response.outcomes != []}
             id="pipeline-preview-response-steps"
             steps={@result.response.outcomes}
+            descriptions={@descriptions}
           />
         <% else %>
           <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -357,12 +369,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         side={:request}
         label="Request body"
         body={@result.bodies.request}
+        descriptions={@descriptions}
       />
       <.body_preview
         id="pipeline-preview-body-response"
         side={:response}
         label="Response body"
         body={@result.bodies.response}
+        descriptions={@descriptions}
       />
     </div>
     """
@@ -430,6 +444,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :side, :atom, required: true, values: [:request, :response]
   attr :label, :string, required: true
   attr :body, :any, required: true
+  attr :descriptions, :map, default: %{}
 
   defp body_preview(%{body: nil} = assigns), do: ~H""
 
@@ -449,6 +464,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={Map.get(@body, :outcomes, []) != []}
         id={"#{@id}-steps"}
         steps={@body.outcomes}
+        descriptions={@descriptions}
       />
     </BeforeAfterComponents.body_change>
     """

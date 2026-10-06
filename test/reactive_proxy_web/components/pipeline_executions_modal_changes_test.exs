@@ -113,6 +113,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     assert count(doc, "#steps-e1-list-1[data-step-outcome='applied']") == 1
   end
 
+  test "execution details on the left; the steps and the changes on the right" do
+    steps = [%{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}]
+    doc = render_modal(exchange(%{}), [execution("e1", steps)])
+
+    left = "#pipeline-executions-modal-content > div:nth-child(1)"
+    right = "#pipeline-executions-modal-content > div:nth-child(2)"
+
+    assert count(doc, "#{left} #pipeline-execution-e1") == 1
+    assert count(doc, "#{left} #steps-e1") == 0
+    assert count(doc, "#{right} #steps-e1") == 1
+    assert count(doc, "#{right} #pipeline-changes") == 1
+  end
+
   test "a response body a pipeline rewrote shows as a line diff, and its step reads applied" do
     exchange =
       exchange(%{

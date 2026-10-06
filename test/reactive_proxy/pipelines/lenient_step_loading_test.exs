@@ -258,8 +258,11 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
 
       assert {:ok, %{description: "edited"}} = edit(pipeline, %{description: "edited"})
 
-      assert {:ok, %{steps: [^header, @rewrite]}} =
+      assert {:ok, %{steps: steps}} =
                with_log_result(fn -> edit(pipeline, %{steps: [header, @rewrite]}) end)
+
+      # Given an id on the way, as every step without a step id is.
+      assert Enum.map(steps, &Map.delete(&1, "id")) == [header, @rewrite]
 
       changed = put_in(@rewrite, ["settings", "rewrites"], [%{"type" => "prefix"}])
       assert {:error, _} = with_log_result(fn -> edit(pipeline, %{steps: [changed]}) end)

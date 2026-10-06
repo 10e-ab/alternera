@@ -7,8 +7,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   `continue` is set, in which case later pipelines are matched against the
   request as the earlier ones left it.
 
-  Each step names a plugin (`ReactiveProxy.Plugins`) and carries that
-  plugin's settings (`Pipelines.Step`); `Changes.ValidateSteps` checks them
+  Each step has a step id, names a plugin by its plugin id
+  (`ReactiveProxy.Plugins`), carries that plugin's settings and may carry a
+  description (`Pipelines.Step`); `Changes.ValidateSteps` checks them
   on every write and `Pipelines.Runner` runs them.
   """
 
@@ -352,12 +353,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
     end
 
-    # Ordered steps: %{"plugin" => id, "settings" => map}. See Pipelines.Step.
+    # Ordered steps: %{"id" => step id, "description" => text (optional),
+    # "plugin" => plugin id, "settings" => map}. See Pipelines.Step.
     attribute :steps, {:array, :map} do
       allow_nil? false
       default []
       public? true
-      description "Ordered steps, each a plugin id and that plugin's settings"
+
+      description ~s|Ordered steps, each {"plugin": plugin id, "settings": that plugin's settings, "id": step id, "description": text}. The step id is optional on write: a slug (lowercase letters, digits and "-", starting with a letter or digit), at most 64 characters, unique in the pipeline; <plugin>-<n> when left out, kept on reorder. The description is optional free text, at most 500 characters, no control characters but the line break|
     end
 
     # Key-value labels for organizing and filtering pipelines

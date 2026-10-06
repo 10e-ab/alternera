@@ -734,4 +734,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute render(element(view, "#pipeline-steps")) =~ "very-secret-token"
     end
   end
+
+  describe "step descriptions" do
+    setup %{conn: conn, tenant: tenant} do
+      {:ok, conn: sign_in(conn, tenant, "tenant_admin")}
+    end
+
+    test "show under their step in the preview's step lists", %{conn: conn, exchange: exchange} do
+      {:ok, view, _html} = open_with_request_step(conn, exchange.id)
+      refute has_element?(view, "#pipeline-preview-request-steps-1-description")
+
+      [_, key] =
+        Regex.run(
+          ~r/name="step_description\[([^\]]+)\]"/,
+          view |> element("#pipeline-step-0-description") |> render()
+        )
+
+      view
+      |> element("#pipeline-step-0-description")
+      |> render_change(%{
+        "_target" => ["step_description", key],
+        "step_description" => %{key => "Tags staging traffic"}
+      })
+
+      assert view |> element("#pipeline-preview-request-steps-1") |> render() =~ "rewrite-1"
+
+      assert view |> element("#pipeline-preview-request-steps-1-description") |> render() =~
+               "Tags staging traffic"
+    end
+  end
 end

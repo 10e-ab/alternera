@@ -6,9 +6,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
   into prepared ones once — the interpreted cache and the compiler both use
   it — and every later call works on the prepared form:
 
-      %{plugin: id, module: module | nil, feature: atom | nil, opts: term,
-        error: [String.t()] | nil, skipped: [String.t()],
-        contexts: %{phase => context}, needs: [phase]}
+      %{plugin: plugin_id, id: String.t() | nil, module: module | nil,
+        feature: atom | nil, opts: term, error: [String.t()] | nil,
+        skipped: [String.t()], contexts: %{phase => context}, needs: [phase]}
+
+  `id` is the stored step id (`Pipelines.Step`), nil for a step stored
+  before steps had ids; `plugin` is the plugin id. Every outcome carries
+  the step id as `id`, and every log line about a step names it (or
+  `<plugin>-<position>` in its place). A step prepared before step ids
+  existed (embedded by an older compile) has no `id` key; its outcomes
+  carry none. The step's description is not prepared.
 
   Stored settings are loaded leniently (the plugin's `load/1`): an entry or
   key the plugin cannot use is skipped and named in `skipped`, logged once
@@ -54,6 +61,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
 
   @phases [:request, :response, :request_body, :response_body]
@@ -62,6 +70,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @type prepared_step :: %{
           plugin: String.t() | nil,
+          id: String.t() | nil,
           module: module() | nil,
           feature: atom() | nil,
           opts: term(),
@@ -74,6 +83,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @type outcome :: %{
           required(:step) => non_neg_integer(),
           required(:plugin) => String.t() | nil,
+          optional(:id) => String.t(),
           required(:outcome) => :applied | :unlicensed | :unavailable | :failed | :skipped,
           required(:summary) => map(),
           required(:error) => String.t() | nil,
@@ -111,28 +121,31 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp prepare_step(step, index, identity) when is_map(step) do
     id = step["plugin"] || step[:plugin]
     settings = step["settings"] || step[:settings] || %{}
+    step_id = Step.id(step)
 
     case Plugins.fetch(id) do
       {:ok, module} ->
-        prepare_with(module, settings, index, identity)
+        prepare_with(module, settings, index, identity, step_id)
 
       :error ->
         Logger.warning(
           "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-            "step #{index} uses plugin #{inspect(id)}, which is not installed; it will not run"
+            "step #{label(index, step_id, id)} uses plugin #{inspect(id)}, which is not installed; " <>
+            "it will not run"
         )
 
-        unavailable(id, nil, nil, ["plugin #{inspect(id)} is not installed"])
+        unavailable(id, step_id, nil, nil, ["plugin #{inspect(id)} is not installed"])
     end
   end
 
   defp prepare_step(other, _index, _identity) do
     Logger.warning("Pipeline step is not an object: #{inspect(other)}")
-    unavailable(nil, nil, nil, ["step is not an object"])
+    unavailable(nil, nil, nil, nil, ["step is not an object"])
   end
 
   @doc """
-  Prepares one step of `module` with `settings`, at position `index` of the
+  Prepares one step of `module` with `settings`, with the step id
+  `step_id` (nil for a step without one), at position `index` of the
   pipeline `identity` names. `prepare/2` calls it once it has found the
   plugin; tests call it with a plugin the registry does not list.
 
@@ -141,20 +154,22 @@ defmodule ReactiveProxy.Pipelines.Runner do
   and makes the step unavailable rather than taking the fill or the compile
   down with it.
   """
-  @spec prepare_with(module(), map(), non_neg_integer(), identity()) :: prepared_step()
-  def prepare_with(module, settings, index, identity) do
+  @spec prepare_with(module(), map(), non_neg_integer(), identity(), String.t() | nil) ::
+          prepared_step()
+  def prepare_with(module, settings, index, identity, step_id \\ nil) do
     id = module.__plugin__().id
     feature = module.__plugin__().feature
 
     try do
       case load(module, settings) do
         {:ok, opts, skipped} ->
-          log_skipped(skipped, id, index, identity)
+          log_skipped(skipped, label(index, step_id, id), identity)
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           needs = Enum.filter(module.requirements(opts), &(&1 in exported))
 
           %{
             plugin: id,
+            id: step_id,
             module: module,
             feature: feature,
             opts: opts,
@@ -167,10 +182,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:error, messages} ->
           Logger.warning(
             "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-              "step #{index} (#{id}) has settings its plugin refuses: #{inspect(messages)}"
+              "step #{label(index, step_id, id)} has settings its plugin refuses: #{inspect(messages)}"
           )
 
-          unavailable(id, module, feature, messages)
+          unavailable(id, step_id, module, feature, messages)
       end
     catch
       kind, reason ->
@@ -178,10 +193,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
         Logger.error(
           "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-            "step #{index} (#{id}) could not be prepared, it will not run: #{message}"
+            "step #{label(index, step_id, id)} could not be prepared, it will not run: #{message}"
         )
 
-        unavailable(id, module, feature, [
+        unavailable(id, step_id, module, feature, [
           "the plugin could not prepare its settings: #{message}"
         ])
     end
@@ -197,21 +212,30 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp log_skipped([], _id, _index, _identity), do: :ok
+  defp log_skipped([], _label, _identity), do: :ok
 
-  defp log_skipped(skipped, id, index, identity) do
+  defp log_skipped(skipped, label, identity) do
     Enum.each(skipped, fn entry ->
       Logger.warning(
         "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-          "step #{index} (#{id}) has a stored entry its plugin cannot use; " <>
+          "step #{label} has a stored entry its plugin cannot use; " <>
           "it is skipped and the rest of the step runs: #{entry}"
       )
     end)
   end
 
-  defp unavailable(id, module, feature, errors) do
+  # How a log line names a step: its position, its step id (or what stands
+  # in for one, `Step.display_id/2`) and its plugin id:
+  # `0 "transform-1" (transform)`.
+  defp label(index, step_id, plugin_id) do
+    display = step_id || Step.display_id(%{"plugin" => plugin_id}, index + 1)
+    "#{index} #{inspect(display)} (#{plugin_id})"
+  end
+
+  defp unavailable(id, step_id, module, feature, errors) do
     %{
       plugin: id,
+      id: step_id,
       module: module,
       feature: feature,
       opts: nil,
@@ -442,7 +466,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp failed(step, context, message, exchange_id) do
     Logger.error(
       "Pipeline #{inspect(context.pipeline_name)} (#{context.pipeline_id}) " <>
-        "step #{context.step} (#{step.plugin}) failed in #{context.phase} " <>
+        "step #{label(context.step, Map.get(step, :id), step.plugin)} failed in #{context.phase} " <>
         "for exchange #{exchange_id || "unknown"}: #{message}"
     )
 
@@ -451,6 +475,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       %{count: 1},
       %{
         plugin: step.plugin,
+        step_id: Map.get(step, :id),
         pipeline_id: context.pipeline_id,
         tenant_id: context.tenant_id,
         step: context.step,
@@ -464,6 +489,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp outcome(step, index, outcome, summary, error) do
     base = %{step: index, plugin: step.plugin, outcome: outcome, summary: summary, error: error}
+
+    # `id` is absent from a step prepared (and embedded by a compile)
+    # before steps had ids, and nil for one stored before then.
+    base =
+      case step do
+        %{id: step_id} when is_binary(step_id) -> Map.put(base, :id, step_id)
+        _step -> base
+      end
 
     # `skipped` is absent from a step built by hand, or prepared (and
     # embedded by a compile) before lenient loading.

@@ -78,6 +78,9 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert json["data"]["attributes"]["priority"] == 50
       assert json["data"]["attributes"]["tenant_id"] == tenant_id
       assert json["data"]["id"]
+      # A step sent without a step id gets its default.
+      assert [%{"id" => "rewrite-1", "plugin" => "rewrite"}] =
+               json["data"]["attributes"]["steps"]
     end
 
     test "validates required fields", %{conn: conn, tenant_id: tenant_id} do

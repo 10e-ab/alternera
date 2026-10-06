@@ -564,34 +564,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: false,
     doc: "One column (the modal's), instead of two from `lg`"
 
+  attr :show_steps, :boolean,
+    default: true,
+    doc:
+      "The steps section (with `url_transformation={false}`). The modal and the Executions tab's expanded row turn it off and draw `steps_section/1` in their right column, above the changes"
+
   def pipeline_execution_details(assigns) do
     assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
 
     ~H"""
     <div id={"pipeline-execution-#{@execution.id}"}>
       <.details_grid cols={if @stacked, do: 1, else: 2}>
-        <%!-- The modal: the steps, each with its outcome in every phase --%>
-        <.details_section
-          :if={not @url_transformation}
-          title={steps_title(@execution, @steps)}
-          id={"steps-#{@execution.id}"}
-        >
-          <p
-            :if={@steps == [] and execution_body(@execution) == nil}
-            class="text-sm text-gray-500 dark:text-gray-300"
-          >
-            No steps recorded.
-          </p>
-          <div class="divide-y divide-gray-200 dark:divide-gray-700">
-            <.step_outcomes id={"steps-#{@execution.id}-list"} steps={@steps} />
-            <div :if={execution_body(@execution)} class="pt-2">
-              <.body_transformation
-                execution={@execution}
-                details={execution_body(@execution)}
-              />
-            </div>
-          </div>
-        </.details_section>
+        <%!-- The steps, when the caller does not draw them elsewhere
+              (`steps_section/1`) --%>
+        <.steps_section :if={not @url_transformation and @show_steps} execution={@execution} />
 
         <%!-- Left Column: URL Transformation --%>
         <.details_section :if={@url_transformation} title="URL Transformation">
@@ -795,11 +781,43 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   @doc """
+  An execution's steps as a section of their own: each step with its
+  outcome in every phase (`step_outcomes/1`), then what the body
+  transformations did. The modal and the Executions tab's expanded row
+  draw it in their right column, above what changed.
+  """
+  attr :execution, :map, required: true
+
+  def steps_section(assigns) do
+    assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
+
+    ~H"""
+    <.details_section title={steps_title(@execution, @steps)} id={"steps-#{@execution.id}"}>
+      <p
+        :if={@steps == [] and execution_body(@execution) == nil}
+        class="text-sm text-gray-500 dark:text-gray-300"
+      >
+        No steps recorded.
+      </p>
+      <div class="divide-y divide-gray-200 dark:divide-gray-700">
+        <.step_outcomes id={"steps-#{@execution.id}-list"} steps={@steps} />
+        <div :if={execution_body(@execution)} class="pt-2">
+          <.body_transformation
+            execution={@execution}
+            details={execution_body(@execution)}
+          />
+        </div>
+      </div>
+    </.details_section>
+    """
+  end
+
+  @doc """
   An expanded row of the Executions tab, laid out like the Pipeline
-  Executions modal (`pipeline_executions_modal_body/1`): the pipeline's steps
-  and the execution's details on the left, what the pipelines changed on the
-  exchange (`ExchangeChanges.changes/1`) on the right, stacked below `xl`;
-  the View Exchange / Edit Pipeline actions under both.
+  Executions modal (`pipeline_executions_modal_body/1`): the execution's
+  details on the left, the pipeline's steps and what the pipelines changed
+  on the exchange (`ExchangeChanges.changes/1`) on the right, stacked below
+  `xl`; the View Exchange / Edit Pipeline actions under both.
   """
   attr :execution, :map, required: true
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
@@ -810,18 +828,24 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     ~H"""
     <div id={"pipeline-execution-row-#{@execution.id}"}>
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div class={["min-w-0", !@changes && "xl:col-span-2"]}>
+        <div class="min-w-0">
           <.pipeline_execution_details
             execution={@execution}
             timezone={@timezone}
             return_to={@return_to}
             show_action_buttons={false}
             url_transformation={false}
+            show_steps={false}
             stacked
           />
         </div>
-        <div :if={@changes} class="min-w-0">
-          <ExchangeChanges.changes id={"pipeline-changes-#{@execution.id}"} changes={@changes} />
+        <div class="min-w-0 space-y-6">
+          <.steps_section execution={@execution} />
+          <ExchangeChanges.changes
+            :if={@changes}
+            id={"pipeline-changes-#{@execution.id}"}
+            changes={@changes}
+          />
         </div>
       </div>
       <.execution_actions execution={@execution} return_to={@return_to} />
@@ -884,10 +908,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       id="pipeline-executions-modal-content"
       class="grid grid-cols-1 xl:grid-cols-2 gap-6"
     >
-      <div class={[
-        "min-w-0 space-y-6 divide-y divide-gray-200 dark:divide-gray-700",
-        !@changes && "xl:col-span-2"
-      ]}>
+      <%!-- Each pipeline's execution details on the left; its steps and
+           what changed on the right, as in the pipeline editor's preview;
+           stacked below xl. --%>
+      <div class="min-w-0 space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
         <div :for={execution <- @executions} class="pt-6 first:pt-0">
           <.pipeline_execution_details
             execution={execution}
@@ -895,14 +919,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             return_to={@return_to}
             show_action_buttons={false}
             url_transformation={false}
+            show_steps={false}
             stacked
           />
         </div>
       </div>
-      <%!-- Steps and details on the left, what changed on the right, as in
-           the pipeline editor's preview; stacked below xl. --%>
-      <div :if={@changes} class="min-w-0">
-        <ExchangeChanges.changes id="pipeline-changes" changes={@changes} />
+      <div class="min-w-0 space-y-6">
+        <div class="space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
+          <div :for={execution <- @executions} class="pt-6 first:pt-0">
+            <.steps_section execution={execution} />
+          </div>
+        </div>
+        <ExchangeChanges.changes :if={@changes} id="pipeline-changes" changes={@changes} />
       </div>
     </div>
     """
@@ -1096,7 +1124,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   @doc """
-  One row per pipeline step: its position, its plugin's name, its outcome
+  One row per pipeline step: its position, its step id and its plugin's
+  name (`1. rewrite-1 · Rewrite`; a step recorded before steps had ids
+  shows its plugin's name alone), the step's description when `descriptions`
+  has one for its step id (a muted line under the label), its outcome
   (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), what the
   plugin recorded (a Rewrite step's rewrites, a Configuration
   step's overrides, anything else as key and value) and, for a failed or
@@ -1114,6 +1145,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   """
   attr :id, :string, required: true
   attr :steps, :list, required: true
+
+  attr :descriptions, :map,
+    default: %{},
+    doc:
+      "step id => description, from the pipeline's steps: an execution does not record descriptions"
 
   def step_outcomes(assigns) do
     assigns =
@@ -1137,6 +1173,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           %{
             position: position,
             name: step_plugin_name(plugin),
+            step_id: step_id(detail(step, :id)),
+            description: step_description(assigns.descriptions, detail(step, :id)),
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
             summary: shown_summary(detail(step, :summary)),
             error: detail(step, :error),
@@ -1157,7 +1195,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       >
         <div class="flex items-center gap-2 text-sm">
           <span class="font-medium text-gray-800 dark:text-gray-200">
-            {row.position}. {row.name}
+            {row.position}. <span :if={row.step_id} data-step-id>{row.step_id} · </span>{row.name}
           </span>
           <span class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
@@ -1166,6 +1204,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             {row.outcome}
           </span>
         </div>
+        <p
+          :if={row.description}
+          id={"#{@id}-#{row.position}-description"}
+          class="mt-0.5 text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line break-words"
+        >
+          {row.description}
+        </p>
         <p :if={row.error} class="mt-1 text-xs text-red-700 dark:text-red-400 break-all">
           {row.error}
         </p>
@@ -1258,6 +1303,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       true -> outcome
     end
   end
+
+  defp step_id(step_id) when is_binary(step_id) and step_id != "", do: step_id
+  defp step_id(_step_id), do: nil
+
+  defp step_description(descriptions, step_id) when is_binary(step_id),
+    do: Map.get(descriptions, step_id)
+
+  defp step_description(_descriptions, _step_id), do: nil
 
   defp step_plugin_name(nil), do: "Unknown plugin"
 

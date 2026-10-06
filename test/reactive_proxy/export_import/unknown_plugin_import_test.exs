@@ -11,6 +11,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
   alias ReactiveProxy.Pipelines.Changes.ValidateSteps
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.TestHelpers
 
   @request_rewrite %{
@@ -70,7 +71,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
       end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@unknown, @request_rewrite]
+    assert imported.steps == with_ids([@unknown, @request_rewrite])
     assert log =~ "future_plugin"
   end
 
@@ -84,6 +85,9 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
     end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == [@unknown, @request_rewrite]
+    assert imported.steps == with_ids([@unknown, @request_rewrite])
   end
+
+  # The steps as stored: every step written without a step id gets its default.
+  defp with_ids(steps), do: Step.assign_ids(steps)
 end

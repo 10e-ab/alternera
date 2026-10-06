@@ -995,6 +995,10 @@ defmodule ReactiveProxyWeb.TestController do
       proxy_user_id: ex.proxy_user_id,
       method: ex.method,
       url: ex.url,
+      # Where a pipeline sent the request, when that is not the client's URL
+      # or Host (`Proxy.ForwardedTarget`); nil otherwise.
+      forwarded_url: ex.forwarded_url,
+      forwarded_host: ex.forwarded_host,
       query_params: ex.query_params,
       # Use status_code from DB, return as 'status' for API
       status: ex.status_code,

@@ -153,6 +153,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
       assert result["steps"] == [
                %{
+                 "id" => "rewrite-1",
                  "plugin" => "rewrite",
                  "settings" => %{"direction" => "request", "rewrites" => transforms}
                }

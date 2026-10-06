@@ -29,6 +29,20 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   Only a write that changes `steps` is checked, so a pipeline holding a step
   its plugin no longer accepts stays editable and can be disabled.
+
+  Every step has a step id (`id`, `Pipelines.Step`; the plugin id is
+  `plugin`). A given step id must be a slug of at most 64 characters and
+  unique within the pipeline, or the write is refused at that step ("step
+  2: id …"). A step without one gets an id once the steps are accepted
+  (`Step.assign_ids/2`, in step order): the stored id of an identical
+  stored step that no other step has, else its default (`<plugin>-<n>`).
+  So a step id is assigned when its step is created and kept after, also
+  by a client that sends the steps back without ids. A step may carry a
+  `description`: free text of at most 500 characters without control
+  characters but the line break ("step 2: description …" otherwise). The
+  exemptions above compare steps without their ids and descriptions
+  (`Step.definition/1`), so changing either on a stored step does not
+  count as changing it.
   """
   use Ash.Resource.Change
 
@@ -69,9 +83,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
         end
       end)
 
-    case Enum.reverse(errors) do
+    normalized = Enum.reverse(normalized)
+    errors = Enum.reverse(errors) ++ identity_errors(steps)
+
+    case errors do
       [] ->
-        Ash.Changeset.force_change_attribute(changeset, :steps, Enum.reverse(normalized))
+        with_ids = Step.assign_ids(normalized, stored_full_steps(changeset))
+        Ash.Changeset.force_change_attribute(changeset, :steps, with_ids)
 
       errors ->
         Logger.warning("Pipeline steps refused: #{Enum.join(errors, "; ")}")
@@ -84,6 +102,53 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   defp validate(changeset, _steps),
     do: Ash.Changeset.add_error(changeset, field: :steps, message: "steps must be a list")
+
+  # The given step ids and descriptions: each id valid (`Step.id_error/1`)
+  # and not used by an earlier step, each description valid
+  # (`Step.description_error/1`). A step that cannot be read has its own
+  # error (`check/3`).
+  defp identity_errors(steps) do
+    {errors, _seen} =
+      steps
+      |> Enum.with_index(1)
+      |> Enum.reduce({[], %{}}, fn {step, position}, {errors, seen} ->
+        case Step.normalize(step) do
+          {:ok, normalized} ->
+            {id_errors, seen} = id_errors(normalized, position, seen)
+            # Reversed at the end: the id's error first, then the description's.
+            {description_errors(normalized, position) ++ id_errors ++ errors, seen}
+
+          :error ->
+            {errors, seen}
+        end
+      end)
+
+    Enum.reverse(errors)
+  end
+
+  defp id_errors(%{"id" => id}, position, seen) do
+    cond do
+      message = Step.id_error(id) ->
+        {["step #{position}: #{message}"], seen}
+
+      earlier = Map.get(seen, id) ->
+        {["step #{position}: id #{inspect(id)} is already used by step #{earlier}"], seen}
+
+      true ->
+        {[], Map.put(seen, id, position)}
+    end
+  end
+
+  defp id_errors(_step_without_id, _position, seen), do: {[], seen}
+
+  defp description_errors(%{"description" => description}, position) do
+    case Step.description_error(description) do
+      nil -> []
+      message -> ["step #{position}: #{message}"]
+    end
+  end
+
+  defp description_errors(_step_without_description, _position), do: []
 
   defp check(step, stored, import?) do
     with {:ok, step} <- normalize(step) do
@@ -102,8 +167,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   defp normalize(step) do
     case Step.normalize(step) do
-      {:ok, step} -> {:ok, step}
-      :error -> {:error, "must be an object with a \"plugin\" and optional \"settings\""}
+      {:ok, step} ->
+        {:ok, step}
+
+      :error ->
+        {:error,
+         ~s(must be an object with a "plugin", optional "settings", "id" and "description")}
     end
   end
 
@@ -126,13 +195,17 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
         {:ok, step}
 
-      step in stored ->
+      stored?(step, stored) ->
         {:ok, step}
 
       true ->
         {:error, message}
     end
   end
+
+  # Whether an identical step is stored: plugin and settings, whatever its
+  # step id and description (`stored_steps/1` holds them without).
+  defp stored?(step, stored), do: Step.definition(step) in stored
 
   # A stored step its plugin now refuses (an entry stored before a check
   # existed) may stay as it is: traffic loads it leniently, skipping that
@@ -145,7 +218,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
       {:error, messages} ->
         message = Enum.join(messages, "; ")
 
-        if step in stored do
+        if stored?(step, stored) do
           Logger.warning(
             "Pipeline write keeps a stored #{plugin.__plugin__().id} step as it was, " <>
               "although its plugin refuses it now: #{message}"
@@ -163,12 +236,17 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
     cond do
       Plugins.licensed?(plugin) -> :ok
-      step in stored -> :ok
+      stored?(step, stored) -> :ok
       true -> {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
     end
   end
 
-  defp stored_steps(%{data: %{steps: steps}}) when is_list(steps) do
+  # The stored steps without their ids and descriptions, for the
+  # exemptions above.
+  defp stored_steps(changeset),
+    do: changeset |> stored_full_steps() |> Enum.map(&Step.definition/1)
+
+  defp stored_full_steps(%{data: %{steps: steps}}) when is_list(steps) do
     Enum.flat_map(steps, fn step ->
       case Step.normalize(step) do
         {:ok, step} -> [step]
@@ -177,5 +255,5 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
     end)
   end
 
-  defp stored_steps(_changeset), do: []
+  defp stored_full_steps(_changeset), do: []
 end

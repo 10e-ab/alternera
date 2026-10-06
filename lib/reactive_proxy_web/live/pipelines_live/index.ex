@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.PipelineFromExchange
+  alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxy.Proxy.HttpExchange
@@ -2436,7 +2437,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       </p>
       <.pipeline_detail_box
         :for={{step, index} <- Enum.with_index(@pipeline.steps || [])}
-        label={"Step #{index + 1}: #{step_plugin_name(step)}"}
+        id={"pipeline-#{@pipeline.id}-step-#{index}"}
+        label={"Step #{index + 1}: #{step_label(step)}"}
+        description={Step.description(step)}
         lines={step_lines(step)}
       />
 
@@ -2480,13 +2483,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # Bordered key/value box in the style of the Tests details "Match Conditions"
   # panel, but taking an ORDERED list of {label, text} lines (maps can't
   # guarantee the "Host first" ordering).
+  attr :id, :string, default: nil
   attr :label, :string, required: true
+  attr :description, :string, default: nil, doc: "a muted line under the label"
   attr :lines, :list, required: true
 
   defp pipeline_detail_box(assigns) do
     ~H"""
-    <div :if={@lines != []}>
+    <div :if={@lines != []} id={@id}>
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
+      <p
+        :if={@description}
+        id={@id && "#{@id}-description"}
+        class="text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line break-words"
+      >
+        {@description}
+      </p>
       <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto max-h-48">
         <dl class="text-xs space-y-1">
           <div :for={{key, value} <- @lines} class="flex items-start gap-2">
@@ -2643,6 +2655,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     case Plugins.fetch(step_plugin_id(step)) do
       {:ok, plugin} -> plugin.__plugin__().name
       :error -> to_string(step_plugin_id(step) || "Unknown")
+    end
+  end
+
+  # "rewrite-1 · Rewrite" (step id, plugin name); the plugin's name alone
+  # for a step stored before steps had ids.
+  defp step_label(step) do
+    case Step.id(step) do
+      nil -> step_plugin_name(step)
+      step_id -> "#{step_id} · #{step_plugin_name(step)}"
     end
   end
 
@@ -3795,8 +3816,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # A pipeline's steps by plugin name, in order, each with its plugin's
-  # one-line description (`describe/1`) as the title. Rendered in stream rows,
+  # A pipeline's steps by step id and plugin name, in order, each with its
+  # plugin's one-line description (`describe/1`) and the step's own
+  # description as the title. Rendered in stream rows,
   # so it carries no icon. A gated step whose plugin is not licensed, or a
   # step whose plugin is not installed, says it is not applied.
   attr :pipeline, :map, required: true
@@ -3811,16 +3833,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             licensed? = Plugins.licensed?(plugin)
 
             %{
-              name: plugin.__plugin__().name,
+              name: step_label(step),
               title: plugin.describe(settings),
+              description: Step.description(step),
               active?: licensed?,
               note: if(licensed?, do: nil, else: "not licensed")
             }
 
           :error ->
             %{
-              name: to_string(step_plugin_id(step) || "Unknown"),
+              name: step_label(step),
               title: "Plugin not installed",
+              description: Step.description(step),
               active?: false,
               note: "not installed"
             }
@@ -3835,12 +3859,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         :for={step <- @steps}
         variant="small"
         color={if step.active?, do: "blue", else: "gray"}
-        title={if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title}
+        title={badge_title(step)}
       >
         {step.name}{if step.note, do: " (#{step.note})"}
       </.reactive_badge>
     </div>
     """
+  end
+
+  # A badge's title: what the step does, why it is not applied, then the
+  # step's description on a line of its own.
+  defp badge_title(step) do
+    title = if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title
+    if step.description, do: "#{title}\n#{step.description}", else: title
   end
 
   attr :show_compile_modal, :boolean, required: true

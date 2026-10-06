@@ -53,18 +53,19 @@ assertions see the response the client receives.
 
 A pipeline is stored as its match — **Host Pattern**, conditions,
 **Priority**, **Enabled**, **Continue Processing**, labels and a
-description — and a list of steps. Each step names its plugin and holds
-that plugin's settings:
+description — and a list of steps. Each step names its plugin by the
+plugin id, holds that plugin's settings, has a step id and may have a
+description:
 
 ```json
-{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
+{"id": "rewrite-1", "description": "Tag staging traffic", "plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
 ```
 
 The steps of a matched pipeline run in list order, and each sees the
 request as the steps before it left it. A pipeline without steps matches
 requests and changes nothing.
 
-| Plugin        | Id              | What it does                                                    | Gate                   |
+| Plugin        | Plugin id       | What it does                                                    | Gate                   |
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
@@ -75,6 +76,36 @@ JSON:API, through the MCP tools and on import; a step it refuses is
 named by position ("step 2: …") and the pipeline is not saved. A step
 whose plugin fails while a request is processed is recorded as failed
 and the exchange carries on without it.
+
+### Step ids
+
+A step's `id`, its step id, tells it apart from the pipeline's other
+steps in the editor, the pipelines list, the
+[executions](#step-outcomes) and the logs. It is not the plugin id, which
+is the step's `plugin`. A step id is optional when you save: in the
+editor, over the JSON:API, through the MCP tools and on import. It is
+lowercase letters, digits and `-`, starting with a letter or digit, such
+as `strip-password`, at most 64 characters, and is used by one step of
+the pipeline only; any other is refused with "step 2: id …" and the
+pipeline is not saved.
+
+A step saved without a step id gets one: its plugin id and the smallest
+number no step of the pipeline uses with it yet, counted per plugin —
+`rewrite-1`, `transform-1`, `transform-2`. A step keeps its step id after
+that: moving it does not change it, and a step sent back without its
+step id, its plugin and settings unchanged, keeps the one it had.
+Pipelines saved before steps had ids were given theirs in step order by
+the same rule, and an export made before then imports with the same step
+ids.
+
+A step's `description` is optional free text that says what the step is
+for, at most 500 characters; it may run over several lines, and holds no
+other control characters ("step 2: description …" otherwise). Several
+steps may have the same one. It is shown in the editor, in the editor's
+preview and in the pipelines list, travels with an export, and is not
+recorded on executions. Changing a step's id or description does not
+change the step: a step whose plugin is not licensed can still be given
+another of either.
 
 ## Conditions
 
@@ -452,9 +483,11 @@ one and **Clear all** removes them all.
 **Table** shows twenty pipelines per page with **Name / Description**,
 **Pattern**, **Priority**, **Status** — **Enabled** or **Disabled**,
 click to toggle — and **Continue** (**Continue** or **Terminal**). Under
-the name, one badge per step names its plugin in step order; hovering it
-shows the plugin's one-line description of the step's settings, such as
-"1 request transformation" or "retry_policy safe, timeout_ms 30000". A
+the name, one badge per step names the step id and the plugin in step
+order, such as **rewrite-1 · Rewrite**; hovering it shows the plugin's
+one-line description of the step's settings, such as "1 request
+transformation" or "retry_policy safe, timeout_ms 30000", and the step's
+description when it has one. A
 step that is not applied is grey and says why: **(not licensed)** or
 **(not installed)**. Every column header sorts; the default order is
 priority ascending.
@@ -464,7 +497,8 @@ description, a **Settings:** line with priority, Continue or Terminal and
 Enabled or Disabled, its [linked exchange and last
 match](#linked-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
 first, then one line per condition, `NOT` in front of a negated one), one
-box per step headed **Step N: <plugin>** — a Rewrite or Transform step
+box per step headed **Step N: <step id> · <plugin>**, with the step's
+description under the heading — a Rewrite or Transform step
 lists its transformations under its direction, a Configuration step its
 overrides
 — and its created and updated times in UTC. A header or parameter whose
@@ -701,10 +735,21 @@ editor and not saved yet), the panel says it is no longer stored.
 
 **Add step...** lists the plugins this installation may use; picking one
 appends a step with empty settings (a Rewrite or Transform step on the
-request). Each step is headed with its position and plugin name, followed
+request). Each step is headed with its position, its [step id](#step-ids)
+and its plugin name (**1. transform-1 · Transform**), followed
 for a Rewrite or Transform step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
-and down arrows to move it and a bin to remove it, and below that shows
+and down arrows to move it and a bin to remove it. Below the header,
+**Id & description** opens the step's id and description fields; they
+are closed until you open them, and open on their own while one of them
+has an error. A step you add has its [default step id](#step-ids) in
+**Id**, a saved step shows its own, and a field you
+clear shows as its placeholder the step id the step gets on save. A step
+id that is not valid, or that another step has, is flagged under the
+field as you type. Under it, **Description (optional)** holds the
+step's description, flagged the same way when it is not valid. The
+preview shows each step's description under the step in its step lists.
+Below that the step shows
 its plugin's own form: the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) direction and list, or
 the [Configuration](#the-configuration-plugin) fields. With no steps the
@@ -813,8 +858,12 @@ The same details open from the monitor's
 
 ### Step outcomes
 
-**Steps** lists each step with its position, its plugin and its outcome,
-the `summary.steps` the execution recorded:
+**Steps** lists each step with its position, its [step id](#step-ids),
+its plugin and its outcome (**1. rewrite-1 · Rewrite**), the
+`summary.steps` the execution recorded; an execution recorded before steps
+had ids, or by a compiled version compiled before then, shows the
+plugin alone. An execution does not record step descriptions. The
+outcomes:
 
 | Outcome       | Meaning |
 |---------------|---------|

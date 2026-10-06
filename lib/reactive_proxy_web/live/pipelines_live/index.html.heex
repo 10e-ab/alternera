@@ -527,10 +527,13 @@
           goto_event="goto_page"
         />
 
+        <%!-- No visible title: the editor's own heading names it, with the
+              help link and History beside it; aria_label names the dialog. --%>
         <.reactive_modal
           id="pipeline-editor-modal"
           show={@show_editor}
-          title={
+          title=""
+          aria_label={
             cond do
               not @can_write_pipelines -> "View Pipeline"
               @selected_pipeline && @selected_pipeline.id -> "Edit Pipeline"

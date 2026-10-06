@@ -459,7 +459,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # `pipeline_evaluation_time_us` on the request because that is what the
   # monitor shows per exchange. It is repeated on every row of a cascade.
   #
-  # `summary.steps` is one entry per step: its plugin, its outcome
+  # `summary.steps` is one entry per step: its step id, its plugin, its outcome
   # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), the
   # plugin's own summary and, for a stored step loaded leniently, the
   # entries its plugin skipped (`skipped_entries`, `Pipelines.Runner`). A failed step makes the row `success: false` and
@@ -533,13 +533,29 @@ defmodule ReactiveProxy.Pipelines.Engine do
         | pipeline_id: pipeline.id,
           summary: %{summary | steps: Enum.map(outcomes, &step_summary/1), pipeline_order: index},
           success: is_nil(failure),
-          error_message: failure && "step #{failure.plugin}: #{failure.error}"
+          error_message: failure && "step #{failed_step(failure)}: #{failure.error}"
       })
     end)
   end
 
+  # How `error_message` names the failed step: `rewrite-1 (rewrite)` (step
+  # id, plugin id), or the plugin id alone for a step without a step id.
+  defp failed_step(%{id: step_id, plugin: plugin}) when is_binary(step_id),
+    do: "#{step_id} (#{plugin})"
+
+  defp failed_step(%{plugin: plugin}), do: "#{plugin}"
+
   defp step_summary(outcome) do
     base = %{plugin: outcome.plugin, outcome: outcome.outcome, summary: outcome.summary}
+
+    # The step id; absent for a step without one (stored, or compiled,
+    # before steps had ids). The description is not recorded.
+    base =
+      case outcome do
+        %{id: step_id} when is_binary(step_id) -> Map.put(base, :id, step_id)
+        _outcome -> base
+      end
+
     base = if outcome.error, do: Map.put(base, :error, outcome.error), else: base
 
     case outcome do

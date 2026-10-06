@@ -12,6 +12,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Changes.ValidateSteps
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
@@ -824,6 +825,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     ]
 
     unstated = unstated_for(mode, @pipeline_defaults)
+    imported_data = with_step_ids(imported_data, Map.get(existing, :steps))
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(
@@ -834,6 +836,29 @@ defmodule ReactiveProxy.ExportImport.Importer do
         unstated.(existing_key)
       )
     end)
+  end
+
+  # The imported steps with the step ids the write would give them
+  # (`Pipelines.Step.assign_ids/2`): an export made before steps had ids
+  # does not read as a change to steps that are otherwise the same.
+  defp with_step_ids(%{"steps" => steps} = data, existing_steps) when is_list(steps) do
+    normalized = Enum.map(steps, &normalized_step/1)
+
+    if Enum.all?(normalized, &is_map/1) do
+      previous = Enum.map(existing_steps || [], &normalized_step/1)
+      Map.put(data, "steps", Step.assign_ids(normalized, Enum.filter(previous, &is_map/1)))
+    else
+      data
+    end
+  end
+
+  defp with_step_ids(data, _existing_steps), do: data
+
+  defp normalized_step(step) do
+    case Step.normalize(step) do
+      {:ok, normalized} -> normalized
+      :error -> nil
+    end
   end
 
   # Match an imported entry to an existing record: by exported id when present

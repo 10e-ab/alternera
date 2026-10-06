@@ -529,7 +529,11 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Enum.find(&(&1.name == "Stepped Pipeline"))
 
       assert pipeline.steps == [
-               %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe_methods"}}
+               %{
+                 "id" => "configuration-1",
+                 "plugin" => "configuration",
+                 "settings" => %{"retry_policy" => "safe_methods"}
+               }
              ]
     end
 

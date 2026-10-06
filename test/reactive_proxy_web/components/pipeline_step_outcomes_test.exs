@@ -49,6 +49,43 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-5") =~ "boom"
   end
 
+  test "a step's id heads its row before the plugin's; one recorded without shows the plugin alone" do
+    doc =
+      render_steps([
+        %{id: "add-header", plugin: "rewrite", outcome: :applied, summary: %{}},
+        %{"id" => "transform-1", "plugin" => "transform", "outcome" => "skipped"},
+        %{plugin: "configuration", outcome: :applied, summary: %{}}
+      ])
+
+    assert text(doc, "#steps-1") =~ "1. add-header · Rewrite"
+    assert text(doc, "#steps-1 [data-step-id]") == "add-header · "
+    assert text(doc, "#steps-2") =~ "2. transform-1 · Transform"
+    assert text(doc, "#steps-3") =~ "3. Configuration"
+    assert doc |> LazyHTML.query("#steps-3 [data-step-id]") |> Enum.count() == 0
+  end
+
+  test "a step's description, given by step id, is a line under its label" do
+    doc =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "steps",
+        steps: [
+          %{id: "add-header", plugin: "rewrite", outcome: :applied, summary: %{}},
+          %{"id" => "transform-1", "plugin" => "transform", "outcome" => "skipped"},
+          %{plugin: "configuration", outcome: :applied, summary: %{}}
+        ],
+        descriptions: %{"add-header" => "Tags staging traffic", "other" => "unused"}
+      )
+      |> LazyHTML.from_fragment()
+
+    assert text(doc, "#steps-1-description") =~ "Tags staging traffic"
+    assert doc |> LazyHTML.query("#steps-2-description") |> Enum.count() == 0
+    assert doc |> LazyHTML.query("#steps-3-description") |> Enum.count() == 0
+
+    # Without descriptions (an execution records none), no line.
+    doc = render_steps([%{id: "add-header", plugin: "rewrite", outcome: :applied, summary: %{}}])
+    assert doc |> LazyHTML.query("#steps-1-description") |> Enum.count() == 0
+  end
+
   test "entries the plugin skipped are listed under their step, with the reasons" do
     reason = ~s|rewrites[1]: rewrite_url: "ftp://x" is not an absolute http(s) URL|
 

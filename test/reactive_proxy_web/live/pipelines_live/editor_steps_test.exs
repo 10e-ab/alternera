@@ -255,8 +255,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       save(view, pipeline)
 
       assert stored(pipeline, tenant).steps == [
-               %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe"}},
                %{
+                 "id" => "configuration-1",
+                 "plugin" => "configuration",
+                 "settings" => %{"retry_policy" => "safe"}
+               },
+               %{
+                 "id" => "rewrite-1",
                  "plugin" => "rewrite",
                  "settings" => %{"direction" => "request", "rewrites" => []}
                }
@@ -282,6 +287,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert stored(pipeline, tenant).steps == [
                %{
+                 "id" => "rewrite-1",
                  "plugin" => "rewrite",
                  "settings" => %{
                    "direction" => "request",
@@ -311,6 +317,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert stored(pipeline, tenant).steps == [
                %{
+                 "id" => "rewrite-1",
                  "plugin" => "rewrite",
                  "settings" => %{
                    "direction" => "response",
@@ -537,7 +544,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       assert has_element?(view, "#pipeline-step-0-remove")
 
       save(view, pipeline)
-      assert stored(pipeline, tenant).steps == [step]
+      assert stored(pipeline, tenant).steps == [Map.put(step, "id", "configuration-1")]
     end
 
     test "a stored Configuration step can be removed", %{conn: conn, tenant: tenant} do

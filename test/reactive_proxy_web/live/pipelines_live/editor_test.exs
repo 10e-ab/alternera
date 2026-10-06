@@ -316,7 +316,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         |> render_submit()
 
         saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-        assert saved.steps == [step]
+        assert saved.steps == [Map.put(step, "id", "configuration-1")]
       after
         Licensing.delete_test_override(:features)
       end

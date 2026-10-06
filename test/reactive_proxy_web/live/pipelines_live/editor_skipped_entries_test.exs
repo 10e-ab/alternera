@@ -94,6 +94,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
 
     saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
     assert saved.name == pipeline.name <> " edited"
-    assert saved.steps == [@legacy, @header]
+    # Stored before steps had ids: the save gives them ids.
+    assert saved.steps == [
+             Map.put(@legacy, "id", "rewrite-1"),
+             Map.put(@header, "id", "rewrite-2")
+           ]
   end
 end

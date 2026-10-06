@@ -305,8 +305,9 @@ defmodule ReactiveProxy.Pipelines.LinkedExchangeSnapshotTest do
   # `Code.require_file/1` loads a file once, however many tests ask.
   defp snapshot_select_sql do
     unless Code.ensure_loaded?(@migration), do: Code.require_file(@migration_file)
-    # Through a variable: the module is not known when this file compiles.
-    migration = @migration
+    # The module is not known when this file compiles: built at run time,
+    # so the compiler does not check the call against it.
+    migration = Module.concat([to_string(@migration)])
     migration.snapshot_select_sql()
   end
 end

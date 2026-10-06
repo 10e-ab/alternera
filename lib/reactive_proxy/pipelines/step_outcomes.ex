@@ -57,6 +57,13 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     if outcome.error, do: Map.put(base, :error, outcome.error), else: base
   end
 
+  # `transform-1 (transform, response)` (step id, plugin id, phase), or
+  # `transform (response)` for a step without a step id.
+  defp failed_step(%{id: step_id, plugin: plugin}, phase) when is_binary(step_id),
+    do: "#{step_id} (#{plugin}, #{phase})"
+
+  defp failed_step(%{plugin: plugin}, phase), do: "#{plugin} (#{phase})"
+
   defp mark_failure(%{success: false} = data, _phase, _outcomes), do: data
 
   defp mark_failure(data, phase, outcomes) do
@@ -68,7 +75,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
         %{
           data
           | success: false,
-            error_message: "step #{failure.plugin} (#{phase}): #{failure.error}"
+            error_message: "step #{failed_step(failure, phase)}: #{failure.error}"
         }
     end
   end

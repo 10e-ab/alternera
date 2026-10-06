@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.CompilationSupervisor
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
+  alias ReactiveProxy.Pipelines.Step
   require Ash.Query
   require Logger
 
@@ -116,9 +117,22 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       A pipeline matches requests by host pattern and conditions, then runs
       its steps in order. Each step is a plugin with that plugin's settings:
-      {"plugin": "<id>", "settings": {...}}. Pipelines are evaluated by
-      priority (lower first); the first match ends evaluation unless
-      continue is true.
+      {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
+      "description": "<text>"}. Pipelines are evaluated by priority (lower
+      first); the first match ends evaluation unless continue is true.
+
+      ## Step ids and descriptions
+      "id" is the step id, which identifies the step in its pipeline ("plugin"
+      is the plugin id). It is optional: a slug of lowercase letters, digits
+      and "-", starting with a letter or digit, at most 64 characters, unique
+      within the pipeline. A step without one gets "<plugin>-<n>", n the
+      smallest number not already used by a step of that plugin
+      ("rewrite-1", "transform-1", "transform-2"); a step without an id
+      identical to a stored step keeps that step's id. A step id is kept
+      when steps are reordered and is recorded on every execution of the
+      step. "description" is optional free text about the step, at most 500
+      characters, no control characters but the line break; it is not
+      recorded on executions.
 
       ## Plugins
       - rewrite: changes the head of the request or of the response.
@@ -223,7 +237,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :steps, {:array, :map} do
-        description ~s(Ordered steps, each {"plugin": id, "settings": {...}}; see Plugins above)
+        description ~s(Ordered steps, each {"plugin": plugin id, "settings": {...}, "id": optional step id, "description": optional text}; see Plugins and Step ids above)
         default []
       end
 
@@ -378,7 +392,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :steps, {:array, :map} do
-        description "Replacement steps (see create_pipeline); omit to keep the current steps"
+        description "Replacement steps (see create_pipeline); omit to keep the current steps. Send each step's \"id\" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default"
       end
 
       argument :labels, :map do
@@ -875,11 +889,20 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   end
 
   # Format pipeline for list view (summary)
-  # "transform: Transform (response): 2 actions" — what the list shows per step.
+  # "transform-1 (transform): Transform (response): 2 actions" — step id,
+  # plugin id and description of the settings, what the list shows per
+  # step; a step stored before steps had ids shows its plugin id alone in
+  # front.
   defp step_label(%{"plugin" => id} = step) do
+    prefix =
+      case Step.id(step) do
+        nil -> id
+        step_id -> "#{step_id} (#{id})"
+      end
+
     case ReactiveProxy.Plugins.fetch(id) do
-      {:ok, plugin} -> "#{id}: #{plugin.describe(step["settings"] || %{})}"
-      :error -> "#{id}: not installed"
+      {:ok, plugin} -> "#{prefix}: #{plugin.describe(step["settings"] || %{})}"
+      :error -> "#{prefix}: not installed"
     end
   end
 
