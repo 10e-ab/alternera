@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   @moduledoc """
   `Script.Starter`: the starter script written from a sample JSON body
-  (decode the body into a local `payload`, rebuild, `json.encode`),
+  (decode the body into `input`, rebuild it into `output`, return
+  `json.encode(output)` with the incoming content type),
   its rules (dot or bracket reads, locals for nested objects, `map` over
   arrays of objects, values read as they are) and, for each shape, that the
   script run through the plugin gives the sample back unchanged, key order
@@ -47,21 +48,23 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       ~s({"latitude": 1.5, "current_units": {"time": "x"}, "items": [{"id": 1, "name": "a"}]})
 
     assert starter!(body) == """
-           local payload = json.decode(body)
-           local current_units = payload.current_units or {}
+           local input = json.decode(body)
+           local current_units = input.current_units or {}
 
-           return json.encode(obj(
-             "latitude", payload.latitude,
+           local output = obj(
+             "latitude", input.latitude,
              "current_units", obj(
                "time", current_units.time
              ),
-             "items", map(payload.items or {}, function(item)
+             "items", map(input.items or {}, function(item)
                return obj(
                  "id", item.id,
                  "name", item.name
                )
              end)
-           ))
+           )
+
+           return json.encode(output), content_type
            """
 
     assert_round_trip(body)
@@ -69,7 +72,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
   test "a flat object keeps its key order" do
     source = assert_round_trip(~s({"z": 1, "a": "two", "m": null, "b": true, "f": 2.25}))
-    assert source =~ ~s("z", payload.z,\n  "a", payload.a)
+    assert source =~ ~s("z", input.z,\n  "a", input.a)
   end
 
   test "deep nesting reads each object once into a local, parents first" do
@@ -77,11 +80,11 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(body)
 
     assert source =~
-             "local payload = json.decode(body)\nlocal a = payload.a or {}\n" <>
-               "local b = a.b or {}\nlocal c = b.c or {}\n\nreturn json.encode(obj("
+             "local input = json.decode(body)\nlocal a = input.a or {}\n" <>
+               "local b = a.b or {}\nlocal c = b.c or {}\n\nlocal output = obj("
 
     # An empty object and an array of scalars are read as they are.
-    assert source =~ ~s("f", payload.f)
+    assert source =~ ~s("f", input.f)
     assert source =~ ~s("e", a.e)
   end
 
@@ -101,7 +104,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
         ~s( {"id": 2, "customer": {"name": "b"}, "lines": []}]})
 
     source = assert_round_trip(body)
-    assert source =~ "map(payload.orders or {}, function(item)\n"
+    assert source =~ "map(input.orders or {}, function(item)\n"
     assert source =~ "    local customer = item.customer or {}\n"
     assert source =~ "map(item.lines or {}, function(item_2)\n"
   end
@@ -110,14 +113,16 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(~s([{"id": 1, "tags": ["a", "b"]}, {"id": 2, "tags": []}]))
 
     assert source == """
-           local payload = json.decode(body)
+           local input = json.decode(body)
 
-           return json.encode(map(payload, function(item)
+           local output = map(input, function(item)
              return obj(
                "id", item.id,
                "tags", item.tags
              )
-           end))
+           end)
+
+           return json.encode(output), content_type
            """
   end
 
@@ -127,22 +132,22 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
         ~s( "tab\\u0001": 6, "é": 7, "9lives": {"x": 1}, "": 8, "ok_1": 9})
 
     source = assert_round_trip(body)
-    assert source =~ ~s("temperature 2m", payload["temperature 2m"])
-    assert source =~ ~s("end", payload["end"])
-    assert source =~ ~s("a\\"b", payload["a\\"b"])
-    assert source =~ ~s("back\\\\slash", payload["back\\\\slash"])
-    assert source =~ ~s("new\\nline", payload["new\\nline"])
-    assert source =~ ~s("tab\\001", payload["tab\\001"])
-    assert source =~ ~s("é", payload["é"])
-    assert source =~ ~s(local v_9lives = payload["9lives"] or {})
-    assert source =~ ~s("ok_1", payload.ok_1)
+    assert source =~ ~s("temperature 2m", input["temperature 2m"])
+    assert source =~ ~s("end", input["end"])
+    assert source =~ ~s("a\\"b", input["a\\"b"])
+    assert source =~ ~s("back\\\\slash", input["back\\\\slash"])
+    assert source =~ ~s("new\\nline", input["new\\nline"])
+    assert source =~ ~s("tab\\001", input["tab\\001"])
+    assert source =~ ~s("é", input["é"])
+    assert source =~ ~s(local v_9lives = input["9lives"] or {})
+    assert source =~ ~s("ok_1", input.ok_1)
   end
 
   test "local names never shadow the helpers or repeat" do
     body = ~s({"map": {"x": 1}, "json": {"x": 1}, "a": {"map": {"y": 2}}})
     source = assert_round_trip(body)
-    assert source =~ "local map_2 = payload.map or {}"
-    assert source =~ "local json_2 = payload.json or {}"
+    assert source =~ "local map_2 = input.map or {}"
+    assert source =~ "local json_2 = input.json or {}"
     assert source =~ "local map_3 = a.map or {}"
   end
 
@@ -159,11 +164,12 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     end
   end
 
-  test "a starter has no global payload to rely on: it decodes the body itself" do
+  test "a starter decodes the body itself and returns the incoming content type" do
     source = starter!(~s({"a": 1}))
 
     assert source ==
-             "local payload = json.decode(body)\n\nreturn json.encode(obj(\n  \"a\", payload.a\n))\n"
+             "local input = json.decode(body)\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
+               "\nreturn json.encode(output), content_type\n"
   end
 
   test "a step without a sample starts with return body, which changes no byte" do

@@ -253,12 +253,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       </p>
 
       <div>
-        <label
-          for={"#{@prefix}-source"}
-          class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Source (at most {@max_kib} KiB)
-        </label>
+        <div class="flex items-center justify-between mb-1">
+          <label
+            for={"#{@prefix}-source"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Source (at most {@max_kib} KiB)
+          </label>
+          <%!-- Copies the source as it stands in the field, typed but not
+                yet sent included (`CopyContent` reads a field's value). --%>
+          <button
+            type="button"
+            id={"#{@prefix}-source-copy"}
+            phx-hook="CopyContent"
+            data-copy-selector={"##{@prefix}-source"}
+            title="Copy the script"
+            aria-label="Copy the script"
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
         <textarea
           id={"#{@prefix}-source"}
           name={"#{@prefix}-source"}

@@ -6,9 +6,11 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   steps leave it, `Pipelines.Preview.step_input/4`) for a new Script step
   and for the step editor's "Generate from step input" (`from_body/1`):
 
-    * a JSON object or array gets a Lua chunk that decodes the body
-      (`json.decode(body)`), rebuilds it as it is, every key in its place
-      and in its order, and encodes it again (`json.encode`)
+    * a JSON object or array gets a Lua chunk that decodes the body into
+      `input` (`json.decode(body)`), rebuilds it as it is into `output`,
+      every key in its place and in its order, and returns
+      `json.encode(output)` with the incoming `content_type`, so the header
+      stays as it was and the place to change it is in view
       (`from_json/1`);
     * any other body that is not empty (text, a JSON scalar, bytes that
       are not UTF-8, a JSON body whose starter would be over the size a
@@ -20,27 +22,29 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   becomes
 
-      local payload = json.decode(body)
-      local current_units = payload.current_units or {}
+      local input = json.decode(body)
+      local current_units = input.current_units or {}
 
-      return json.encode(obj(
-        "latitude", payload.latitude,
+      local output = obj(
+        "latitude", input.latitude,
         "current_units", obj(
           "time", current_units.time
         ),
-        "items", map(payload.items or {}, function(item)
+        "items", map(input.items or {}, function(item)
           return obj(
             "id", item.id
           )
         end)
-      ))
+      )
+
+      return json.encode(output), content_type
 
   The rules:
 
     * An object is `obj(...)` with its keys in order (a key that appears
       twice is written once, as the script reads its first value).
-    * A key that is a Lua name is read with a dot (`payload.time`), any
-      other with brackets (`payload["temperature 2m"]`); key strings are
+    * A key that is a Lua name is read with a dot (`input.time`), any
+      other with brackets (`input["temperature 2m"]`); key strings are
       written as Lua string literals, escaped.
     * A nested object is read once into a local, `or {}`, at the top of its
       scope (the chunk, or the `map` function), so a body without it gives
@@ -51,8 +55,8 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       objects get `item_2`, `item_3`, ….
     * Anything else (a scalar, null, an array of scalars, a mixed array, an
       empty object or array) is read as it is.
-    * A root array of objects is `return json.encode(map(payload,
-      function(item) ... end))`; a root that is empty or holds no objects
+    * A root array of objects is `local output = map(input,
+      function(item) ... end)`; a root that is empty or holds no objects
       is `return body`.
 
   `from_json/1` answers `:error` for a body that is not a JSON object or
@@ -70,7 +74,9 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   @default_source "return body\n"
 
-  @decode "local payload = json.decode(body)\n"
+  @decode "local input = json.decode(body)\n"
+
+  @return "\nreturn json.encode(output), content_type\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
@@ -79,7 +85,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(body payload content_type obj arr map json string table math utf8 coroutine type pairs
+                ~w(body input output payload content_type obj arr map json string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
@@ -173,7 +179,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   ## The script
 
   defp render({:object, fields}) do
-    {body, st} = obj(fields, "payload", 0, new_state())
+    {body, st} = obj(fields, "input", 0, new_state())
 
     locals =
       case Enum.reverse(st.locals) do
@@ -181,17 +187,17 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    @decode <> locals_block(locals) <> "return json.encode(" <> body <> ")\n"
+    @decode <> locals_block(locals) <> "local output = " <> body <> "\n" <> @return
   end
 
   defp render({:map, fields}) do
-    {body, _st} = map_call(fields, "payload", 0, new_state())
-    @decode <> "\nreturn json.encode(" <> body <> ")\n"
+    {body, _st} = map_call(fields, "input", 0, new_state())
+    @decode <> "\nlocal output = " <> body <> "\n" <> @return
   end
 
   defp render(:value), do: @default_source
 
-  # The locals after the decode line, then a blank line before `return`.
+  # The locals after the decode line, then a blank line before the encode.
   defp locals_block(""), do: "\n"
   defp locals_block(locals), do: locals
 

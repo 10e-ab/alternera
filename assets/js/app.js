@@ -1335,10 +1335,16 @@ const CopyContent = {
         // Direct text provided
         textContent = this.el.dataset.copyText;
       } else if (this.el.dataset.copySelector) {
-        // Find element by selector and copy its content
+        // Find element by selector and copy its content. A form field
+        // (a textarea the user edits) copies its current value: its
+        // textContent is only the text it was first rendered with.
         const targetElement = document.querySelector(this.el.dataset.copySelector);
         if (targetElement) {
-          textContent = targetElement.textContent || targetElement.innerText;
+          textContent =
+            targetElement instanceof HTMLTextAreaElement ||
+            targetElement instanceof HTMLInputElement
+              ? targetElement.value
+              : targetElement.textContent || targetElement.innerText;
         } else {
           console.error('Element not found:', this.el.dataset.copySelector);
           return;

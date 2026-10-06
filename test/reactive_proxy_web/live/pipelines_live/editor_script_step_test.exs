@@ -97,6 +97,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert has_element?(view, "#pipeline-step-0-direction")
     assert has_element?(view, "#pipeline-step-0-language", "Lua")
     assert view |> element("#pipeline-step-0-source") |> render() =~ "return body"
+
+    # The copy button reads the field's current value (CopyContent).
+    assert has_element?(
+             view,
+             "#pipeline-step-0-source-copy[phx-hook='CopyContent'][data-copy-selector='#pipeline-step-0-source']"
+           )
   end
 
   test "a syntax error is shown with its line, as typed and on save", %{
@@ -220,9 +226,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
-      assert source(view) =~ "map(payload.lines or {}, function(item)"
-      assert source(view) =~ ~r/\Alocal payload = json.decode\(body\)\n/
-      assert source(view) =~ "return json.encode(obj(\n"
+      assert source(view) =~ "map(input.lines or {}, function(item)"
+      assert source(view) =~ ~r/\Alocal input = json.decode\(body\)\n/
+      assert source(view) =~ "local output = obj(\n"
+      assert source(view) =~ ~r/\nreturn json.encode\(output\), content_type\n\z/
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
       assert has_element?(view, "#pipeline-step-0-generate", "Generate from step input")
