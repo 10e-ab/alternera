@@ -86,9 +86,9 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   @doc """
-  Runs a prepared step on `body` the way a body phase does, with optional
-  `limits` (`Script.Sandbox.run/4`). The editor's "Try it" panel calls it
-  with a context of its own.
+  Runs a prepared step on `body` the way a body phase does. `limits`
+  (`Script.Sandbox.run/4`) replaces the sandbox's heap and time limits; a
+  body phase passes none, tests pass their own.
   """
   @spec run(binary(), Settings.opts(), map(), keyword()) ::
           ReactiveProxy.Plugin.body_result()

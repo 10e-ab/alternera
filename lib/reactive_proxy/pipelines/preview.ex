@@ -31,6 +31,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
       (`Proxy.RecordedBody`), or over the cap is reported as skipped with
       the reason.
 
+  `step_input/4` answers a narrower question with the same code: the body
+  of one side as the pipeline's steps leave it (the pipeline editor's
+  Script starter, `Plugins.Script.Starter`, is built from it).
+
   Nothing is forwarded, recorded or written; a step that raises is caught
   by the runner as on live traffic. The result holds raw values, and what
   changed is judged on them (`:changed` on the request and response,
@@ -98,18 +102,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
-
-    prepared = %{
-      id: Map.get(pipeline, :id),
-      name: Map.get(pipeline, :name),
-      tenant_id: tenant_id,
-      steps:
-        Runner.prepare(Map.get(pipeline, :steps) || [], %{
-          tenant_id: tenant_id,
-          pipeline_id: Map.get(pipeline, :id),
-          pipeline_name: Map.get(pipeline, :name)
-        })
-    }
+    prepared = prepare(pipeline, tenant_id)
 
     request_body = stored_body(exchange, :request)
     request = request_from_exchange(exchange, tenant_id, request_body)
@@ -146,6 +139,31 @@ defmodule ReactiveProxy.Pipelines.Preview do
           |> with_content_type(Map.get(exchange, :response_content_type))
       }
     }
+  end
+
+  @doc """
+  The body of `side` (`:request` or `:response`) of `exchange` as the
+  body phase of `pipeline`'s steps leaves it, run as `run/3` runs it:
+  the recorded body, decoded, through the enabled steps that ask for that
+  phase, in order; a step that fails or skips leaves the body as it
+  stood. Without such a step, the recorded body. `{:error, reason}` when
+  there is no body to run on, it is over the cap, or body transformations
+  are off for the tenant (the steps would not run on traffic either).
+  Takes `run/3`'s options. The body is raw: never show it as it is.
+  """
+  @spec step_input(map(), map(), :request | :response, keyword()) ::
+          {:ok, binary()} | {:error, String.t()}
+  def step_input(pipeline, exchange, side, opts \\ []) when side in [:request, :response] do
+    tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
+    prepared = prepare(pipeline, tenant_id)
+    phase = if side == :request, do: :request_body, else: :response_body
+    stored = stored_body(exchange, side)
+
+    case body(prepared, phase, stored, body_options(tenant_id, opts)) do
+      nil -> stored
+      {:skipped, reason} -> {:error, reason}
+      %{after: body} -> {:ok, body}
+    end
   end
 
   @doc """
@@ -297,6 +315,20 @@ defmodule ReactiveProxy.Pipelines.Preview do
       end)
 
     %{matched?: host? and Enum.all?(results, & &1.holds?), host?: host?, conditions: results}
+  end
+
+  defp prepare(pipeline, tenant_id) do
+    %{
+      id: Map.get(pipeline, :id),
+      name: Map.get(pipeline, :name),
+      tenant_id: tenant_id,
+      steps:
+        Runner.prepare(Map.get(pipeline, :steps) || [], %{
+          tenant_id: tenant_id,
+          pipeline_id: Map.get(pipeline, :id),
+          pipeline_name: Map.get(pipeline, :name)
+        })
+    }
   end
 
   # -- the response head -------------------------------------------------------

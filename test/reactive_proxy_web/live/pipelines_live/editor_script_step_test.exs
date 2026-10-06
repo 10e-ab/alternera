@@ -2,8 +2,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   @moduledoc """
   The Script step editor (`PipelinesLive.Plugins.ScriptEditor`) in the
   pipeline editor: the source with its compile check, a refused save shown
-  at the step with its line, a valid script saved, and the "Try it" panel
-  running the current source on a sample through the sandboxed path.
+  at the step with its line, a valid script saved, and the starter script
+  built from the step's input (`Plugins.Script.Starter`): the linked
+  exchange's body on the step's side as the earlier enabled steps leave
+  it. A new step's source, "Generate from step input" (with its note when
+  the input is not JSON), and the swap on a direction change while the
+  starter is unedited. The starter after earlier body steps, which needs
+  body transformations on, is in `EditorScriptStepInputTest`.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -11,7 +16,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Plugins.Script.Starter
+  alias ReactiveProxy.Proxy.HttpExchange
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Script Step Tenant #{System.unique_integer([:positive])}"})
@@ -61,9 +69,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     |> render_change(%{"_target" => [name], name => value})
   end
 
-  defp try_it(view) do
-    view |> element("#pipeline-step-0-try-run") |> render_click()
-    render_async(view)
+  defp source(view, index \\ 0) do
+    view
+    |> element("#pipeline-step-#{index}-source")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
   end
 
   defp save(view, pipeline) do
@@ -136,46 +147,135 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
            ]
   end
 
-  test "Try it runs the current source on the sample", %{conn: conn, pipeline: pipeline} do
-    view = open(conn, pipeline)
-
-    type_into(view, "pipeline-step-0-source", "return obj(\"id\", payload.Id, \"n\", 2)\n")
-    type_into(view, "pipeline-step-0-sample", ~s({"Id": 7, "Other": true}))
-
-    html = try_it(view)
-    assert has_element?(view, "#pipeline-step-0-try-output[data-try-result='ok']")
-
-    output =
-      view
-      |> element("#pipeline-step-0-try-output pre")
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.text()
-
-    assert Jason.decode!(output) == %{"id" => 7, "n" => 2}
-    assert html =~ "New body"
-  end
-
-  test "Try it shows why a failing script leaves the body or fails the step", %{
+  test "without an exchange a new step returns the body and offers no Generate", %{
     conn: conn,
     pipeline: pipeline
   } do
     view = open(conn, pipeline)
-    type_into(view, "pipeline-step-0-sample", ~s({"a": 1}))
 
-    type_into(view, "pipeline-step-0-source", "error(\"boom\")\n")
-    capture_log(fn -> try_it(view) end)
-    assert view |> element("#pipeline-step-0-try-skip") |> render() =~ "boom"
+    assert source(view) =~ "return payload"
+    refute has_element?(view, "#pipeline-step-0-generate")
+  end
 
-    type_into(view, "pipeline-step-0-source", "return function() end\n")
-    capture_log(fn -> try_it(view) end)
+  describe "with a linked exchange" do
+    # The request body is JSON, the response body is not.
+    @request_body ~s({"qty": 1, "customer": {"name": "x"}, "lines": [{"sku": "a", "n": 2}]})
 
-    assert view |> element("#pipeline-step-0-try-error") |> render() =~
-             "cannot be written as JSON"
+    setup %{tenant: tenant, pipeline: pipeline} do
+      exchange =
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          method: "POST",
+          url: "https://script.example.com/orders",
+          status_code: 200,
+          request_headers: %{"content-type" => "application/json"},
+          response_headers: %{"content-type" => "text/plain"},
+          request_text_body: @request_body,
+          request_content_type: "application/json",
+          response_text_body: "plain text",
+          response_content_type: "text/plain",
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
 
-    type_into(view, "pipeline-step-0-source", "return payload\n")
-    type_into(view, "pipeline-step-0-sample", "not json")
-    capture_log(fn -> try_it(view) end)
-    assert view |> element("#pipeline-step-0-try-skip") |> render() =~ "not JSON"
+      admin = MaskingFixtures.member(tenant, "tenant_admin")
+
+      {:ok,
+       conn: log_in_user(build_conn(), admin),
+       pipeline: with_steps(pipeline, tenant, exchange, []),
+       exchange: exchange,
+       starter: elem(Starter.from_json(@request_body), 1)}
+    end
+
+    defp with_steps(pipeline, tenant, exchange, steps) do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{source_exchange_id: exchange.id, steps: steps},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+    end
+
+    # A Map step on `direction` that renames `qty` to `count`.
+    defp rename_step(direction) do
+      %{
+        "plugin" => "map",
+        "settings" => %{
+          "direction" => direction,
+          "fields" => [
+            %{"to" => "count", "from" => "qty"},
+            %{"to" => "buyer", "from" => "customer"}
+          ]
+        }
+      }
+    end
+
+    test "a new step starts with the starter script of its input", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+
+      assert source(view) == ctx.starter
+      assert source(view) =~ ~s("customer", obj()
+      assert source(view) =~ "map(payload.lines or {}, function(item)"
+      # Key names only: no value of the body is in the script.
+      refute source(view) =~ "\"x\""
+      assert has_element?(view, "#pipeline-step-0-generate", "Generate from step input")
+      refute has_element?(view, "#pipeline-step-0-generate[data-confirm]")
+    end
+
+    test "an earlier body step with body transformations off gives no starter", ctx do
+      pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename_step("request")])
+
+      view = open(ctx.conn, pipeline)
+      assert source(view, 1) =~ "return payload"
+
+      view |> element("#pipeline-step-1-generate") |> render_click()
+
+      assert view |> element("#pipeline-step-1-generate-note") |> render() =~
+               "body transformations are off"
+    end
+
+    test "switching the direction swaps an unedited starter, keeps an edited source", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+
+      # The response body is not JSON: the default script.
+      type_into(view, "pipeline-step-0-direction", "response")
+      assert source(view) =~ "return payload"
+
+      view |> element("#pipeline-step-0-generate") |> render_click()
+
+      assert view |> element("#pipeline-step-0-generate-note") |> render() =~
+               "No JSON body before this step"
+
+      # Still unedited: back on the request, the request starter.
+      type_into(view, "pipeline-step-0-direction", "request")
+      assert source(view) == ctx.starter
+      refute has_element?(view, "#pipeline-step-0-generate-note")
+
+      type_into(view, "pipeline-step-0-source", "return obj(\"q\", payload.qty)\n")
+      type_into(view, "pipeline-step-0-direction", "response")
+      assert source(view) == "return obj(\"q\", payload.qty)\n"
+    end
+
+    test "Generate replaces an edited source, asking first", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+      type_into(view, "pipeline-step-0-source", "return obj(\"q\", payload.qty)\n")
+
+      assert has_element?(view, "#pipeline-step-0-generate[data-confirm]")
+
+      view |> element("#pipeline-step-0-generate") |> render_click()
+      assert source(view) == ctx.starter
+      refute has_element?(view, "#pipeline-step-0-generate[data-confirm]")
+
+      save(view, ctx.pipeline)
+
+      assert [%{"settings" => %{"direction" => "request", "source" => source}}] =
+               stored_steps(ctx.pipeline, ctx.tenant)
+
+      assert source == ctx.starter
+    end
   end
 end

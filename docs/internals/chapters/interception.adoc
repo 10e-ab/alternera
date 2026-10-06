@@ -1106,6 +1106,33 @@ little more than decoding and encoding the JSON; most of a Script's time
 is moving the data into Lua and back, which is why Map exists as a
 separate, code-free plugin.
 
+`Plugins.Script.Starter.from_json/1` writes the starter script the editor
+offers: a chunk that returns a sample body unchanged, built from its shape
+alone (key names, never values). An object is `obj(...)` with its keys in
+order; a key that is not a Lua name is read with brackets and every key is
+written as an escaped Lua string literal; a nested object is read once
+into a `local … = parent.key or {}` at the top of its scope, so a body
+without it gives nulls instead of a Lua error; an array of objects is
+`map(list or {}, function(item) … end)` over the union of its elements'
+keys, first seen first; anything else is read as it is, and a body with
+no object to spell out is `return payload`. It answers `:error` for a
+body that is not a JSON object or array, or a script over the 64 KiB
+source limit.
+
+The sample is the step's input: `Pipelines.Preview.step_input/4` runs
+the body phase of the steps before the Script step on the preview
+exchange, with the preview's own code (`Runner.run_body/3` under the
+body transformations gate and the `body_inspect_max_bytes` cap), and
+answers the body as they leave it; disabled steps do not run, a step that
+fails or skips leaves the body as it stood, and a gate that is off or a
+body over the cap is a reason, not a body. `PipelinesLive.Editor`
+computes it on demand only: for a Script step added from the picker
+(after all current steps), when `PipelinesLive.Plugins.ScriptEditor`
+asks with `request_step_input/1` ("Generate from step input"; a reason
+goes back to the step editor as a note), and on a direction change while
+the step's source is still the starter it generated (kept on the
+editor's step as `:generated`), which it swaps for the other side's.
+
 === Pipelines from recorded exchanges
 
 `Pipelines.PipelineFromExchange.seed/2` turns a recorded exchange into the
@@ -1206,8 +1233,8 @@ change; Refresh reads the exchange again. When the linked exchange (as
 saved, not a link changed in the editor) is no longer stored, the editor
 selects the pipeline's `linked_exchange_snapshot` and runs against
 `ExchangeSnapshot.as_exchange/2` of it, an atom-keyed map with the fields
-`Preview`, `JsonPaths`, `NameHints` and the Transform step's default side
-read; `PreviewPanel` then labels the option "Linked exchange · copy from
+`Preview`, `JsonPaths`, `Script.Starter`, `NameHints` and the Transform
+step's default side read; `PreviewPanel` then labels the option "Linked exchange · copy from
 <time>" and replaces View Exchange with a note, and `ActivityLinks`
 (given `linked_exchange_snapshot_at`) adds "preview uses the copy from
 <time>" to "Linked exchange no longer stored". The exchange is read raw and the pipeline runs on the raw values;

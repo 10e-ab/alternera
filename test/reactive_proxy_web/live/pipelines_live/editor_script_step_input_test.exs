@@ -1,0 +1,150 @@
+defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
+  @moduledoc """
+  A Script step's starter (`Plugins.Script.Starter`) is built from the
+  step's input: the linked exchange's body on the step's side as the
+  earlier enabled body steps on that side leave it
+  (`Pipelines.Preview.step_input/4`). A disabled step and a step on the
+  other side do not count.
+  """
+
+  # async: false — the step input runs the body phase only with body
+  # transformations on, read from the application-wide settings cache. An
+  # async test gets a cache instance of its own, which the LiveView process
+  # does not see.
+  use ReactiveProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Proxy.HttpExchange
+
+  @request_body ~s({"qty": 1, "customer": {"name": "x"}, "lines": [{"sku": "a", "n": 2}]})
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Script Input Tenant #{System.unique_integer([:positive])}"})
+
+    exchange =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        method: "POST",
+        url: "https://script.example.com/orders",
+        status_code: 200,
+        request_headers: %{"content-type" => "application/json"},
+        response_headers: %{"content-type" => "application/json"},
+        request_text_body: @request_body,
+        request_content_type: "application/json",
+        response_text_body: ~s({"ok": true}),
+        response_content_type: "application/json",
+        client_ip: "127.0.0.1",
+        requested_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    admin = MaskingFixtures.member(tenant, "tenant_admin")
+    {:ok, conn: log_in_user(conn, admin), tenant: tenant, exchange: exchange}
+  end
+
+  defp pipeline(tenant, exchange, steps) do
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Script Input #{System.unique_integer([:positive])}",
+          host_pattern: "script.example.com",
+          priority: 50,
+          source_exchange_id: exchange.id,
+          steps: steps
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    # The settings cache entry is what the step input reads; write it last.
+    update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+    pipeline
+  end
+
+  defp map_step(direction, fields, enabled \\ true) do
+    %{
+      "plugin" => "map",
+      "enabled" => enabled,
+      "settings" => %{"direction" => direction, "fields" => fields}
+    }
+  end
+
+  @rename [%{"to" => "count", "from" => "qty"}, %{"to" => "buyer", "from" => "customer"}]
+
+  defp add_script(conn, pipeline) do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    view
+    |> element("#pipeline-add-step-picker")
+    |> render_change(%{"step_plugin" => "script"})
+
+    view
+  end
+
+  defp source(view, index) do
+    view
+    |> element("#pipeline-step-#{index}-source")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.text()
+  end
+
+  @renamed """
+  local buyer = payload.buyer or {}
+
+  return obj(
+    "count", payload.count,
+    "buyer", obj(
+      "name", buyer.name
+    )
+  )
+  """
+
+  test "the starter follows the body as the earlier steps on its side leave it", ctx do
+    pipeline =
+      pipeline(ctx.tenant, ctx.exchange, [
+        map_step("request", @rename),
+        # Not run: disabled.
+        map_step("request", [%{"to" => "zzz", "from" => "count"}], false),
+        # The other side.
+        map_step("response", [%{"to" => "other", "from" => "ok"}])
+      ])
+
+    view = add_script(ctx.conn, pipeline)
+    assert source(view, 3) == @renamed
+    # Key names only: no value of the body is in the script.
+    refute source(view, 3) =~ "\"x\""
+  end
+
+  test "Generate builds from the step input at the step's position", ctx do
+    pipeline = pipeline(ctx.tenant, ctx.exchange, [map_step("request", @rename)])
+    view = add_script(ctx.conn, pipeline)
+
+    name = "pipeline-step-1-source"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "return 1\n"})
+
+    view |> element("#pipeline-step-1-generate") |> render_click()
+    assert source(view, 1) == @renamed
+
+    # On the response side, which no earlier step changes: the recorded body.
+    name = "pipeline-step-1-direction"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "response"})
+    assert source(view, 1) == "return obj(\n  \"ok\", payload.ok\n)\n"
+  end
+
+  test "a disabled earlier step does not change the starter", ctx do
+    pipeline = pipeline(ctx.tenant, ctx.exchange, [map_step("request", @rename, false)])
+    view = add_script(ctx.conn, pipeline)
+
+    assert source(view, 1) =~ ~s("qty", payload.qty)
+    assert source(view, 1) =~ ~s("customer", obj()
+  end
+end

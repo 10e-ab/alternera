@@ -8,13 +8,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   picker), moved up or down, and removed. Each step whose plugin is
   installed and licensed mounts that plugin's editor (`plugin.editor/0`), a
   LiveComponent given `id`, `index`, `plugin` (the step's plugin id),
-  `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`, `name_hints`
-  and `notify` (this editor's `@myself`). `json_paths` is `%{request: [...],
-  response: [...]}`, the JSON paths of the source exchange's bodies
-  (`Pipelines.JsonPaths`), empty without one, for a step editor to offer as
-  completions; `name_hints` are its header and query parameter names with
-  their values masked for the viewer (`PipelinesLive.NameHints`), likewise
-  empty without one. A step editor reports
+  `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`, `name_hints`,
+  `step_input?`, `starter` and `notify` (this editor's `@myself`).
+  `json_paths` is `%{request: [...], response: [...]}`, the JSON paths of
+  the source exchange's bodies (`Pipelines.JsonPaths`), empty without one,
+  for a step editor to offer as completions; `name_hints` are its header and
+  query parameter names with their values masked for the viewer
+  (`PipelinesLive.NameHints`), likewise empty without one; `step_input?`
+  says there is an exchange to build a step's input from, and `starter` is
+  the Script source this editor last generated for the step (nil
+  otherwise).
+
+  A Script step's starter (`Plugins.Script.Starter`, key names only, never
+  values) is built on demand from the step's input: its side's body of the
+  preview exchange as the enabled steps before it leave it
+  (`Pipelines.Preview.step_input/4`, the preview's own body phase). A
+  Script step added from the picker gets it at once (its input is the body
+  after every current step), and so does one whose editor asks with
+  `request_step_input/1` ("Generate from step input"); a body that is not
+  JSON there gets a note back to the step editor instead. A direction
+  change while the source is still the starter generated for the step
+  swaps it for the starter of the other side (or `return payload`). A step
+  editor reports
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
   message, so it is handled before any event the page sends after it.
@@ -71,8 +86,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   preview runs against the pipeline's copy of it (`linked_exchange_snapshot`,
   `Testing.ExchangeSnapshot.as_exchange/2`), and the selector and panel say
   so. The exchange it runs against also gives the step editors
-  their `json_paths` and `name_hints` and a new Rewrite or Transform step
-  its default side. Whether the preview is shown is sent to the page as
+  their `json_paths` and `name_hints`, a new Rewrite or Transform step its
+  default side, and Script steps their starter. Whether the preview is shown is sent to the page as
   `{:pipeline_editor_preview_shown, boolean}` (it widens the modal), a
   choice in the selector as `{:pipeline_editor_preview, choice}`.
 
@@ -92,6 +107,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -119,6 +135,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     :ok
   end
 
+  @doc """
+  Called by a Script step editor for the starter of its step's input
+  ("Generate from step input"). This editor puts it in the step's source,
+  or, when the input is not JSON, sends the step editor (`myself`) a
+  `generate_note` saying why.
+  """
+  @spec request_step_input(map()) :: :ok
+  def request_step_input(%{notify: notify, index: index, myself: myself}) do
+    send_update(notify, %{step_input_requested: {index, myself}})
+    :ok
+  end
+
   # Convert list to map for UI editing
   defp list_to_map_for_ui(nil), do: %{}
   defp list_to_map_for_ui([]), do: %{}
@@ -143,11 +171,60 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {:ok, socket}
 
       index in 0..(length(steps) - 1)//1 ->
-        steps = List.update_at(steps, index, &Map.put(&1, :settings, settings))
+        {settings, generated} = swap_starter(socket, index, Enum.at(steps, index), settings)
+
+        steps =
+          List.update_at(steps, index, fn step ->
+            step |> Map.put(:settings, settings) |> Map.put(:generated, generated)
+          end)
+
         {:ok, socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
 
       true ->
         Logger.warning("PipelinesLive.Editor ignored a change to step #{index}: no such step")
+        {:ok, socket}
+    end
+  end
+
+  # A Script step editor's "Generate from step input"
+  # (`request_step_input/1`).
+  def update(%{step_input_requested: {index, step_editor}}, socket) do
+    steps = socket.assigns.steps
+    step = if socket.assigns.read_only, do: :read_only, else: index >= 0 && Enum.at(steps, index)
+
+    case step do
+      :read_only ->
+        Logger.warning("PipelinesLive.Editor ignored a starter request: the editor is read-only")
+        {:ok, socket}
+
+      %{plugin: "script", settings: settings} ->
+        direction = Map.get(settings, "direction", "request")
+
+        case step_input_starter(socket, index, direction) do
+          {:ok, source} ->
+            send_update(step_editor, %{generate_note: nil})
+
+            steps =
+              List.update_at(steps, index, fn step ->
+                step
+                |> Map.put(:settings, Map.put(settings, "source", source))
+                |> Map.put(:generated, source)
+              end)
+
+            {:ok,
+             socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+
+          {:none, why} ->
+            Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
+            send_update(step_editor, %{generate_note: "No JSON body before this step: #{why}."})
+            {:ok, socket}
+        end
+
+      _other ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored a starter request for step #{index}: no Script step there"
+        )
+
         {:ok, socket}
     end
   end
@@ -327,6 +404,75 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp json_paths(_state), do: @no_json_paths
 
+  # The Script starter for the step at `index` on `direction`: the shape of
+  # that side's body as the enabled steps before it leave it, run on the
+  # preview exchange with the preview's own body phase
+  # (`Pipelines.Preview.step_input/4`). Key names only, never values: the
+  # body itself goes nowhere else. `{:ok, source}` or `{:none, why}`.
+  defp step_input_starter(socket, index, direction) do
+    side = if direction == "response", do: :response, else: :request
+
+    case socket.assigns.preview_exchange do
+      {:ok, exchange} ->
+        pipeline = preview_pipeline(socket)
+        pipeline = %{pipeline | steps: Enum.take(pipeline.steps, index)}
+
+        with {:ok, body} <- Pipelines.Preview.step_input(pipeline, exchange, side),
+             {:ok, source} <- Starter.from_json(body) do
+          {:ok, source}
+        else
+          {:error, reason} -> {:none, reason}
+          :error -> {:none, "the #{side} body is not a JSON object or array"}
+        end
+
+      _no_exchange ->
+        {:none, "no exchange to preview against"}
+    end
+  end
+
+  # A Script step's settings with the starter of its input in the source,
+  # and the starter (nil when there is none: the source stays).
+  defp with_starter(socket, "script", %{"direction" => direction} = settings, index) do
+    case step_input_starter(socket, index, direction) do
+      {:ok, source} ->
+        {Map.put(settings, "source", source), source}
+
+      {:none, why} ->
+        Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
+        {settings, nil}
+    end
+  end
+
+  defp with_starter(_socket, _plugin, settings, _index), do: {settings, nil}
+
+  # A Script step whose direction changed while its source is still the
+  # starter generated for it gets the starter of the other side's input
+  # (or the default script, when that is not JSON). Any other change keeps
+  # the step's starter for the next comparison.
+  defp swap_starter(socket, index, %{plugin: "script", settings: old} = step, settings) do
+    generated = Map.get(step, :generated)
+    direction = Map.get(settings, "direction")
+
+    if generated != nil and direction != Map.get(old, "direction") and
+         Map.get(settings, "source") == generated do
+      source =
+        case step_input_starter(socket, index, direction) do
+          {:ok, source} ->
+            source
+
+          {:none, why} ->
+            Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
+            Starter.default_source()
+        end
+
+      {Map.put(settings, "source", source), source}
+    else
+      {settings, generated}
+    end
+  end
+
+  defp swap_starter(_socket, _index, step, settings), do: {settings, Map.get(step, :generated)}
+
   # The steps as the editor holds them: each with a key that stays with the
   # step when it moves, so its editor keeps its LiveComponent id.
   defp editor_steps(steps) when is_list(steps) do
@@ -379,7 +525,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # on the request; a body plugin on the response when the exchange the
   # pipeline was made from sent an empty request body (a GET), and on the
   # request otherwise. A Script starts with a script that returns the body
-  # as it is.
+  # as it is; `with_starter/4` then puts the starter of its input there
+  # when that is JSON.
   defp initial_settings("rewrite", _exchange),
     do: %{"direction" => "request", "rewrites" => []}
 
@@ -393,7 +540,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     do: %{
       "direction" => transform_direction(exchange),
       "language" => "lua",
-      "source" => "return payload\n"
+      "source" => Starter.default_source()
     }
 
   defp initial_settings(_id, _exchange), do: %{}
@@ -415,7 +562,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       settings: settings,
       step_id: step_id,
       description: "",
-      enabled: true
+      enabled: true,
+      generated: nil
     }
 
   # A stored step id or description as its field shows it: "" for none (a
@@ -647,9 +795,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           taken = steps |> effective_ids(Map.get(pipeline, :steps)) |> Enum.reject(&is_nil/1)
           step_id = Pipelines.Step.default_id(id, taken)
 
-          steps =
-            steps ++
-              [new_step(id, initial_settings(id, socket.assigns.preview_exchange), step_id)]
+          {settings, starter} =
+            with_starter(
+              socket,
+              id,
+              initial_settings(id, socket.assigns.preview_exchange),
+              length(steps)
+            )
+
+          steps = steps ++ [id |> new_step(settings, step_id) |> Map.put(:generated, starter)]
 
           {:noreply,
            socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
@@ -1680,6 +1834,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :read_only, :boolean, required: true
   attr :json_paths, :map, required: true
   attr :name_hints, :map, required: true
+  attr :step_input?, :boolean, required: true
   attr :myself, :any, required: true
 
   defp pipeline_steps(assigns) do
@@ -1830,6 +1985,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 read_only={@read_only}
                 json_paths={@json_paths}
                 name_hints={@name_hints}
+                step_input?={@step_input?}
+                starter={Map.get(step, :generated)}
                 body_note={index == @body_note_index}
                 notify={@myself}
               />
@@ -2934,6 +3091,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   read_only={@read_only}
                   json_paths={@json_paths}
                   name_hints={@name_hints}
+                  step_input?={not is_nil(@preview_exchange_id)}
                   myself={@myself}
                 />
               </div>

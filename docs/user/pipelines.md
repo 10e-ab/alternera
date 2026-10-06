@@ -518,9 +518,29 @@ log names the tenant, the pipeline and the step, never the body. A
 result that cannot be written as JSON, such as a function, makes the
 step fail. When it ran, the step records its run time (`time_us`).
 
-**Try it**, under the source, runs the script as written on a JSON
-sample you paste, with the same limits, and shows the result or why
-there is none: **Run on sample**. Nothing is saved or sent.
+When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
+against, a new Script step starts with a script generated from its
+input instead of `return payload`. The input is the body the step will
+get: the exchange's body on the step's side as the earlier enabled steps
+on that side leave it, run as the preview runs them (with body
+transformations off for the tenant, an earlier body step does not run,
+and neither does the script, so there is no input to build from). The
+script has an `obj(...)` per object, keys in the input's order, and a
+`map(...)` per array of objects, so that as written it returns its input
+unchanged and every field is there to rename, drop or compute. Only key
+names go into it, never values. A key that is not a Lua name is read
+with brackets (`payload["temperature 2m"]`), and each nested object is
+read once into a `local` with `or {}`, so a body without it gives nulls
+rather than an error. When the input is not JSON the step starts with
+`return payload`.
+
+**Generate from step input**, beside the language, builds that script
+again from the step's input as the steps before it are now; it asks
+first when the source holds something else, and says why under the
+button when there is no JSON input. Switching **Request body** and
+**Response body** swaps the generated script for the other side's (or
+`return payload`, when that input is not JSON) as long as you have not
+edited it; an edited source stays.
 
 A Map step costs about what decoding and writing the JSON costs. A
 Script step costs about twice that, most of it moving the data into Lua
@@ -897,7 +917,8 @@ editor and not saved yet), the panel says it is no longer stored.
 appends a step with empty settings: a Rewrite step on the request, a
 Transform, Map or Script step on the response when the pipeline was made
 from an exchange without a request body and on the request otherwise,
-and a Script step with a script that returns the body as it is. Each step is headed with its position, its [step id](#step-ids)
+and a Script step with a script that returns the body as it is
+([generated from its input](#the-script-plugin) when that is JSON). Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
 for a Rewrite, Transform, Map or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
