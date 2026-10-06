@@ -151,8 +151,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
     assert count(doc, "#pipeline-changes-response[data-changed='true']") == 1
     assert count(doc, "#pipeline-changes-response-body[data-changed='true']") == 1
-    assert text(doc, "#pipeline-changes-response-body-diff") =~ ~r/^-\s+"ok": true$/m
-    assert text(doc, "#pipeline-changes-response-body-diff") =~ ~r/^\+\s+"ok": false$/m
+    assert text(doc, "#pipeline-changes-response-body-diff") =~ ~r/^-\s+"ok": true,$/m
+    assert text(doc, "#pipeline-changes-response-body-diff") =~ ~r/^\+\s+"ok": false,$/m
     assert count(doc, "#pipeline-changes-response-body-full.hidden") == 1
     assert text(doc, "#pipeline-changes-request-none") =~ "No changes"
 

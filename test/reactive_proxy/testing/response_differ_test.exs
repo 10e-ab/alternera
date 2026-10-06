@@ -301,6 +301,41 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
     end
   end
 
+  describe "JSON key order" do
+    test "diff_bodies/3 keeps each object's keys in the body's order" do
+      before = ~s({"zeta":1,"alpha":{"y":1,"b":2}})
+      after_body = ~s({"zeta":1,"alpha":{"y":1,"b":3},"mid":true})
+
+      lines =
+        before
+        |> ResponseDiffer.diff_bodies(after_body, "application/json")
+        |> String.split("\n")
+        |> Enum.map(&String.trim_leading(&1, " "))
+
+      index = fn text -> Enum.find_index(lines, &String.contains?(&1, text)) end
+
+      assert index.(~s("zeta")) < index.(~s("alpha"))
+      assert index.(~s("y")) < index.(~s("b": 3))
+      assert index.(~s("alpha")) < index.(~s("mid"))
+    end
+
+    test "the staleness review still sorts keys, so a reordering is no change" do
+      test =
+        build_test(%{
+          response_text_body: ~s({"b":1,"a":2}),
+          response_content_type: "application/json"
+        })
+
+      exchange =
+        build_exchange(%{
+          response_text_body: ~s({"a":2,"b":1}),
+          response_content_type: "application/json"
+        })
+
+      refute body_diff(test, exchange) =~ ~r/^[+-] /m
+    end
+  end
+
   describe "body diff - text" do
     test "diffs two text bodies" do
       test =

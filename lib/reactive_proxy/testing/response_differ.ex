@@ -291,13 +291,16 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   before the line diff, a hash-and-size summary for binary content). The
   pipeline editor's preview diffs a body before and after its steps with it.
   A content type that names neither JSON nor text is treated as text when
-  both bodies are valid UTF-8.
+  both bodies are valid UTF-8. JSON keeps each object's keys in the order
+  the body has them: a pipeline step writes them in the order of its
+  mapping or script, and the diff shows that order. (The staleness review
+  sorts them, so a response whose keys only moved shows no change.)
   """
   @spec diff_bodies(binary() | nil, binary() | nil, String.t() | nil) :: String.t()
   def diff_bodies(old_body, new_body, content_type) do
     cond do
       json?(content_type) ->
-        diff_json(old_body, new_body)
+        diff_json(old_body, new_body, :ordered)
 
       text?(content_type) ->
         diff_text(old_body, new_body)
@@ -353,10 +356,13 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
   defp xml?(_), do: false
 
-  # JSON diff using simple field comparison
-  defp diff_json(old_body, new_body) do
-    with {:ok, old_json} <- decode_json(old_body),
-         {:ok, new_json} <- decode_json(new_body) do
+  # JSON diff using simple field comparison. `:sorted` (the staleness
+  # review) decodes objects into maps, so the keys come out sorted and a
+  # reordering is no change; `:ordered` (`diff_bodies/3`) keeps each
+  # object's keys in the body's order.
+  defp diff_json(old_body, new_body, order \\ :sorted) do
+    with {:ok, old_json} <- decode_json(old_body, order),
+         {:ok, new_json} <- decode_json(new_body, order) do
       # Generate a simple textual diff
       old_formatted = Jason.encode!(old_json, pretty: true)
       new_formatted = Jason.encode!(new_json, pretty: true)
@@ -369,11 +375,14 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
     end
   end
 
-  defp decode_json(body) when is_binary(body) do
-    Jason.decode(body)
-  end
+  defp decode_json(body, order \\ :sorted)
 
-  defp decode_json(_), do: {:error, :not_json}
+  defp decode_json(body, :ordered) when is_binary(body),
+    do: Jason.decode(body, objects: :ordered_objects)
+
+  defp decode_json(body, :sorted) when is_binary(body), do: Jason.decode(body)
+
+  defp decode_json(_body, _order), do: {:error, :not_json}
 
   # Text diff using line-by-line comparison
   defp diff_text(old_body, new_body) do
