@@ -125,6 +125,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     assert stored_steps(pipeline, tenant) == [
              %{
+               "id" => "script-1",
                "plugin" => "script",
                "settings" => %{
                  "direction" => "response",

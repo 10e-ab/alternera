@@ -129,6 +129,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorMapStepTest do
 
     assert stored_steps(pipeline, tenant) == [
              %{
+               "id" => "map-1",
                "plugin" => "map",
                "settings" => %{
                  "direction" => "response",

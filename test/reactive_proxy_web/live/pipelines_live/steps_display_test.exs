@@ -167,7 +167,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => mapped.id})
     html = render(view)
 
-    assert html =~ "Step 1: Map"
+    assert html =~ "Step 1: map-1 · Map"
     assert html =~ "Response: each of resultSet1 → 3 fields"
     assert html =~ "company_code ← CompanyCode"
     assert html =~ "source = &quot;erp&quot;"

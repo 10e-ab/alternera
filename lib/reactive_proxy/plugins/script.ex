@@ -58,6 +58,33 @@ defmodule ReactiveProxy.Plugins.Script do
   @impl true
   def describe(settings), do: Settings.describe(settings)
 
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "direction",
+        type: :enum,
+        required: true,
+        values: Settings.directions(),
+        description: "The body the script gets, and so the one phase it runs in."
+      },
+      %{
+        key: "language",
+        type: :enum,
+        required: false,
+        values: Settings.languages(),
+        description: "The script's language; `lua` (Lua 5.3) when absent."
+      },
+      %{
+        key: "source",
+        type: :string,
+        required: false,
+        description:
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. The decoded body is the global `payload`, the returned value the new body. Each call has a 1 s and a memory limit. Without a source the step does nothing."
+      }
+    ]
+  end
+
   @doc """
   Runs a prepared step on `body` the way a body phase does, with optional
   `limits` (`Script.Sandbox.run/4`). The editor's "Try it" panel calls it

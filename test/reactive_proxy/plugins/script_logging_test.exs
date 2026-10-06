@@ -61,7 +61,11 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
 
     log =
       capture_log(fn ->
-        assert {:skip, :memory_limit} = run("local s = 'x' while true do s = s .. s end", "{}")
+        assert {:skip, :memory_limit} =
+                 run("local s = 'x' while true do s = s .. s end", "{}",
+                   max_heap_words: 4 * 1024 * 1024,
+                   timeout_ms: 30_000
+                 )
       end)
 
     assert log =~ "went over its memory limit and was stopped"

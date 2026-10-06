@@ -102,6 +102,23 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert message =~ ~r/^Script does not compile: line 2: /
     end
 
+    test "settings_schema/0 lists the keys init/1 takes, with its values" do
+      schema = Script.settings_schema()
+      assert Enum.map(schema, & &1.key) == ~w(direction language source)
+      by_key = Map.new(schema, &{&1.key, &1})
+
+      for direction <- by_key["direction"].values, language <- by_key["language"].values do
+        assert {:ok, _} =
+                 Script.init(%{
+                   "direction" => direction,
+                   "language" => language,
+                   "source" => "return payload"
+                 })
+      end
+
+      assert by_key["source"].description =~ "64 KiB"
+    end
+
     test "describe/1 counts the lines" do
       assert Script.describe(%{"direction" => "response", "source" => "local a = 1\nreturn a\n"}) ==
                "Response: Lua, 2 lines"
@@ -305,16 +322,20 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert Sandbox.timeout_ms() == 1_000
     end
 
+    # A small heap and a long timeout, so the memory limit is what stops
+    # them however loaded the machine is.
+    @bomb_limits [max_heap_words: 4 * 1024 * 1024, timeout_ms: 30_000]
+
     test "a string bomb is killed by the memory limit" do
       assert {:skip, :memory_limit} =
-               capture(fn -> run("local s = 'x' while true do s = s .. s end") end)
+               capture(fn ->
+                 run("local s = 'x' while true do s = s .. s end", "{}", @bomb_limits)
+               end)
     end
 
     test "a table bomb is killed by the memory limit" do
-      assert {:skip, :memory_limit} =
-               capture(fn ->
-                 run("local t = {} local i = 0 while true do i = i + 1 t[i] = {i, i, i} end")
-               end)
+      source = "local t = {} local i = 0 while true do i = i + 1 t[i] = {i, i, i} end"
+      assert {:skip, :memory_limit} = capture(fn -> run(source, "{}", @bomb_limits) end)
     end
 
     test "library calls that would build one huge string are refused before they do" do

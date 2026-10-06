@@ -59,4 +59,79 @@ defmodule ReactiveProxy.Plugins.Map do
 
   @impl true
   def describe(settings), do: Settings.describe(settings)
+
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "direction",
+        type: :enum,
+        required: true,
+        values: Settings.directions(),
+        description: "The body the step maps, and so the one phase it runs in."
+      },
+      %{
+        key: "each",
+        type: :string,
+        required: false,
+        description:
+          "A path to an array: the fields map each of its elements. Absent, they map the root object; `$` (or blank) makes the root itself the array."
+      },
+      %{
+        key: "output",
+        type: :enum,
+        required: false,
+        values: Settings.outputs(),
+        description:
+          "With `each`: `array` (the default) makes the body the array of mapped elements, `in_place` replaces the array where it stands and keeps the rest of the document."
+      },
+      %{
+        key: "missing",
+        type: :enum,
+        required: false,
+        values: Settings.missing_modes(),
+        description:
+          "A missing or null source: `null` (the default) writes the key with null, `omit` leaves the key out."
+      },
+      %{
+        key: "fields",
+        type: :list,
+        required: false,
+        description:
+          "The output keys, in order. Each has exactly one of `from` and `value`; no two have the same `to`. The body must be JSON, within `body_inspect_max_bytes`, while the tenant has `body_transformations_enabled` on.",
+        item: %{fields: field_schema()}
+      }
+    ]
+  end
+
+  defp field_schema do
+    [
+      %{
+        key: "to",
+        type: :string,
+        required: true,
+        description: "The output key; a dot path (`price.list`) builds nested objects."
+      },
+      %{
+        key: "from",
+        type: :string,
+        required: false,
+        description:
+          "A dot path under the element (or the root without `each`); a number indexes an array."
+      },
+      %{
+        key: "value",
+        type: :string,
+        required: false,
+        description:
+          "A constant, read as JSON (`42`, `\"erp\"`); text that is not JSON is a string."
+      },
+      %{
+        key: "default",
+        type: :string,
+        required: false,
+        description: "For a `from` field: a JSON value used when the source is missing or null."
+      }
+    ]
+  end
 end

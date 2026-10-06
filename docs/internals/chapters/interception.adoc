@@ -414,15 +414,17 @@ the licence feature that gates the plugin, or `nil`, and defines
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:map` or `:list`), `required`, `description`, and by type `values` and
   `aliases` (older spellings an enum still reads, each to today's value),
-  `range` (`{min, max}`, inclusive) or `item`, which is `:string` or the
+  `range` (`{min, max}`, inclusive) or `item`, which is `:string`, the
   objects of a list told apart by one key: `%{tag: "type", variants:
   [...]}`, each variant with its `value`, `description`, `fields` and an
   optional `only` (`%{"direction" => ["request"]}`) limiting it to
-  settings whose other keys hold those values. The `reference-plugins`
+  settings whose other keys hold those values, or objects all of one
+  shape, `%{fields: [...]}` (a Map step's `fields`). The `reference-plugins`
   page of the user guide is generated from it
   (`ReactiveProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
-  (`Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
+  (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
+  `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
   `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value

@@ -134,6 +134,12 @@ defmodule ReactiveProxy.PluginContractTest do
 
   defp assert_field_type(%{type: :list, item: :string}), do: :ok
 
+  defp assert_field_type(%{type: :list, item: %{fields: [_ | _] = fields}}) do
+    keys = Enum.map(fields, & &1.key)
+    assert keys == Enum.uniq(keys)
+    Enum.each(fields, &assert_schema_field/1)
+  end
+
   defp assert_field_type(%{type: :list, item: %{tag: tag, variants: [_ | _] = variants}}) do
     assert is_binary(tag)
     values = Enum.map(variants, & &1.value)

@@ -155,6 +155,39 @@ defmodule ReactiveProxy.Plugins.MapTest do
                init!(%{direction: "request", fields: [%{to: "a", from: "A"}]})
     end
 
+    test "settings_schema/0 lists the keys init/1 takes, with its values" do
+      schema = MapPlugin.settings_schema()
+      assert Enum.map(schema, & &1.key) == ~w(direction each output missing fields)
+
+      by_key = Map.new(schema, &{&1.key, &1})
+      assert by_key["direction"].values == ~w(request response)
+      assert by_key["output"].values == ~w(array in_place)
+      assert by_key["missing"].values == ~w(null omit)
+
+      %{item: %{fields: field_schema}} = by_key["fields"]
+      assert Enum.map(field_schema, & &1.key) == ~w(to from value default)
+
+      # Every value the schema lists is taken; a key it does not list is not.
+      for direction <- by_key["direction"].values,
+          output <- by_key["output"].values,
+          missing <- by_key["missing"].values do
+        assert {:ok, _} =
+                 MapPlugin.init(%{
+                   "direction" => direction,
+                   "each" => "items",
+                   "output" => output,
+                   "missing" => missing,
+                   "fields" => [
+                     %{"to" => "a", "from" => "A", "default" => "0"},
+                     %{"to" => "b", "value" => "1"}
+                   ]
+                 })
+      end
+
+      assert {:error, _} = MapPlugin.init(%{"direction" => "request", "other" => 1})
+      assert {:error, _} = MapPlugin.init(settings([%{"to" => "a", "from" => "A", "x" => 1}]))
+    end
+
     test "describe/1 words the step for the pipeline list" do
       fields = Enum.map(1..30, &%{"to" => "f#{&1}", "from" => "F#{&1}"})
 

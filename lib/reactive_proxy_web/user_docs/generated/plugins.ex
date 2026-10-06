@@ -117,6 +117,10 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       end)
   end
 
+  defp variants_section(%{key: key, item: %{fields: fields}}) do
+    "Each entry of #{Markdown.code(key)} is an object:\n\n" <> fields_table(fields)
+  end
+
   defp variants_section(_field), do: ""
 
   defp only(%{only: only}) when map_size(only) > 0 do
