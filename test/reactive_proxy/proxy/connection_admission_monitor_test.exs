@@ -197,6 +197,33 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmissionMonitorTest do
     Process.exit(holder, :kill)
   end
 
+  # Released and claimed again before the server ran the first claim's
+  # monitor cast: both casts found a row and each wrote its ref, so the first
+  # monitor was overwritten and held until the pid exited.
+  test "a slot claimed again before its first monitor is set holds one monitor" do
+    server = Process.whereis(ConnectionAdmission)
+    ip = "10.#{:rand.uniform(200)}.#{:rand.uniform(200)}.#{:rand.uniform(200)}"
+    holder = spawn(fn -> Process.sleep(:infinity) end)
+
+    :ok = :sys.suspend(server)
+
+    try do
+      assert :ok = ConnectionAdmission.request_admission_for_ip(ip, holder)
+      ConnectionAdmission.release_ip_slot(ip, holder)
+      assert :ok = ConnectionAdmission.request_admission_for_ip(ip, holder)
+    after
+      :ok = :sys.resume(server)
+    end
+
+    sync()
+    assert Enum.count(monitored_pids(), &(&1 == holder)) == 1
+
+    ConnectionAdmission.release_ip_slot(ip, holder)
+    sync()
+    refute holder in monitored_pids()
+    Process.exit(holder, :kill)
+  end
+
   test "an IP slot whose holder dies is given back once the monitor is in place" do
     ip = "10.#{:rand.uniform(200)}.#{:rand.uniform(200)}.#{:rand.uniform(200)}"
     holder = spawn(fn -> Process.sleep(:infinity) end)

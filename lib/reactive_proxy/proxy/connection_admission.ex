@@ -837,20 +837,16 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     end
   end
 
-  # A slot's monitor belongs to THIS process, so only this process can remove
-  # it: `Process.demonitor/2` called by anyone else returns true and does
-  # nothing (verified on OTP 29). The release functions run in the connection
-  # handler and used to call it there, so no monitor was ever removed — every
-  # released slot still delivered its DOWN, and a pid that outlived its slot
-  # (a keep-alive connection switching tenant) kept one more monitor per claim.
-  # The monitor of `register_ip_pid/2` and `register_tenant_pid/2`. The claim
-  # may already be released (its row gone), in which case nothing is
-  # monitored; `update_element/3` fails then rather than bring the row back.
+  # The monitor of `register_ip_pid/2` and `register_tenant_pid/2`. The ref
+  # is written only over the row's `:pending`: the claim may already be
+  # released (its row gone), or released and claimed again, in which case the
+  # row is this cast's successor's, and its own cast sets that one. Either
+  # way this monitor is let go rather than overwrite or bring back a row.
   @impl true
   def handle_cast({:monitor_slot_pid, table, key, pid}, state) do
     ref = Process.monitor(pid)
 
-    if not :ets.update_element(table, key, {2, ref}) do
+    if :ets.select_replace(table, [{{key, :pending}, [], [{{{key}, ref}}]}]) == 0 do
       Process.demonitor(ref, [:flush])
     end
 
@@ -859,6 +855,12 @@ defmodule ReactiveProxy.Proxy.ConnectionAdmission do
     ArgumentError -> {:noreply, state}
   end
 
+  # A slot's monitor belongs to THIS process, so only this process can remove
+  # it: `Process.demonitor/2` called by anyone else returns true and does
+  # nothing (verified on OTP 29). The release functions run in the connection
+  # handler and used to call it there, so no monitor was ever removed — every
+  # released slot still delivered its DOWN, and a pid that outlived its slot
+  # (a keep-alive connection switching tenant) kept one more monitor per claim.
   @impl true
   def handle_cast({:demonitor, ref}, state) do
     Process.demonitor(ref, [:flush])
