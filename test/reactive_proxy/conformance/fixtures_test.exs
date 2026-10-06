@@ -54,6 +54,29 @@ defmodule ReactiveProxy.Conformance.FixturesTest do
     end
   end
 
+  # An installation reserves the hostname its dashboard is served on: a
+  # deployment with PHX_HOST=localhost refuses a site for `localhost`, one of
+  # the names every suite registered, and no suite could run there.
+  describe "reserved_hostname/1" do
+    defp refusal(meta),
+      do: %{"errors" => [%{"code" => "invalid_hostname", "meta" => meta}]}
+
+    test "names the hostname the installation reserves" do
+      assert Fixtures.reserved_hostname(
+               refusal(%{"hostname" => "localhost", "reason" => "reserved"})
+             ) == "localhost"
+    end
+
+    test "any other refusal is not a reserved name" do
+      assert Fixtures.reserved_hostname(
+               refusal(%{"hostname" => "*.com", "reason" => "wildcard_too_broad"})
+             ) == nil
+
+      assert Fixtures.reserved_hostname(%{"errors" => [%{"code" => "forbidden"}]}) == nil
+      assert Fixtures.reserved_hostname("not json") == nil
+    end
+  end
+
   describe "interfering_tests/1" do
     defp test_record(name, type), do: %{"attributes" => %{"name" => name, "type" => type}}
 

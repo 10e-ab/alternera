@@ -460,7 +460,10 @@ JSON:API error with a stable `code`:
   test; a release falls back to `example.com`): it is the name the
   conformance suites register for their sites. With `PHX_HOST=localhost`
   set, an operator serves the dashboard there on purpose and the name is
-  reserved.
+  reserved; a conformance suite then registers its site without it
+  (`Conformance.Fixtures` reads the name from the error's `meta`), which
+  works for a suite whose driver runs in Docker and sends
+  `host.docker.internal`.
 
 | `site_limit_reached`
 | 422
