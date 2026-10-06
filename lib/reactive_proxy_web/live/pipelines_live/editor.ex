@@ -25,11 +25,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`Pipelines.Preview.step_input/4`, the preview's own body phase). A
   Script step added from the picker gets it at once (its input is the body
   after every current step), and so does one whose editor asks with
-  `request_step_input/1` ("Generate from step input"); a body that is not
-  JSON there gets a note back to the step editor instead. A direction
-  change while the source is still the starter generated for the step
-  swaps it for the starter of the other side (or `return payload`). A step
-  editor reports
+  `request_step_input/1` ("Generate from step input"). A JSON body gets a
+  script that rebuilds it, any other body `return body`; when there is no
+  body to build from (none recorded, empty, over the cap, or body
+  transformations off) the step editor gets a note back instead. A
+  direction change while the source is still the starter generated for
+  the step swaps it for the starter of the other side (or `return body`).
+  A step editor reports
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
   message, so it is handled before any event the page sends after it.
@@ -138,8 +140,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @doc """
   Called by a Script step editor for the starter of its step's input
   ("Generate from step input"). This editor puts it in the step's source,
-  or, when the input is not JSON, sends the step editor (`myself`) a
-  `generate_note` saying why.
+  or, when there is no input body to build from, sends the step editor
+  (`myself`) a `generate_note` saying why.
   """
   @spec request_step_input(map()) :: :ok
   def request_step_input(%{notify: notify, index: index, myself: myself}) do
@@ -216,7 +218,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
           {:none, why} ->
             Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
-            send_update(step_editor, %{generate_note: "No JSON body before this step: #{why}."})
+            send_update(step_editor, %{generate_note: "No body before this step: #{why}."})
             {:ok, socket}
         end
 
@@ -407,8 +409,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The Script starter for the step at `index` on `direction`: the shape of
   # that side's body as the enabled steps before it leave it, run on the
   # preview exchange with the preview's own body phase
-  # (`Pipelines.Preview.step_input/4`). Key names only, never values: the
-  # body itself goes nowhere else. `{:ok, source}` or `{:none, why}`.
+  # (`Pipelines.Preview.step_input/4`), or `return body` when that body is
+  # not JSON. Key names only, never values: the body itself goes nowhere
+  # else. `{:ok, source}` or `{:none, why}`.
   defp step_input_starter(socket, index, direction) do
     side = if direction == "response", do: :response, else: :request
 
@@ -417,12 +420,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         pipeline = preview_pipeline(socket)
         pipeline = %{pipeline | steps: Enum.take(pipeline.steps, index)}
 
-        with {:ok, body} <- Pipelines.Preview.step_input(pipeline, exchange, side),
-             {:ok, source} <- Starter.from_json(body) do
+        with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
+             {:ok, source} <- Starter.from_body(body) do
           {:ok, source}
         else
           {:error, reason} -> {:none, reason}
-          :error -> {:none, "the #{side} body is not a JSON object or array"}
+          :error -> {:none, "the #{side} body is empty"}
         end
 
       _no_exchange ->
@@ -447,7 +450,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A Script step whose direction changed while its source is still the
   # starter generated for it gets the starter of the other side's input
-  # (or the default script, when that is not JSON). Any other change keeps
+  # (or the default script, when that side has no body). Any other change keeps
   # the step's starter for the next comparison.
   defp swap_starter(socket, index, %{plugin: "script", settings: old} = step, settings) do
     generated = Map.get(step, :generated)
@@ -526,7 +529,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # pipeline was made from sent an empty request body (a GET), and on the
   # request otherwise. A Script starts with a script that returns the body
   # as it is; `with_starter/4` then puts the starter of its input there
-  # when that is JSON.
+  # when it has one.
   defp initial_settings("rewrite", _exchange),
     do: %{"direction" => "request", "rewrites" => []}
 

@@ -1638,14 +1638,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # rewrite skips reaches the client, and the spy, as it came.
     {state, rewritten} =
       case rewrite_buffered_body(state, sb.h1_headers, body) do
-        {:rewritten, state, new_body} -> {state, {:rewritten, new_body}}
+        {:rewritten, state, new_body, new_type} -> {state, {:rewritten, new_body, new_type}}
         {:as_is, state} -> {state, :as_is}
       end
 
     {eval_headers, eval_body} =
       case rewritten do
-        {:rewritten, new_body} ->
-          {SpyInjection.with_content_length(sb.h1_headers, byte_size(new_body)), new_body}
+        {:rewritten, new_body, new_type} ->
+          headers = BodyRewrite.put_content_type(sb.h1_headers, new_type)
+          {SpyInjection.with_content_length(headers, byte_size(new_body)), new_body}
 
         :as_is ->
           {sb.h1_headers, body}
@@ -1655,7 +1656,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {payload, framing, sent_size} =
       case rewritten do
-        {:rewritten, new_body} ->
+        {:rewritten, new_body, _new_type} ->
           head =
             build_buffered_response_head(sb.status, head_headers,
               content_length: byte_size(new_body)
@@ -1769,22 +1770,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         if String.downcase(to_string(k)) == "content-encoding", do: v
       end)
 
+    content_type =
+      Enum.find_value(h1_headers, fn {k, v} ->
+        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+      end)
+
     cap = SpyInjection.body_cap(state.tenant_id)
 
-    case BodyRewrite.rewrite(body, encoding, cap, state.response_rewrite, :response) do
-      {:ok, new_body, rewritten, skipped} ->
-        content_type =
-          Enum.find_value(h1_headers, fn {k, v} ->
-            if String.downcase(to_string(k)) == "content-type", do: v
-          end)
-
+    case BodyRewrite.rewrite(body, encoding, cap, state.response_rewrite, :response, content_type) do
+      {:ok, new_body, rewritten, skipped, new_type} ->
         state = %{
           state
           | response_rewrite_outcome: {:applied, skipped},
-            response_rewritten_body: %{body: rewritten, content_type: content_type}
+            response_rewritten_body: %{body: rewritten, content_type: new_type || content_type}
         }
 
-        {:rewritten, state, new_body}
+        {:rewritten, record_content_type(state, h1_headers, new_type), new_body, new_type}
 
       {:unchanged, skipped} ->
         {:as_is, %{state | response_rewrite_outcome: {:unchanged, skipped}}}
@@ -1792,6 +1793,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:skip, reason} ->
         {:as_is, skip_response_rewrite(state, reason)}
     end
+  end
+
+  # A body step that set the content type: the headers the client gets go
+  # to the recording, and the ones before it as the original unless a
+  # response step already kept the upstream's (`Proxy.OriginalResponse`).
+  defp record_content_type(state, _h1_headers, nil), do: state
+
+  defp record_content_type(state, h1_headers, new_type) do
+    %{
+      state
+      | response_h1_headers: BodyRewrite.put_content_type(h1_headers, new_type),
+        response_original_h1_headers: state.response_original_h1_headers || h1_headers
+    }
   end
 
   defp skip_response_rewrite(state, reason) do

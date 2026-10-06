@@ -5,8 +5,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   at the step with its line, a valid script saved, and the starter script
   built from the step's input (`Plugins.Script.Starter`): the linked
   exchange's body on the step's side as the earlier enabled steps leave
-  it. A new step's source, "Generate from step input" (with its note when
-  the input is not JSON), and the swap on a direction change while the
+  it: the JSON rebuild for a JSON body, `return body` for a text one. A
+  new step's source, "Generate from step input" (with its note when there
+  is no input body), and the swap on a direction change while the
   starter is unedited. The starter after earlier body steps, which needs
   body transformations on, is in `EditorScriptStepInputTest`.
   """
@@ -95,7 +96,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert has_element?(view, "#pipeline-step-0 [data-step-editor='script']")
     assert has_element?(view, "#pipeline-step-0-direction")
     assert has_element?(view, "#pipeline-step-0-language", "Lua")
-    assert view |> element("#pipeline-step-0-source") |> render() =~ "return payload"
+    assert view |> element("#pipeline-step-0-source") |> render() =~ "return body"
   end
 
   test "a syntax error is shown with its line, as typed and on save", %{
@@ -126,7 +127,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     pipeline: pipeline
   } do
     view = open(conn, pipeline)
-    source = "return obj(\"id\", payload.Id)\n"
+    source = "return json.encode(obj(\"id\", json.decode(body).Id))\n"
 
     type_into(view, "pipeline-step-0-direction", "response")
     type_into(view, "pipeline-step-0-source", source)
@@ -153,12 +154,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   } do
     view = open(conn, pipeline)
 
-    assert source(view) =~ "return payload"
+    assert source(view) == "return body\n"
     refute has_element?(view, "#pipeline-step-0-generate")
   end
 
   describe "with a linked exchange" do
-    # The request body is JSON, the response body is not.
+    # The request body is JSON, the response body is plain text.
     @request_body ~s({"qty": 1, "customer": {"name": "x"}, "lines": [{"sku": "a", "n": 2}]})
 
     setup %{tenant: tenant, pipeline: pipeline} do
@@ -220,6 +221,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(payload.lines or {}, function(item)"
+      assert source(view) =~ ~r/\Alocal payload = json.decode\(body\)\n/
+      assert source(view) =~ "return json.encode(obj(\n"
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
       assert has_element?(view, "#pipeline-step-0-generate", "Generate from step input")
@@ -230,7 +233,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename_step("request")])
 
       view = open(ctx.conn, pipeline)
-      assert source(view, 1) =~ "return payload"
+      assert source(view, 1) == "return body\n"
 
       view |> element("#pipeline-step-1-generate") |> render_click()
 
@@ -241,28 +244,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     test "switching the direction swaps an unedited starter, keeps an edited source", ctx do
       view = open(ctx.conn, ctx.pipeline)
 
-      # The response body is not JSON: the default script.
+      # The response body is text: the pass-through.
       type_into(view, "pipeline-step-0-direction", "response")
-      assert source(view) =~ "return payload"
-
-      view |> element("#pipeline-step-0-generate") |> render_click()
-
-      assert view |> element("#pipeline-step-0-generate-note") |> render() =~
-               "No JSON body before this step"
+      assert source(view) == "return body\n"
 
       # Still unedited: back on the request, the request starter.
       type_into(view, "pipeline-step-0-direction", "request")
       assert source(view) == ctx.starter
       refute has_element?(view, "#pipeline-step-0-generate-note")
 
-      type_into(view, "pipeline-step-0-source", "return obj(\"q\", payload.qty)\n")
+      type_into(view, "pipeline-step-0-source", "return string.upper(body)\n")
       type_into(view, "pipeline-step-0-direction", "response")
-      assert source(view) == "return obj(\"q\", payload.qty)\n"
+      assert source(view) == "return string.upper(body)\n"
+    end
+
+    test "Generate on a text input gives return body, no note", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+      type_into(view, "pipeline-step-0-direction", "response")
+      type_into(view, "pipeline-step-0-source", "return string.upper(body)\n")
+
+      assert has_element?(view, "#pipeline-step-0-generate[data-confirm]")
+      view |> element("#pipeline-step-0-generate") |> render_click()
+
+      assert source(view) == "return body\n"
+      refute has_element?(view, "#pipeline-step-0-generate-note")
     end
 
     test "Generate replaces an edited source, asking first", ctx do
       view = open(ctx.conn, ctx.pipeline)
-      type_into(view, "pipeline-step-0-source", "return obj(\"q\", payload.qty)\n")
+      type_into(view, "pipeline-step-0-source", "return string.upper(body)\n")
 
       assert has_element?(view, "#pipeline-step-0-generate[data-confirm]")
 

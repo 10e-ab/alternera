@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
 
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Plugins.Script
 
   @context %{
@@ -46,6 +47,47 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
     assert log =~ "tenant 00000000-0000-0000-0000-0000000000aa"
     assert log =~ "request_body"
     assert log =~ "line 2"
+    refute log =~ "s3cr3t"
+  end
+
+  test "a result that is not a string fails the step, logged without the body" do
+    identity = %{
+      tenant_id: @context.tenant_id,
+      pipeline_id: @context.pipeline_id,
+      pipeline_name: @context.pipeline_name
+    }
+
+    steps =
+      Runner.prepare(
+        [
+          %{
+            "plugin" => "script",
+            "settings" => %{"direction" => "request", "source" => "return json.decode(body)"}
+          }
+        ],
+        identity
+      )
+
+    pipeline = %{
+      id: identity.pipeline_id,
+      name: "logging",
+      tenant_id: identity.tenant_id,
+      steps: steps
+    }
+
+    body = ~s({"secret": "s3cr3t"})
+
+    log =
+      capture_log(fn ->
+        assert {^body, [[%{outcome: :failed, error: error}]], "application/json"} =
+                 Runner.run_body([pipeline], :request_body, body, "application/json")
+
+        assert error ==
+                 "script must return a string (use json.encode(...) for JSON) or nil; got a table"
+      end)
+
+    assert log =~ "[error]"
+    assert log =~ "got a table"
     refute log =~ "s3cr3t"
   end
 

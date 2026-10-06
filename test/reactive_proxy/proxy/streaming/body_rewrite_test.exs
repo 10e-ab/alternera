@@ -43,21 +43,73 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
   defp rewrite(entity, coding, cap, transformations),
     do: BodyRewrite.rewrite(entity, coding, cap, pipelines(transformations), :request)
 
-  describe "rewrite/5" do
+  describe "rewrite/6" do
     test "an identity body" do
-      assert {:ok, "hi!", "hi!", [[%{outcome: :applied}]]} = rewrite("hi", nil, 100, @append)
-      assert {:ok, "hi!", "hi!", _} = rewrite("hi", "identity", 100, @append)
+      assert {:ok, "hi!", "hi!", [[%{outcome: :applied}]], nil} = rewrite("hi", nil, 100, @append)
+      assert {:ok, "hi!", "hi!", _, nil} = rewrite("hi", "identity", 100, @append)
     end
 
     for coding <- ~w(gzip deflate br zstd) do
       test "a #{coding} body comes back in #{coding}" do
         {:ok, encoded} = Compression.compress("hello", unquote(coding))
 
-        assert {:ok, rewritten, "hello!", _outcomes} =
+        assert {:ok, rewritten, "hello!", _outcomes, nil} =
                  rewrite(encoded, unquote(coding), 100, @append)
 
         assert Compression.decompress_capped(rewritten, unquote(coding), 100) == {:ok, "hello!"}
       end
+    end
+
+    test "a content type a step sets comes back, with the body it left" do
+      script = fn source ->
+        [
+          %{
+            id: "p",
+            steps:
+              Runner.prepare([
+                %{
+                  "plugin" => "script",
+                  "settings" => %{"direction" => "request", "source" => source}
+                }
+              ])
+          }
+        ]
+      end
+
+      assert {:ok, "HI", "HI", _outcomes, "text/csv"} =
+               BodyRewrite.rewrite(
+                 "hi",
+                 nil,
+                 100,
+                 script.(~s|return string.upper(body), "text/csv"|),
+                 :request,
+                 "text/plain"
+               )
+
+      # Only the content type changed: the entity goes as it came, still
+      # encoded.
+      gzipped = :zlib.gzip("hi")
+
+      assert {:ok, ^gzipped, "hi", _outcomes, "text/csv"} =
+               BodyRewrite.rewrite(
+                 gzipped,
+                 "gzip",
+                 100,
+                 script.(~s|return body, "text/csv"|),
+                 :request,
+                 "text/plain"
+               )
+
+      # The same content type again is no change.
+      assert {:unchanged, _outcomes} =
+               BodyRewrite.rewrite(
+                 "hi",
+                 nil,
+                 100,
+                 script.(~s|return body, "text/plain"|),
+                 :request,
+                 "text/plain"
+               )
     end
 
     test "a body the transformations leave as it was is reported unchanged" do
@@ -217,6 +269,28 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     test "leaves a pipeline without execution data alone" do
       [bare] = pipelines(@append)
       assert BodyRewrite.record_outcome([bare], :request, {:skipped, "off"}) == [bare]
+    end
+  end
+
+  describe "put_content_type/2" do
+    test "replaces the header in place, its name's case kept, later ones dropped" do
+      headers = [{"X-A", "1"}, {"Content-TYPE", "a/b"}, {"X-B", "2"}, {"content-type", "c/d"}]
+
+      assert BodyRewrite.put_content_type(headers, "text/csv") ==
+               [{"X-A", "1"}, {"Content-TYPE", "text/csv"}, {"X-B", "2"}]
+    end
+
+    test "adds one when there is none, in the list's case convention" do
+      assert BodyRewrite.put_content_type([{":status", "200"}, {"x-a", "1"}], "text/csv") ==
+               [{":status", "200"}, {"x-a", "1"}, {"content-type", "text/csv"}]
+
+      assert BodyRewrite.put_content_type([{"X-A", "1"}], "text/csv") ==
+               [{"X-A", "1"}, {"Content-Type", "text/csv"}]
+    end
+
+    test "nil leaves the headers" do
+      assert BodyRewrite.put_content_type([{"Content-Type", "a/b"}], nil) ==
+               [{"Content-Type", "a/b"}]
     end
   end
 end

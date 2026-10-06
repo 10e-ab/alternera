@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
         steps = [raw(unquote(module)) | Runner.prepare([@append])]
 
         capture_log(fn ->
-          assert {"x!", [[%{outcome: :failed}, %{outcome: :applied}]]} =
+          assert {"x!", [[%{outcome: :failed}, %{outcome: :applied}]], nil} =
                    Runner.run_body([pipeline(steps)], :request_body, "x")
         end)
 
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       steps = [raw(Raiser) | Runner.prepare([@append])]
 
       capture_log(fn ->
-        assert {"x!", [[%{outcome: :failed, error: "body boom"}, %{outcome: :applied}]]} =
+        assert {"x!", [[%{outcome: :failed, error: "body boom"}, %{outcome: :applied}]], nil} =
                  Runner.run_body([pipeline(steps)], :request_body, "x")
       end)
     end

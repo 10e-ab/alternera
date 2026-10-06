@@ -1467,25 +1467,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       transformations ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
           encoding = h2_header_value(headers, "content-encoding")
+          content_type = h2_header_value(headers, "content-type")
 
           case BodyRewrite.rewrite(
                  buffered,
                  encoding,
                  inspection_cap_bytes(state),
                  transformations,
-                 :request
+                 :request,
+                 content_type
                ) do
-            {:ok, new_body, rewritten, skipped} ->
+            {:ok, new_body, rewritten, skipped, new_type} ->
+              new_headers =
+                headers
+                |> put_content_length(byte_size(new_body))
+                |> BodyRewrite.put_content_type(new_type)
+
               state =
                 state
                 |> record_request_body_outcome(sid, {:applied, skipped})
-                |> put_rewritten_request_meta(
-                  sid,
-                  rewritten,
-                  h2_header_value(headers, "content-type")
-                )
+                |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
+                |> keep_original_request(sid, headers, new_type)
 
-              {state, put_content_length(headers, byte_size(new_body)), new_body}
+              {state, new_headers, new_body}
 
             {:unchanged, skipped} ->
               {record_request_body_outcome(state, sid, {:unchanged, skipped}), headers, buffered}
@@ -1526,6 +1530,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     pipeline_meta = BodyRewrite.put_rewritten(entry.pipeline_meta, :request, body, content_type)
     entry = %{entry | pipeline_meta: pipeline_meta}
     %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
+  end
+
+  # A body step that set the content type changed the request head, which
+  # is still held (the stream opens upstream after this rewrite): the head
+  # as the client sent it goes to the recording (`Proxy.OriginalRequest`)
+  # unless a request step already put it there.
+  defp keep_original_request(state, _sid, _headers, nil), do: state
+
+  defp keep_original_request(state, sid, headers, _new_type) do
+    entry = pending_meta_for(state, sid)
+
+    case entry.pipeline_meta do
+      %{original_request: %{}} ->
+        state
+
+      pipeline_meta ->
+        original =
+          state
+          |> build_pipeline_request(headers)
+          |> OriginalRequest.from_pipeline_request()
+
+        entry = %{entry | pipeline_meta: Map.put(pipeline_meta, :original_request, original)}
+        %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
+    end
+  end
+
+  # A body step that set the response's content type: the recorded headers
+  # (captured when the head arrived) get the new value, and the ones before
+  # it are kept as `original_response` unless a response step already kept
+  # the upstream's.
+  defp record_response_content_type(state, _sid, _before, _after, nil), do: state
+
+  defp record_response_content_type(state, sid, before_headers, after_headers, new_type) do
+    case Map.get(state.streams, sid) do
+      %{pipeline_meta: %{} = pipeline_meta} = entry ->
+        pipeline_meta =
+          if Map.has_key?(pipeline_meta, :original_response),
+            do: pipeline_meta,
+            else: put_original_response(pipeline_meta, before_headers, after_headers)
+
+        rec = if entry.rec, do: Recording.put_response_content_type(entry.rec, new_type)
+        entry = %{entry | pipeline_meta: pipeline_meta, rec: rec || entry.rec}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _ ->
+        state
+    end
   end
 
   defp put_rewritten_response_meta(state, sid, body, content_type) do
@@ -2495,25 +2546,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       transformations ->
         encoding = h2_header_value(headers, "content-encoding")
+        content_type = h2_header_value(headers, "content-type")
 
         case BodyRewrite.rewrite(
                body,
                encoding,
                inspection_cap_bytes(state),
                transformations,
-               :response
+               :response,
+               content_type
              ) do
-          {:ok, new_body, rewritten, skipped} ->
+          {:ok, new_body, rewritten, skipped, new_type} ->
+            typed = BodyRewrite.put_content_type(headers, new_type)
+
             state =
               state
               |> record_response_body_outcome(sid, {:applied, skipped})
-              |> put_rewritten_response_meta(
-                sid,
-                rewritten,
-                h2_header_value(headers, "content-type")
-              )
+              |> put_rewritten_response_meta(sid, rewritten, new_type || content_type)
+              |> record_response_content_type(sid, headers, typed, new_type)
 
-            {state, put_content_length(headers, byte_size(new_body)), new_body}
+            {state, put_content_length(typed, byte_size(new_body)), new_body}
 
           {:unchanged, skipped} ->
             {record_response_body_outcome(state, sid, {:unchanged, skipped}), headers, body}

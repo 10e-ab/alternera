@@ -16,11 +16,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   (`PipelinesLive.Editor.request_step_input/1`) to put the starter script
   of the step's input in the source: a script that returns the body this
   step gets (the exchange's body on its side as the earlier steps leave
-  it) unchanged, built from its key names (`Plugins.Script.Starter`). It
-  asks first (`data-confirm`) when the source is neither empty nor that
-  starter. When the input is not JSON the pipeline editor sends back a
-  `generate_note`, shown under the button until the source or the
-  direction changes. The pipeline editor also swaps the starter on a
+  it) unchanged: for JSON one that decodes it, rebuilds it from its key
+  names and encodes it again, and `return body` otherwise
+  (`Plugins.Script.Starter`). It asks first (`data-confirm`)
+  when the source is neither empty nor that starter. When there is no
+  input body the pipeline editor sends back a `generate_note`, shown under
+  the button until the source or the direction changes.
+
+  The help above the controls names the two globals (`body`,
+  `content_type`), what the script must return (and the second value that
+  sets the content type), and the JSON helpers. The pipeline editor also swaps the starter on a
   direction change while the source is still unedited.
 
   Assigns from the pipeline editor: `id`, `index` (every DOM id and input
@@ -199,9 +204,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
     ~H"""
     <div id={@id} data-step-editor="script" class="space-y-4">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        The body, decoded from JSON, is the global <code class="font-mono">payload</code>; what the script returns becomes the new body. Returning nothing leaves the body as it is.
-      </p>
+      <div id={"#{@prefix}-help"} class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
+        <p>
+          The script gets <code class="font-mono">body</code>
+          (the body as a string) and <code class="font-mono">content_type</code>
+          (its Content-Type, or nil). It returns the new body as a string, or nothing to leave the body unchanged; any other result fails the step.
+        </p>
+        <p>
+          For JSON, decode with <code class="font-mono">json.decode(body)</code>
+          and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
+        </p>
+      </div>
 
       <div class="flex flex-wrap items-center gap-3">
         <select

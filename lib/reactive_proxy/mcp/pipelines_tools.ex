@@ -149,9 +149,18 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       - transform: changes the body of the request or of the response.
         settings: {"direction": "request|response", "actions": [<body action>...]}
         direction is required; an action has no "type".
-      - script: runs a Lua 5.3 script on a JSON body; what it returns is the new body.
+      - script: runs a Lua 5.3 script on the body as a string; the string it
+        returns is the new body.
         settings: {"direction": "request|response", "language": "lua", "source": "<Lua>"}
-        The decoded body is the global payload. Helpers: obj(k1, v1, ...) (ordered
+        Globals: body (the body as a string, always) and content_type (the
+        Content-Type, or nil). The script must return a string (sent as it is)
+        or nil (body unchanged); any other result fails the step. JSON is the
+        script's own job: local payload = json.decode(body) ... return
+        json.encode(value). A second return value, a string, replaces the
+        message's Content-Type (return json.encode(v), "application/json");
+        without one it is unchanged. An invalid value (control characters,
+        empty, over 256 bytes) fails the step.
+        Helpers: obj(k1, v1, ...) (ordered
         object, nil is null), arr(...), map(list, fn) (nil drops the element),
         json.null, json.decode, json.encode. Limits: 1 s and a memory cap per call;
         a script stopped by either, or that errors, leaves the body as it was.

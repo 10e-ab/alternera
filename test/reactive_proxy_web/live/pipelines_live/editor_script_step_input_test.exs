@@ -98,14 +98,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
   end
 
   @renamed """
+  local payload = json.decode(body)
   local buyer = payload.buyer or {}
 
-  return obj(
+  return json.encode(obj(
     "count", payload.count,
     "buyer", obj(
       "name", buyer.name
     )
-  )
+  ))
   """
 
   test "the starter follows the body as the earlier steps on its side leave it", ctx do
@@ -137,7 +138,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     # On the response side, which no earlier step changes: the recorded body.
     name = "pipeline-step-1-direction"
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => "response"})
-    assert source(view, 1) == "return obj(\n  \"ok\", payload.ok\n)\n"
+
+    assert source(view, 1) ==
+             "local payload = json.decode(body)\n\nreturn json.encode(obj(\n  \"ok\", payload.ok\n))\n"
   end
 
   test "a disabled earlier step does not change the starter", ctx do

@@ -1,12 +1,18 @@
 defmodule ReactiveProxy.Plugins.Script.Starter do
   @moduledoc """
-  Writes a starter script for a Script step from a sample JSON body: a Lua
-  chunk that rebuilds the body as it is, every key in its place and in its
-  order, so there is something to edit. The pipeline editor
-  (`PipelinesLive.Editor`) makes one from a Script step's input (the
-  preview exchange's body as the earlier steps leave it,
-  `Pipelines.Preview.step_input/4`) for a new Script step and for the step
-  editor's "Generate from step input".
+  Writes a starter script for a Script step from a sample body, so there is
+  something to edit. The pipeline editor (`PipelinesLive.Editor`) makes one
+  from a Script step's input (the preview exchange's body as the earlier
+  steps leave it, `Pipelines.Preview.step_input/4`) for a new Script step
+  and for the step editor's "Generate from step input" (`from_body/1`):
+
+    * a JSON object or array gets a Lua chunk that decodes the body
+      (`json.decode(body)`), rebuilds it as it is, every key in its place
+      and in its order, and encodes it again (`json.encode`)
+      (`from_json/1`);
+    * any other body that is not empty (text, a JSON scalar, bytes that
+      are not UTF-8, a JSON body whose starter would be over the size a
+      step takes) gets `return body`, which sends it on byte for byte.
 
   Only the shape goes into the script: key names, never values.
 
@@ -14,9 +20,10 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   becomes
 
+      local payload = json.decode(body)
       local current_units = payload.current_units or {}
 
-      return obj(
+      return json.encode(obj(
         "latitude", payload.latitude,
         "current_units", obj(
           "time", current_units.time
@@ -26,7 +33,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
             "id", item.id
           )
         end)
-      )
+      ))
 
   The rules:
 
@@ -44,19 +51,26 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       objects get `item_2`, `item_3`, ….
     * Anything else (a scalar, null, an array of scalars, a mixed array, an
       empty object or array) is read as it is.
-    * A root array of objects is `return map(payload, function(item) ...
-      end)`; a root that is empty or holds no objects is `return payload`.
+    * A root array of objects is `return json.encode(map(payload,
+      function(item) ... end))`; a root that is empty or holds no objects
+      is `return body`.
 
   `from_json/1` answers `:error` for a body that is not a JSON object or
   array, and for a script that would be larger than a step takes
-  (`Script.Settings.max_source_bytes/0`).
+  (`Script.Settings.max_source_bytes/0`); `from_body/1` only for an empty
+  body.
+
+  A step without a sample starts with `default_source/0`, `return body`:
+  the body as it is, JSON or not, byte for byte.
   """
 
   alias Jason.OrderedObject
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script.Settings
 
-  @default_source "return payload\n"
+  @default_source "return body\n"
+
+  @decode "local payload = json.decode(body)\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
@@ -65,7 +79,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(payload obj arr map json string table math utf8 coroutine type pairs
+                ~w(body payload content_type obj arr map json string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
@@ -75,6 +89,21 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   @doc "The source a Script step starts with without a sample: the body as it is."
   @spec default_source() :: String.t()
   def default_source, do: @default_source
+
+  @doc """
+  The starter script for a step whose input is `body`: the JSON rebuild of
+  `from_json/1` when there is one, `return body` for any other body that
+  is not empty, `:error` for an empty one.
+  """
+  @spec from_body(binary() | nil) :: {:ok, String.t()} | :error
+  def from_body(body) when is_binary(body) and body != "" do
+    case from_json(body) do
+      {:ok, source} -> {:ok, source}
+      :error -> {:ok, @default_source}
+    end
+  end
+
+  def from_body(_body), do: :error
 
   @doc "The starter script for `body`, or `:error` when there is none."
   @spec from_json(binary() | nil) :: {:ok, String.t()} | :error
@@ -152,15 +181,19 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    locals <> "return " <> body <> "\n"
+    @decode <> locals_block(locals) <> "return json.encode(" <> body <> ")\n"
   end
 
   defp render({:map, fields}) do
     {body, _st} = map_call(fields, "payload", 0, new_state())
-    "return " <> body <> "\n"
+    @decode <> "\nreturn json.encode(" <> body <> ")\n"
   end
 
   defp render(:value), do: @default_source
+
+  # The locals after the decode line, then a blank line before `return`.
+  defp locals_block(""), do: "\n"
+  defp locals_block(locals), do: locals
 
   defp new_state, do: %{taken: @reserved, locals: []}
 

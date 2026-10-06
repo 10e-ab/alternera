@@ -23,9 +23,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
       it starts from the headers as the upstream sent them
       (`Proxy.OriginalResponse`) when a response step changed them;
     * **bodies** — per side, the recorded body before and after the body
-      phase (`Runner.run_body/3`) when a step asks for it, under the same
+      phase (`Runner.run_body/4`) when a step asks for it, under the same
       gate (`body_transformations_enabled`) and cap
-      (`body_inspect_max_bytes`) the codecs apply. A body the exchange did
+      (`body_inspect_max_bytes`) the codecs apply, with the content type
+      of the side's head after the head phase in the steps' context
+      (`content_type`). A content type a body step sets is the body's
+      `content_type_after`, and the head's after view carries it, so the
+      request or response shows it as a changed header. A body the exchange did
       not store, recorded only in part, stored still compressed, whose file
       cannot be read or lies outside the tenant's storage
       (`Proxy.RecordedBody`), or over the cap is reported as skipped with
@@ -67,6 +71,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
               after: binary(),
               outcomes: [Runner.outcome()],
               content_type: String.t() | nil,
+              content_type_after: String.t() | nil,
               changed?: boolean()
             }
 
@@ -110,6 +115,28 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     body_opts = body_options(tenant_id, opts)
 
+    response = response(prepared, exchange)
+    request_type = header(after_request.headers, "content-type")
+    response_type = response && header(response.after.headers, "content-type")
+
+    bodies = %{
+      request:
+        prepared
+        |> body(:request_body, request_body, request_type, body_opts)
+        |> with_content_type(request_type),
+      response:
+        prepared
+        |> body(:response_body, stored_body(exchange, :response), response_type, body_opts)
+        |> with_content_type(response_type)
+    }
+
+    # A body step that set the content type changes the head the message
+    # goes with, after the head phase.
+    after_request = %{
+      after_request
+      | headers: put_content_type(after_request.headers, new_content_type(bodies.request))
+    }
+
     before_view = request_view(request)
     after_view = request_view(after_request)
 
@@ -127,17 +154,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
       },
       directives: directives,
       request_outcomes: in_phase(request_outcomes, prepared.steps, :request),
-      response: response(prepared, exchange),
-      bodies: %{
-        request:
-          prepared
-          |> body(:request_body, request_body, body_opts)
-          |> with_content_type(Map.get(exchange, :request_content_type)),
-        response:
-          prepared
-          |> body(:response_body, stored_body(exchange, :response), body_opts)
-          |> with_content_type(Map.get(exchange, :response_content_type))
-      }
+      response: with_response_content_type(response, new_content_type(bodies.response)),
+      bodies: bodies
     }
   end
 
@@ -146,23 +164,47 @@ defmodule ReactiveProxy.Pipelines.Preview do
   body phase of `pipeline`'s steps leaves it, run as `run/3` runs it:
   the recorded body, decoded, through the enabled steps that ask for that
   phase, in order; a step that fails or skips leaves the body as it
-  stood. Without such a step, the recorded body. `{:error, reason}` when
-  there is no body to run on, it is over the cap, or body transformations
-  are off for the tenant (the steps would not run on traffic either).
-  Takes `run/3`'s options. The body is raw: never show it as it is.
+  stood. Without such a step, the recorded body. `{:ok, body,
+  content_type}`, the content type being the one the next step's context
+  would carry: the side's head after the head phase, or the one a body
+  step set. `{:error, reason}` when there is no body to run on, it is over
+  the cap, or body transformations are off for the tenant (the steps
+  would not run on traffic either). Takes `run/3`'s options. The body is
+  raw: never show it as it is.
   """
   @spec step_input(map(), map(), :request | :response, keyword()) ::
-          {:ok, binary()} | {:error, String.t()}
+          {:ok, binary(), String.t() | nil} | {:error, String.t()}
   def step_input(pipeline, exchange, side, opts \\ []) when side in [:request, :response] do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
     prepared = prepare(pipeline, tenant_id)
     phase = if side == :request, do: :request_body, else: :response_body
     stored = stored_body(exchange, side)
+    content_type = side_content_type(prepared, exchange, tenant_id, side)
 
-    case body(prepared, phase, stored, body_options(tenant_id, opts)) do
-      nil -> stored
-      {:skipped, reason} -> {:error, reason}
-      %{after: body} -> {:ok, body}
+    case body(prepared, phase, stored, content_type, body_options(tenant_id, opts)) do
+      nil ->
+        with {:ok, body} <- stored, do: {:ok, body, content_type}
+
+      {:skipped, reason} ->
+        {:error, reason}
+
+      %{after: body} = result ->
+        {:ok, body, new_content_type(result) || content_type}
+    end
+  end
+
+  # The content type a side's body phase starts from: the head after the
+  # head phase, as on traffic.
+  defp side_content_type(prepared, exchange, tenant_id, :request) do
+    request = request_from_exchange(exchange, tenant_id, stored_body(exchange, :request))
+    {after_request, _directives, _outcomes} = Runner.run_request(prepared, request)
+    header(after_request.headers, "content-type")
+  end
+
+  defp side_content_type(prepared, exchange, _tenant_id, :response) do
+    case response(prepared, exchange) do
+      nil -> nil
+      response -> header(response.after.headers, "content-type")
     end
   end
 
@@ -368,8 +410,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # -- bodies ---------------------------------------------------------------
 
-  # The recorded content type rides along so the editor can diff the body
-  # as JSON or text (`ResponseDiffer.diff_bodies/3`).
+  # The content type the body phase started from rides along so the editor
+  # can diff the body as JSON or text (`ResponseDiffer.diff_bodies/3`);
+  # `content_type_after` is the one a body step set (nil when none did).
   defp with_content_type(%{before: _} = result, content_type),
     do: Map.put(result, :content_type, content_type)
 
@@ -391,26 +434,76 @@ defmodule ReactiveProxy.Pipelines.Preview do
     }
   end
 
-  defp body(prepared, phase, stored, opts) do
+  # A header's value in a head's headers (a map or a list), whatever the
+  # case of its name.
+  defp header(headers, name) do
+    Enum.find_value(headers || %{}, fn {key, value} ->
+      if String.downcase(to_string(key)) == name, do: value
+    end)
+  end
+
+  # The content type a body step set, nil when none did.
+  defp new_content_type(%{content_type_after: value}), do: value
+  defp new_content_type(_result), do: nil
+
+  # `headers` (a map) with the content type a body step set, under the name
+  # the head already uses for it.
+  defp put_content_type(headers, nil), do: headers
+
+  defp put_content_type(headers, value) do
+    headers = headers || %{}
+
+    name =
+      Enum.find_value(Map.keys(headers), "content-type", fn key ->
+        if String.downcase(to_string(key)) == "content-type", do: key
+      end)
+
+    Map.put(headers, name, value)
+  end
+
+  defp with_response_content_type(nil, _value), do: nil
+  defp with_response_content_type(response, nil), do: response
+
+  defp with_response_content_type(response, value) do
+    after_response = %{response.after | headers: put_content_type(response.after.headers, value)}
+
+    %{
+      response
+      | after: after_response,
+        changed: %{
+          response.changed
+          | headers: DataMasker.changed_keys(response.before.headers, after_response.headers)
+        }
+    }
+  end
+
+  defp body(prepared, phase, stored, content_type, opts) do
     cond do
       not Runner.needs_phase?([prepared], phase) -> nil
       not opts.enabled? -> {:skipped, "body transformations are off for this tenant"}
-      true -> run_body(prepared, phase, stored, opts.cap)
+      true -> run_body(prepared, phase, stored, content_type, opts.cap)
     end
   end
 
-  defp run_body(_prepared, _phase, {:error, reason}, _cap), do: {:skipped, reason}
+  defp run_body(_prepared, _phase, {:error, reason}, _content_type, _cap),
+    do: {:skipped, reason}
 
-  defp run_body(_prepared, _phase, {:ok, body}, cap) when byte_size(body) > cap,
+  defp run_body(_prepared, _phase, {:ok, body}, _content_type, cap) when byte_size(body) > cap,
     do: {:skipped, "the recorded body is over the #{cap}-byte cap"}
 
-  defp run_body(prepared, phase, {:ok, body}, cap) do
-    case Runner.run_body([prepared], phase, body) do
-      {new_body, _outcomes} when byte_size(new_body) > cap ->
+  defp run_body(prepared, phase, {:ok, body}, content_type, cap) do
+    case Runner.run_body([prepared], phase, body, content_type) do
+      {new_body, _outcomes, _type} when byte_size(new_body) > cap ->
         {:skipped, "the rewritten body would be over the #{cap}-byte cap"}
 
-      {new_body, [outcomes]} ->
-        %{before: body, after: new_body, outcomes: outcomes, changed?: body != new_body}
+      {new_body, [outcomes], new_type} ->
+        %{
+          before: body,
+          after: new_body,
+          outcomes: outcomes,
+          changed?: body != new_body,
+          content_type_after: if(new_type != content_type, do: new_type)
+        }
     end
   end
 

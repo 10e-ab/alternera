@@ -13,7 +13,7 @@ the upstream's response on the way back. Each step is run by a
 **plugin**: **Rewrite** changes the head of the request or of the
 response (headers, and on the request path, query, host and protocol),
 **Transform** changes the body of the request or of the response,
-**Script** runs a Lua script on a JSON body, and **Configuration** replaces three tenant
+**Script** runs a Lua script on the body, and **Configuration** replaces three tenant
 settings for the matched requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
@@ -69,7 +69,7 @@ requests and changes nothing.
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
-| Script        | `script`        | Runs a Lua script on a JSON body and sends on what it returns | none |
+| Script        | `script`        | Runs a Lua script on the body as a string, JSON or any other, and sends on the string it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
 A plugin checks its settings on every save, in the editor, over the
@@ -385,14 +385,15 @@ are masked like any recorded body.
 
 ## The Script plugin
 
-A **Script** step hands a JSON body to a script in Lua and sends on what
-the script returns. It is for what Transform's actions cannot express:
-renaming and projecting fields, conditions, computed values, filtering,
-reshaping by data.
+A **Script** step hands the body of the request or of the response to a
+script in Lua as a string, and sends on the string the script returns.
+It is for what Transform's actions cannot express: renaming and
+projecting fields, conditions, computed values, filtering, reshaping by
+data, and edits to a body that is not JSON at all (text, a form, CSV).
 
 ```json
 {"plugin": "script", "settings": {"direction": "response", "language": "lua",
-  "source": "return map(payload.resultSet1, function(item)\n  return obj(\"code\", item.CompanyCode, \"price\", item.ItemListPrice)\nend)"}}
+  "source": "return string.upper(body)"}}
 ```
 
 `language` is `lua`, the only language today. The source is a Lua 5.3
@@ -401,9 +402,125 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
-The decoded body is the global `payload`; the chunk's return value,
-written as JSON, is the new body. A script that returns nothing (or
-`nil`) leaves the body as it was.
+A script is string in, string out. It gets two globals:
+
+| Global | What it holds |
+|--------|---------------|
+| `body` | The body as a Lua string: its bytes as they are, whatever the content type (Lua strings hold any bytes) |
+| `content_type` | The `Content-Type` header of the request or response, such as `text/csv; charset=utf-8`, or `nil` without one; after an earlier body step that set one, that one. Assigning to it changes nothing: return a second value instead |
+
+The body is the one the proxy holds for body steps: decompressed when it
+came compressed, and within the tenant's `body_inspect_max_bytes` (a
+larger body is not handed to the step at all). The proxy never decodes
+it for the script; a script that works on JSON decodes it itself.
+
+What the chunk returns is the new body:
+
+| Returned | Result |
+|----------|--------|
+| a string | the new body, byte for byte: nothing is quoted or encoded |
+| a string and a second string | the new body, and the message's new `Content-Type` |
+| nothing, or `nil` | the body as it was |
+| anything else (a table, a number, a boolean, `json.null`, a function) | the step fails: `script must return a string (use json.encode(...) for JSON) or nil; got a table`. The body goes on as it was |
+
+`return body` sends the body on unchanged. The proxy writes a new
+`Content-Length` for the new body, and compresses it again when the body
+came compressed. Without a second value the `Content-Type` header stays
+what it was, so a script that turns one format into another names the
+new one:
+
+```
+return json.encode(rows), "application/json"
+```
+
+The header is replaced where it stands, its name written as it was
+(`Content-Type`, `content-type`), and added when the message had none.
+The value must be one header value: not empty, at most 256 bytes, no
+line break, tab or other control character, no leading or trailing
+space. Anything else fails the step, as does a second value that is not
+a string or `nil`, or a content type returned with a `nil` body
+(`a content type needs a body string`); the message then goes on with
+its body and its `Content-Type` as they were. When several body steps
+set one, the last one wins, and each later step's `content_type` is the
+one set before it. On the request side the head is held until the body
+steps have run on every path, so the upstream always gets the new
+header. The exchange records the head as it was sent, with the
+`Content-Type` before the steps kept as the original, so
+[**Changes on this exchange**](#step-outcomes) shows it as a changed
+header; as with a [Rewrite](#the-rewrite-and-transform-plugins) step
+that sets the header, the recorded body is still the one that came in.
+
+A plain-text body made upper case:
+
+```
+return string.upper(body)
+```
+
+A form field changed in place (`string.gsub` returns the new string and
+a count; the parentheses keep the string only):
+
+```
+return (string.gsub(body, "qty=%d+", "qty=5"))
+```
+
+The second column of a CSV body doubled, line by line:
+
+```
+return (string.gsub(body, "([^,\n]*),(%d+)", function(name, n)
+  return name .. "," .. string.format("%d", tonumber(n) * 2)
+end))
+```
+
+A CSV body of `name,count` lines turned into JSON, with its new type
+(`tonumber` gives a float here, which JSON would write as `1.0`;
+`math.tointeger` makes it `1`):
+
+```
+local rows = {}
+string.gsub(body, "([^,\n]+),(%d+)", function(name, count)
+  rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
+end)
+return json.encode(rows), "application/json"
+```
+
+An XML body's `<price>` elements collected into JSON:
+
+```
+local prices = {}
+string.gsub(body, "<price>([^<]*)</price>", function(price)
+  prices[#prices + 1] = price
+end)
+return json.encode(obj("prices", prices)), "application/json"
+```
+
+### JSON in a script
+
+`json.decode(body)` turns a JSON body into Lua values, and
+`json.encode(value)` turns them back into the string to return. A
+weather response reduced to the temperature series, renamed:
+
+```
+local payload = json.decode(body)
+local hourly = payload.hourly or {}
+
+return json.encode(obj(
+  "latitude", payload.latitude,
+  "longitude", payload.longitude,
+  "times", hourly.time,
+  "temperatures", hourly["temperature_2m"]
+))
+```
+
+A body that is not JSON makes `json.decode` raise an error, which skips
+the step; test `content_type`, or call `json.decode` under `pcall`, when
+a step sees both kinds:
+
+```
+local ok, payload = pcall(json.decode, body)
+if not ok then return body end
+payload.seen = true
+return json.encode(payload)
+```
 
 | JSON | Lua |
 |------|-----|
@@ -414,10 +531,10 @@ written as JSON, is the new body. A script that returns nothing (or
 
 Reading a field that is not there gives `nil`, so `if item.discount then`
 works. `json.null` is a table, and so true in a condition: test for it
-with `item.x == json.null`. A JSON object keeps its key order through the
-script; keys the script adds come after the original ones. A table a
-script builds itself is an array when its keys are exactly 1..n and an
-object otherwise, and an empty one is an object.
+with `item.x == json.null`. An object `json.decode` builds keeps its key
+order through `json.encode`; keys the script adds come after the
+original ones. A table a script builds itself is an array when its keys
+are exactly 1..n and an object otherwise, and an empty one is an object.
 
 Plain Lua table constructors lose key order and drop keys whose value is
 `nil`. That is right for Lua and wrong for an API mapping, so the script
@@ -429,69 +546,85 @@ gets helpers:
 | `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `json.null` | JSON null |
-| `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
+| `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
 
 A mapping that turns each element of the `resultSet1` array into an
 object of three renamed fields, and makes that array the body:
 
 ```
-return map(payload.resultSet1, function(item)
+local payload = json.decode(body)
+
+return json.encode(map(payload.resultSet1, function(item)
   return obj(
     "company_code", item.CompanyCode,
     "item_number", item.ItemNumber,
     "list_price", item.ItemListPrice)
-end)
+end))
 ```
+
+### Limits and failures
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
 `loadfile`, `loadstring`, `dofile`, `print`, `debug`, `collectgarbage`
-and `string.dump`: it sees the body and nothing else, not the headers,
-the method, the path or the status. Each call starts from the prepared
-script, so a global one request sets is gone in the next. A call has
-limits:
+and `string.dump`: it sees the body and its content type and nothing
+else, not the other headers, the method, the path or the status, and
+the content type is the only header it can change. Each
+call starts from the prepared script, so a global one request sets is
+gone in the next. A call has limits:
 
 - **Time**: one second. A script still running then is stopped.
 - **Memory**: sixteen machine words per byte of the body, at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
   `json.encode`) that would build a string larger than a quarter of that
-  stops with an error before it starts.
+  stops with an error before it starts, and so does a returned string
+  that large. The body itself counts once against the limit, and the
+  string limit is at least 32 times the body, so `body` and a result
+  several times its size always fit.
 
-A script stopped by a limit, a runtime error (reported with its line,
-`error: line 3: …`), or a body that is not JSON leaves the body as it
-was; the [execution](#step-outcomes) records the reason (`timeout`,
-`memory_limit`, `not_json`, `no_result`, or the error) and the proxy's
-log names the tenant, the pipeline and the step, never the body. A
-result that cannot be written as JSON, such as a function, makes the
-step fail. When it ran, the step records its run time (`time_us`).
+A script stopped by a limit, or by a runtime error (reported with its
+line, `error: line 3: …`), leaves the body as it was; the
+[execution](#step-outcomes) records the reason (`timeout`,
+`memory_limit`, `no_result`, or the error) and the proxy's log names the
+tenant, the pipeline and the step, never the body. A result that is not
+a string or `nil` makes the step fail, with the message above. When it
+ran, the step records its run time (`time_us`).
+
+### Starter scripts
 
 When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
 against, a new Script step starts with a script generated from its
-input instead of `return payload`. The input is the body the step will
+input instead of `return body`. The input is the body the step will
 get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
-and neither does the script, so there is no input to build from). The
-script has an `obj(...)` per object, keys in the input's order, and a
-`map(...)` per array of objects, so that as written it returns its input
-unchanged and every field is there to rename, drop or compute. Only key
-names go into it, never values. A key that is not a Lua name is read
-with brackets (`payload["temperature 2m"]`), and each nested object is
-read once into a `local` with `or {}`, so a body without it gives nulls
-rather than an error. When the input is not JSON the step starts with
-`return payload`.
+and neither does the script, so there is no input to build from). For a
+JSON object or array the script decodes the body into a `local payload`,
+has an `obj(...)` per object, keys in the input's order, and a
+`map(...)` per array of objects, and returns it through `json.encode`,
+so that as written it returns its input unchanged and every field is
+there to rename, drop or compute. Only key names go into it, never
+values. A key that is not a Lua name is read with brackets
+(`payload["temperature 2m"]`), and each nested object is read once into
+a `local` with `or {}`, so a body without it gives nulls rather than an
+error. For any other input (text, a form, bytes that are not text, JSON
+with no object in it) the script is `return body`, which sends it on as
+it is, and so it is when there is no input body at all.
 
 **Generate from step input**, beside the language, builds that script
 again from the step's input as the steps before it are now; it asks
 first when the source holds something else, and says why under the
-button when there is no JSON input. Switching **Request body** and
+button when there is no input body (none recorded, empty, over the cap,
+or body transformations off). Switching **Request body** and
 **Response body** swaps the generated script for the other side's (or
-`return payload`, when that input is not JSON) as long as you have not
+`return body`, when that side has no body) as long as you have not
 edited it; an edited source stays.
 
-A Script step costs about twice what decoding and writing the JSON
-costs, most of it moving the data into Lua and back, so prefer a
-Transform step where its actions are enough.
+On a JSON body a Script step that decodes and encodes it costs about
+twice what decoding and writing the JSON costs, most of it moving the
+data into Lua and back, so prefer a Transform step where its actions
+are enough. A script that works on `body` as a string pays for no
+decoding.
 
 ## The Configuration plugin [pro]
 
@@ -865,7 +998,7 @@ appends a step with empty settings: a Rewrite step on the request, a
 Transform or Script step on the response when the pipeline was made
 from an exchange without a request body and on the request otherwise,
 and a Script step with a script that returns the body as it is
-([generated from its input](#the-script-plugin) when that is JSON). Each step is headed with its position, its [step id](#step-ids)
+([generated from its input](#the-script-plugin) when it has one). Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
 for a Rewrite, Transform or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up

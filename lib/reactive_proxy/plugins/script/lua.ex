@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @moduledoc """
   The Lua side of the Script plugin, on Luerl (Lua 5.3 in pure Erlang):
   the prepared state a script runs in, the helpers it gets, and the
-  conversion of JSON into Lua values and back.
+  conversion of JSON into Lua values and back behind `json.decode` and
+  `json.encode`.
 
   ## The prepared state
 
@@ -13,6 +14,16 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   leaves behind is dropped with the process that ran it: a global one call
   sets is gone for the next, and one tenant's data is never in another's
   state.
+
+  ## What a call gets and gives back
+
+  `run/4` sets two globals before the chunk runs: `body`, the body as a
+  Lua string (Luerl strings are Erlang binaries, so any bytes go through
+  unchanged), and `content_type`, the body's `Content-Type` header value,
+  or nil. The chunk must return a string, the new body byte for byte, or
+  nothing; a second value, a string, is the message's new `Content-Type`
+  (`return json.encode(v), "application/json"`). The body is never decoded for the script: JSON is the
+  script's own business, through `json.decode` and `json.encode`.
 
   ## JSON in Lua
 
@@ -25,7 +36,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   The metatables mark what a table was, so `{}` and `[]` survive the round
   trip. Key order is not kept by Lua tables, so the order of every object
-  this module builds (from the body, from `json.decode`, from `obj`) is
+  this module builds (from `json.decode`, from `obj`) is
   kept beside the state (`:luerl.put_private/3`, keyed by the table) and
   written back first; keys a script adds come after, in Luerl's order. A
   key that appears twice in a JSON object keeps its first value. Luerl
@@ -164,30 +175,34 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   @doc """
-  Runs a prepared script on a decoded JSON body, building no string larger
-  than `max_string_bytes` (`Script.Limits`). `{:ok, json_binary}`;
-  `{:skip, :not_json}` for a body that is not JSON; `{:skip, :no_result}`
-  when the script returns nothing or nil; `:memory_limit` when the result
-  would be larger than the cap; `{:error, {:lua, message}}` for an error
-  in the script, with its line; `{:error, {:result, message}}` when what it
-  returned cannot be written as JSON.
+  Runs a prepared script on a body, building no string larger than
+  `max_string_bytes` (`Script.Limits`). The script gets two globals:
+  `body`, the body as a Lua string (bytes, whatever they hold), and
+  `content_type`, the body's `Content-Type` value or nil. The body is
+  never decoded here; a script that wants JSON calls `json.decode(body)`.
+
+  `{:ok, binary, content_type}`: the string the script returned, as it is,
+  and its second value, a new `Content-Type` (a string), or nil when it
+  returned none; `{:skip, :no_result}` when it returned nothing or nil;
+  `:memory_limit` when the string is larger than the cap;
+  `{:error, {:lua, message}}` for an error in the script, with its line;
+  `{:error, {:result, message}}` when it returned anything else as the
+  body (a table, a number, a boolean, `json.null`, a function), a second
+  value that is neither a string nor nil, or a content type without a
+  body. Whether the content type is a valid header value is the runner's
+  check (`ReactiveProxy.Plugin.check_content_type/1`).
   """
-  @spec run(prepared(), binary(), pos_integer()) ::
-          {:ok, binary()}
-          | {:skip, :not_json | :no_result}
+  @spec run(prepared(), binary(), String.t() | nil, pos_integer()) ::
+          {:ok, binary(), String.t() | nil}
+          | {:skip, :no_result}
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
-  def run(%{state: st, chunk: chunk, markers: markers}, body, max_string_bytes) do
-    case JsonPath.decode(body) do
-      {:ok, json} ->
-        st = Limits.put_cap(st, max_string_bytes)
-        {payload, st} = to_lua(json, st, markers)
-        {:ok, st} = :luerl.set_table_keys(["payload"], payload, st)
-        call(chunk, st, markers)
-
-      {:error, _reason} ->
-        {:skip, :not_json}
-    end
+  def run(%{state: st, chunk: chunk, markers: markers}, body, content_type, max_string_bytes)
+      when is_binary(body) and (is_binary(content_type) or is_nil(content_type)) do
+    st = Limits.put_cap(st, max_string_bytes)
+    {:ok, st} = :luerl.set_table_keys(["body"], body, st)
+    {:ok, st} = :luerl.set_table_keys(["content_type"], content_type, st)
+    call(chunk, st, markers)
   end
 
   defp call(chunk, st, markers) do
@@ -195,29 +210,67 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:ok, [], _st} ->
         {:skip, :no_result}
 
-      {:ok, [nil | _rest], _st} ->
+      {:ok, [nil], _st} ->
         {:skip, :no_result}
 
-      {:ok, [value | _rest], st} ->
-        encode_result(value, st, markers)
+      {:ok, [nil, nil | _rest], _st} ->
+        {:skip, :no_result}
+
+      {:ok, [nil, _content_type | _rest], _st} ->
+        {:error,
+         {:result,
+          "a content type needs a body string: the script returned nil and a content type"}}
+
+      {:ok, [value], st} ->
+        result(value, nil, st, markers)
+
+      {:ok, [value, content_type | _rest], st} ->
+        result(value, content_type, st, markers)
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
   end
 
-  defp encode_result(value, st, markers) do
-    iodata = value |> from_lua(st, markers, Limits.cap(st)) |> Jason.encode_to_iodata!()
-
-    case Limits.check(:erlang.iolist_size(iodata), st) do
-      :ok -> {:ok, IO.iodata_to_binary(iodata)}
+  # The body is the string as it is: its bytes, no JSON quoting. Anything
+  # else is refused, not written as JSON for the script. The second value
+  # is a string or nil.
+  defp result(value, content_type, st, _markers)
+       when is_binary(value) and (is_binary(content_type) or is_nil(content_type)) do
+    case Limits.check(byte_size(value), st) do
+      :ok -> {:ok, value, content_type}
       {:error, _message} -> :memory_limit
     end
-  rescue
-    error -> {:error, {:result, Exception.message(error)}}
-  catch
-    {:too_large, _cap} -> :memory_limit
   end
+
+  defp result(value, content_type, _st, markers) when is_binary(value) do
+    {:error,
+     {:result,
+      "the content type (the second value) must be a string or nil; got " <>
+        result_kind(content_type, markers)}}
+  end
+
+  defp result(value, _content_type, _st, markers) do
+    {:error,
+     {:result,
+      "script must return a string (use json.encode(...) for JSON) or nil; got " <>
+        result_kind(value, markers)}}
+  end
+
+  defp result_kind(null, %{null: null}), do: "json.null"
+  defp result_kind({:tref, _index}, _markers), do: "a table"
+  defp result_kind(value, _markers) when is_number(value), do: "a number"
+  defp result_kind(value, _markers) when is_boolean(value), do: "a boolean"
+
+  defp result_kind(value, _markers) when is_tuple(value) do
+    case elem(value, 0) do
+      kind when kind in [:funref, :erl_func, :erl_mfa] -> "a function"
+      :usdref -> "userdata"
+      _other -> "a value of another type"
+    end
+  end
+
+  defp result_kind(_value, _markers), do: "a value of another type"
 
   ## Errors
 

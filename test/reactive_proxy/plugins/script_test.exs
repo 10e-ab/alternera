@@ -1,7 +1,10 @@
 defmodule ReactiveProxy.Plugins.ScriptTest do
   @moduledoc """
-  The Script plugin: settings, the JSON ↔ Lua mapping (each row of the
-  table in `Script.Lua` round-trips), the helpers, errors with their line,
+  The Script plugin: settings, the inputs (`body`, `content_type`, no
+  `payload`), the result (a string as it is, nil for no change, anything
+  else the step's failure), the JSON ↔ Lua mapping behind `json.decode`
+  and `json.encode` (each row of the table in `Script.Lua` round-trips),
+  the helpers, errors with their line,
   and the sandbox — the removed globals, the time limit, the memory limit
   and the size guards, no state carried from one call to the next, the
   prepared-state cache, and many calls at once.
@@ -35,12 +38,17 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
   defp run(source, body \\ "{}", limits \\ []),
     do: Script.run(body, init!(source), @context, limits)
 
-  # The new body, decoded, so assertions read as JSON.
+  # The new body the script returns.
   defp result(source, body \\ "{}") do
     assert {:ok, out, %{time_us: time}} = run(source, body)
     assert is_integer(time) and time >= 0
     out
   end
+
+  # The JSON form a script takes, spelled out: decode the body into the
+  # local `payload`, encode `expression` as the new body.
+  defp encode(expression, body \\ "{}"),
+    do: result("local payload = json.decode(body)\nreturn json.encode(#{expression})", body)
 
   describe "settings" do
     test "is registered under the id script, free" do
@@ -49,7 +57,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "prepare into plain data: direction, source and its hash" do
-      source = "return payload"
+      source = "return body"
       opts = init!(source, "request")
 
       assert opts == %{
@@ -112,7 +120,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                  Script.init(%{
                    "direction" => direction,
                    "language" => language,
-                   "source" => "return payload"
+                   "source" => "return body"
                  })
       end
 
@@ -128,18 +136,193 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
   end
 
-  describe "JSON in Lua and back" do
-    test "return payload round-trips the body, key order and all" do
+  describe "inputs and results" do
+    test "body is the body as a string, JSON or not" do
+      assert result("return body", "plain text") == "plain text"
+      assert result("return string.upper(body)", "plain text") == "PLAIN TEXT"
+      assert result("return body", ~s({"a": 1})) == ~s({"a": 1})
+      assert result("return tostring(#body)", "") == "0"
+    end
+
+    test "a returned string is sent byte for byte, never quoted or re-encoded" do
+      assert result("return 'text'") == "text"
+      assert result("return 'åäö ✓'") == "åäö ✓"
+      assert result(~s|return '{"b":2,  "a":1}'|) == ~s({"b":2,  "a":1})
+      assert result("return ''") == ""
+
+      # A JSON body passed through as a string keeps its spacing; decoded
+      # and encoded it is written again.
+      body = ~s({ "z" : 1,\n  "a" : [ 1, 2 ] })
+      assert result("return body", body) == body
+      assert encode("payload", body) == ~s({"z":1,"a":[1,2]})
+    end
+
+    test "bytes that are not UTF-8 round-trip unchanged" do
+      bytes = <<0, 1, 2, 255, 254, 0xC3, 0x28, ?a, 0>>
+      assert result("return body", bytes) == bytes
+      assert result("return body .. '!'", bytes) == bytes <> "!"
+      assert result("return tostring(#body)", bytes) == "#{byte_size(bytes)}"
+      assert result("return tostring(string.byte(body, 4))", bytes) == "255"
+    end
+
+    test "there is no payload global: the body is never decoded for the script" do
+      assert result("return tostring(payload == nil)", ~s({"a": 1})) == "true"
+      assert result("return tostring(rawget(_G, 'payload') == nil)", ~s({"a": 1})) == "true"
+      # A body that is not JSON runs like any other.
+      assert result("return body", "<xml/>") == "<xml/>"
+    end
+
+    test "a text body can be turned into JSON, and JSON into text" do
+      assert result("return json.encode(obj('length', #body))", "abc") == ~s({"length":3})
+      assert result("return json.decode(body).name", ~s({"name": "Ada"})) == "Ada"
+    end
+
+    test "a form body is edited as text" do
+      source = ~s{return (string.gsub(body, "qty=%d+", "qty=5"))}
+      assert result(source, "sku=a&qty=2&note=x") == "sku=a&qty=5&note=x"
+    end
+
+    test "a CSV body is edited line by line" do
+      source = ~S"""
+      return (string.gsub(body, "([^,\n]*),(%d+)", function(name, n)
+        return name .. "," .. string.format("%d", tonumber(n) * 2)
+      end))
+      """
+
+      assert result(source, "name,n\na,1\nb,2\n") == "name,n\na,2\nb,4\n"
+    end
+
+    test "content_type is the context's Content-Type, or nil" do
+      opts = init!("return json.encode(arr(content_type == nil, content_type))")
+
+      context = Map.put(@context, :content_type, "text/csv; charset=utf-8")
+      assert {:ok, ~s([false,"text/csv; charset=utf-8"]), _} = Script.run("x", opts, context)
+      assert {:ok, ~s([true,null]), _} = Script.run("x", opts, @context)
+
+      assert {:ok, ~s([true,null]), _} =
+               Script.run("x", opts, Map.put(@context, :content_type, nil))
+    end
+
+    test "changing content_type in the script changes only the script's variable" do
+      opts = init!("content_type = 'application/json'; return content_type")
+      context = Map.put(@context, :content_type, "text/plain")
+      assert {:ok, "application/json", _} = Script.run("x", opts, context)
+      assert context.content_type == "text/plain"
+    end
+
+    test "nothing or nil leaves any body unchanged" do
+      assert {:skip, :no_result} = run("local x = 1")
+      assert {:skip, :no_result} = run("return nil", "plain text")
+      assert {:skip, :no_result} = run("local x = #body", <<255, 0>>)
+    end
+
+    test "any other result is the step's failure, with what it was" do
+      for {source, kind} <- [
+            {"return {}", "a table"},
+            {"return json.decode(body)", "a table"},
+            {"return obj('a', 1)", "a table"},
+            {"return 42", "a number"},
+            {"return 1.5", "a number"},
+            {"return true", "a boolean"},
+            {"return json.null", "json.null"},
+            {"return function() end", "a function"},
+            {"return string.upper", "a function"}
+          ] do
+        assert_raise ArgumentError,
+                     "script must return a string (use json.encode(...) for JSON) or nil; " <>
+                       "got #{kind}",
+                     fn -> run(source) end
+      end
+    end
+
+    test "a second value sets the content type" do
+      assert {:ok, "{}", %{time_us: _, content_type: "application/json"},
+              %{content_type: "application/json"}} =
+               Script.run("a=1", init!(~s|return "{}", "application/json"|), @context)
+
+      # nil, or no second value: no change, the three-element result.
+      assert {:ok, "x", %{time_us: _} = summary} =
+               Script.run("x", init!("return body, nil"), @context)
+
+      refute Map.has_key?(summary, :content_type)
+    end
+
+    test "the guide's CSV and XML to JSON examples" do
+      csv = ~S"""
+      local rows = {}
+      string.gsub(body, "([^,\n]+),(%d+)", function(name, count)
+        rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
+      end)
+      return json.encode(rows), "application/json"
+      """
+
+      assert {:ok, ~s([{"name":"a","count":1},{"name":"b","count":22}]), _summary,
+              %{content_type: "application/json"}} =
+               Script.run("a,1\nb,22\n", init!(csv), @context)
+
+      xml = ~S"""
+      local prices = {}
+      string.gsub(body, "<price>([^<]*)</price>", function(price)
+        prices[#prices + 1] = price
+      end)
+      return json.encode(obj("prices", prices)), "application/json"
+      """
+
+      assert {:ok, ~s({"prices":["1.50","2"]}), _summary, %{content_type: "application/json"}} =
+               Script.run("<r><price>1.50</price><price>2</price></r>", init!(xml), @context)
+    end
+
+    test "a content type without a body, or that is not a string, fails the step" do
+      assert_raise ArgumentError,
+                   "a content type needs a body string: the script returned nil and a content type",
+                   fn -> run(~s|return nil, "text/plain"|) end
+
+      for {source, kind} <- [
+            {"return body, 5", "a number"},
+            {"return body, {}", "a table"},
+            {"return body, true", "a boolean"},
+            {"return body, json.null", "json.null"}
+          ] do
+        assert_raise ArgumentError,
+                     "the content type (the second value) must be a string or nil; got #{kind}",
+                     fn -> run(source) end
+      end
+
+      # A table body with a content type is a body failure first.
+      assert_raise ArgumentError, ~r/script must return a string/, fn ->
+        run(~s|return {}, "application/json"|)
+      end
+    end
+
+    test "a string result over the cap is refused" do
+      # 3 MiB against a 2 MiB cap (a quarter of 8 MiB).
+      source = "local s = string.rep('x', 2^20) return s .. s .. s"
+
+      assert {:skip, :memory_limit} =
+               capture(fn -> run(source, "{}", max_heap_words: 1024 * 1024) end)
+    end
+
+    test "a body as large as the cap allows is usable as a string" do
+      # 2 MiB of text, the heap limit at its floor: body and a copy of it
+      # are far under the string cap (a quarter of the heap limit).
+      body = String.duplicate("abcdefgh", 256 * 1024)
+      assert result("return body .. body", body) == body <> body
+      assert result("return string.upper(body)", body) == String.upcase(body)
+    end
+  end
+
+  describe "JSON in Lua and back (json.decode, json.encode)" do
+    test "decode then encode round-trips the body, key order and all" do
       body =
         ~s({"z":1,"a":{"y":[],"b":{},"c":[{"k":null}]},"m":-9223372036854775808,) <>
           ~s("M":9223372036854775807,"f":1.5,"e":1.0e300,"s":"åäö – ✓ 😀","t":true,"F":false})
 
-      assert result("return payload", body) == body
+      assert result("return json.encode(json.decode(body))", body) == body
     end
 
     test "objects, arrays and null have their Lua shapes" do
-      source = """
-      return arr(
+      expression = """
+      arr(
         type(payload.o), getmetatable(payload.o) == json.object,
         type(payload.a), getmetatable(payload.a) == json.array, #payload.a,
         payload.n == json.null, payload.n ~= nil, payload.missing == nil,
@@ -148,66 +331,101 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       body = ~s({"o": {}, "a": [1, 2, 3], "n": null, "i": 7, "f": 7.5})
 
-      assert result(source, body) ==
+      assert encode(expression, body) ==
                ~s(["table",true,"table",true,3,true,true,true,"integer","float","null"])
     end
 
-    test "{} and [] keep their kind, inside and outside the payload" do
-      assert result("return payload", ~s({"a":{},"b":[]})) == ~s({"a":{},"b":[]})
-      assert result("return {}") == "{}"
-      assert result("return arr()") == "[]"
-      assert result("return setmetatable({}, json.array)") == "[]"
-      assert result("return {payload.a, payload.b}", ~s({"a":{},"b":[]})) == "[{},[]]"
+    test "{} and [] keep their kind, inside and outside the decoded body" do
+      assert encode("payload", ~s({"a":{},"b":[]})) == ~s({"a":{},"b":[]})
+      assert encode("{}") == "{}"
+      assert encode("arr()") == "[]"
+      assert encode("setmetatable({}, json.array)") == "[]"
+      assert encode("{payload.a, payload.b}", ~s({"a":{},"b":[]})) == "[{},[]]"
     end
 
     test "plain tables: 1..n is an array, anything else an object" do
-      assert result("return {1, 2, 3}") == "[1,2,3]"
-      assert result("return {[1] = 'a', [3] = 'c'}") == ~s({"1":"a","3":"c"})
-      assert result("return {a = 1}") == ~s({"a":1})
-      assert result("return {1, x = 2}") == ~s({"1":1,"x":2})
+      assert encode("{1, 2, 3}") == "[1,2,3]"
+      assert encode("{[1] = 'a', [3] = 'c'}") == ~s({"1":"a","3":"c"})
+      assert encode("{a = 1}") == ~s({"a":1})
+      assert encode("{1, x = 2}") == ~s({"1":1,"x":2})
     end
 
     test "keys a script adds come after the body's own" do
-      assert result("payload.new = 1; payload.a = nil; return payload", ~s({"c":1,"a":2,"b":3})) ==
-               ~s({"c":1,"b":3,"new":1})
+      source = """
+      local payload = json.decode(body)
+      payload.new = 1
+      payload.a = nil
+      return json.encode(payload)
+      """
+
+      assert result(source, ~s({"c":1,"a":2,"b":3})) == ~s({"c":1,"b":3,"new":1})
     end
 
     test "64-bit integers, floats and unicode strings" do
-      assert result("return 9007199254740993") == "9007199254740993"
-      assert result("return math.maxinteger") == "9223372036854775807"
-      assert result("return math.mininteger") == "-9223372036854775808"
-      assert result("return 0.1 + 0.2") == "0.30000000000000004"
-      assert result("return 7 // 2") == "3"
-      assert result("return 'åäö ✓'") == ~s("åäö ✓")
-      assert result("return payload.s .. '!'", ~s({"s": "日本"})) == ~s("日本!")
-
-      assert result("return payload.big + 1", ~s({"big": 9223372036854775806})) ==
-               "9223372036854775807"
+      assert encode("9007199254740993") == "9007199254740993"
+      assert encode("math.maxinteger") == "9223372036854775807"
+      assert encode("math.mininteger") == "-9223372036854775808"
+      assert encode("0.1 + 0.2") == "0.30000000000000004"
+      assert encode("7 // 2") == "3"
+      assert encode("'åäö ✓'") == ~s("åäö ✓")
+      assert encode("payload.s .. '!'", ~s({"s": "日本"})) == ~s("日本!")
+      assert encode("payload.big + 1", ~s({"big": 9223372036854775806})) == "9223372036854775807"
     end
 
-    test "strings, numbers and booleans are results too" do
-      assert result("return 'text'") == ~s("text")
-      assert result("return 42") == "42"
-      assert result("return false") == "false"
-      assert result("return json.null") == "null"
+    test "json.encode writes scalars and null as JSON" do
+      assert encode("42") == "42"
+      assert encode("false") == "false"
+      assert encode("json.null") == "null"
+      assert encode("'text'") == ~s("text")
+    end
+
+    test "the guide's examples: a weather reduction, and pcall around json.decode" do
+      weather = """
+      local payload = json.decode(body)
+      local hourly = payload.hourly or {}
+
+      return json.encode(obj(
+        "latitude", payload.latitude,
+        "longitude", payload.longitude,
+        "times", hourly.time,
+        "temperatures", hourly["temperature_2m"]
+      ))
+      """
+
+      body =
+        ~s({"latitude": 59.3, "longitude": 18.1, "hourly": ) <>
+          ~s({"time": ["t0", "t1"], "temperature_2m": [1.5, 2]}})
+
+      assert result(weather, body) ==
+               ~s({"latitude":59.3,"longitude":18.1,"times":["t0","t1"],"temperatures":[1.5,2]})
+
+      either = """
+      local ok, payload = pcall(json.decode, body)
+      if not ok then return body end
+      payload.seen = true
+      return json.encode(payload)
+      """
+
+      assert result(either, ~s({"a":1})) == ~s({"a":1,"seen":true})
+      assert result(either, "plain text") == "plain text"
     end
 
     test "a JSON object with a key twice keeps its first value" do
-      assert result("return payload.a", ~s({"a": 1, "a": 2})) == "1"
+      assert encode("payload.a", ~s({"a": 1, "a": 2})) == "1"
     end
   end
 
   describe "helpers" do
     test "obj keeps argument order and a nil value as null, trailing nils included" do
-      assert result(~s{return obj("b", 1, "a", nil, "c", 3)}) == ~s({"b":1,"a":null,"c":3})
-      assert result(~s{return obj("a", 1, "b", nil, "c", nil)}) == ~s({"a":1,"b":null,"c":null})
-      assert result(~s{local x return obj("only", x)}) == ~s({"only":null})
-      assert result("return obj()") == "{}"
-      assert result(~s{return obj(1, "one")}) == ~s({"1":"one"})
+      assert encode(~s{obj("b", 1, "a", nil, "c", 3)}) == ~s({"b":1,"a":null,"c":3})
+      assert encode(~s{obj("a", 1, "b", nil, "c", nil)}) == ~s({"a":1,"b":null,"c":null})
+      assert result(~s{local x return json.encode(obj("only", x))}) == ~s({"only":null})
+      assert encode("obj()") == "{}"
+      assert encode(~s{obj(1, "one")}) == ~s({"1":"one"})
     end
 
     test "obj with a missing source field keeps the key, as Map does" do
-      assert result(~s{return obj("id", payload.Id, "name", payload.Name)}, ~s({"Id": 1})) ==
+      assert encode(~s{obj("id", payload.Id, "name", payload.Name)}, ~s({"Id": 1})) ==
                ~s({"id":1,"name":null})
     end
 
@@ -220,24 +438,24 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "arr builds an array, nil as null, trailing nils included" do
-      assert result("return arr(1, 'two', 3.5)") == ~s([1,"two",3.5])
-      assert result("return arr(1, nil, nil)") == "[1,null,null]"
-      assert result("return arr(nil)") == "[null]"
+      assert encode("arr(1, 'two', 3.5)") == ~s([1,"two",3.5])
+      assert encode("arr(1, nil, nil)") == "[1,null,null]"
+      assert encode("arr(nil)") == "[null]"
     end
 
     test "map calls fn with element and index, and drops nil results" do
-      source = """
-      return map(payload, function(x, i)
+      expression = """
+      map(payload, function(x, i)
         if x % 2 == 0 then return nil end
         return obj("x", x, "i", i)
       end)
       """
 
-      assert result(source, "[1, 2, 3, 4, 5]") ==
+      assert encode(expression, "[1, 2, 3, 4, 5]") ==
                ~s([{"x":1,"i":1},{"x":3,"i":3},{"x":5,"i":5}])
 
-      assert result("return map(payload, function(x) return nil end)", "[1, 2]") == "[]"
-      assert result("return map(payload, function(x) return x end)", "[]") == "[]"
+      assert encode("map(payload, function(x) return nil end)", "[1, 2]") == "[]"
+      assert encode("map(payload, function(x) return x end)", "[]") == "[]"
     end
 
     test "map refuses what is not a table and a function" do
@@ -248,13 +466,14 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "json.decode and json.encode, for string fields holding JSON" do
       body = ~s({"inner": "{\\"b\\": [1, {}], \\"a\\": null}"})
 
-      assert result("return json.decode(payload.inner)", body) == ~s({"b":[1,{}],"a":null})
-
-      assert result("return json.encode(payload)", ~s({"z":1,"a":[]})) ==
-               ~s("{\\"z\\":1,\\"a\\":[]}")
+      assert encode("json.decode(payload.inner)", body) == ~s({"b":[1,{}],"a":null})
+      assert encode("arr(json.encode(payload))", ~s({"a":[]})) == ~s(["{\\"a\\":[]}"])
 
       assert {:skip, "error: line 1: json.decode: " <> _} =
                capture(fn -> run("return json.decode('{nope')") end)
+
+      assert {:skip, "error: line 1: json.decode: " <> _} =
+               capture(fn -> run("return json.encode(json.decode(body))", "<xml/>") end)
     end
   end
 
@@ -268,31 +487,21 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "error() inside a function names the function's line" do
       source =
-        "local function check(x)\n  if not x then\n    error('no x')\n  end\nend\ncheck(payload.x)"
+        "local function check(x)\n  if not x then\n    error('no x')\n  end\nend\ncheck(nil)"
 
       assert {:skip, "error: line 3: no x"} = capture(fn -> run(source) end)
     end
 
-    test "a body that is not JSON skips before the script runs" do
-      assert {:skip, :not_json} = run("error('never')", "<xml/>")
-    end
+    test "a table json.encode cannot write is an error in the script" do
+      for {expression, message} <- [
+            {"{f = function() end}", "a function cannot be written as JSON"},
+            {"(function() local t = {} t.self = t return t end)()", "nesting deeper than 512"},
+            {"{[true] = 1}", "boolean cannot be a JSON object key"}
+          ] do
+        assert {:skip, "error: line 1: json.encode: " <> got} =
+                 capture(fn -> run("return json.encode(#{expression})") end)
 
-    test "a script that returns nothing leaves the body as it was" do
-      assert {:skip, :no_result} = run("local x = 1")
-      assert {:skip, :no_result} = run("return nil")
-    end
-
-    test "a result that cannot be JSON is the step's failure" do
-      assert_raise ArgumentError, ~r/a function cannot be written as JSON/, fn ->
-        run("return {f = function() end}")
-      end
-
-      assert_raise ArgumentError, ~r/nesting deeper than 512 levels/, fn ->
-        run("local t = {} t.self = t return t")
-      end
-
-      assert_raise ArgumentError, ~r/boolean cannot be a JSON object key/, fn ->
-        run("return {[true] = 1}")
+        assert got =~ message
       end
     end
   end
@@ -301,15 +510,17 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "the removed globals are nil" do
       for path <- Lua.removed_globals() do
         expression = Enum.join(path, ".")
-        assert result("return #{expression} == nil") == "true", "#{expression} is not nil"
+
+        assert result("return tostring(#{expression} == nil)") == "true",
+               "#{expression} is not nil"
       end
 
-      assert result(~s{return ("x").dump == nil}) == "true"
-      assert result("return _G.os == nil and rawget(_G, 'print') == nil") == "true"
+      assert result(~s{return tostring(("x").dump == nil)}) == "true"
+      assert result("return tostring(_G.os == nil and rawget(_G, 'print') == nil)") == "true"
     end
 
     test "what is left is the safe library" do
-      assert result("return arr(string.upper('a'), math.floor(2.5), table.concat({1, 2}, '-'))") ==
+      assert encode("arr(string.upper('a'), math.floor(2.5), table.concat({1, 2}, '-'))") ==
                ~s(["A",2,"1-2"])
     end
 
@@ -360,22 +571,17 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       end
 
       # Below the cap they work as Lua's own.
-      assert result("return string.rep('ab', 3, ',')") == ~s("ab,ab,ab")
-      assert result("return (string.gsub('hello', 'l', {l = 'L'}))") == ~s("heLLo")
-      assert result("return (string.gsub('abc', '%w', '%0%0'))") == ~s("aabbcc")
-      assert result("return string.format('%s=%d', 'a', 1)") == ~s("a=1")
-    end
-
-    test "a result that repeats one long string past the cap is refused" do
-      source =
-        "local s = string.rep('x', 2^20) local t = {} for i = 1, 100 do t[i] = s end return t"
-
-      assert {:skip, :memory_limit} =
-               capture(fn -> run(source, "{}", max_heap_words: 4 * 1024 * 1024) end)
+      assert result("return string.rep('ab', 3, ',')") == "ab,ab,ab"
+      assert result("return (string.gsub('hello', 'l', {l = 'L'}))") == "heLLo"
+      assert result("return (string.gsub('abc', '%w', '%0%0'))") == "aabbcc"
+      assert result("return string.format('%s=%d', 'a', 1)") == "a=1"
     end
 
     test "a global one call sets is gone in the next" do
-      source = "counter = (counter or 0) + 1\nseen = seen or payload.v\nreturn arr(counter, seen)"
+      source =
+        "counter = (counter or 0) + 1\nseen = seen or json.decode(body).v\n" <>
+          "return json.encode(arr(counter, seen))"
+
       opts = init!(source)
 
       for v <- ["first", "second"] do
@@ -387,18 +593,20 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "a script cannot change what the next call's helpers or library do" do
       opts =
         init!("""
-        if payload.poison then string.upper = nil; obj = nil; return 'poisoned' end
-        return obj('upper', string.upper('a'))
+        if json.decode(body).poison then string.upper = nil; obj = nil; return 'poisoned' end
+        return json.encode(obj('upper', string.upper('a')))
         """)
 
-      assert {:ok, ~s("poisoned"), _} = Script.response_body(~s({"poison": true}), opts, @context)
+      assert {:ok, "poisoned", _} = Script.response_body(~s({"poison": true}), opts, @context)
       assert {:ok, ~s({"upper":"A"}), _} = Script.response_body(~s({}), opts, @context)
     end
 
     test "many calls at once each get their own answer" do
       opts =
         init!(
-          "return map(payload.items, function(x) return obj('n', x * 2, 'who', payload.who) end)"
+          "local payload = json.decode(body)\n" <>
+            "return json.encode(map(payload.items, function(x) " <>
+            "return obj('n', x * 2, 'who', payload.who) end))"
         )
 
       results =
@@ -437,30 +645,30 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     defp sandbox(source, body, cache),
-      do: Sandbox.run(source, Settings.hash(source), body, cache: cache)
+      do: Sandbox.run(source, Settings.hash(source), body, nil, cache: cache)
 
     test "a script is prepared once and its state reused", %{cache: cache} do
       source = "return 'prepared'"
       hash = Settings.hash(source)
 
-      assert {:ok, ~s("prepared")} = sandbox(source, "{}", cache)
+      assert {:ok, "prepared", nil} = sandbox(source, "{}", cache)
       assert Cache.hashes(cache) == [hash]
 
       # Swap the cached state for another script's: the next call runs the
       # cached one, so it is not prepared again.
       {:ok, other} = Lua.prepare("return 'from the cache'")
       :ets.insert(cache, {hash, other, System.monotonic_time()})
-      assert {:ok, ~s("from the cache")} = sandbox(source, "{}", cache)
+      assert {:ok, "from the cache", nil} = sandbox(source, "{}", cache)
     end
 
     test "the least recently used entries are evicted above the bound", %{cache: cache} do
-      [a, b, c] = for n <- 1..3, do: "return #{n}"
+      [a, b, c] = for n <- 1..3, do: "return '#{n}'"
 
-      assert {:ok, "1"} = sandbox(a, "{}", cache)
-      assert {:ok, "2"} = sandbox(b, "{}", cache)
+      assert {:ok, "1", nil} = sandbox(a, "{}", cache)
+      assert {:ok, "2", nil} = sandbox(b, "{}", cache)
       # Use a again, so b is now the least recently used.
-      assert {:ok, "1"} = sandbox(a, "{}", cache)
-      assert {:ok, "3"} = sandbox(c, "{}", cache)
+      assert {:ok, "1", nil} = sandbox(a, "{}", cache)
+      assert {:ok, "3", nil} = sandbox(c, "{}", cache)
       _ = :sys.get_state(cache)
 
       hashes = Cache.hashes(cache)
@@ -470,7 +678,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "without the cache process a script still runs, uncached" do
-      assert {:ok, "5"} = sandbox("return 5", "{}", :no_such_script_cache)
+      assert {:ok, "5", nil} = sandbox("return '5'", "{}", :no_such_script_cache)
     end
   end
 

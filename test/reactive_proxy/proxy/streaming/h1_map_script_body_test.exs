@@ -161,10 +161,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
   end
 
-  defp post(tenant, body, upstream_response \\ ok_response("upstream")) do
+  defp post(
+         tenant,
+         body,
+         upstream_response \\ ok_response("upstream"),
+         type \\ "application/json"
+       ) do
     exchange(
       tenant,
-      "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Type: application/json\r\n" <>
+      "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Type: #{type}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body,
       upstream_response
     )
@@ -178,8 +183,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     )
   end
 
-  defp ok_response(body, extra \\ "") do
-    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
+  defp ok_response(body, extra \\ "", type \\ "application/json") do
+    "HTTP/1.1 200 OK\r\nContent-Type: #{type}\r\n" <>
       extra <> "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body
   end
 
@@ -216,6 +221,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
       other ->
         flunk("no pipeline execution recorded: #{inspect(other)}")
     end
+  end
+
+  # The recorded exchange's heads, as the recorder wrote them.
+  defp await_exchange(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        """
+        SELECT request_headers, original_request, response_headers, original_response,
+               rewritten_bodies
+        FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
+        """,
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[request, original_request, response, original_response, rewritten]]}} ->
+        %{
+          request: request,
+          original_request: original_request,
+          response: response,
+          original_response: original_response,
+          rewritten: rewritten
+        }
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_exchange(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange: #{inspect(other)}")
+    end
+  end
+
+  defp content_type_of(headers) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == "content-type", do: {k, v}
+    end)
   end
 
   describe "Map" do
@@ -267,7 +309,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
   describe "Script" do
     test "rewrites the request body before it is forwarded", %{tenant: tenant} do
       create_pipeline(tenant, [
-        script_step("request", "return obj('items', map(payload, function(x) return x * 10 end))")
+        script_step(
+          "request",
+          "local payload = json.decode(body)\n" <>
+            "return json.encode(obj('items', map(payload, function(x) return x * 10 end)))"
+        )
       ])
 
       {_head, body} = post(tenant, "[1, 2, 3]")
@@ -289,6 +335,140 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       assert body |> :zlib.gunzip() |> Jason.decode!(objects: :ordered_objects) ==
                ItemMappingFixture.expected(10)
+    end
+
+    test "rewrites a text response as text: new Content-Length, Content-Type kept",
+         %{tenant: tenant} do
+      create_pipeline(tenant, [
+        script_step("response", "return string.upper(body) .. '|' .. content_type")
+      ])
+
+      type = "text/plain; charset=utf-8"
+      {head, body} = get(tenant, ok_response("hello world", "", type))
+
+      assert body == "HELLO WORLD|" <> type
+      assert declared_length(head) == byte_size(body)
+      assert head =~ ~r/\r\ncontent-type: text\/plain; charset=utf-8(\r\n|$)/i
+
+      [step] = await_execution_steps(tenant.id)
+      assert %{"outcome" => "applied"} = step["response_body"]
+    end
+
+    test "rewrites a form request body as text, with its content type", %{tenant: tenant} do
+      create_pipeline(tenant, [
+        script_step(
+          "request",
+          "if payload ~= nil then return 'payload is defined' end\n" <>
+            "return (string.gsub(body, 'qty=%d+', 'qty=5')) .. '&type=' .. content_type"
+        )
+      ])
+
+      type = "application/x-www-form-urlencoded"
+      {_head, body} = post(tenant, "sku=a&qty=2", ok_response("upstream"), type)
+      assert body == "upstream"
+      assert upstream_body() == "sku=a&qty=5&type=" <> type
+    end
+
+    test "a second return value replaces the response's Content-Type",
+         %{tenant: tenant} do
+      create_pipeline(tenant, [
+        script_step(
+          "response",
+          ~S"""
+          local rows = {}
+          string.gsub(body, "(%a+),(%d+)", function(name, n)
+            rows[#rows + 1] = obj("name", name, "n", n)
+          end)
+          return json.encode(rows), "application/json"
+          """
+        )
+      ])
+
+      csv = "a,1\nb,22\n"
+
+      upstream =
+        "HTTP/1.1 200 OK\r\nContent-TYPE: text/csv\r\nContent-Length: #{byte_size(csv)}\r\n" <>
+          "Connection: close\r\n\r\n" <> csv
+
+      {head, body} = get(tenant, upstream)
+
+      assert body == ~s([{"name":"a","n":"1"},{"name":"b","n":"22"}])
+      assert declared_length(head) == byte_size(body)
+      # The header keeps the name the forwarder's head list has for it (the
+      # buffered response path hands it over lower-cased), and is not
+      # doubled.
+      assert [_one] = Regex.scan(~r/\r\ncontent-type: /i, head)
+      assert head =~ ~r/\r\ncontent-type: application\/json(\r\n|$)/
+      refute head =~ "text/csv"
+
+      recorded = await_exchange(tenant.id)
+      assert {_, "application/json"} = content_type_of(recorded.response)
+      assert %{"headers" => original} = recorded.original_response
+      assert {_, "text/csv"} = content_type_of(original)
+      assert %{"response" => %{"content_type" => "application/json"}} = recorded.rewritten
+    end
+
+    test "a second return value replaces the request's Content-Type before it is forwarded",
+         %{tenant: tenant} do
+      create_pipeline(tenant, [
+        script_step("request", ~s|return json.encode(obj("text", body)), "application/json"|)
+      ])
+
+      {_head, "upstream"} = post(tenant, "hello", ok_response("upstream"), "text/plain")
+
+      assert_receive {:upstream_request, request}, 3_000
+      [head, forwarded] = :binary.split(request, "\r\n\r\n")
+      assert forwarded == ~s({"text":"hello"})
+      assert declared_length(head) == byte_size(forwarded)
+      # The client's name, `Content-Type`, keeps its case.
+      assert head =~ "\r\nContent-Type: application/json\r\n"
+      refute head =~ "text/plain"
+
+      recorded = await_exchange(tenant.id)
+      assert {_, "application/json"} = content_type_of(recorded.request)
+      assert %{"headers" => original} = recorded.original_request
+      assert {_, "text/plain"} = content_type_of(original)
+    end
+
+    test "a request without a Content-Type gets one", %{tenant: tenant} do
+      create_pipeline(tenant, [script_step("request", ~s|return body, "text/plain"|)])
+
+      raw =
+        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 2\r\n" <>
+          "Connection: close\r\n\r\nhi"
+
+      {_head, "upstream"} = exchange(tenant, raw, ok_response("upstream"))
+      assert_receive {:upstream_request, request}, 3_000
+      [head, "hi"] = :binary.split(request, "\r\n\r\n")
+      assert head =~ ~r/\r\nContent-Type: text\/plain(\r\n|$)/
+    end
+
+    test "an invalid content type fails the step and changes nothing", %{tenant: tenant} do
+      create_pipeline(tenant, [
+        script_step("response", ~s|return "changed", "text/plain\\r\\nX-Injected: 1"|)
+      ])
+
+      {head, body} = get(tenant, ok_response(~s({"a":1})))
+      assert body == ~s({"a":1})
+      refute head =~ "X-Injected"
+      assert head =~ ~r/\r\ncontent-type: application\/json/i
+
+      [step] = await_execution_steps(tenant.id)
+
+      assert %{"outcome" => "failed", "error" => "invalid content type: " <> _} =
+               step["response_body"]
+    end
+
+    test "a table result fails the step; the response goes on unchanged", %{tenant: tenant} do
+      create_pipeline(tenant, [script_step("response", "return json.decode(body)")])
+
+      {_head, body} = get(tenant, ok_response(~s({"secret":"s3cr3t"})))
+      assert body == ~s({"secret":"s3cr3t"})
+
+      [step] = await_execution_steps(tenant.id)
+
+      assert %{"outcome" => "failed", "error" => "script must return a string" <> _} =
+               step["response_body"]
     end
 
     test "a script that fails leaves the response as it was and records why", %{tenant: tenant} do

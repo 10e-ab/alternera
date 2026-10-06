@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   Checks a Script step's settings (`init/1`) and words them for the
   pipeline list (`describe/1`).
 
-      %{"direction" => "response", "language" => "lua", "source" => "return payload"}
+      %{"direction" => "response", "language" => "lua", "source" => "return string.upper(body)"}
 
   `direction` is `request` or `response`; `language` is `lua`, the only
   engine today (another can come under the same plugin id), and taken as

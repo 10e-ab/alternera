@@ -1,10 +1,12 @@
 defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   @moduledoc """
-  `Script.Starter`: the starter script written from a sample JSON body,
+  `Script.Starter`: the starter script written from a sample JSON body
+  (decode the body into a local `payload`, rebuild, `json.encode`),
   its rules (dot or bracket reads, locals for nested objects, `map` over
   arrays of objects, values read as they are) and, for each shape, that the
   script run through the plugin gives the sample back unchanged, key order
-  included.
+  included; and `from_body/1`, which gives any other body that is not
+  empty `return body`, and the default source, `return body`.
   """
   use ExUnit.Case, async: true
 
@@ -45,9 +47,10 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       ~s({"latitude": 1.5, "current_units": {"time": "x"}, "items": [{"id": 1, "name": "a"}]})
 
     assert starter!(body) == """
+           local payload = json.decode(body)
            local current_units = payload.current_units or {}
 
-           return obj(
+           return json.encode(obj(
              "latitude", payload.latitude,
              "current_units", obj(
                "time", current_units.time
@@ -58,7 +61,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
                  "name", item.name
                )
              end)
-           )
+           ))
            """
 
     assert_round_trip(body)
@@ -74,7 +77,8 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(body)
 
     assert source =~
-             "local a = payload.a or {}\nlocal b = a.b or {}\nlocal c = b.c or {}\n\nreturn obj("
+             "local payload = json.decode(body)\nlocal a = payload.a or {}\n" <>
+               "local b = a.b or {}\nlocal c = b.c or {}\n\nreturn json.encode(obj("
 
     # An empty object and an array of scalars are read as they are.
     assert source =~ ~s("f", payload.f)
@@ -102,16 +106,18 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert source =~ "map(item.lines or {}, function(item_2)\n"
   end
 
-  test "a root array of objects maps over payload" do
+  test "a root array of objects maps over the decoded body" do
     source = assert_round_trip(~s([{"id": 1, "tags": ["a", "b"]}, {"id": 2, "tags": []}]))
 
     assert source == """
-           return map(payload, function(item)
+           local payload = json.decode(body)
+
+           return json.encode(map(payload, function(item)
              return obj(
                "id", item.id,
                "tags", item.tags
              )
-           end)
+           end))
            """
   end
 
@@ -147,12 +153,44 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert out == ~s({"a":{"b":null},"list":[]})
   end
 
-  test "a body with nothing to spell out returns payload" do
+  test "a body with nothing to spell out returns body" do
     for body <- [~s({}), ~s([]), ~s([1, 2]), ~s([{}]), ~s([{"a": 1}, 2])] do
-      assert Starter.from_json(body) == {:ok, "return payload\n"}
+      assert Starter.from_json(body) == {:ok, "return body\n"}
+    end
+  end
+
+  test "a starter has no global payload to rely on: it decodes the body itself" do
+    source = starter!(~s({"a": 1}))
+
+    assert source ==
+             "local payload = json.decode(body)\n\nreturn json.encode(obj(\n  \"a\", payload.a\n))\n"
+  end
+
+  test "a step without a sample starts with return body, which changes no byte" do
+    assert Starter.default_source() == "return body\n"
+
+    assert {:ok, opts} =
+             Script.init(%{"direction" => "response", "source" => Starter.default_source()})
+
+    for body <- [~s({ "b" : 1, "a" : [ 1 ] }), "plain text", <<0, 255, 1>>] do
+      assert {:ok, ^body, _meta} = Script.run(body, opts, @context)
+    end
+  end
+
+  test "from_body: the JSON starter for JSON, return body for any other body" do
+    json = ~s({"a": {"b": 1}})
+    assert Starter.from_body(json) == Starter.from_json(json)
+
+    for body <- ["not json", "a=1&b=2", "42", ~s("text"), "null", <<0, 255, 254>>] do
+      assert Starter.from_body(body) == {:ok, "return body\n"}
     end
 
-    assert Starter.default_source() == "return payload\n"
+    # A JSON body whose starter would be too large still gets a pass-through.
+    keys = Enum.map_join(1_000..4_999, ",", &~s("k#{&1}":0))
+    assert Starter.from_body("{" <> keys <> "}") == {:ok, "return body\n"}
+
+    assert Starter.from_body("") == :error
+    assert Starter.from_body(nil) == :error
   end
 
   test "no starter for a body that is not a JSON object or array" do
