@@ -299,6 +299,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       assert_pipelines_in_response_column(view, ex.id)
     end
 
+    test "the Pipelines badge opens the executions modal without expanding the row", ctx do
+      ex = transformed_exchange(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, ex.id)
+      refute has_element?(view, "#pipeline-executions-modal-content")
+
+      view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
+
+      assert has_element?(view, "#pipeline-executions-modal-content")
+      refute has_element?(view, "#exchange-applied-pipelines-#{ex.id}")
+    end
+
     test "an exchange no pipeline applied to shows neither", ctx do
       ex = exchange(ctx.tenant, %{})
 
@@ -496,6 +509,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       render_click(view, "toggle_expand", %{"id" => ex.id})
       assert_pipelines_in_response_column(view, ex.id)
+    end
+
+    test "the Pipelines badge opens the executions modal", ctx do
+      ex = transformed_exchange(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
+      assert_row_rendered(view, ex.id)
+
+      view |> element("#pipelines-badge-#{ex.id}") |> render_click()
+
+      assert has_element?(view, "#pipeline-executions-modal-content")
     end
   end
 

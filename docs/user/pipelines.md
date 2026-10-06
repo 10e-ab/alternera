@@ -808,7 +808,8 @@ them only when compiled with **Record pipeline executions**.
 Find the request on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab: its badge in the
 **Pipelines** column says whether pipelines acted on it and opens its
-rows here, already filtered by **Exchange ID**. No row for a request you
+executions in a dialog; here, **Exchange ID** filters to the same rows.
+No row for a request you
 expected to match means the host pattern or a condition did not hold,
 the pipeline is disabled, or — on a compiled tenant — the active version
 predates the pipeline or was compiled without **Record pipeline

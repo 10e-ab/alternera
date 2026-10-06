@@ -491,6 +491,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           pipeline_time={Map.get(exchange, :pipeline_evaluation_time_us)}
           compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
+          target={@target}
         />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
@@ -2223,18 +2224,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :pipeline_time, :integer, default: nil
   attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
+  attr :target, :any, default: nil
 
   def pipelines_applied_badge(assigns) do
     ~H"""
     <%= if @pipelines_applied do %>
       <div class="flex items-center gap-1 text-xs">
-        <%!-- The empty JS command makes this link the closest phx-click
-             binding, so clicking it no longer bubbles into the row's
-             toggle_expand (data-no-expand only guards client-side mode). --%>
-        <.link
-          navigate={"/pipelines?pipelines_tab=executions&pipelines_exchange_id=#{@exchange_id}"}
+        <%!-- Opens the same executions modal as the expanded row's Show
+             button. Being the closest phx-click binding, it does not bubble
+             into the row's toggle_expand (data-no-expand only guards
+             client-side mode). --%>
+        <button
+          type="button"
+          id={"pipelines-badge-#{@exchange_id}"}
+          phx-click="show_pipeline_executions"
+          phx-value-exchange-id={@exchange_id}
+          phx-target={@target}
           data-no-expand="true"
-          phx-click={%JS{}}
           class={[
             "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
             @pipeline_mode == :compiled &&
@@ -2248,7 +2254,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         >
           <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
           <span :if={@pipeline_time}>{format_evaluation_time(@pipeline_time)}</span>
-        </.link>
+        </button>
       </div>
     <% end %>
     """
