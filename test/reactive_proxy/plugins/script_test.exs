@@ -342,6 +342,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       for {source, name} <- [
             {"return string.rep('x', 1e12)", "string.rep"},
             {"return ('x'):rep(1e12)", "string.rep"},
+            {"return string.rep('', 1e12)", "string.rep"},
             {"local s = string.rep('x', 2^20) local t = {} for i = 1, 100 do t[i] = s end " <>
                "return table.concat(t)", "table.concat"},
             {"local s = string.rep('x', 2^16) return string.gsub(s, '', s)", "string.gsub"},

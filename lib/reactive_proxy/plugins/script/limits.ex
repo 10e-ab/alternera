@@ -13,7 +13,9 @@ defmodule ReactiveProxy.Plugins.Script.Limits do
   arguments first and raise a Lua error above the cap; below it they call
   Luerl's own function:
 
-    * `string.rep(s, n, sep)`: `#s * n + #sep * (n - 1)`.
+    * `string.rep(s, n, sep)`: `#s * n + #sep * (n - 1)`, and at least `n`:
+      Luerl builds a list for the repetitions, so an empty `s` repeated
+      `1e12` times costs memory and time though its result is empty.
     * `table.concat(t, sep, i, j)`: the elements' lengths and the
       separators, counted until the cap is passed.
     * `string.format(fmt, ...)`: the format and four times each argument
@@ -68,7 +70,7 @@ defmodule ReactiveProxy.Plugins.Script.Limits do
 
     if count > 0 do
       sep = List.first(rest) || ""
-      guard("string.rep", len(s) * count + len(sep) * (count - 1), st)
+      guard("string.rep", max(len(s) * count + len(sep) * (count - 1), count), st)
     end
 
     :luerl_lib_string.rep(nil, args, st)
