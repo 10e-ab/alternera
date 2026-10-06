@@ -211,6 +211,30 @@
         />
       <% end %>
     </:body>
+    <%!-- The editor's buttons live in the modal footer so they stay on screen
+         however long the test is. Save submits the editor component's form
+         through the `form` attribute; the component handles the submit. --%>
+    <:actions :if={@show_editor}>
+      <button
+        type="submit"
+        id="test-editor-save"
+        form="test-editor-form"
+        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+      >
+        <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
+        <span class="hidden sm:inline">
+          {if Map.get(@selected_test, :id), do: "Update Test", else: "Create Test"}
+        </span>
+      </button>
+      <button
+        type="button"
+        id="test-editor-cancel"
+        phx-click="close_editor"
+        class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <.reactive_modal
@@ -488,41 +512,41 @@
               <% end %>
             </div>
           <% end %>
-
-          <div class="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              id="compile-options-cancel"
-              phx-click="close_compile_modal"
-              class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              id="compile-options-submit"
-              disabled={
-                @compiling or
-                  (@compile_form[:scope].value == "selected" and
-                     MapSet.size(@compile_selected_ids) == 0)
-              }
-              class={[
-                "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
-                if(
-                  @compiling or
-                    (@compile_form[:scope].value == "selected" and
-                       MapSet.size(@compile_selected_ids) == 0),
-                  do:
-                    "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed",
-                  else: "bg-green-700 hover:bg-green-800 text-white"
-                )
-              ]}
-            >
-              <.icon name="hero-cpu-chip" class="w-4 h-4" /> Compile
-            </button>
-          </div>
         </div>
       </.form>
     </:body>
+    <:actions>
+      <button
+        type="submit"
+        id="compile-options-submit"
+        form="compile-options-form"
+        disabled={
+          @compiling or
+            (@compile_form[:scope].value == "selected" and
+               MapSet.size(@compile_selected_ids) == 0)
+        }
+        class={[
+          "inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors",
+          if(
+            @compiling or
+              (@compile_form[:scope].value == "selected" and
+                 MapSet.size(@compile_selected_ids) == 0),
+            do:
+              "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+            else: "bg-green-700 hover:bg-green-800 text-white"
+          )
+        ]}
+      >
+        <.icon name="hero-cpu-chip" class="w-4 h-4" /> Compile
+      </button>
+      <button
+        type="button"
+        id="compile-options-cancel"
+        phx-click="close_compile_modal"
+        class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 </Layouts.app>

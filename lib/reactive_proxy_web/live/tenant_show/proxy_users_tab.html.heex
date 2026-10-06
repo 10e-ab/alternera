@@ -548,26 +548,26 @@
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
           />
-
-          <div class="flex justify-end space-x-3 pt-4">
-            <button
-              type="button"
-              phx-click="hide_create_proxy_user_modal"
-              phx-target={@myself}
-              class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-            >
-              Create Proxy User
-            </button>
-          </div>
         </div>
       </form>
     </:body>
+    <:actions>
+      <button
+        type="submit"
+        form="create-proxy-user-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+      >
+        Create Proxy User
+      </button>
+      <button
+        type="button"
+        phx-click="hide_create_proxy_user_modal"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <%!-- Edit Proxy User Modal --%>
@@ -638,27 +638,29 @@
               id_prefix="edit_proxy_user"
               lapsed={not @secure_relay_licensed?}
             />
-
-            <div class="flex justify-end space-x-3 pt-4">
-              <button
-                type="button"
-                phx-click="hide_edit_proxy_user_modal"
-                phx-target={@myself}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-              >
-                Save Changes
-              </button>
-            </div>
           </div>
         </form>
       <% end %>
     </:body>
+    <:actions>
+      <button
+        :if={@editing_proxy_user}
+        type="submit"
+        form="edit-proxy-user-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+      >
+        Save Changes
+      </button>
+      <button
+        :if={@editing_proxy_user}
+        type="button"
+        phx-click="hide_edit_proxy_user_modal"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <%!-- IP Address Management Modal --%>
@@ -815,5 +817,16 @@
         </div>
       <% end %>
     </:body>
+    <:actions>
+      <button
+        id="ip-management-close"
+        type="button"
+        phx-click="close_ip_management"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Close
+      </button>
+    </:actions>
   </.reactive_modal>
 </div>

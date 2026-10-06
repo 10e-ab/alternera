@@ -427,26 +427,26 @@
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             ></textarea>
           </div>
-
-          <div class="flex justify-end space-x-3 pt-4">
-            <button
-              type="button"
-              phx-click="hide_generate_cert_form"
-              phx-target={@myself}
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-            >
-              Generate Certificate
-            </button>
-          </div>
         </div>
       </form>
     </:body>
+    <:actions>
+      <button
+        type="submit"
+        form="generate-cert-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+      >
+        Generate Certificate
+      </button>
+      <button
+        type="button"
+        phx-click="hide_generate_cert_form"
+        phx-target={@myself}
+        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <%!-- Upload Certificate Modal --%>
@@ -524,26 +524,26 @@
               class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             ></textarea>
           </div>
-
-          <div class="flex justify-end space-x-3 pt-4">
-            <button
-              type="button"
-              phx-click="hide_upload_cert_form"
-              phx-target={@myself}
-              class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
-            >
-              Upload Certificate
-            </button>
-          </div>
         </div>
       </form>
     </:body>
+    <:actions>
+      <button
+        type="submit"
+        form="upload-cert-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
+      >
+        Upload Certificate
+      </button>
+      <button
+        type="button"
+        phx-click="hide_upload_cert_form"
+        phx-target={@myself}
+        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <%!-- Certificate Details Modal --%>
@@ -628,17 +628,17 @@
             </span>
           </div>
         </div>
-
-        <div class="mt-6 flex justify-end">
-          <button
-            phx-click="close_cert_details"
-            phx-target={@myself}
-            class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-          >
-            Close
-          </button>
-        </div>
       <% end %>
     </:body>
+    <:actions>
+      <button
+        :if={@selected_certificate}
+        phx-click="close_cert_details"
+        phx-target={@myself}
+        class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Close
+      </button>
+    </:actions>
   </.reactive_modal>
 </div>

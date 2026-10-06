@@ -556,6 +556,29 @@
               />
             <% end %>
           </:body>
+          <%!-- The editor's buttons float in the modal's actions so they stay
+               on screen however long the pipeline is. Save submits the editor
+               component's form through the `form` attribute; the submit event
+               is handled where the form says (the component). --%>
+          <:actions :if={@show_editor}>
+            <button
+              :if={@can_write_pipelines}
+              id="pipeline-editor-save"
+              type="submit"
+              form="pipeline-editor-form"
+              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+            >
+              {if @selected_pipeline.id, do: "Update Pipeline", else: "Create Pipeline"}
+            </button>
+            <button
+              type="button"
+              id="pipeline-editor-cancel"
+              phx-click="close_editor"
+              class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+            >
+              {if @can_write_pipelines, do: "Cancel", else: "Close"}
+            </button>
+          </:actions>
         </.reactive_modal>
 
         <.reactive_modal
@@ -575,6 +598,27 @@
               />
             <% end %>
           </:body>
+          <%!-- Run Test is handled by the Test component: the selector names
+               the component's root element. --%>
+          <:actions :if={@show_test}>
+            <button
+              type="button"
+              id="pipeline-test-run"
+              phx-click="run_test"
+              phx-target="#pipeline-test"
+              class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+            >
+              <.icon name="hero-play" class="w-4 h-4" /> Run Test
+            </button>
+            <button
+              type="button"
+              id="pipeline-test-cancel"
+              phx-click="close_test"
+              class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md flex items-center gap-2 dark:bg-gray-600 dark:text-gray-200 dark:hover:bg-gray-500"
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" /> Cancel
+            </button>
+          </:actions>
         </.reactive_modal>
       </div>
 

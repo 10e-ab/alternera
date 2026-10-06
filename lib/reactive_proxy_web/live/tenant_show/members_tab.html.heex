@@ -272,25 +272,25 @@
             implied={UnmaskedAccess.implied_by_role?(@add_member_form["role"])}
             errors={@add_member_flag_errors}
           />
-
-          <div class="flex justify-end space-x-3 pt-4">
-            <button
-              type="button"
-              phx-click="hide_add_member_modal"
-              phx-target={@myself}
-              class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
-            >
-              {if @email_enabled, do: "Add/Invite Member", else: "Add Member"}
-            </button>
-          </div>
         </div>
       </form>
     </:body>
+    <:actions>
+      <button
+        type="submit"
+        form="add-member-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+      >
+        {if @email_enabled, do: "Add/Invite Member", else: "Add Member"}
+      </button>
+      <button
+        type="button"
+        phx-click="hide_add_member_modal"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 </div>

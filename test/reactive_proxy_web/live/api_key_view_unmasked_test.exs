@@ -404,7 +404,7 @@ defmodule ReactiveProxyWeb.ApiKeyViewUnmaskedTest do
       |> render_click()
 
       view
-      |> form("#regenerate-user-api-key-modal form", %{"expires_in_days" => "30"})
+      |> form("#regenerate-user-api-key-form", %{"expires_in_days" => "30"})
       |> render_submit()
     end
 

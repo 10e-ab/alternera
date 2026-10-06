@@ -5185,24 +5185,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
             />
           </div>
-          <div class="mt-4 flex justify-end gap-3">
-            <button
-              type="button"
-              phx-click="close_target_modal"
-              class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              id="target-form-submit"
-              class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {if @editing, do: "Save Target", else: "Create Target"}
-            </button>
-          </div>
         </.form>
       </:body>
+      <:actions>
+        <button
+          type="submit"
+          id="target-form-submit"
+          form="target-form"
+          class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {if @editing, do: "Save Target", else: "Create Target"}
+        </button>
+        <button
+          type="button"
+          phx-click="close_target_modal"
+          class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+        >
+          Cancel
+        </button>
+      </:actions>
     </.reactive_modal>
     """
   end
@@ -5420,24 +5421,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               checked={Phoenix.HTML.Form.normalize_value("checkbox", @form[:enabled].value)}
             />
           </div>
-          <div class="mt-4 flex justify-end gap-3">
-            <button
-              type="button"
-              phx-click="close_schedule_modal"
-              class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              id="schedule-form-submit"
-              class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {if @editing, do: "Save Schedule", else: "Create Schedule"}
-            </button>
-          </div>
         </.form>
       </:body>
+      <:actions>
+        <button
+          type="submit"
+          id="schedule-form-submit"
+          form="schedule-form"
+          class="h-[34px] px-4 text-sm rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          {if @editing, do: "Save Schedule", else: "Create Schedule"}
+        </button>
+        <button
+          type="button"
+          phx-click="close_schedule_modal"
+          class="h-[34px] px-4 text-sm rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+        >
+          Cancel
+        </button>
+      </:actions>
     </.reactive_modal>
     """
   end
