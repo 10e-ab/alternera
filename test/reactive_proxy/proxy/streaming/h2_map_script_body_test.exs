@@ -14,12 +14,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
   import ReactiveProxy.H2TestClient
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias ReactiveProxy.DataWeaveFixture
+  alias ReactiveProxy.ItemMappingFixture
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.TrafficRepo
 
   # Records the body it got and answers with the JSON the test put in the
-  # request's `x-answer` header, or with the DataWeave fixture of as many
+  # request's `x-answer` header, or with the item-mapping fixture of as many
   # items as `x-fixture` says (too large for a header).
   defmodule JsonPlug do
     @behaviour Plug
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
         case {Plug.Conn.get_req_header(conn, "x-answer"),
               Plug.Conn.get_req_header(conn, "x-fixture")} do
           {[encoded], _fixture} -> Base.decode64!(encoded)
-          {[], [items]} -> ReactiveProxy.DataWeaveFixture.input(String.to_integer(items))
+          {[], [items]} -> ReactiveProxy.ItemMappingFixture.input(String.to_integer(items))
           {[], []} -> ~s({"ok":true})
         end
 
@@ -162,10 +162,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     assert upstream_body() == ~s({"z":1,"a":{},"added":[]})
   end
 
-  test "Map on the response: the DataWeave mapping", ctx do
-    create_pipeline(ctx.tenant, [map_step("response", DataWeaveFixture.map_settings())])
+  test "Map on the response: the item mapping", ctx do
+    create_pipeline(ctx.tenant, [map_step("response", ItemMappingFixture.map_settings())])
 
     body = post(ctx, "{}", {:fixture, 40})
-    assert Jason.decode!(body, objects: :ordered_objects) == DataWeaveFixture.expected(40)
+    assert Jason.decode!(body, objects: :ordered_objects) == ItemMappingFixture.expected(40)
   end
 end

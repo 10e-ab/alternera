@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Plugins.Map.Mapper do
       value takes the field's `default` when it has one;
     * a `value` field is its literal;
     * what is still null is written as null (`missing: :null`, the
-      DataWeave behaviour) or left out with its key (`missing: :omit`); an
+      default) or left out with its key (`missing: :omit`); an
       object every field of which was left out is left out too.
 
   A one-element array maps to a one-element array, and an element that is

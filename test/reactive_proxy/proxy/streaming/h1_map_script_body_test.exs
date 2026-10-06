@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.DataWeaveFixture
+  alias ReactiveProxy.ItemMappingFixture
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
@@ -239,11 +239,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "maps the response body before it is returned", %{tenant: tenant} do
-      create_pipeline(tenant, [map_step("response", DataWeaveFixture.map_settings())])
+      create_pipeline(tenant, [map_step("response", ItemMappingFixture.map_settings())])
 
-      {head, body} = get(tenant, ok_response(DataWeaveFixture.input(25)))
+      {head, body} = get(tenant, ok_response(ItemMappingFixture.input(25)))
 
-      assert Jason.decode!(body, objects: :ordered_objects) == DataWeaveFixture.expected(25)
+      assert Jason.decode!(body, objects: :ordered_objects) == ItemMappingFixture.expected(25)
       assert declared_length(head) == byte_size(body)
 
       [step] = await_execution_steps(tenant.id)
@@ -280,15 +280,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "rewrites a gzipped response body and compresses it again", %{tenant: tenant} do
-      create_pipeline(tenant, [script_step("response", DataWeaveFixture.lua_source())])
+      create_pipeline(tenant, [script_step("response", ItemMappingFixture.lua_source())])
 
-      gzipped = :zlib.gzip(DataWeaveFixture.input(10))
+      gzipped = :zlib.gzip(ItemMappingFixture.input(10))
       {head, body} = get(tenant, ok_response(gzipped, "Content-Encoding: gzip\r\n"))
 
       assert head =~ ~r/\r\ncontent-encoding: gzip/i
 
       assert body |> :zlib.gunzip() |> Jason.decode!(objects: :ordered_objects) ==
-               DataWeaveFixture.expected(10)
+               ItemMappingFixture.expected(10)
     end
 
     test "a script that fails leaves the response as it was and records why", %{tenant: tenant} do

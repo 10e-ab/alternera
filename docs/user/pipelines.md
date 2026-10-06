@@ -388,8 +388,8 @@ are masked like any recorded body.
 ## The Map plugin
 
 A **Map** step turns a JSON body into a new shape from a list of fields,
-without code: it renames, projects and restructures, the job a DataWeave
-`map` does in Mule. Like a Transform step it works on one side, its
+without code: it renames, projects and restructures, the job a field
+mapping does on an integration platform. Like a Transform step it works on one side, its
 **Direction**, and only on a JSON body; the output is JSON too, because a
 body step cannot change the `Content-Type`.
 
@@ -417,7 +417,7 @@ body step cannot change the `Content-Type`.
 | `fields[].value` | **Source** "value" | A constant, read as JSON: `42` is a number, `"erp"` (with the quotes) a string, and text that is not JSON is taken as a string. A field has exactly one of `from` and `value` |
 | `fields[].default` | **Default** | Optional, for a `from` field: a JSON value used when the source is missing or null, before `missing` applies |
 
-The semantics are DataWeave's: an element without a field still gets
+An element without a field still gets
 the key, with null, and a one-element array gives a one-element array,
 never a bare object. A key that appears twice in the input is read by
 its first occurrence. A step is refused when you save it if two fields
@@ -485,7 +485,7 @@ gets helpers:
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
 
-The DataWeave mapping under [the Map plugin](#the-map-plugin) is, in Lua:
+The mapping under [the Map plugin](#the-map-plugin) is, in Lua:
 
 ```
 return map(payload.resultSet1, function(item)

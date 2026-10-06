@@ -1000,8 +1000,8 @@ A duplicate `to`, a `to` that runs into another field's (`price` then
 takes the root object, and builds one `OrderedObject` per element by
 walking the tree: a `from` leaf reads its path with `JsonPath.fetch/2`
 (the first occurrence of a repeated key), a missing or null value takes
-the default, and what is still null is written (`:null`, DataWeave's
-behaviour) or dropped with its key (`:omit`, and then an object left
+the default, and what is still null is written (`:null`, the
+default) or dropped with its key (`:omit`, and then an object left
 empty is dropped too). `:in_place` puts the mapped list back at the
 `each` path; `:array` makes it the body. The result is encoded with
 `Jason.encode_to_iodata!/1`. Skips are `:not_json`, `:each_not_an_array`

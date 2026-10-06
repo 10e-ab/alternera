@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Plugins.Map do
   @moduledoc """
   Maps the JSON body of the request or of the response to a new shape: a
   declarative list of fields, no code. It covers renaming, projecting and
-  restructuring JSON, the work a DataWeave `map` does in Mule.
+  restructuring JSON, the work a field mapping does on an integration
+  platform.
 
       %{
         "direction" => "response",
@@ -22,7 +23,7 @@ defmodule ReactiveProxy.Plugins.Map do
   becomes the array of mapped elements (`array`, the default) or the array
   is replaced where it stands (`in_place`). Without `each` the root object
   is mapped. A missing or null source gives null and keeps the key
-  (`missing: "null"`, the default, as DataWeave does), or leaves the key
+  (`missing: "null"`, the default), or leaves the key
   out (`"omit"`). Settings are checked and compiled by
   `Plugins.Map.Settings`; `Plugins.Map.Mapper` runs them.
 

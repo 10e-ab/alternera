@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert result(~s{return obj(1, "one")}) == ~s({"1":"one"})
     end
 
-    test "obj with a missing source field keeps the key, as DataWeave does" do
+    test "obj with a missing source field keeps the key, as Map does" do
       assert result(~s{return obj("id", payload.Id, "name", payload.Name)}, ~s({"Id": 1})) ==
                ~s({"id":1,"name":null})
     end

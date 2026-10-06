@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.MapTest do
   @moduledoc """
   The Map plugin: settings checked and compiled by `init/1` (every refusal
-  names its field), and the mapping itself, with DataWeave's missing-field
+  names its field), and the mapping itself, with the missing-field
   semantics, defaults, constants, nested output keys, `each` over the root
   or a nested array, `in_place` output, key order and duplicate keys kept,
   and the skips.

@@ -1,11 +1,12 @@
-defmodule ReactiveProxy.DataWeaveFixture do
+defmodule ReactiveProxy.ItemMappingFixture do
   @moduledoc """
-  The DataWeave acceptance fixture of the Map and Script plugins: the Mule
-  mapping in `test/support/fixtures/dataweave/item_mapping.dwl`, a
-  generated `resultSet1` input, and the output DataWeave gives for it.
+  The acceptance fixture of the Map and Script plugins: a 30-field item
+  mapping (`test/support/fixtures/item_mapping/fields.txt`, one
+  `to: from` pair per line), a generated `resultSet1` input, and the
+  output the mapping gives for it.
 
   The expected output is built here independently of both plugins, by the
-  rules DataWeave's `payload.resultSet1 map (item) -> { … }` follows: one
+  rules a declarative field mapping over `resultSet1` follows: one
   object per item, keys in the mapping's order, and a field the item does
   not have (or holds null) written as null with its key kept. A one-element
   array maps to a one-element array.
@@ -18,21 +19,17 @@ defmodule ReactiveProxy.DataWeaveFixture do
 
   alias Jason.OrderedObject
 
-  @dwl Path.expand("fixtures/dataweave/item_mapping.dwl", __DIR__)
-  @external_resource @dwl
+  @fields Path.expand("fixtures/item_mapping/fields.txt", __DIR__)
+  @external_resource @fields
 
-  @mapping @dwl
+  @mapping @fields
            |> File.read!()
-           |> then(&Regex.scan(~r/^\s*(\w+): item\.(\w+),?$/m, &1))
+           |> then(&Regex.scan(~r/^(\w+): (\w+)$/m, &1))
            |> Enum.map(fn [_line, to, from] -> {to, from} end)
 
   @doc "The mapping's `{to, from}` pairs in order (30 of them)."
   @spec mapping() :: [{String.t(), String.t()}]
   def mapping, do: @mapping
-
-  @doc "The DataWeave source, as Mule would run it."
-  @spec dataweave() :: String.t()
-  def dataweave, do: File.read!(@dwl)
 
   @doc "The mapping as Map step settings."
   @spec map_settings(String.t()) :: map()
@@ -74,7 +71,7 @@ defmodule ReactiveProxy.DataWeaveFixture do
     })
   end
 
-  @doc "What DataWeave returns for `input(count)`, decoded."
+  @doc "What the mapping gives for `input(count)`, decoded."
   @spec expected(pos_integer()) :: [OrderedObject.t()]
   def expected(count) do
     count
