@@ -287,8 +287,9 @@ groups are remembered in the URL. A row expanded while still **Pending**
 spins until the response arrives.
 
 - **Request Summary** — **Exchange ID** (with a copy button), **URL**
-  (without its query string, which is never shown raw), **Method**,
-  **Requested At** and **Body Size**.
+  (without its query string, which is never shown raw), **Forwarded To**
+  and **Forwarded Host** when a pipeline sent the request elsewhere (see
+  below), **Method**, **Requested At** and **Body Size**.
 - **Client** — **Client IP**, **User Agent**, the **Proxy User** the
   connection authenticated as, the **Auth Method** that admitted it and
   the **Auth IP** when an address-based method did.
@@ -336,8 +337,17 @@ client or the upstream sent it — for an exchange a mock answered, the
 mock's own body. A body after the pipelines
 that could not be stored says it could not be read.
 
-The request headers, URL and method are the ones forwarded, after the
-pipelines. When a pipeline changed them, the exchange also keeps the
+The request method and headers are the ones forwarded, after the
+pipelines; the URL and the `Host` header are the ones the client sent,
+because mocks and searches match on the address the client asked for.
+When a pipeline's request steps sent the request elsewhere (another host,
+port, scheme, path or query, or another `Host`), the exchange also
+records where it went: **Forwarded To** (`forwarded_url`) and, when the
+`Host` sent differs from the client's, **Forwarded Host**
+(`forwarded_host`). Both are empty on an exchange no pipeline moved, on a
+reverse-proxied one whose site sends it to its upstream as configured, and
+on a mocked one, which is never forwarded. When a pipeline changed the
+head, the exchange also keeps the
 request as the client sent it (`original_request`), with its headers
 redacted and masked like the recorded ones; the
 [pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
@@ -370,7 +380,15 @@ execution details in the pipeline executions the **Pipelines** badge
 opens:
 
 - the request method, URL and headers before and after, from
-  `original_request`;
+  `original_request`. The exchange's own URL and `Host` header are the
+  ones the client sent, so the URL and `Host` after the pipelines are the
+  ones it records it was forwarded to (**Forwarded To**, **Forwarded
+  Host**). An exchange recorded before those were kept takes the URL the
+  pipeline executions recorded, and as `Host` that URL's host when a
+  pipeline moved the request elsewhere. Without executions the address
+  comes from the upstream connection the request was sent on, and the
+  panel says that a changed path or query is not recorded; when neither
+  is available it says the forwarded URL is not recorded;
 - the response headers before and after, from `original_response`. On an
   exchange recorded before those were kept, the headers the steps set or
   removed are listed with the values as returned;
@@ -389,10 +407,12 @@ failed); on an exchange recorded before `original_request` was kept they
 also give the URL before and after. An exchange whose pipelines changed
 nothing it records shows **No changes**.
 
-Every value here is masked, for an Administrator too, and there is no
-**Show value** button: use the one in the exchange's own headers and
-bodies. A header or parameter that is masked both before and after a
-pipeline changed it shows as unchanged.
+Every value here is redacted and masked, for an Administrator too, and
+there is no **Show value** button: use the one in the exchange's own
+headers and bodies. A masked header, query parameter or body field that a
+pipeline changed still shows as changed: the mask token is struck through
+and shown again as the new value, and a body whose change lies only in
+masked text says so instead of showing a diff.
 
 ### Ignoring a host or domain
 

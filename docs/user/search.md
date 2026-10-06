@@ -405,6 +405,7 @@ is ignored.
 | Field                                   | Operators and value                                  |
 |-----------------------------------------|------------------------------------------------------|
 | **URL**                                 | contains and does not contain match the path before the first `?`; equals and not equals compare the whole stored URL |
+| **Forwarded URL**, **Forwarded Host**   | where a pipeline sent the request ([**Forwarded To**](recording.md#exchange-detail)) and the `Host` it sent: **Forwarded URL** takes the operators of **URL**, **Forwarded Host** contains, does not contain, equals, not equals. An exchange no pipeline moved has neither, so does not contain and not equals keep it |
 | **Client IP**, **Proxy User**           | contains, does not contain, equals, not equals       |
 | **Exchange ID**                         | contains, does not contain, equals, not equals       |
 | **Connection ID**                       | contains, does not contain, equals, not equals — matches the inbound OR the outbound connection, the way simple search's **Connection ID** box does. Does not contain and not equals keep the exchanges that have no id on that side |

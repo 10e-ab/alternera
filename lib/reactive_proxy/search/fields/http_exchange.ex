@@ -118,6 +118,38 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "url", operator, value, negate),
     do: FieldOps.apply_string_field(query, :url, operator, value, negate)
 
+  # Where a pipeline sent the request (`Proxy.ForwardedTarget`), nil on an
+  # exchange no pipeline moved: matched like "url", and a negated match keeps
+  # the exchanges that record none.
+  def apply_condition(query, "forwarded_url", operator, value, negate)
+      when operator in ["contains", "not_contains"] do
+    matches = FieldOps.url_path_condition(ref(:forwarded_url), value)
+
+    if FieldOps.negated?(operator, negate) do
+      filter(query, is_nil(forwarded_url) or not (^matches))
+    else
+      filter(query, ^matches)
+    end
+  end
+
+  def apply_condition(query, "forwarded_url", operator, value, negate)
+      when operator in ["eq", "not_eq"] do
+    url =
+      MaskedSearch.ash_url(QueryBuilder.masked_config(query), Ash.Expr.ref(:forwarded_url))
+
+    if FieldOps.negated?(operator, negate) do
+      filter(query, is_nil(^url) or ^url != ^value)
+    else
+      filter(query, ^url == ^value)
+    end
+  end
+
+  def apply_condition(query, "forwarded_url", operator, value, negate),
+    do: FieldOps.apply_string_field(query, :forwarded_url, operator, value, negate)
+
+  def apply_condition(query, "forwarded_host", operator, value, negate),
+    do: FieldOps.apply_string_field(query, :forwarded_host, operator, value, negate)
+
   def apply_condition(query, "client_ip", operator, value, negate),
     do: FieldOps.apply_string_field(query, :client_ip, operator, value, negate)
 
@@ -952,6 +984,8 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "id",
       "exchange_id",
       "url",
+      "forwarded_url",
+      "forwarded_host",
       "method",
       "status_code",
       "client_ip",
@@ -1005,6 +1039,16 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :string,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "URL"
+      },
+      "forwarded_url" => %{
+        type: :string,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Forwarded URL"
+      },
+      "forwarded_host" => %{
+        type: :string,
+        operators: [:contains, :not_contains, :eq, :not_eq],
+        label: "Forwarded Host"
       },
       "method" => %{
         type: :enum,

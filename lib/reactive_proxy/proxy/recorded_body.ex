@@ -7,6 +7,9 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
   when:
 
     * its capture failed (`storage_type` `capture_failed`);
+    * it is not in a pipeline's copy of its linked exchange (`storage_type`
+      `not_copied`, `Testing.ExchangeSnapshot.build_for_pipeline/1`: the
+      copy keeps a text body only);
     * it was recorded only in part (`*_is_truncated`, over the recording
       limit): working on the prefix would show a result the whole body
       would not give;
@@ -21,9 +24,9 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
   `inline_binary`; a file from `*_body_file_path`. An exchange that names
   no storage type is read from whichever of the three it holds.
 
-  The pipeline editor's preview (`Pipelines.Preview`) reads bodies here.
-  `ReactiveProxyWeb.Components.ExchangeChanges` keeps a copy of the same
-  checks for the before/after view; it is to switch to this module.
+  The pipeline editor's preview (`Pipelines.Preview`) and the Changes view
+  of a recorded exchange (`ReactiveProxyWeb.Components.ExchangeChanges`,
+  the body before the pipelines) read bodies here.
   """
 
   require Logger
@@ -33,7 +36,8 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
   @type side :: :request | :response
 
   @typedoc "Why a body cannot be read."
-  @type reason :: :none | :capture_failed | :truncated | :compressed | :unreadable
+  @type reason ::
+          :none | :capture_failed | :not_copied | :truncated | :compressed | :unreadable
 
   @doc """
   The body of `side`, `{:ok, body}`, or `{:error, reason}`. `exchange` is
@@ -56,6 +60,10 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
   @spec describe(reason()) :: String.t()
   def describe(:none), do: "was not recorded"
   def describe(:capture_failed), do: "could not be stored when it was recorded"
+
+  def describe(:not_copied),
+    do: "is not in the copy of the exchange (the copy keeps a text body only)"
+
   def describe(:truncated), do: "was recorded only in part (over the recording limit)"
   def describe(:compressed), do: "is stored compressed"
   def describe(:unreadable), do: "could not be read"
@@ -64,6 +72,9 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
     cond do
       storage == "capture_failed" ->
         :capture_failed
+
+      storage == "not_copied" ->
+        :not_copied
 
       Map.get(exchange, field(side, "is_truncated")) == true ->
         :truncated

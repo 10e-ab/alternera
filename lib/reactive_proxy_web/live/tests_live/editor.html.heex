@@ -9,6 +9,16 @@
     </div>
   <% end %>
 
+  <%!-- The linked exchange's "Paste Exchange ID" box submits this form, not
+        the test form it sits in, since forms cannot nest: Enter there links
+        the id as Update does instead of saving the test. --%>
+  <form
+    id="test-linked-exchange-form"
+    phx-submit="update_exchange_link"
+    phx-target={@myself}
+    class="hidden"
+  >
+  </form>
   <form id="test-editor-form" phx-target={@myself} phx-change="validate" phx-submit="save">
     <%!-- Page title with column headers on same line --%>
     <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">

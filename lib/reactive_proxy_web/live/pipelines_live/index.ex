@@ -29,6 +29,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     :labels,
     :conditions,
     :steps,
+    :source_exchange_id,
+    :linked_exchange_snapshot_at,
     :inserted_at,
     :updated_at
   ]
@@ -116,6 +118,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
+      |> assign(:editor_preview, nil)
+      |> assign(:editor_wide?, false)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -429,10 +433,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # A patch to the editor already open on this pipeline (the preview
+  # selector writes `preview=`) keeps the pipeline it holds: reading it again
+  # would hand the editor a new struct and reset its unsaved edits.
+  defp apply_action(
+         %{assigns: %{show_editor: true, selected_pipeline: %{id: id}}} = socket,
+         :edit,
+         %{"id" => id} = params
+       ) do
+    socket
+    |> assign(:editor_preview, editor_preview_param(params))
+    |> assign(:return_to, Map.get(params, "return_to"))
+  end
+
   defp apply_action(socket, :edit, %{"id" => id} = params) do
     pipeline = Pipelines.get_pipeline!(id, actor: socket.assigns.current_user)
 
     socket
+    |> assign(:editor_preview, editor_preview_param(params))
+    |> assign(:editor_wide?, not is_nil(Map.get(pipeline, :source_exchange_id)))
     |> assign(
       :page_title,
       if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
@@ -471,6 +490,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     {socket, pipeline} = new_pipeline_for(socket, params)
 
     socket
+    |> assign(:editor_preview, nil)
+    |> assign(:editor_wide?, not is_nil(Map.get(pipeline, :source_exchange_id)))
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
     |> assign(:show_editor, true)
@@ -1593,6 +1614,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     {:noreply, put_flash(socket, :error, "Failed to restore version")}
   end
 
+  # The editor's preview selector: the choice goes into the URL, so a reload
+  # keeps it; `handle_params` hands it back to the editor.
+  def handle_info({:pipeline_editor_preview, choice}, socket)
+      when choice in ["source", "last"] do
+    case socket.assigns do
+      %{live_action: :edit, selected_pipeline: %{id: id}} when is_binary(id) ->
+        path = editor_path(socket.assigns.current_uri, "/pipelines/#{id}/edit")
+
+        {:noreply,
+         push_patch(socket, to: put_query_param(path, "preview", choice), replace: true)}
+
+      _ ->
+        Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
+        {:noreply, socket}
+    end
+  end
+
+  # Whether the editor shows its preview, which widens the modal.
+  def handle_info({:pipeline_editor_preview_shown, shown?}, socket) do
+    {:noreply, assign(socket, :editor_wide?, shown?)}
+  end
+
   # The editor refused an event (logged there) and hands over the message.
   def handle_info({:pipeline_write_refused, message}, socket) do
     {:noreply, notify_error(socket, message)}
@@ -2328,14 +2371,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
       style={"margin-left: #{@depth * 20 + 12}px"}
     >
-      <.pipeline_details pipeline={@item} />
+      <.pipeline_details
+        pipeline={@item}
+        tenant_id={@ctx.tenant_id}
+        current_user={@ctx.current_user}
+      />
     </div>
     """
   end
 
   # Shared expanded-details panel used by BOTH the table :expanded slot and the
-  # tree expanded pipeline row. Read-only summary; no Recent Executions.
+  # tree expanded pipeline row. Read-only summary; no Recent Executions. The
+  # source-exchange and last-match links (`ActivityLinks`) are read by the
+  # component itself when the panel renders, so only for an expanded row.
   attr :pipeline, :any, required: true
+  attr :tenant_id, :string, required: true
+  attr :current_user, :any, required: true
 
   defp pipeline_details(assigns) do
     ~H"""
@@ -2362,6 +2413,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             else: "Terminal"} · {if @pipeline.enabled, do: "Enabled", else: "Disabled"}
         </div>
       </div>
+
+      <.live_component
+        module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
+        id={"pipeline-details-activity-#{@pipeline.id}"}
+        id_prefix="pipeline-details-activity"
+        pipeline_id={@pipeline.id}
+        source_exchange_id={Map.get(@pipeline, :source_exchange_id)}
+        copy_at={Map.get(@pipeline, :linked_exchange_snapshot_at)}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+      />
 
       <.label_filter_chips labels={@pipeline.labels} />
 
@@ -3313,7 +3375,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket
     |> assign(:pipeline_write_access, access)
     |> assign(:can_write_pipelines, can_write?)
-    |> assign(:pipelines_tree_ctx, %{can_write?: can_write?})
+    |> assign(:pipelines_tree_ctx, %{
+      can_write?: can_write?,
+      tenant_id: socket.assigns[:tenant_id],
+      current_user: socket.assigns[:current_user]
+    })
   end
 
   # Every pipeline-writing event goes through here. The role is read again rather
@@ -3895,14 +3961,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     """
   end
 
+  # The editor's preview selector (`preview=source|last`): anything else
+  # is ignored, and the editor falls back to its default.
+  defp editor_preview_param(%{"preview" => choice}) when choice in ["source", "last"],
+    do: choice
+
+  defp editor_preview_param(_params), do: nil
+
   # Build current URI to preserve query params from other pages
   defp build_pipelines_uri(params) do
     # Filter out params that are used for routing (like "id" for edit action)
-    # and keep other params like filters from other pages
+    # and keep other params like filters from other pages; `preview` belongs
+    # to the open editor, not to the list the editor returns to.
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id"])
+      |> Map.drop(["id", "preview"])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false
@@ -3929,6 +4003,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     case String.split(to_string(current_uri), "?", parts: 2) do
       [_path, query] when query != "" -> path <> "?" <> query
       _ -> path
+    end
+  end
+
+  defp put_query_param(path, key, value) do
+    case String.split(path, "?", parts: 2) do
+      [base, query] ->
+        base <> "?" <> URI.encode_query(Map.put(URI.decode_query(query), key, value))
+
+      [base] ->
+        base <> "?" <> URI.encode_query(%{key => value})
     end
   end
 

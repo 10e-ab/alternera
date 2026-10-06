@@ -9,7 +9,22 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
   - Status code and timing
 
   Snapshots are stored on Test records and survive exchange deletion.
+
+  `build_for_pipeline/1` builds the copy a pipeline keeps of its linked
+  exchange (`pipelines.linked_exchange_snapshot`): the same fields plus
+  what the pipeline editor's preview reads (`Pipelines.Preview`,
+  `Proxy.RecordedBody`), and `as_exchange/1` turns it back into an
+  exchange-shaped map the preview, `Pipelines.JsonPaths` and
+  `PipelinesLive.NameHints` take. The migration that added the column
+  builds the same map in SQL for the pipelines linked before it
+  (`AddPipelineLinkedExchangeSnapshot.snapshot_select_sql/0`); a test keeps
+  the two equal, so a change to one is a change to both.
+
+  A body over 64 KB is cut at the last whole UTF-8 character at or before
+  64 KB, so the cut text stays valid UTF-8 (a jsonb string must be).
   """
+
+  require Logger
 
   alias ReactiveProxy.Proxy.HttpExchange
 
@@ -44,15 +59,15 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
     build_snapshot_from(exchange)
   end
 
-  defp build_snapshot_from(exchange) do
+  defp build_snapshot_from(exchange, cut \\ &truncate_body/1) do
     %{
       "method" => fetch(exchange, :method),
       "url" => fetch(exchange, :url),
       "request_headers" => fetch(exchange, :request_headers) || %{},
       "response_headers" => fetch(exchange, :response_headers) || %{},
       "query_params" => fetch(exchange, :query_params) || %{},
-      "request_text_body" => truncate_body(fetch(exchange, :request_text_body)),
-      "response_text_body" => truncate_body(fetch(exchange, :response_text_body)),
+      "request_text_body" => cut.(fetch(exchange, :request_text_body)),
+      "response_text_body" => cut.(fetch(exchange, :response_text_body)),
       "status_code" => fetch(exchange, :status_code),
       "response_time_us" => fetch(exchange, :response_time_us),
       "client_ip" => fetch(exchange, :client_ip),
@@ -60,6 +75,134 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       "requested_at" => format_datetime(fetch(exchange, :requested_at))
     }
   end
+
+  @doc """
+  The copy a pipeline keeps of its linked exchange: `build_snapshot/1`'s
+  fields, with each body cut but not marked (no `"[truncated]"` suffix),
+  plus:
+
+    * `"exchange_id"`;
+    * per side, `content_type`, `body_size`, `body_decompressed`, and
+      `is_truncated` (true when the recording kept only part of the body,
+      or when the copy cut it), so the preview reports such a body as
+      skipped rather than previewing a prefix;
+    * per side, `storage_type`: `"inline_text"` for a text body the copy
+      holds, `"capture_failed"` as recorded, `"not_copied"` for a body
+      stored as binary or in a file (the copy keeps text only), nil
+      without a body;
+    * `original_request` and `original_response` as recorded;
+    * `rewritten_bodies`, per side: an inline text entry with its text cut
+      the same way (`"truncated"` says whether it was), any other entry as
+      `"not_copied"` (or `"capture_failed"`) with its size and content
+      type; nil without one.
+
+  Values are copied as recorded, so already redacted; masking is applied
+  where the copy is shown, as for the exchange itself.
+  """
+  @spec build_for_pipeline(HttpExchange.t() | map()) :: map()
+  def build_for_pipeline(exchange) when is_map(exchange) do
+    request_text = fetch(exchange, :request_text_body)
+    response_text = fetch(exchange, :response_text_body)
+
+    exchange
+    |> build_snapshot_from(&cut_body/1)
+    |> Map.merge(%{
+      "exchange_id" => to_string_or_nil(fetch(exchange, :id)),
+      "requested_at" => format_datetime_usec(fetch(exchange, :requested_at)),
+      "request_content_type" => fetch(exchange, :request_content_type),
+      "response_content_type" => fetch(exchange, :response_content_type),
+      "request_body_size" => fetch(exchange, :request_body_size),
+      "response_body_size" => fetch(exchange, :response_body_size),
+      "request_body_decompressed" => fetch(exchange, :request_body_decompressed),
+      "response_body_decompressed" => fetch(exchange, :response_body_decompressed),
+      "request_is_truncated" => truncated?(exchange, :request_is_truncated, request_text),
+      "response_is_truncated" => truncated?(exchange, :response_is_truncated, response_text),
+      "request_storage_type" => copy_storage_type(exchange, :request),
+      "response_storage_type" => copy_storage_type(exchange, :response),
+      "original_request" => fetch(exchange, :original_request),
+      "original_response" => fetch(exchange, :original_response),
+      "rewritten_bodies" => copy_rewritten_bodies(fetch(exchange, :rewritten_bodies))
+    })
+  end
+
+  # The fields `as_exchange/1` gives back, as the exchange's atom keys.
+  @exchange_fields ~w(method url request_headers response_headers query_params
+    request_text_body response_text_body status_code response_time_us client_ip
+    proxy_user_id request_content_type response_content_type request_body_size
+    response_body_size request_body_decompressed response_body_decompressed
+    request_is_truncated response_is_truncated request_storage_type
+    response_storage_type original_request original_response rewritten_bodies)a
+
+  @doc """
+  An exchange-shaped map (atom keys, as an `HttpExchange` has them) from a
+  `build_for_pipeline/1` copy, with `:id` the exchange's id, `:tenant_id`
+  the given tenant's and `:requested_at` a `DateTime`. Storage types stay
+  strings; `Proxy.RecordedBody` reads them as such.
+  """
+  @spec as_exchange(map(), String.t() | nil) :: map()
+  def as_exchange(snapshot, tenant_id) when is_map(snapshot) do
+    @exchange_fields
+    |> Map.new(fn field -> {field, Map.get(snapshot, Atom.to_string(field))} end)
+    |> Map.merge(%{
+      id: snapshot["exchange_id"],
+      tenant_id: tenant_id,
+      requested_at: parse_datetime(snapshot["requested_at"])
+    })
+  end
+
+  defp truncated?(exchange, field, text),
+    do: fetch(exchange, field) == true or (is_binary(text) and byte_size(text) > @max_body_size)
+
+  defp copy_storage_type(exchange, side) do
+    storage = exchange |> fetch(:"#{side}_storage_type") |> to_string_or_nil()
+
+    cond do
+      storage == "capture_failed" ->
+        "capture_failed"
+
+      is_binary(fetch(exchange, :"#{side}_text_body")) ->
+        "inline_text"
+
+      storage in ["file", "inline_binary"] or
+        is_binary(fetch(exchange, :"#{side}_binary_body")) or
+          is_binary(fetch(exchange, :"#{side}_body_file_path")) ->
+        "not_copied"
+
+      true ->
+        nil
+    end
+  end
+
+  defp copy_rewritten_bodies(bodies) when is_map(bodies) and map_size(bodies) > 0 do
+    Map.new(bodies, fn {side, entry} -> {to_string(side), copy_rewritten_entry(entry)} end)
+  end
+
+  defp copy_rewritten_bodies(_none), do: nil
+
+  defp copy_rewritten_entry(%{"storage_type" => "inline_text"} = entry) do
+    text = entry["text"]
+
+    %{
+      "storage_type" => "inline_text",
+      "text" => cut_body(text),
+      "size" => entry["size"],
+      "content_type" => entry["content_type"],
+      "truncated" => is_binary(text) and byte_size(text) > @max_body_size
+    }
+  end
+
+  defp copy_rewritten_entry(entry) when is_map(entry) do
+    storage =
+      if entry["storage_type"] == "capture_failed", do: "capture_failed", else: "not_copied"
+
+    %{"storage_type" => storage, "size" => entry["size"], "content_type" => entry["content_type"]}
+  end
+
+  defp copy_rewritten_entry(_entry),
+    do: %{"storage_type" => "not_copied", "size" => nil, "content_type" => nil}
+
+  defp to_string_or_nil(nil), do: nil
+  defp to_string_or_nil(value), do: to_string(value)
 
   defp fetch(%HttpExchange{} = exchange, key), do: Map.get(exchange, key)
   defp fetch(exchange, key) when is_map(exchange), do: Map.get(exchange, key)
@@ -91,12 +234,31 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
 
   defp truncate_body(body) when is_binary(body) do
     if byte_size(body) > @max_body_size do
-      truncated = binary_part(body, 0, @max_body_size)
-      truncated <> "[truncated]"
+      cut_body(body) <> "[truncated]"
     else
       body
     end
   end
+
+  # At most 64 KB, ending on a whole UTF-8 character: when the byte after
+  # the cut continues a character (10xxxxxx), the cut moves back to where
+  # that character starts, at most three bytes. The migration's SQL makes
+  # the same cut.
+  defp cut_body(nil), do: nil
+  defp cut_body(body) when byte_size(body) <= @max_body_size, do: body
+
+  defp cut_body(body) do
+    length =
+      Enum.find(
+        [@max_body_size, @max_body_size - 1, @max_body_size - 2],
+        @max_body_size - 3,
+        &(not continuation_byte?(:binary.at(body, &1)))
+      )
+
+    binary_part(body, 0, length)
+  end
+
+  defp continuation_byte?(byte), do: Bitwise.band(byte, 0xC0) == 0x80
 
   defp format_datetime(nil), do: nil
 
@@ -109,4 +271,28 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
     |> DateTime.from_naive!("Etc/UTC")
     |> DateTime.to_iso8601()
   end
+
+  # Always six fractional digits, as the migration's SQL writes them.
+  defp format_datetime_usec(nil), do: nil
+
+  defp format_datetime_usec(%DateTime{microsecond: {us, _precision}} = dt),
+    do: DateTime.to_iso8601(%{dt | microsecond: {us, 6}})
+
+  defp format_datetime_usec(%NaiveDateTime{} = ndt),
+    do: ndt |> DateTime.from_naive!("Etc/UTC") |> format_datetime_usec()
+
+  defp format_datetime_usec(other) when is_binary(other), do: other
+
+  defp parse_datetime(text) when is_binary(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, dt, _offset} ->
+        dt
+
+      {:error, reason} ->
+        Logger.warning("Exchange copy: requested_at #{inspect(text)} unreadable: #{reason}")
+        nil
+    end
+  end
+
+  defp parse_datetime(_none), do: nil
 end

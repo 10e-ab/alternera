@@ -9,9 +9,24 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
     * **request head** — the head as the client sent it
       (`http_exchanges.original_request`, kept only when a pipeline changed
-      it) against the head as forwarded (`method`, `url`,
-      `request_headers`). Without an original head, the executions'
-      `original_url` / `transformed_url` still give the URL;
+      it) against the head as forwarded. The exchange records the forwarded
+      `method` and `request_headers`, but its `url` and `Host` header keep
+      the client's identity on purpose (the codecs record, and mocks match,
+      the address the client asked for). Where it was sent is recorded
+      apart: `forwarded_url` and `forwarded_host` (`Proxy.ForwardedTarget`),
+      set when a pipeline moved the request; with `forwarded_url` the
+      forwarded `Host` is `forwarded_host`, or the recorded one when that is
+      nil. An exchange recorded before those columns falls back: the
+      forwarded URL is the last execution's `transformed_url` in cascade
+      order, and the forwarded `Host` that URL's authority when the URL
+      moved. Such an exchange with no executions (not written yet, or a
+      compiled version that does not record them) takes the scheme, host
+      and port from the upstream connection it was sent on
+      (`outbound_connection_id`), with the path and query as recorded; a
+      reverse-proxied one, whose connection dials the site's upstream
+      whatever the pipelines did, or one without a connection, reports the
+      forwarded URL as not recorded. Without an original head, the
+      executions' `original_url` / `transformed_url` still give the URL;
     * **response headers** — the headers as the upstream sent them
       (`http_exchanges.original_response`, kept only when a response step
       changed them) against the headers as returned (`response_headers`).
@@ -19,31 +34,38 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       its rows then come from the header transformations the steps'
       response phase applied (`summary.steps[].response`), with the value
       as returned;
-    * **bodies** — the body as sent (the exchange's own body columns)
-      against the body after the pipelines (`rewritten_bodies`,
-      `Proxy.RewrittenBodies`). A body the pipelines rewrote but whose
-      before or after was not kept (recorded in part, stored compressed, a
-      storage failure, an exchange recorded before bodies were kept) is
-      reported as such.
+    * **bodies** — the body as sent (the exchange's own body columns, read
+      by `Proxy.RecordedBody`) against the body after the pipelines
+      (`rewritten_bodies`, `Proxy.RewrittenBodies`). A body the pipelines
+      rewrote but whose before or after was not kept (recorded in part,
+      stored compressed, a storage failure, an exchange recorded before
+      bodies were kept) is reported as such, with the rewritten body alone.
 
-  Every value is masked by the tenant's lists before it is diffed, for
+  Every value goes through the shared masking code the pipeline editor's
+  preview uses (`ReactiveProxy.DataMasker.shown_headers/3`, `shown_url/3`,
+  `shown_body/3`): redacted by the tenant's redaction lists (a no-op on
+  what the recording already redacted, but not on a forwarded URL taken
+  from an execution or a rewritten body) and masked by its mask lists, for
   every viewer: the monitor and the search page keep a row only in its
   masked form, and a viewer `ReactiveProxy.MaskingAccess.unmasked?/2`
   allows reveals one value at a time with a peek
   (`ReactiveProxyWeb.Live.Shared.MaskingReveal`), which this panel does not
   offer. The answer is cached with the row, so an unmasked one would
-  outlive the viewer's permission. A value masked on both sides shows as
-  unchanged even when a pipeline changed it.
+  outlive the viewer's permission. What changed is judged on the values
+  before masking (`DataMasker.changed_keys/2`), so a masked value a
+  pipeline replaced reads as the mask token on both sides and as changed.
   """
   use Phoenix.Component
 
+  require Ash.Query
   require Logger
 
-  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
+  alias ReactiveProxy.Proxy.OutboundConnection
+  alias ReactiveProxy.Proxy.RecordedBody
   alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
 
@@ -56,9 +78,19 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
           | {:failed, String.t() | nil}
           | {:skipped, [String.t()]}
 
+  @typedoc """
+  Where the forwarded URL of a request head diff comes from: the
+  exchange's `forwarded_url` (`:forwarded`), the last pipeline execution
+  (`:executions`), the exchange's own `url` when it is not the client's
+  (`:recorded`), the upstream connection the request was sent on
+  (`:connection`, scheme, host and port only), or nowhere (`:unknown`).
+  """
+  @type url_source :: :forwarded | :executions | :recorded | :connection | :unknown
+
   @type t :: %{
           required(:state) => :ok | :gone | :error,
           required(:pipeline_count) => non_neg_integer(),
+          optional(:skipped_entries) => non_neg_integer(),
           optional(:request) => map(),
           optional(:response) => map(),
           optional(:provisional?) => boolean()
@@ -70,26 +102,47 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   no longer stored or cannot be read.
   """
   @spec load(String.t() | nil, [map()], term(), String.t()) :: t()
-  def load(nil, executions, _user, _tenant_id),
-    do: %{state: :gone, pipeline_count: length(executions)}
+  def load(nil, executions, _user, _tenant_id), do: unread(:gone, executions)
 
   def load(exchange_id, executions, user, tenant_id) do
     case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
       {:ok, exchange} ->
-        build(exchange, executions, tenant_id)
+        build(exchange, executions, tenant_id, actor: user)
 
       {:error, error} ->
         if not_found?(error) do
           Logger.info("Pipeline changes: exchange #{exchange_id} is no longer stored")
-          %{state: :gone, pipeline_count: length(executions)}
+          unread(:gone, executions)
         else
           Logger.error(
             "Pipeline changes: failed to read exchange #{exchange_id}: #{inspect(error)}"
           )
 
-          %{state: :error, pipeline_count: length(executions)}
+          unread(:error, executions)
         end
     end
+  end
+
+  defp unread(state, executions) do
+    %{
+      state: state,
+      pipeline_count: length(executions),
+      skipped_entries: skipped_entry_count(executions)
+    }
+  end
+
+  @doc """
+  How many entries of the executions' steps their plugins could not use
+  (`skipped_entries` on a step, `ReactiveProxy.Plugin.load/1`): the step
+  ran without them. The steps list each one (`PipelineExecutionComponents.step_outcomes/1`);
+  an expanded exchange, which lists no steps, says how many there were.
+  """
+  @spec skipped_entry_count([map()]) :: non_neg_integer()
+  def skipped_entry_count(executions) do
+    executions
+    |> Enum.flat_map(&steps/1)
+    |> Enum.map(&(&1 |> detail(:skipped_entries) |> List.wrap() |> length()))
+    |> Enum.sum()
   end
 
   defp not_found?(%Ash.Error.Query.NotFound{}), do: true
@@ -105,62 +158,261 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   `executions` may be empty: the request head, the response headers and the
   bodies come from the exchange itself (`original_request`,
   `original_response`, `rewritten_bodies`); the executions add the steps'
-  outcomes, the URL of an exchange without `original_request` and the
-  response-header rows of one without `original_response`.
+  outcomes, the forwarded URL, the URL of an exchange without
+  `original_request` and the response-header rows of one without
+  `original_response`.
+
+  `opts`:
+
+    * `:actor` — reads the upstream connection the request was sent on, as
+      this actor in the exchange's tenant, when `executions` is empty and
+      the forwarded URL has no other source (see the moduledoc). Without
+      it the forwarded URL of such an exchange is reported as not recorded.
   """
-  @spec build(map(), [map()], :unmasked | String.t() | nil) :: t()
-  def build(exchange, executions, scope) do
+  @spec build(map(), [map()], :unmasked | String.t() | nil, keyword()) :: t()
+  def build(exchange, executions, scope, opts \\ []) do
     executions = Enum.sort_by(executions, &pipeline_order/1)
+
+    # The tenant whose redaction applies, and the masking scope.
+    shown = %{
+      tenant_id: Map.get(exchange, :tenant_id) || if(is_binary(scope), do: scope),
+      scope: scope
+    }
 
     %{
       state: :ok,
       pipeline_count: length(executions),
-      request: request_changes(exchange, executions, scope),
-      response: response_changes(exchange, executions, scope)
+      skipped_entries: skipped_entry_count(executions),
+      request: request_changes(exchange, executions, shown, opts),
+      response: response_changes(exchange, executions, shown)
     }
   end
 
   # -- the request ------------------------------------------------------------
 
-  defp request_changes(exchange, executions, scope) do
-    forwarded = %{
-      method: upcase(Map.get(exchange, :method)),
-      url: Map.get(exchange, :url),
-      headers: Map.get(exchange, :request_headers) || %{}
-    }
-
-    head =
+  defp request_changes(exchange, executions, shown, opts) do
+    {head, head_changed} =
       case OriginalRequest.of_exchange(exchange) do
         %{} = original ->
-          {:diff, mask_head(%{original | method: upcase(original.method)}, scope),
-           mask_head(forwarded, scope)}
+          original = %{original | method: upcase(original.method)}
+          {forwarded, url_source} = forwarded_head(exchange, original, executions, opts)
+
+          {{:diff, shown_head(original, shown), shown_head(forwarded, shown), url_source},
+           head_changed(original, forwarded)}
 
         nil ->
           case url_change(executions) do
             {before, after_url} ->
-              {:url_only, DataMasker.mask_url_query(before, scope),
-               DataMasker.mask_url_query(after_url, scope)}
+              {{:url_only, DataMasker.shown_url(before, shown.tenant_id, shown.scope),
+                DataMasker.shown_url(after_url, shown.tenant_id, shown.scope)},
+               %{method: false, url: true, headers: []}}
 
             nil ->
-              :unchanged
+              {:unchanged, nil}
           end
       end
 
     %{
       head: head,
+      head_changed: head_changed,
       head_step_applied?: request_head_step_applied?(executions),
-      body: body_change(exchange, :request, executions, scope)
+      body: body_change(exchange, :request, executions, shown)
     }
+  end
+
+  # What changed between the two heads, judged before masking. An unknown
+  # forwarded URL is no change of its own.
+  defp head_changed(before, after_head) do
+    %{
+      method: before.method != after_head.method,
+      url: not is_nil(after_head.url) and before.url != after_head.url,
+      headers: DataMasker.changed_keys(before.headers || %{}, after_head.headers || %{})
+    }
+  end
+
+  # The head as forwarded: the recorded method and headers, with the URL
+  # (and the Host it implies) the request was actually sent to. The recorded
+  # `url` and `Host` are the client's (see the moduledoc).
+  defp forwarded_head(exchange, original, executions, opts) do
+    recorded_url = Map.get(exchange, :url)
+
+    recorded = %{
+      method: upcase(Map.get(exchange, :method)),
+      url: recorded_url,
+      headers: Map.get(exchange, :request_headers) || %{}
+    }
+
+    case forwarded_url(exchange, original, executions, opts) do
+      {url, source} ->
+        url = if same_target?(url, recorded_url), do: recorded_url, else: url
+
+        headers =
+          case {Map.get(exchange, :forwarded_host), source} do
+            # Recorded where it went: the Host sent, or the recorded
+            # (client's) one when the recording kept none.
+            {host, _source} when is_binary(host) ->
+              put_host(recorded.headers, host)
+
+            {nil, :forwarded} ->
+              recorded.headers
+
+            {nil, _source} ->
+              forwarded_host(
+                recorded.headers,
+                original.headers,
+                original.url || recorded_url,
+                url
+              )
+          end
+
+        {%{recorded | url: url, headers: headers}, source}
+
+      nil ->
+        {%{recorded | url: nil}, :unknown}
+    end
+  end
+
+  # The URL the exchange records it was sent to; else, for an exchange
+  # recorded before `forwarded_url` or one no pipeline moved, the last
+  # execution's output; else a recorded URL that is not the client's, which
+  # can only be the forwarded one; else the upstream connection's address.
+  defp forwarded_url(exchange, original, executions, opts) do
+    recorded_url = Map.get(exchange, :url)
+
+    case Map.get(exchange, :forwarded_url) do
+      url when is_binary(url) and url != "" ->
+        {url, :forwarded}
+
+      _ ->
+        case executions |> List.last() |> then(&(&1 && Map.get(&1, :transformed_url))) do
+          url when is_binary(url) ->
+            {url, :executions}
+
+          _ ->
+            if is_binary(recorded_url) and is_binary(original.url) and
+                 not same_target?(recorded_url, original.url),
+               do: {recorded_url, :recorded},
+               else: dialed_url(exchange, Keyword.get(opts, :actor))
+        end
+    end
+  end
+
+  # The recorded Host replaced by the one sent, under the name it was
+  # recorded with (never another case); added as `host` when none was.
+  defp put_host(headers, host) do
+    case find_header(headers, "host") do
+      {name, _value} -> Map.put(headers, name, host)
+      nil -> Map.put(headers, "host", host)
+    end
+  end
+
+  # The scheme, host and port of the upstream connection the request was
+  # sent on, with the recorded path and query. A reverse-proxied exchange
+  # is left out: its connection dials the site's upstream, which is no
+  # pipeline's doing.
+  defp dialed_url(_exchange, nil), do: nil
+
+  defp dialed_url(exchange, actor) do
+    connection_id = Map.get(exchange, :outbound_connection_id)
+    tenant_id = Map.get(exchange, :tenant_id)
+
+    if is_binary(connection_id) and is_binary(tenant_id) and
+         is_nil(Map.get(exchange, :reverse_site_id)) do
+      case read_connection(connection_id, actor, tenant_id) do
+        %{host: host, port: port, connection_type: type} when is_binary(host) ->
+          scheme = if String.starts_with?(to_string(type), "https"), do: "https", else: "http"
+          uri = URI.parse(Map.get(exchange, :url) || "")
+
+          path =
+            (uri.path || "/") <> if(uri.query in [nil, ""], do: "", else: "?" <> uri.query)
+
+          {"#{scheme}://#{authority_host(host)}:#{port}#{path}", :connection}
+
+        _ ->
+          nil
+      end
+    end
+  end
+
+  defp read_connection(connection_id, actor, tenant_id) do
+    OutboundConnection
+    |> Ash.Query.filter(id == ^connection_id)
+    |> Ash.Query.select([:id, :tenant_id, :host, :port, :connection_type])
+    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, connection} ->
+        connection
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline changes: failed to read outbound connection #{connection_id}: " <>
+            inspect(error)
+        )
+
+        nil
+    end
+  end
+
+  # The Host the forwarded URL implies, when the URL moved to another
+  # authority and the recorded Host is still the client's. A `rewrite_host`
+  # sets Host to its target; the recording keeps the client's.
+  defp forwarded_host(headers, original_headers, before_url, after_url) do
+    with false <- authority(before_url) == authority(after_url),
+         {name, value} <- find_header(headers, "host"),
+         {_name, ^value} <- find_header(original_headers, "host"),
+         %URI{host: host} = uri when is_binary(host) <- URI.parse(after_url) do
+      Map.put(headers, name, authority_value(uri))
+    else
+      _ -> headers
+    end
+  end
+
+  defp find_header(headers, wanted) when is_map(headers) do
+    Enum.find(headers, fn {name, _value} -> String.downcase(to_string(name)) == wanted end)
+  end
+
+  defp find_header(_headers, _wanted), do: nil
+
+  # Scheme, host and port, with the scheme's default port filled in.
+  defp authority(url) when is_binary(url) do
+    uri = URI.parse(url)
+    {uri.scheme && String.downcase(uri.scheme), uri.host && String.downcase(uri.host), uri.port}
+  end
+
+  defp authority(_url), do: nil
+
+  # The same scheme, host, port, path and query: `https://h/p` and
+  # `https://h:443/p` are one target.
+  defp same_target?(url, other) when is_binary(url) and is_binary(other) do
+    {uri, other_uri} = {URI.parse(url), URI.parse(other)}
+
+    authority(url) == authority(other) and (uri.path || "/") == (other_uri.path || "/") and
+      (uri.query || "") == (other_uri.query || "")
+  end
+
+  defp same_target?(_url, _other), do: false
+
+  # A Host value, port elided when it is the scheme's default.
+  defp authority_value(%URI{host: host, port: port, scheme: scheme}) do
+    if port in [nil, URI.default_port(scheme || "http")],
+      do: authority_host(host),
+      else: "#{authority_host(host)}:#{port}"
+  end
+
+  defp authority_host(host) do
+    if String.contains?(host, ":") and not String.starts_with?(host, "["),
+      do: "[#{host}]",
+      else: host
   end
 
   defp upcase(nil), do: nil
   defp upcase(method), do: method |> to_string() |> String.upcase()
 
-  defp mask_head(head, scope) do
+  defp shown_head(head, shown) do
     %{
       head
-      | headers: DataMasker.mask_headers(head.headers || %{}, scope),
-        url: DataMasker.mask_url_query(head.url, scope)
+      | headers: DataMasker.shown_headers(head.headers || %{}, shown.tenant_id, shown.scope),
+        url: head.url && DataMasker.shown_url(head.url, shown.tenant_id, shown.scope)
     }
   end
 
@@ -191,21 +443,25 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   # -- the response -------------------------------------------------------------
 
-  defp response_changes(exchange, executions, scope) do
+  defp response_changes(exchange, executions, shown) do
     case Map.get(exchange, :status_code) do
       nil ->
         %{recorded?: false}
 
       _status ->
-        returned = DataMasker.mask_headers(Map.get(exchange, :response_headers) || %{}, scope)
+        recorded = Map.get(exchange, :response_headers) || %{}
+        returned = DataMasker.shown_headers(recorded, shown.tenant_id, shown.scope)
 
         {header_rows, original_kept?} =
           case OriginalResponse.headers_of_exchange(exchange) do
             %{} = original ->
               rows =
                 original
-                |> DataMasker.mask_headers(scope)
-                |> BeforeAfterComponents.header_rows(returned)
+                |> DataMasker.shown_headers(shown.tenant_id, shown.scope)
+                |> BeforeAfterComponents.header_rows(
+                  returned,
+                  DataMasker.changed_keys(original, recorded)
+                )
 
               {if(Enum.all?(rows, &(&1.status == :same)), do: [], else: rows), true}
 
@@ -217,7 +473,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
           recorded?: true,
           header_rows: header_rows,
           original_kept?: original_kept?,
-          body: body_change(exchange, :response, executions, scope)
+          body: body_change(exchange, :response, executions, shown)
         }
     end
   end
@@ -297,22 +553,24 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   # -- bodies -------------------------------------------------------------------
 
-  defp body_change(exchange, side, executions, scope) do
+  defp body_change(exchange, side, executions, shown) do
     case RewrittenBodies.read(exchange, side) do
       {:ok, after_body, content_type} ->
-        content_type = content_type || Map.get(exchange, field(side, :content_type))
+        content_type = content_type || Map.get(exchange, :"#{side}_content_type")
 
         case recorded_body(exchange, side) do
           {:ok, before} ->
             {:diff,
              %{
-               before: mask_body(before, scope),
-               after: mask_body(after_body, scope),
-               content_type: content_type
+               before: DataMasker.shown_body(before, shown.tenant_id, shown.scope),
+               after: DataMasker.shown_body(after_body, shown.tenant_id, shown.scope),
+               content_type: content_type,
+               changed?: before != after_body
              }}
 
           {:error, reason} ->
-            {:after_only, mask_body(after_body, scope), content_type, reason}
+            {:after_only, DataMasker.shown_body(after_body, shown.tenant_id, shown.scope),
+             content_type, reason}
         end
 
       {:error, reason} ->
@@ -397,86 +655,21 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   defp side_value(_value, _side), do: nil
 
-  # The body as the client or the upstream sent it, in full, or why not.
+  # The body as the client or the upstream sent it, in full
+  # (`Proxy.RecordedBody`), or why not. An exchange that sent no body is
+  # compared against an empty one.
   defp recorded_body(exchange, side) do
-    storage = to_string(Map.get(exchange, field(side, :storage_type)) || "")
-    size = Map.get(exchange, field(side, :body_size)) || 0
-
-    if storage == "" or size == 0 do
+    if (Map.get(exchange, :"#{side}_body_size") || 0) == 0 do
       {:ok, ""}
     else
-      case unreadable_reason(exchange, side, storage) do
-        nil -> stored_body(exchange, side, storage)
-        reason -> {:error, reason}
-      end
-    end
-  end
-
-  defp unreadable_reason(exchange, side, storage) do
-    cond do
-      storage == "capture_failed" ->
-        "the body before the pipelines could not be stored when it was recorded"
-
-      Map.get(exchange, field(side, :is_truncated)) == true ->
-        "the body before the pipelines was recorded only in part (over the recording limit)"
-
-      encoded?(Map.get(exchange, field(side, :headers))) and
-          Map.get(exchange, field(side, :decompressed)) != true ->
-        "the body before the pipelines is stored compressed"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stored_body(exchange, side, "file"),
-    do: read_file(exchange, Map.get(exchange, field(side, :file_path)))
-
-  defp stored_body(exchange, side, "inline_binary"),
-    do: {:ok, Map.get(exchange, field(side, :binary_body)) || ""}
-
-  defp stored_body(exchange, side, _storage),
-    do: {:ok, Map.get(exchange, field(side, :text_body)) || ""}
-
-  defp read_file(exchange, path) do
-    # SECURITY: the path comes from a database row; read only inside the
-    # exchange's tenant storage.
-    if is_binary(path) and BodyStorage.within_tenant_storage?(path, Map.get(exchange, :tenant_id)) do
-      case BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      case RecordedBody.read(exchange, side) do
         {:ok, body} ->
           {:ok, body}
 
         {:error, reason} ->
-          Logger.warning("Pipeline changes: body file #{path} cannot be read: #{inspect(reason)}")
-          {:error, "the body before the pipelines could not be read"}
+          {:error, "the body before the pipelines " <> RecordedBody.describe(reason)}
       end
-    else
-      Logger.error("Pipeline changes: body path outside the tenant's storage refused: #{path}")
-      {:error, "the body before the pipelines could not be read"}
     end
-  end
-
-  defp field(side, name), do: :"#{side}_#{field_suffix(name)}"
-
-  defp field_suffix(:headers), do: "headers"
-  defp field_suffix(:decompressed), do: "body_decompressed"
-  defp field_suffix(:file_path), do: "body_file_path"
-  defp field_suffix(:body_size), do: "body_size"
-  defp field_suffix(name), do: Atom.to_string(name)
-
-  defp encoded?(headers) when is_map(headers) do
-    Enum.any?(headers, fn {name, value} ->
-      String.downcase(to_string(name)) == "content-encoding" and
-        String.downcase(String.trim(format(value))) not in ["", "identity"]
-    end)
-  end
-
-  defp encoded?(_headers), do: false
-
-  # Text is masked as the monitor masks it; bytes that are not UTF-8 are not
-  # text a masking pattern applies to.
-  defp mask_body(body, scope) when is_binary(body) do
-    if String.valid?(body), do: DataMasker.mask_body(body, scope), else: body
   end
 
   defp error_text(:capture_failed), do: "it could not be stored when the exchange was recorded"
@@ -542,11 +735,16 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   underlined section heading of the modal and the Executions tab; `:plain`
   is a field label ("Changes:"), for a view drawn inside a collapsible
   group of an expanded exchange, whose group header is the section title.
+
+  `full_bodies={false}` leaves out the full bodies behind a changed body's
+  diff, for a view whose page shows them already (the expanded exchange's
+  After/Before pipelines switch).
   """
   attr :id, :string, default: "pipeline-changes"
   attr :changes, :map, required: true
   attr :stacked, :boolean, default: false
   attr :heading, :atom, default: :section, values: [:section, :plain]
+  attr :full_bodies, :boolean, default: true
 
   def changes(assigns) do
     ~H"""
@@ -605,8 +803,16 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         :if={@changes.state == :ok}
         class={["grid grid-cols-1 gap-4", !@stacked && "lg:grid-cols-2 xl:grid-cols-1"]}
       >
-        <.request_changes id={"#{@id}-request"} request={@changes.request} />
-        <.response_changes id={"#{@id}-response"} response={@changes.response} />
+        <.request_changes
+          id={"#{@id}-request"}
+          request={@changes.request}
+          full_bodies={@full_bodies}
+        />
+        <.response_changes
+          id={"#{@id}-response"}
+          response={@changes.response}
+          full_bodies={@full_bodies}
+        />
       </div>
     </section>
     """
@@ -614,13 +820,27 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   attr :id, :string, required: true
   attr :request, :map, required: true
+  attr :full_bodies, :boolean, default: true
 
   defp request_changes(assigns) do
-    {head_changed?, before, after_head} =
+    # What changed is judged before masking (`head_changed/2`); a masked
+    # value a pipeline replaced shows the same mask token on both sides.
+    changed = Map.get(assigns.request, :head_changed) || %{}
+
+    {head_changed?, before, after_head, url_source} =
       case assigns.request.head do
-        {:diff, before, after_head} -> {before != after_head, before, after_head}
-        {:url_only, before, after_url} -> {before != after_url, before, after_url}
-        :unchanged -> {false, nil, nil}
+        {:diff, before, after_head, url_source} ->
+          # An unknown forwarded URL is no change of its own; the note says so.
+          comparable =
+            if is_nil(after_head.url), do: %{after_head | url: before.url}, else: after_head
+
+          {before != comparable or changed_any?(changed), before, after_head, url_source}
+
+        {:url_only, before, after_url} ->
+          {before != after_url or changed_any?(changed), before, after_url, :executions}
+
+        :unchanged ->
+          {false, nil, nil, nil}
       end
 
     assigns =
@@ -628,6 +848,8 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       |> assign(:head_changed?, head_changed?)
       |> assign(:before, before)
       |> assign(:after_head, after_head)
+      |> assign(:url_source, url_source)
+      |> assign(:changed, changed)
       |> assign(:changed?, head_changed? or body_changed?(assigns.request.body))
 
     ~H"""
@@ -635,24 +857,41 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       <h5 class={BeforeAfterComponents.heading_class()}>Request</h5>
 
       <%= cond do %>
-        <% @head_changed? and match?({:diff, _, _}, @request.head) -> %>
+        <% match?({:diff, _, _, _}, @request.head) -> %>
           <BeforeAfterComponents.line_diff
-            :if={@before.method != @after_head.method}
+            :if={@before.method != @after_head.method or @changed[:method] == true}
             id={"#{@id}-method"}
             label="Method"
             old={@before.method}
             new={@after_head.method}
+            changed
           />
           <.url_diff
-            :if={@before.url != @after_head.url}
+            :if={@after_head.url && (@before.url != @after_head.url or @changed[:url] == true)}
             id={"#{@id}-url"}
             old={@before.url}
             new={@after_head.url}
           />
+          <p
+            :if={@url_source == :connection}
+            id={"#{@id}-url-from-connection"}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            The forwarded address is the upstream connection's; whether a pipeline changed the path or query is not recorded for this exchange.
+          </p>
+          <p
+            :if={@url_source == :unknown}
+            id={"#{@id}-url-unknown"}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            The URL the request was forwarded to is not recorded for this exchange: it keeps the URL and Host the client sent.
+          </p>
           <BeforeAfterComponents.header_diff
+            :if={@head_changed?}
             id={"#{@id}-headers"}
             old={@before.headers}
             new={@after_head.headers}
+            changed={@changed[:headers] || []}
             only_changed
           />
         <% match?({:url_only, _, _}, @request.head) -> %>
@@ -670,9 +909,19 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
           </p>
       <% end %>
 
-      <.body_section id={"#{@id}-body"} side={:request} label="Request body" body={@request.body} />
+      <.body_section
+        id={"#{@id}-body"}
+        side={:request}
+        label="Request body"
+        body={@request.body}
+        full_bodies={@full_bodies}
+      />
 
-      <p :if={not @changed?} id={"#{@id}-none"} class="text-xs text-gray-500 dark:text-gray-300">
+      <p
+        :if={not @changed? and @url_source != :unknown}
+        id={"#{@id}-none"}
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
         No changes
       </p>
     </div>
@@ -681,6 +930,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   attr :id, :string, required: true
   attr :response, :map, required: true
+  attr :full_bodies, :boolean, default: true
 
   defp response_changes(%{response: %{recorded?: false}} = assigns) do
     ~H"""
@@ -725,6 +975,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         side={:response}
         label="Response body"
         body={@response.body}
+        full_bodies={@full_bodies}
       />
 
       <p :if={not @changed?} id={"#{@id}-none"} class="text-xs text-gray-500 dark:text-gray-300">
@@ -738,13 +989,15 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   attr :old, :string, required: true
   attr :new, :string, required: true
 
-  # The URL, and under it the parts that changed.
+  # The URL, and under it the parts that changed. Shown only when the URL
+  # changed, which is judged before masking: one that differs only in a
+  # masked query value shows the same text on both sides, as changed.
   defp url_diff(assigns) do
     assigns = assign(assigns, :parts, url_parts(assigns.old, assigns.new))
 
     ~H"""
     <div class="space-y-1">
-      <BeforeAfterComponents.line_diff id={@id} label="URL" old={@old} new={@new} />
+      <BeforeAfterComponents.line_diff id={@id} label="URL" old={@old} new={@new} changed />
       <div :if={@parts != []} class="ml-3 space-y-1">
         <BeforeAfterComponents.line_diff
           :for={{label, old, new} <- @parts}
@@ -780,6 +1033,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   attr :side, :atom, required: true
   attr :label, :string, required: true
   attr :body, :any, required: true
+  attr :full_bodies, :boolean, default: true
 
   defp body_section(%{body: nil} = assigns), do: ~H""
 
@@ -790,6 +1044,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       side={@side}
       label={@label}
       body={elem(@body, 1)}
+      full_bodies={@full_bodies}
     />
     """
   end
@@ -841,10 +1096,15 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
     """
   end
 
-  defp body_changed?({:diff, %{before: before, after: after_body}}), do: before != after_body
+  defp body_changed?({:diff, %{before: before, after: after_body} = body}),
+    do: Map.get(body, :changed?, before != after_body)
+
   defp body_changed?({:after_only, _, _, _}), do: true
   defp body_changed?({:not_shown, _}), do: true
   defp body_changed?(_body), do: false
+
+  defp changed_any?(changed),
+    do: changed[:method] == true or changed[:url] == true or (changed[:headers] || []) != []
 
   defp panel_class,
     do:

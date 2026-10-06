@@ -292,4 +292,182 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     assert count(doc, "#pipeline-changes-gone") == 1
     assert count(doc, "#pipeline-changes-request") == 0
   end
+
+  describe "the forwarded URL of a request the recording keeps under the client's address" do
+    # The codecs record the exchange's `url` and `Host` as the client sent
+    # them (mock matching and recording use the client's address), so a
+    # `rewrite_host` leaves both unchanged on the row; only the execution's
+    # `transformed_url` says where the request went.
+    @client_url "https://mule.local:443/dassault-sapi/v1/ping"
+    @forwarded_url "https://localhost:8113/dassault-sapi/v1/ping"
+
+    defp rewritten_host_exchange(attrs \\ %{}) do
+      headers = %{"host" => "mule.local", "accept" => "application/json"}
+
+      exchange(
+        Map.merge(
+          %{
+            url: @client_url,
+            request_headers: headers,
+            original_request: %{"method" => "GET", "url" => @client_url, "headers" => headers}
+          },
+          attrs
+        )
+      )
+    end
+
+    defp rewrite_host_execution(extra_transformations \\ []) do
+      steps = [
+        %{
+          "plugin" => "rewrite",
+          "outcome" => "applied",
+          "summary" => %{
+            "rewrites" =>
+              [%{"type" => "rewrite_host", "target_host" => "localhost:8113"}] ++
+                extra_transformations
+          }
+        }
+      ]
+
+      %{
+        execution("e1", steps)
+        | original_url: "https://mule.local/dassault-sapi/v1/ping",
+          transformed_url: @forwarded_url
+      }
+    end
+
+    test "a rewrite_host shows the URL and the Host it was sent to" do
+      doc = render_modal(rewritten_host_exchange(), [rewrite_host_execution()])
+
+      assert count(doc, "#pipeline-changes-request[data-changed='true']") == 1
+      assert count(doc, "#pipeline-changes-request-url[data-changed='true']") == 1
+      assert text(doc, "#pipeline-changes-request-url") =~ "mule.local:443"
+      assert text(doc, "#pipeline-changes-request-url") =~ "localhost:8113"
+      assert text(doc, "#pipeline-changes-request-url-host") =~ "localhost:8113"
+
+      assert count(
+               doc,
+               "#pipeline-changes-request-headers [data-header='host'][data-status='changed']"
+             ) == 1
+
+      assert text(doc, "#pipeline-changes-request-headers [data-header='host']") =~
+               "localhost:8113"
+
+      assert count(doc, "#pipeline-changes-request-head-not-kept") == 0
+      assert count(doc, "#pipeline-changes-request-none") == 0
+      assert count(doc, "#pipeline-changes-request-url-unknown") == 0
+    end
+
+    test "a header a pipeline added still shows beside the moved host" do
+      headers = %{"host" => "mule.local", "accept" => "application/json", "x-env" => "dev"}
+      exchange = rewritten_host_exchange(%{request_headers: headers})
+
+      doc =
+        render_modal(exchange, [
+          rewrite_host_execution([%{"type" => "headers", "add" => %{"X-Env" => "dev"}}])
+        ])
+
+      assert count(
+               doc,
+               "#pipeline-changes-request-headers [data-header='x-env'][data-status='added']"
+             ) == 1
+
+      assert count(
+               doc,
+               "#pipeline-changes-request-headers [data-header='host'][data-status='changed']"
+             ) == 1
+
+      assert count(doc, "#pipeline-changes-request-url[data-changed='true']") == 1
+    end
+
+    test "an execution that did not move the URL shows no URL change, whatever the port form" do
+      headers = %{"host" => "mule.local", "accept" => "application/json", "x-env" => "dev"}
+      exchange = rewritten_host_exchange(%{request_headers: headers})
+
+      execution = %{
+        rewrite_host_execution()
+        | transformed_url: "https://mule.local/dassault-sapi/v1/ping"
+      }
+
+      doc = render_modal(exchange, [execution])
+
+      assert count(doc, "#pipeline-changes-request-url") == 0
+      assert count(doc, "#pipeline-changes-request-headers [data-header='host']") == 0
+      assert count(doc, "#pipeline-changes-request-headers [data-header='x-env']") == 1
+    end
+
+    test "the last pipeline in cascade order gives the forwarded URL" do
+      first = %{
+        rewrite_host_execution()
+        | id: "e1",
+          summary: %{"steps" => [], "pipeline_order" => 0},
+          transformed_url: "https://other.local:9000/dassault-sapi/v1/ping"
+      }
+
+      last = %{
+        rewrite_host_execution()
+        | id: "e2",
+          summary: %{"steps" => [], "pipeline_order" => 1}
+      }
+
+      # Passed out of order: the cascade order decides.
+      doc = render_modal(rewritten_host_exchange(), [last, first])
+
+      assert text(doc, "#pipeline-changes-request-url-host") =~ "localhost:8113"
+      refute text(doc, "#pipeline-changes-request-url") =~ "other.local"
+    end
+
+    test "an HTTP/2 exchange, recorded under the client's :authority too, shows the same" do
+      headers = %{"host" => "mule.local", "user-agent" => "mint/1.10.1"}
+
+      exchange =
+        rewritten_host_exchange(%{
+          url: "https://mule.local/dassault-sapi/v1/ping",
+          client_protocol: "HTTP/2",
+          upstream_protocol: "HTTP/2",
+          request_headers: headers,
+          original_request: %{
+            "method" => "GET",
+            "url" => "https://mule.local/dassault-sapi/v1/ping",
+            "headers" => headers
+          }
+        })
+
+      doc = render_modal(exchange, [rewrite_host_execution()])
+
+      assert text(doc, "#pipeline-changes-request-url-host") =~ "localhost:8113"
+
+      assert count(
+               doc,
+               "#pipeline-changes-request-headers [data-header='host'][data-status='changed']"
+             ) == 1
+    end
+
+    test "without executions or a connection the forwarded URL is reported as not recorded" do
+      # The expanded row draws the view without executions; the modal never does.
+      doc =
+        render_component(&ExchangeChanges.changes/1,
+          changes: ExchangeChanges.build(rewritten_host_exchange(), [], :unmasked)
+        )
+        |> LazyHTML.from_fragment()
+
+      assert count(doc, "#pipeline-changes-request-url-unknown") == 1
+      assert count(doc, "#pipeline-changes-request-url") == 0
+      assert count(doc, "#pipeline-changes-request-none") == 0
+      assert count(doc, "#pipeline-changes-request-head-not-kept") == 0
+    end
+
+    test "with the original head kept, a head with no change says No changes, not that it was not kept" do
+      doc =
+        render_modal(rewritten_host_exchange(), [
+          %{
+            rewrite_host_execution()
+            | transformed_url: "https://mule.local/dassault-sapi/v1/ping"
+          }
+        ])
+
+      assert count(doc, "#pipeline-changes-request-head-not-kept") == 0
+      assert count(doc, "#pipeline-changes-request-none") == 1
+    end
+  end
 end

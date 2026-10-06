@@ -80,7 +80,9 @@ timing fields, and the connection-level context, and
 `HttpExchangeRecorder.build_and_record_async/4` builds the row
 (`record_exchange_async/4` is the same commit for the WebSocket-upgrade
 exchange). Building includes redaction (below) and deciding where each
-body lives. The row's UUIDv7 primary key is not minted here: the codec
+body lives. The row's `url` and `Host` are the client's on every path;
+where a pipeline sent the request goes into `forwarded_url` and
+`forwarded_host`, nil unless a pipeline moved it (<<interception>>). The row's UUIDv7 primary key is not minted here: the codec
 generated it when it first saw the request head (the H1 forwarder when it
 reads the head, the holder codec when a stream's HEADERS arrive, before
 the pipelines run), which is what lets the pending broadcast and the

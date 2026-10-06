@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
   alias ReactiveProxy.MaskingFixtures
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.Components.ExchangeChanges
 
   @mask ReactiveProxy.Settings.default_mask_value()
   @bearer "Bearer pipeline-set-sekrit"
@@ -188,6 +189,94 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
       |> render_click()
 
       assert_masked_changes(view, "pipeline-changes-#{exec.id}")
+    end
+  end
+
+  describe "a masked value a pipeline replaced" do
+    # The panel goes through the shared masking code the editor's preview
+    # uses (`DataMasker.shown_*`); what changed is judged before masking.
+    setup %{tenant: tenant} do
+      tenant =
+        update_tenant_and_sync(tenant, %{
+          mask_headers: ["authorization", "client-secret", "x-api-key"],
+          mask_body_patterns: [~S("password"\s*:\s*"[^"]*")]
+        })
+
+      exchange = %{
+        id: "01a10000-0000-7000-8000-0000000000aa",
+        tenant_id: tenant.id,
+        method: "POST",
+        url: "https://maskchanges.example.test/login?token=tok-1",
+        request_headers: %{"client-secret" => "pipeline-sekrit-2", "accept" => "*/*"},
+        original_request: %{
+          "method" => "POST",
+          "url" => "https://maskchanges.example.test/login?token=tok-1",
+          "headers" => %{"client-secret" => "client-sekrit-1", "accept" => "*/*"}
+        },
+        request_storage_type: :inline_text,
+        request_text_body: ~s({"password": "pw-before", "user": "a"}),
+        request_body_size: 38,
+        request_content_type: "application/json",
+        request_is_truncated: false,
+        request_body_decompressed: false,
+        status_code: 200,
+        response_headers: %{"x-api-key" => "resp-key-2"},
+        original_response: %{"headers" => %{"x-api-key" => "resp-key-1"}},
+        response_storage_type: nil,
+        response_body_size: 0,
+        rewritten_bodies: %{
+          "request" => %{
+            "storage_type" => "inline_text",
+            "text" => ~s({"password": "pw-after", "user": "a"}),
+            "content_type" => "application/json",
+            "size" => 37
+          }
+        }
+      }
+
+      {:ok, tenant: tenant, changes_exchange: exchange}
+    end
+
+    defp render_changes(changes) do
+      render_component(&ExchangeChanges.changes/1, changes: changes)
+    end
+
+    test "reads as the mask token on both sides and as changed", ctx do
+      html =
+        ctx.changes_exchange
+        |> ExchangeChanges.build([], ctx.tenant.id)
+        |> render_changes()
+
+      doc = LazyHTML.from_fragment(html)
+
+      for secret <-
+            ~w(client-sekrit-1 pipeline-sekrit-2 resp-key-1 resp-key-2 pw-before pw-after tok-1) do
+        refute html =~ secret, "#{secret} is shown"
+      end
+
+      count = fn selector -> doc |> LazyHTML.query(selector) |> Enum.count() end
+
+      assert count.(
+               "#pipeline-changes-request-headers [data-header='client-secret'][data-status='changed']"
+             ) == 1
+
+      assert count.(
+               "#pipeline-changes-response-headers [data-header='x-api-key'][data-status='changed']"
+             ) == 1
+
+      assert count.("#pipeline-changes-request-body[data-changed='true']") == 1
+      assert count.("#pipeline-changes-request-body-masked-change") == 1
+      assert html =~ @mask
+    end
+
+    test "built :unmasked (no panel does), the values show", ctx do
+      html =
+        ctx.changes_exchange
+        |> ExchangeChanges.build([], :unmasked)
+        |> render_changes()
+
+      assert html =~ "pipeline-sekrit-2"
+      assert html =~ "resp-key-1"
     end
   end
 

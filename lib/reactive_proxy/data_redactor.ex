@@ -86,6 +86,31 @@ defmodule ReactiveProxy.DataRedactor do
   def redact_query_params(query_params, _tenant_id), do: query_params
 
   @doc """
+  `url` with the value of every query param the tenant redacts replaced by
+  the redaction marker, by the rule `ReactiveProxy.DataMasker.mask_url_query/2`
+  masks one (`DataMasker.replace_query_values/3`).
+
+  ## Examples
+
+      iex> ReactiveProxy.DataRedactor.redact_url_query("https://a.test/p?q=1", nil)
+      "https://a.test/p?q=1"
+  """
+  @spec redact_url_query(term(), String.t() | nil) :: term()
+  def redact_url_query(url, tenant_id) when is_binary(url) do
+    if redaction_enabled?(tenant_id) do
+      ReactiveProxy.DataMasker.replace_query_values(
+        url,
+        get_settings(tenant_id)[:redact_query_params] || [],
+        @redacted_value
+      )
+    else
+      url
+    end
+  end
+
+  def redact_url_query(url, _tenant_id), do: url
+
+  @doc """
   Redact data in request/response bodies based on regex patterns.
   This permanently replaces sensitive data with [REDACTED].
 

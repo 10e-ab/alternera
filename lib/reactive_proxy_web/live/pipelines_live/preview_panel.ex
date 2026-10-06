@@ -1,14 +1,26 @@
 defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   @moduledoc """
-  The pipeline editor's preview of a pipeline against the exchange it was
-  made from (`source_exchange_id`).
+  The pipeline editor's preview of a pipeline against a recorded exchange:
+  the pipeline's linked exchange (`source_exchange_id`) or its last match,
+  as `selector/1` (the editor's "Preview against" control) names.
 
   `load_exchange/3` reads the exchange raw, once per editor session;
+  Once the linked exchange is no longer stored, the editor runs the preview
+  against the pipeline's copy of it (`linked_exchange_snapshot`, made an
+  exchange-shaped map by `Testing.ExchangeSnapshot.as_exchange/2`) and
+  hands its time to `selector/1` and `panel/1` as `copy_at`: the selector
+  then reads "Linked exchange · copy from <time>" and the panel says so in
+  place of its View Exchange link, which would lead nowhere.
   `run/4` runs `ReactiveProxy.Pipelines.Preview` on the pipeline as the
-  editor holds it (saved or not) against it and masks the result for the
-  viewer (`MaskingAccess.scope/2`) on every run, so the panel never shows a
-  value the monitor would mask. Nothing is sent or written, which is why a member who may
-  only read the pipeline can run it too.
+  editor holds it (saved or not) against it and, once it has run on the
+  real values, prepares the result for display with the shared masking code
+  (`Preview.mask/2`): the URL's query, the headers and the bodies of both
+  sides, before and after, redacted as the tenant's recording stores them
+  and masked under the viewer's scope (`MaskingAccess.scope/2`: the
+  tenant's lists, or none for a viewer who may see unmasked values, as on
+  the tests pages). A masked value a step replaced still reads as changed.
+  Nothing is sent or written, which is why a member who may only read the
+  pipeline can run it too.
 
   `panel/1` renders the header (exchange, View Exchange link, Refresh
   button, which reads the exchange again) and, once run, the result: the match with each condition, the
@@ -31,6 +43,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
+  alias ReactiveProxyWeb.PipelinesLive.LastMatch
 
   @type state :: nil | {:ok, map()} | :gone | :error
 
@@ -100,9 +113,82 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
   defp not_found?(_error), do: false
 
+  @doc """
+  "Preview against": one segment per exchange the preview can run against,
+  `%{kind: :source | :last, exchange_id: id, at: DateTime.t() | nil}`, the
+  linked exchange with its time in the viewer's timezone, the last match
+  with how long ago it ran (the full time as its tooltip). A click sends
+  `set_preview_source` with `source` ("source" or "last") to `target`.
+  """
+  attr :options, :list, required: true
+  attr :selected, :atom, default: nil
+
+  attr :copy_at, :any,
+    default: nil,
+    doc: "when the preview runs against the copy of the linked exchange, its time"
+
+  attr :current_user, :any, required: true
+  attr :target, :any, required: true
+
+  def selector(assigns) do
+    ~H"""
+    <div
+      :if={@options != []}
+      id="pipeline-preview-selector"
+      class="mb-3 flex flex-wrap items-center gap-2 text-xs"
+    >
+      <span class="font-medium text-gray-700 dark:text-gray-300">Preview against:</span>
+      <div
+        role="group"
+        aria-label="Preview against"
+        class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden"
+      >
+        <button
+          :for={option <- @options}
+          type="button"
+          id={"pipeline-preview-option-#{option.kind}"}
+          phx-click="set_preview_source"
+          phx-value-source={option.kind}
+          phx-target={@target}
+          aria-pressed={to_string(option.kind == @selected)}
+          data-exchange-id={option.exchange_id}
+          title={option.at && LastMatch.absolute_time(option.at, @current_user)}
+          class={[
+            "px-2 py-1 font-medium transition-colors border-gray-300 dark:border-gray-600 [&:not(:first-child)]:border-l",
+            if(option.kind == @selected,
+              do: "bg-blue-600 text-white",
+              else:
+                "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+            )
+          ]}
+        >
+          {option_label(option, @copy_at, @current_user)}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp option_label(%{kind: :source}, %DateTime{} = copy_at, user),
+    do: "Linked exchange · copy from #{LastMatch.absolute_time(copy_at, user)}"
+
+  defp option_label(%{kind: :source, at: nil}, _copy_at, _user), do: "Linked exchange"
+
+  defp option_label(%{kind: :source, at: at}, _copy_at, user),
+    do: "Linked exchange · #{LastMatch.absolute_time(at, user)}"
+
+  defp option_label(%{kind: :last, at: at}, _copy_at, _user),
+    do: "Last match · #{LastMatch.relative_time(at)}"
+
   @doc "The preview panel."
   attr :exchange_id, :string, required: true
   attr :preview, :any, required: true, doc: "`t:state/0`"
+
+  attr :copy_at, :any,
+    default: nil,
+    doc: "when the preview runs against the copy of the linked exchange, its time"
+
+  attr :current_user, :any, default: nil
   attr :target, :any, required: true
 
   def panel(assigns) do
@@ -126,6 +212,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         </div>
         <div class="flex items-center gap-2">
           <.link
+            :if={is_nil(@copy_at)}
             id="pipeline-preview-view-exchange"
             navigate={"/search?exchange_id=#{@exchange_id}"}
             class="inline-flex items-center px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
@@ -146,7 +233,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </div>
 
       <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
-        Runs this pipeline as it stands in the editor, saved or not, against the exchange it was made from, and again after every change. Nothing is sent or stored.
+        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored.
+      </p>
+
+      <p
+        :if={@copy_at}
+        id="pipeline-preview-copy"
+        class="mt-2 text-xs text-gray-600 dark:text-gray-300"
+      >
+        The linked exchange is no longer stored; this runs against the copy the pipeline kept of it on {LastMatch.absolute_time(
+          @copy_at,
+          @current_user
+        )}.
       </p>
 
       <p
@@ -154,7 +252,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         id="pipeline-preview-gone"
         class="mt-3 text-sm text-gray-600 dark:text-gray-300"
       >
-        The exchange this pipeline was made from is no longer stored.
+        This exchange is no longer stored.
       </p>
 
       <p
@@ -185,17 +283,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           label="Method"
           old={@result.request.before.method}
           new={@result.request.after.method}
+          changed={changed(@result.request, :method)}
         />
         <BeforeAfterComponents.line_diff
           id="pipeline-preview-request-url"
           label="URL"
           old={@result.request.before.url}
           new={@result.request.after.url}
+          changed={changed(@result.request, :url)}
         />
         <BeforeAfterComponents.header_diff
           id="pipeline-preview-request-headers"
           old={@result.request.before.headers}
           new={@result.request.after.headers}
+          changed={changed(@result.request, :headers) || []}
         />
       </div>
 
@@ -231,11 +332,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             label="Status"
             old={@result.response.before.status}
             new={@result.response.after.status}
+            changed={changed(@result.response, :status)}
           />
           <BeforeAfterComponents.header_diff
             id="pipeline-preview-response-headers"
             old={@result.response.before.headers}
             new={@result.response.after.headers}
+            changed={changed(@result.response, :headers) || []}
           />
           <PipelineExecutionComponents.step_outcomes
             :if={@result.response.outcomes != []}
@@ -358,6 +461,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defdelegate header_rows(before, after_headers), to: BeforeAfterComponents
 
   defp heading_class, do: BeforeAfterComponents.heading_class()
+
+  # What `Preview.run/3` judged changed on the raw values, before masking;
+  # nil (the components then compare what they show) for a result without it.
+  defp changed(%{changed: %{} = changed}, key), do: Map.get(changed, key)
+  defp changed(_side, _key), do: nil
 
   # One condition as a line: its type, operator and what it compares.
   defp condition_label(condition) when is_map(condition) do

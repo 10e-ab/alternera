@@ -708,7 +708,12 @@ defmodule ReactiveProxy.Search.QueryBuilder do
       terms ->
         # The URL is matched whole here, query string included, so the values
         # of masked query params are blanked in it first (MaskedSearch.ash_url).
+        # The URL a pipeline sent the request to (`forwarded_url`, NULL on an
+        # exchange no pipeline moved) is matched the same way.
         url = MaskedSearch.ash_url(masked_config(query), Ash.Expr.ref(:url))
+
+        forwarded_url =
+          MaskedSearch.ash_url(masked_config(query), Ash.Expr.ref(:forwarded_url))
 
         filter(
           query,
@@ -717,6 +722,7 @@ defmodule ReactiveProxy.Search.QueryBuilder do
             fn p ->
               expr(
                 fragment("? ILIKE ?", method, ^p) or fragment("? ILIKE ?", ^url, ^p) or
+                  fragment("? ILIKE ?", ^forwarded_url, ^p) or
                   ^headers_ilike(query, @header_columns, p) or ^bodies_ilike(query, p)
               )
             end,

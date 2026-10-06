@@ -652,6 +652,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               show_filter_buttons={@show_filter_buttons}
             />
 
+            <%!-- Recorded only when a pipeline sent the request elsewhere
+                 (`Proxy.ForwardedTarget`); the URL above is the client's. --%>
+            <.details_field
+              :if={Map.get(@full_exchange, :forwarded_url)}
+              label="Forwarded To"
+              value={display_url(Map.get(@full_exchange, :forwarded_url))}
+              id={"copy-forwarded-url-#{@full_exchange.id}"}
+              copy
+              monospace
+              break_all
+            />
+
+            <.details_field
+              :if={Map.get(@full_exchange, :forwarded_host)}
+              label="Forwarded Host"
+              value={Map.get(@full_exchange, :forwarded_host)}
+              id={"forwarded-host-#{@full_exchange.id}"}
+              monospace
+              break_all
+            />
+
             <.details_field
               label="Method"
               value={@request.method}
@@ -1191,6 +1212,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:time, loaded_or_nil(exchange, :pipeline_evaluation_time_us, & &1))
       |> assign(:version, loaded_or_nil(exchange, :compiled_pipelines_version, & &1))
       |> assign(:changes, Map.get(exchange, :pipeline_changes))
+      |> assign(
+        :skipped_entries,
+        Map.get(Map.get(exchange, :pipeline_changes) || %{}, :skipped_entries, 0)
+      )
 
     ~H"""
     <.details_subsection
@@ -1241,6 +1266,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
           </button>
         </div>
+        <%!-- This view lists no steps; Show opens them, each skipped entry
+              with its reason. --%>
+        <p
+          :if={@skipped_entries > 0}
+          id={"exchange-pipelines-skipped-#{@exchange.id}"}
+          class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {@skipped_entries} {if @skipped_entries == 1,
+            do: "step entry was not applied",
+            else: "step entries were not applied"}. Show lists each with its reason.
+        </p>
         <ul class="mt-1 space-y-2">
           <li :for={pipeline_info <- @pipelines_info}>
             <div class="flex items-center gap-2">
@@ -1298,6 +1334,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         changes={@changes}
         stacked
         heading={:plain}
+        full_bodies={false}
       />
     </.details_subsection>
     """

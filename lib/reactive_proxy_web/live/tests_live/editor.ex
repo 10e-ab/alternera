@@ -2181,8 +2181,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :exchange_id_input, exchange_id)}
   end
 
-  def handle_event("update_exchange_link", _params, socket) do
-    exchange_id = Map.get(socket.assigns, :exchange_id_input, "") |> String.trim()
+  # Update, or Enter in the box (its own form's submit, which carries the
+  # input's value).
+  def handle_event("update_exchange_link", params, socket) do
+    exchange_id =
+      params
+      |> Map.get("exchange_id", Map.get(socket.assigns, :exchange_id_input, ""))
+      |> Kernel.||("")
+      |> String.trim()
 
     if exchange_id == "" do
       {:noreply, socket}
@@ -5418,9 +5424,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </p>
       <% end %>
       <div class="flex flex-col sm:flex-row gap-2">
+        <%!-- In the test form, but submits `#test-linked-exchange-form`:
+              Enter here links the id instead of saving the test. --%>
         <input
           type="text"
           id="exchange_id_input"
+          form="test-linked-exchange-form"
           placeholder="Paste Exchange ID"
           value={@exchange_id_input}
           phx-change="set_exchange_id_input"

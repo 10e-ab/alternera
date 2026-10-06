@@ -11,10 +11,19 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   (`ExchangeChanges`), which shows what the pipelines did to an exchange as
   it was recorded.
 
-  Every value comes in already masked for the viewer: the bodies are shown
-  through `ReactiveDetailsView.body_display/1` with `masking_scope:
-  :unmasked` (masking them again changes nothing) and without the Prettify
-  / Raw buttons, which re-read a stored body.
+  Every value comes in already redacted and masked for the viewer
+  (`ReactiveProxy.DataMasker.shown_headers/3`, `shown_url/3`,
+  `shown_body/3`): the bodies are shown through
+  `ReactiveDetailsView.body_display/1` with `masking_scope: :unmasked`
+  (masking them again changes nothing) and without the Prettify / Raw
+  buttons, which re-read a stored body.
+
+  Whether a value changed is decided by the caller on the values as they
+  are, before masking, and passed in (`changed` on `line_diff/1`, the
+  changed header names on `header_diff/1`, `:changed?` in a body): a
+  masked value a pipeline replaced reads as the mask token on both sides,
+  and is still shown as changed, with the mask token struck through and
+  again as the new value.
   """
   use Phoenix.Component
 
@@ -39,8 +48,13 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   attr :old, :any, required: true
   attr :new, :any, required: true
 
+  attr :changed, :boolean,
+    default: nil,
+    doc: "whether the value changed, judged before masking; `old != new` when nil"
+
   def line_diff(assigns) do
-    assigns = assign(assigns, :changed?, assigns.old != assigns.new)
+    changed? = if is_nil(assigns.changed), do: assigns.old != assigns.new, else: assigns.changed
+    assigns = assign(assigns, :changed?, changed?)
 
     ~H"""
     <div id={@id} data-changed={to_string(@changed?)} class="text-xs">
@@ -67,16 +81,20 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   `:same`, `:added`, `:removed`, `:changed` or `:set`; a nil `old` on a
   changed or removed row is a value that was not recorded). With
   `only_changed`, unchanged headers are counted instead of listed.
+  `changed` names the headers whose values differ before masking
+  (`ReactiveProxy.DataMasker.changed_keys/2`), so one masked on both sides
+  still reads as changed.
   """
   attr :id, :string, required: true
   attr :old, :map, default: nil
   attr :new, :map, default: nil
+  attr :changed, :list, default: []
   attr :rows, :list, default: nil
   attr :only_changed, :boolean, default: false
   attr :label, :string, default: "Headers"
 
   def header_diff(assigns) do
-    rows = assigns.rows || header_rows(assigns.old, assigns.new)
+    rows = assigns.rows || header_rows(assigns.old, assigns.new, assigns.changed)
 
     {shown, same} =
       if assigns.only_changed,
@@ -101,7 +119,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
             data-status={row.status}
             class={header_row_class(row.status)}
           >
-            <td class="w-1/3 pr-2 py-0.5 align-top font-mono break-all">{row.name}</td>
+            <td class="w-1/3 px-2 py-0.5 align-top font-mono break-all">{row.name}</td>
             <td class="py-0.5 align-top font-mono break-all">
               <%= case row.status do %>
                 <% :changed -> %>
@@ -117,8 +135,13 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
                   {row.old}
               <% end %>
             </td>
-            <td class="w-16 py-0.5 align-top text-right">
-              <span :if={row.status != :same}>{row.status}</span>
+            <td class="w-20 py-0.5 pr-1 align-top text-right">
+              <span
+                :if={row.status != :same}
+                class={["px-1.5 py-0.5 rounded text-[11px]", status_badge_class(row.status)]}
+              >
+                {row.status}
+              </span>
             </td>
           </tr>
         </tbody>
@@ -140,11 +163,16 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     """
   end
 
-  @doc false
-  # Every header of either side, with what happened to it.
-  def header_rows(before, after_headers) do
+  @doc """
+  Every header of either side, with what happened to it. `before` and
+  `after_headers` are the headers as shown (masked); `changed` names the
+  headers whose values differ before masking, which are `:changed` even
+  when both sides show the same mask token.
+  """
+  def header_rows(before, after_headers, changed \\ []) do
     before = if is_map(before), do: before, else: %{}
     after_headers = if is_map(after_headers), do: after_headers, else: %{}
+    changed = MapSet.new(changed, &to_string/1)
 
     (Map.keys(before) ++ Map.keys(after_headers))
     |> Enum.uniq()
@@ -154,10 +182,17 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
       status =
         case {old, new} do
-          {:error, {:ok, _}} -> :added
-          {{:ok, _}, :error} -> :removed
-          {{:ok, same}, {:ok, same}} -> :same
-          _ -> :changed
+          {:error, {:ok, _}} ->
+            :added
+
+          {{:ok, _}, :error} ->
+            :removed
+
+          {{:ok, same}, {:ok, same}} ->
+            if MapSet.member?(changed, to_string(name)), do: :changed, else: :same
+
+          _ ->
+            :changed
         end
 
       %{
@@ -172,30 +207,52 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   defp fetched({:ok, value}), do: format_value(value)
   defp fetched(:error), do: nil
 
+  # Neutral rows with a coloured stripe, as in the staleness review: a
+  # tinted row background read as brown in dark mode.
   defp header_row_class(status) when status in [:added, :set],
-    do: "bg-green-50 dark:bg-green-900/20"
+    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-green-500"
 
-  defp header_row_class(:removed), do: "bg-red-50 dark:bg-red-900/20"
-  defp header_row_class(:changed), do: "bg-amber-50 dark:bg-amber-900/20"
+  defp header_row_class(:removed),
+    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-red-500"
+
+  defp header_row_class(:changed),
+    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-amber-500"
+
   defp header_row_class(:same), do: "text-gray-700 dark:text-gray-300"
+
+  defp status_badge_class(status) when status in [:added, :set],
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+  defp status_badge_class(:removed),
+    do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  defp status_badge_class(:changed),
+    do: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
 
   @doc """
   A body before and after: the line diff when it changed ("Unchanged"
   otherwise) and the two full bodies behind a Show / Hide toggle. `body`
-  is `%{before: binary, after: binary, content_type: …}`, masked. The inner
-  block renders last, inside the container.
+  is `%{before: binary, after: binary, content_type: …}`, masked, with
+  `:changed?` when the bodies differ before masking (`before != after`
+  without it). A body whose change lies wholly in masked or redacted text
+  says so in place of a diff with nothing in it. The inner block renders
+  last, inside the container. `full_bodies={false}` leaves out the toggle
+  and the full bodies, for a surface that shows them already (the expanded
+  exchange's After/Before pipelines switch).
   """
   attr :id, :string, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :label, :string, required: true
   attr :body, :map, required: true
+  attr :full_bodies, :boolean, default: true
   slot :inner_block
 
   def body_change(assigns) do
-    changed? = assigns.body.before != assigns.body.after
+    shown_changed? = assigns.body.before != assigns.body.after
+    changed? = Map.get(assigns.body, :changed?, shown_changed?)
 
     {diff, cut?} =
-      if changed?,
+      if shown_changed?,
         do: body_diff(assigns.body),
         else: {nil, false}
 
@@ -203,6 +260,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       assigns
       |> assign(:content_type, Map.get(assigns.body, :content_type))
       |> assign(:changed?, changed?)
+      |> assign(:masked_change?, changed? and not shown_changed?)
       |> assign(:diff, diff)
       |> assign(:diff_cut?, cut?)
       # A diff with no removed or added line (a binary summary, JSON that
@@ -215,6 +273,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       <div class="flex items-center justify-between gap-2">
         <h5 class={heading_class()}>{@label}</h5>
         <button
+          :if={@full_bodies}
           type="button"
           id={"#{@id}-toggle"}
           phx-click={
@@ -231,8 +290,15 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       <p :if={not @changed?} id={"#{@id}-unchanged"} class="text-gray-500 dark:text-gray-300">
         Unchanged
       </p>
+      <p
+        :if={@masked_change?}
+        id={"#{@id}-masked-change"}
+        class="text-gray-500 dark:text-gray-300"
+      >
+        Changed in masked or redacted text only.
+      </p>
       <div
-        :if={@changed?}
+        :if={@changed? and not @masked_change?}
         class="max-h-80 overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
       >
         <DiffComponents.colorized_diff
@@ -244,7 +310,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       <p :if={@diff_cut?} class="text-gray-500 dark:text-gray-300">
         Lines longer than {body_display_max()} characters are cut.
       </p>
-      <div id={"#{@id}-full"} class="hidden">
+      <div :if={@full_bodies} id={"#{@id}-full"} class="hidden">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
           <.body_pane
             id={"#{@id}-before"}

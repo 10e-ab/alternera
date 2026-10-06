@@ -30,6 +30,8 @@ defmodule ReactiveProxy.Pipelines.Changes.SeedFromExchange do
     with {:ok, exchange} <- fetch_exchange(exchange_id, tenant_id),
          {:ok, seed} <- PipelineFromExchange.seed(exchange, tenant_id) do
       changeset
+      # For `SnapshotLinkedExchange`, which copies it.
+      |> Ash.Changeset.set_context(%{linked_exchange: exchange})
       |> Ash.Changeset.force_change_attributes(%{
         tenant_id: tenant_id,
         source_exchange_id: exchange.id,

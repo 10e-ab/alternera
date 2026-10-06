@@ -783,9 +783,60 @@ for a text body within the inline threshold, otherwise as a file in the
 exchange's own date directory, which `Partition.FileCleanup` deletes with
 the partition. None is kept for an exchange recorded with credential
 redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
-inside the tenant's storage.
+inside the tenant's storage. The body before the pipelines is the
+exchange's own body, which the Changes panel (`Components.ExchangeChanges`)
+reads with `Proxy.RecordedBody`, the reader the pipeline preview uses; a
+side whose `body_size` is 0 is compared against an empty body. When
+`RecordedBody` cannot read it (recorded in part, stored compressed, lost
+to a capture failure, not recorded, its file unreadable or outside the
+tenant's storage), the panel shows the rewritten body alone, with the
+reason.
 
-The request head is recorded as forwarded, after the pipelines. For a
+The request head is recorded as forwarded, after the pipelines, except
+for its URL and `Host`: the H1 pool forwarder (`start_recording/2`,
+`recorded_request_headers/1`) and the holder codec
+(`recorded_request_url/5`, `restore_original_pseudos/2`) record the
+client's scheme, authority and path, the same identity mock and spy
+matching use (`with_original_identity/2`). Where the request went is
+recorded apart, in `http_exchanges.forwarded_url` and `forwarded_host`
+(`Proxy.ForwardedTarget`), for a request whose target or `Host` a
+pipeline changed: the codec sets `pipeline_meta.target_rewritten?` when
+the engine's output names another URL than its input
+(`HttpUtils.build_url/1`, as `transformed_url` is read) or another `Host`
+(`ForwardedTarget.moved?/2`), and passes the dialed address to
+`Recording.start_stream/1` as `:forwarded_url` / `:forwarded_host`. The
+H1 pool forwarder computes it in `put_forwarded_target/3` at the top of
+`do_forward/2` and `do_forward_via_bridge/3`, after
+`apply_reverse_baseline/2`: the upstream scheme (`upstream_scheme_for/2`),
+`parsed.host`, `parsed.port` and the target's path and query, and as
+`Host` the pipeline's, or on the pool leg of a reverse site with the
+`:rewrite` policy the site's upstream authority (the H1-to-H2 bridge does
+not apply that policy). The holder codec computes it in
+`forwarded_target_opts/5` from the dial target `upstream_target/3`
+resolved and the `:path` and `:authority` of the list it sends, on the
+holder and the H2-to-H1 bridge paths. A mocked request never reaches
+those, so it records neither. `Streaming.Recording` keeps each value only
+when it differs from the recorded URL (same scheme, host, port with the
+default filled in, path and query) or the recorded `Host` (an HTTP/2
+request's `:authority`), redacting a `Host` as the `host` header would
+be; every row carries both keys, nil otherwise. A reverse-proxied request
+no pipeline moved records neither: its upstream is the site's
+configuration. `MaskApiResults` masks `forwarded_url`'s query on API
+reads, and search matches it (the `forwarded_url` and `forwarded_host`
+fields, and the `all` text match).
+
+The Changes panel (`Components.ExchangeChanges`) takes the forwarded URL
+from `forwarded_url`, and the forwarded `Host` from `forwarded_host`, the
+recorded one when that is nil. An exchange recorded before those columns
+falls back to the last execution's `transformed_url` in cascade order
+and, when that URL's authority differs from the client's and the recorded
+`Host` is still the client's, shows that authority as the forwarded
+`Host`. With no execution it reads the outbound connection's scheme, host
+and port (not for a reverse-proxied exchange, whose connection dials the
+site's upstream), keeping the recorded path and query, and without either
+it says the forwarded URL is not recorded.
+
+For a
 request the pipelines changed (a `:transformed` decision), the codec
 also puts the engine's input, the head as the client sent it, into
 `pipeline_meta.original_request` (`Proxy.OriginalRequest`): the H1 pool
@@ -861,14 +912,49 @@ exchange without a response is a source too. The editor opens on it from **Creat
 `Pipelines.Changes.SeedFromExchange`, which reads the exchange as
 `SystemActor` in the changeset's tenant only.
 
-Every path stores the exchange id in `pipelines.source_exchange_id`. It is
+Every path stores the exchange id in `pipelines.source_exchange_id`, which
+the UI calls the linked exchange. The editor's Linked Exchange box changes
+it through the `:update` action, whose
+`Pipelines.Changes.ValidateSourceExchange` refuses a new id that is not an
+exchange of the pipeline's tenant (read as `SystemActor`); clearing it or
+keeping the current one is not checked. It is
 not a foreign key: exchanges live in the partitioned traffic store, so
 retention deletes them under the pipeline, and every reader treats a
 missing exchange as "no longer stored". The exporter's explicit field
 list leaves it out.
 
-`Pipelines.Preview.run/3` is the editor's preview against that exchange.
-It takes the pipeline as the editor holds it, unsaved, prepares its steps
+The pipeline keeps a copy of that exchange in
+`pipelines.linked_exchange_snapshot`, with the time it was taken in
+`linked_exchange_snapshot_at`. `Pipelines.Changes.SnapshotLinkedExchange`
+runs on `:create`, `:create_from_exchange` and `:update`: when
+`source_exchange_id` changes to an id it stores
+`Testing.ExchangeSnapshot.build_for_pipeline/1` of the exchange (the one
+`SeedFromExchange` or `ValidateSourceExchange` already read, handed over in
+the changeset context as `:linked_exchange`, else read as `SystemActor` in
+the pipeline's tenant), and when it changes to nil it clears both. An id
+`:create` names but the tenant did not record leaves no copy, logged. The
+copy is `build_snapshot/1`'s map (the one a test keeps of its exchange)
+plus the exchange id, per side the content type, body size,
+`body_decompressed` and `is_truncated`, `original_request`,
+`original_response` and `rewritten_bodies`. Text bodies, and inline text
+rewritten bodies, are cut at 64 KB on a UTF-8 character boundary, without
+the `[truncated]` marker a test's copy gets; a cut sets the side's
+`is_truncated` (a rewritten entry's `truncated`). The side's
+`storage_type` is `inline_text` for a text body the copy holds,
+`capture_failed` as recorded, and `not_copied` for a binary or file body,
+which `Proxy.RecordedBody` reports as `:not_copied`; a rewritten body on
+file becomes a `not_copied` entry without its path. Values are as recorded,
+redacted at recording and unmasked. The attribute is private (no JSON:API
+or MCP field), not selected by default (`select_by_default? false`, so the
+proxy's pipeline reads never load it), and both columns are in the paper
+trail's `ignore_attributes`. Migration
+`20261006093219_add_pipeline_linked_exchange_snapshot` backfilled the copy
+for pipelines whose exchange was still stored, building the same map in SQL
+(`snapshot_select_sql/0`); `linked_exchange_snapshot_test.exs` compares the
+SQL and the Elixir builder on one exchange.
+
+`Pipelines.Preview.run/3` is the editor's preview against that exchange
+or the pipeline's last match. It takes the pipeline as the editor holds it, unsaved, prepares its steps
 with `Runner.prepare/2` and runs them with the code live traffic uses,
 without sending or recording anything:
 
@@ -892,12 +978,42 @@ without sending or recording anything:
   still content-encoded, or over the cap is reported with the reason
   instead.
 
-The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) reads
-the exchange once per editor session and re-runs the preview on open and
-after every form, condition and step change; Refresh reads the exchange
-again. The exchange is read raw; `Preview.mask/2` masks the result with
-`DataMasker` for the scope `MaskingAccess.scope/2` gives the viewer, so
-the preview shows what the monitor would show that member.
+The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
+the preview against the linked exchange or the last match, whichever the
+selector names (the `preview=source|last` URL parameter, which
+`PipelinesLive.Index` hands the editor as `preview_choice`), defaulting to
+the linked exchange. The last match is `PipelinesLive.LastMatch.fetch/3`:
+the newest `pipeline_executions` row of the pipeline whose UUIDv7 `id` is
+at most an hour old, read as the viewer in the tenant. The editor reads it
+once, when it connects, and keeps it until Refresh with the last match
+selected, so the preview does not move during an edit. Starting from
+`original_request` matters most there: the pipeline being edited already
+changed that exchange. The editor reads the chosen exchange once and
+re-runs the preview on open and after every form, condition and step
+change; Refresh reads the exchange again. When the linked exchange (as
+saved, not a link changed in the editor) is no longer stored, the editor
+selects the pipeline's `linked_exchange_snapshot` and runs against
+`ExchangeSnapshot.as_exchange/2` of it, an atom-keyed map with the fields
+`Preview`, `JsonPaths`, `NameHints` and the Transform step's default side
+read; `PreviewPanel` then labels the option "Linked exchange · copy from
+<time>" and replaces View Exchange with a note, and `ActivityLinks`
+(given `linked_exchange_snapshot_at`) adds "preview uses the copy from
+<time>" to "Linked exchange no longer stored". The exchange is read raw and the pipeline runs on the raw values;
+`Preview.run/3` judges what changed on them (`:changed` on the request
+and response, `:changed?` on a body). `Preview.mask/2` then prepares the
+result for display with the shared display path the Changes panel and
+`NameHints` use too: `DataMasker.shown_headers/3`, `shown_url/3`,
+`shown_query_params/3` and `shown_body/3` redact by the tenant's
+redaction lists (`DataRedactor`, for every viewer: a value the recording
+would not store is not shown) and mask under the scope
+`MaskingAccess.scope/2` gives the viewer (`:unmasked` for one who may see
+recorded values, as on the tests pages). Both sides, the URL's query, the
+headers, the bodies and the header and query values in a Rewrite step's
+summary go through it, so a value a step writes under a masked name is
+masked too. The `BeforeAfterComponents` take the raw-judged flags
+(`changed` on `line_diff/1` and `header_diff/1`, `:changed?` in a body)
+because a masked value a step replaced reads as the mask token on both
+sides.
 
 === Compiling pipelines and tests
 

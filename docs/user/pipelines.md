@@ -261,8 +261,8 @@ client sent it, or the response), a query parameter name field the
 request's parameters, and the JSON field of a **JSON set** or **JSON
 remove** body transformation the paths of that side's recorded body,
 such as `$.user.name`. Where a name matches a recorded one, the value
-field shows the recorded value as a hint, masked as the monitor masks it
-for you. Through the API, an MCP
+field shows the recorded value as a hint, redacted and masked as the
+preview shows it to you. Through the API, an MCP
 tool or an import a request Rewrite step can also carry a `path` rewrite
 with action `prefix`,
 `strip_prefix` or `rewrite`, and a header `set`, which replaces a header
@@ -461,7 +461,8 @@ priority ascending.
 
 Expanding a row shows the pipeline's **ID** with a copy button, its
 description, a **Settings:** line with priority, Continue or Terminal and
-Enabled or Disabled, its labels, **Match Conditions** (the host pattern
+Enabled or Disabled, its [linked exchange and last
+match](#linked-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
 first, then one line per condition, `NOT` in front of a negated one), one
 box per step headed **Step N: <plugin>** — a Rewrite or Transform step
 lists its transformations under its direction, a Configuration step its
@@ -518,7 +519,8 @@ with its steps' outcomes as on the [Executions](#executions) tab.
 ## The pipeline editor
 
 [**New Pipeline**](app:/pipelines/new) and **Edit** open the editor at
-`/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Name**
+`/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Linked
+Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
 (Optional)** (up to 1000), **Host Pattern** (up to 255), **Priority
 (lower = higher priority)** from 1 to 1000 (default 100), **Enabled**,
@@ -547,25 +549,118 @@ the MCP tool `create_pipeline_from_exchange` build the same pipeline from
 an exchange id and create it at once; `name`, `enabled` and `priority`
 replace the suggested ones when given.
 
-A pipeline made this way remembers its exchange (`source_exchange_id`).
+A pipeline made this way is linked to its exchange (`source_exchange_id`).
 The link is not exported, and retention may delete the exchange while
-the pipeline stays.
+the pipeline stays; the pipeline keeps a [copy of
+it](#the-copy-of-the-linked-exchange) for that case.
+
+### Linking an exchange
+
+The **Linked Exchange** box at the top of the editor's left column shows
+the exchange the pipeline is linked to, with a button that copies its id,
+or **No exchange linked**. It works as the box in the
+[test editor](tests.md#the-test-editor) does:
+
+- Paste an exchange id into **Paste Exchange ID** and press **Update**, or
+  Enter, to link it (Enter in that box does not save the pipeline). The id
+  must name an exchange recorded in this tenant that you can read;
+  otherwise a notification says so and the link stays as it was.
+- **Link to last match** links the exchange the pipeline [last
+  matched](#linked-exchange-and-last-match) in the last hour, the same
+  one the preview offers. It is greyed out, with **No match in the last
+  hour** as its tooltip, when there is none, and a new pipeline does not
+  have it.
+- **Clear** removes the link, after a confirmation.
+
+Each takes effect in the editor at once (the
+[preview](#previewing-against-the-recorded-exchange) and the step
+editors' suggestions follow) and is written when you save; **Cancel**
+leaves the stored link as it was.
+
+#### The copy of the linked exchange
+
+Whenever a pipeline is saved with a new linked exchange, from the editor,
+the JSON:API or the MCP tools, it keeps a copy of that exchange: its
+request and response heads, the request as the client sent it when a
+pipeline changed it, and the bodies stored as text, each up to 64 KB.
+Clearing the link removes the copy. Once retention has removed the
+exchange itself, the preview, the step editors' suggestions and a new
+Transform step's starting side use the copy. A body over 64 KB, or one
+stored as binary or in a file, is not in the copy in full, so the
+preview reports it as skipped rather than run on part of it. The copy
+holds values as they were recorded and is masked for you as the exchange
+is. Pipelines linked before copies existed got one when the update was
+installed if their exchange was still stored.
+
+### Linked exchange and last match
+
+A saved pipeline's expanded row in the
+[list](app:/pipelines?pipelines_tab=pipelines) and the editor, under its
+heading, show two lines linking it to recorded traffic:
+
+- **Linked exchange · View exchange** for a pipeline linked to an
+  exchange; **View exchange** opens it on the
+  [Search](app:/search) page. Once retention has removed it, the line
+  reads **Linked exchange no longer stored · preview uses the copy from
+  <time>**, the time the pipeline [copied
+  it](#the-copy-of-the-linked-exchange), in your timezone (only **Linked
+  exchange no longer stored** for a pipeline that has no copy). A pipeline
+  without a linked exchange has no such line.
+- **Last matched 12 min ago · View exchange**: the newest recorded
+  execution of this pipeline in the last hour, with the exchange it ran
+  on. Hovering the time shows it in full in your timezone. When that
+  exchange is no longer stored the line ends in **exchange no longer
+  stored**; with no execution in the last hour it reads **No match in the
+  last hour**. It is based on the recorded
+  [executions](app:/pipelines?pipelines_tab=executions), so traffic the
+  tenant does not record is not counted.
+
+Both are read when the row is expanded or the editor opens, not for
+every row of the list.
 
 ### Previewing against the recorded exchange
 
-A pipeline that remembers its exchange opens the editor with **Preview
-against the recorded exchange** beside the form (below it on a narrow
-screen), with **View Exchange** and **Refresh**. The preview runs when the
-editor opens and again after every change to the form, the conditions or
-the steps, on the pipeline as it stands in the editor, saved or not. It
-uses the same code live traffic uses and sends, records and saves
-nothing. The exchange is read once; **Refresh** reads it again.
+A pipeline with a linked exchange or a match in the last hour opens the
+editor with **Preview against the recorded exchange** beside the form
+(below it on a narrow screen), with **View Exchange** and **Refresh**.
+Above it, **Preview against:** names the exchange it runs on and offers
+the ones there are:
+
+- **Linked exchange · <time>**: the [linked
+  exchange](#linking-an-exchange), with the time it was recorded in your
+  timezone. Once the exchange is no longer stored the preview runs
+  against the pipeline's [copy of it](#the-copy-of-the-linked-exchange)
+  and this reads **Linked exchange · copy from <time>**, the time the copy
+  was taken; the panel says so in place of **View Exchange**.
+- **Last match · 12 min ago**: the exchange of the pipeline's newest
+  recorded execution in the last hour; hovering shows the time in full.
+
+It starts on the linked exchange when there is one, else on the last
+match; a pipeline with neither has no preview. Your choice is kept in
+the page address (`preview=source` or `preview=last`), so a reload keeps
+it. The last match is looked up once, when the editor opens, and kept
+while you edit, so the preview does not move to a newer match under you;
+**Refresh** with **Last match** selected looks it up again. A new pipeline
+previews against the exchange it was made from, if any.
+
+The preview runs when the editor opens and again after every change to
+the form, the conditions or the steps, on the pipeline as it stands in
+the editor, saved or not. It uses the same code live traffic uses and
+sends, records and saves nothing. The exchange is read once; **Refresh**
+reads it again. The exchange it runs on also gives the step editors
+their suggestions (JSON paths, header and query parameter names) and a
+new Rewrite or Transform step its starting side.
 
 The preview starts from the request as the client sent it. The monitor
-records a request as it was forwarded, after the pipelines; when a
-pipeline changed it, the exchange also keeps the original, and the
+records a request's method and headers as they were forwarded, after the
+pipelines, and its URL and `Host` as the client sent them, with where a
+Rewrite step sent it in **Forwarded To** and **Forwarded Host**
+([exchange detail](recording.md#exchange-detail)); when a
+pipeline changed the request, the exchange also keeps the original, and the
 preview runs on that, so a pipeline that already applied to the exchange
-is not previewed on top of its own effect. An exchange recorded before
+is not previewed on top of its own effect. This matters most for the
+last match: the pipeline you are editing already changed that exchange,
+and the preview shows its effect once, not twice. An exchange recorded before
 this was kept starts from the request as forwarded.
 
 - **Match**: whether the pipeline matches, and the host pattern and each
@@ -591,9 +686,16 @@ this was kept starts from the request as forwarded.
   does; a body that is off, over the cap, stored compressed or not stored
   says so instead.
 
-Values are masked as the monitor masks them for you. Members who may
-only read a pipeline can preview it too. When retention has removed the
-exchange, the panel says it is no longer stored.
+Values are redacted and masked by the tenant's settings, before and
+after, in the URL's query, the headers, the bodies and the steps'
+summaries: a header or query parameter a step writes under a masked name
+is masked too, and a masked value a step replaced still shows as changed.
+Members who may see unmasked values (tenant admins, and members granted
+it) see the values in clear; redacted values stay redacted for everyone.
+Members who may only read a pipeline can preview it too, and switch between the linked
+exchange and the last match. When retention has removed the exchange and
+the pipeline has no copy of it (the last match, or a link changed in the
+editor and not saved yet), the panel says it is no longer stored.
 
 ### Steps
 
@@ -635,7 +737,10 @@ the step, for example "1 entry is not applied: request rewrite 2:
 still be saved with the step as it is; changing the step means fixing or
 removing the entry, since a new or changed step is checked in full. Each
 execution records the skipped entries under the step as
-`skipped_entries`.
+`skipped_entries`, and the step lists of the Pipeline Executions window
+and of the **Executions** tab show them under the step with their
+reasons. An expanded exchange, which lists no steps, says how many step
+entries were not applied; **Show** opens the list.
 
 ### Saving
 

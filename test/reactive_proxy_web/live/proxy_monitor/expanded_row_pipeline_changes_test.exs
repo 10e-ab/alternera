@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Repo
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
 
@@ -96,7 +97,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
     ex
   end
 
-  defp record_execution(ctx, ex) do
+  defp record_execution(
+         ctx,
+         ex,
+         steps \\ [
+           %{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}
+         ]
+       ) do
     PipelineExecution
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: ctx.tenant.id,
@@ -106,11 +113,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       original_url: @original,
       transformed_url: @transformed,
       conditions_matched: true,
-      summary: %{
-        "steps" => [
-          %{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}
-        ]
-      },
+      summary: %{"steps" => steps},
       execution_time_us: 900,
       success: true
     })
@@ -166,6 +169,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
     assert view |> element("#{changes}-request-url") |> render() =~ "/old"
     assert has_element?(view, "#{changes}-request-body[data-changed='true']")
     assert view |> element("#{changes}-request-body-diff") |> render() =~ "after the pipeline"
+    # The full bodies are the row's After/Before pipelines switch, not a
+    # toggle of the Changes view.
+    refute has_element?(view, "#{changes}-request-body-toggle")
+    refute has_element?(view, "#{changes}-request-body-full")
     refute has_element?(view, "#{changes}-request-none")
   end
 
@@ -232,6 +239,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       toggle_monitor_row(view, ex.id)
       refute has_element?(view, "#exchange-pipeline-changes-#{ex.id}")
+    end
+
+    test "an expanded row says how many step entries were not applied", ctx do
+      ex =
+        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+
+      record_execution(ctx, ex, [
+        %{
+          "plugin" => "rewrite",
+          "outcome" => "applied",
+          "summary" => %{},
+          "skipped_entries" => ["rewrites[1]: one", "rewrites[2]: two"]
+        }
+      ])
+
+      plain = transformed_exchange(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, ex.id)
+
+      toggle_monitor_row(view, ex.id)
+
+      assert view |> element("#exchange-pipelines-skipped-#{ex.id}") |> render() =~
+               "2 step entries were not applied"
+
+      toggle_monitor_row(view, plain.id)
+      assert has_element?(view, "#exchange-applied-pipelines-#{plain.id}")
+      refute has_element?(view, "#exchange-pipelines-skipped-#{plain.id}")
     end
 
     test "the Pipelines group collapses and expands like the other groups",
@@ -361,6 +396,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       assert %{state: :ok, pipeline_count: 1, provisional?: false} = row.pipeline_changes
       refute ExchangePipelineChanges.provisional?(row)
+    end
+
+    # The recording keeps the client's URL and Host; without executions the
+    # forwarded address is the upstream connection's.
+    defp client_addressed_exchange(ctx, attrs) do
+      headers = %{"host" => "rowchanges.example.test", "accept" => "*/*"}
+
+      exchange(
+        ctx.tenant,
+        Map.merge(
+          %{
+            url: @original,
+            pipelines_applied: true,
+            applied_pipeline_ids: [ctx.pipeline.id],
+            request_headers: headers,
+            original_request: %{"method" => "GET", "url" => @original, "headers" => headers}
+          },
+          attrs
+        )
+      )
+    end
+
+    test "without executions the forwarded address comes from the upstream connection", ctx do
+      connection =
+        ReactiveProxy.ListFixtures.create_outbound_connection(ctx.tenant, %{
+          host: "localhost",
+          port: 8113
+        })
+
+      # The recorder writes the protocol name ("https1"), which the
+      # attribute's `one_of` does not list; a read must still take it.
+      {1, _} =
+        Repo.update_all(
+          from(c in "outbound_connections",
+            where:
+              c.id == type(^connection.id, Ecto.UUID) and
+                c.tenant_id == type(^ctx.tenant.id, Ecto.UUID)
+          ),
+          set: [connection_type: "https1"]
+        )
+
+      ex = client_addressed_exchange(ctx, %{outbound_connection_id: connection.id})
+      row = ExchangePipelineChanges.put(loaded(ex, ctx.tenant), ctx.user, ctx.tenant.id)
+
+      assert {:diff, %{url: @original}, forwarded, :connection} =
+               row.pipeline_changes.request.head
+
+      assert forwarded.url == "https://localhost:8113/old"
+      assert forwarded.headers["host"] == "localhost:8113"
+    end
+
+    test "without executions or a connection the forwarded URL is unknown", ctx do
+      ex = client_addressed_exchange(ctx, %{})
+      row = ExchangePipelineChanges.put(loaded(ex, ctx.tenant), ctx.user, ctx.tenant.id)
+
+      assert {:diff, _before, %{url: nil}, :unknown} = row.pipeline_changes.request.head
+    end
+
+    test "a reverse-proxied exchange does not take its address from the connection", ctx do
+      connection =
+        ReactiveProxy.ListFixtures.create_outbound_connection(ctx.tenant, %{
+          host: "10.0.0.5",
+          port: 8080,
+          connection_type: :http
+        })
+
+      ex = client_addressed_exchange(ctx, %{outbound_connection_id: connection.id})
+
+      changes =
+        ex
+        |> loaded(ctx.tenant)
+        |> Map.put(:reverse_site_id, Ecto.UUID.generate())
+        |> ExchangeChanges.build([], ctx.tenant.id, actor: ctx.user)
+
+      assert {:diff, _before, %{url: nil}, :unknown} = changes.request.head
     end
 
     test "an exchange no pipeline applied to gets no panel", ctx do

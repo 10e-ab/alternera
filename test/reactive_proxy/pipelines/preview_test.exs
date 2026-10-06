@@ -304,4 +304,16 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.response.before.headers, "x-env")
     assert result.response.after.headers["X-Env"] == "staging"
   end
+
+  test "a host rewrite with a port shows the port once in the URL after" do
+    rewrite = %{"type" => "rewrite_host", "target_host" => "localhost:8114"}
+
+    steps = [
+      %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => [rewrite]}}
+    ]
+
+    result = run(pipeline(steps), exchange())
+
+    assert result.request.after.url == "https://localhost:8114/orders?page=2"
+  end
 end

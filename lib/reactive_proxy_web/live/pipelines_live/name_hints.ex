@@ -10,9 +10,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.NameHints do
   `request_headers` otherwise), `response_headers` the recorded response
   headers and `query` the query parameters of the URL the client asked
   for. Names are kept exactly as recorded, case included; each list is
-  sorted by name, ignoring case. The values are masked with
-  `MaskingAccess.scope/2`, as the preview masks its result, so a value the
-  monitor would mask never reaches the page.
+  sorted by name, ignoring case. The values go through the shared masking
+  code the preview uses (`DataMasker.shown_headers/3`,
+  `shown_query_params/3`): redacted as the tenant's recording redacts them
+  and masked under `MaskingAccess.scope/2`, so a value the preview would
+  not show never reaches the page as a placeholder either.
   """
   require Logger
 
@@ -49,18 +51,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.NameHints do
       end
 
     %{
-      request_headers: request_headers |> texts() |> DataMasker.mask_headers(scope) |> sorted(),
+      request_headers:
+        request_headers |> texts() |> DataMasker.shown_headers(tenant_id, scope) |> sorted(),
       response_headers:
         exchange
         |> Map.get(:response_headers)
         |> texts()
-        |> DataMasker.mask_headers(scope)
+        |> DataMasker.shown_headers(tenant_id, scope)
         |> sorted(),
       query:
         exchange
         |> query_params(url)
         |> texts()
-        |> DataMasker.mask_query_params(scope)
+        |> DataMasker.shown_query_params(tenant_id, scope)
         |> sorted()
     }
   end

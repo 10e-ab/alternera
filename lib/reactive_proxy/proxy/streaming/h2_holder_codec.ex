@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
@@ -2163,7 +2164,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:transformed, pipeline_request_to_h2_headers(mutated_req, decoded_headers),
        mutated_req
        |> build_pipeline_meta(applied)
-       |> Map.put(:original_request, OriginalRequest.from_pipeline_request(original))}
+       |> Map.put(:original_request, OriginalRequest.from_pipeline_request(original))
+       |> Map.put(:target_rewritten?, ForwardedTarget.moved?(original, mutated_req))}
 
   defp empty_pipeline_meta do
     %{
@@ -5218,19 +5220,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       rec =
         Recording.start_stream(
-          request_headers: restore_original_pseudos(decoded_headers, original_decoded),
-          record_id: recording_id(pending_meta_for(state, inbound_sid)),
-          url: url,
-          on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
-          threshold: BodyStorage.inline_threshold(),
-          tenant_id: state.tenant_id,
-          request_content_type: request_content_type,
-          # Same anchor the mock path uses: rule evaluation, spy dispatch and
-          # acquiring the upstream stream all happen before this call, and
-          # measuring from here would silently exclude them from what the
-          # client experienced.
-          started_at: arrived_at,
-          started_mono: arrived_mono
+          [
+            request_headers: restore_original_pseudos(decoded_headers, original_decoded),
+            record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            url: url,
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            threshold: BodyStorage.inline_threshold(),
+            tenant_id: state.tenant_id,
+            request_content_type: request_content_type,
+            # Same anchor the mock path uses: rule evaluation, spy dispatch and
+            # acquiring the upstream stream all happen before this call, and
+            # measuring from here would silently exclude them from what the
+            # client experienced.
+            started_at: arrived_at,
+            started_mono: arrived_mono
+          ] ++ forwarded_target_opts(pipeline_meta, scheme, host, port, decoded_headers)
         )
 
       # Show the request in the monitor now that the stream is open, instead of
@@ -5623,18 +5627,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         rec =
           Recording.start_stream(
-            request_headers: restore_original_pseudos(decoded_headers, original_decoded),
-            record_id: recording_id(pending_meta_for(state, inbound_sid)),
-            url: url,
-            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
-            threshold: BodyStorage.inline_threshold(),
-            tenant_id: state.tenant_id,
-            request_content_type: request_content_type,
-            # Bridging to an H1 upstream costs a connection acquire on top of
-            # rule evaluation; anchor to arrival so a bridged exchange reports
-            # the same client-perceived latency an H1 one would.
-            started_at: arrived_at,
-            started_mono: arrived_mono
+            [
+              request_headers: restore_original_pseudos(decoded_headers, original_decoded),
+              record_id: recording_id(pending_meta_for(state, inbound_sid)),
+              url: url,
+              on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+              threshold: BodyStorage.inline_threshold(),
+              tenant_id: state.tenant_id,
+              request_content_type: request_content_type,
+              # Bridging to an H1 upstream costs a connection acquire on top of
+              # rule evaluation; anchor to arrival so a bridged exchange reports
+              # the same client-perceived latency an H1 one would.
+              started_at: arrived_at,
+              started_mono: arrived_mono
+            ] ++ forwarded_target_opts(pipeline_meta, scheme, host, port, decoded_headers)
           )
 
         # Pending monitor row, same as the non-bridged arm above.
@@ -6316,6 +6322,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     "#{scheme}://#{host}:#{port}#{path}"
   end
+
+  # Where a stream is sent and the `:authority` it is sent with (the H2→H1
+  # bridge turns it into the Host), for a request whose target or Host a
+  # pipeline changed (`ForwardedTarget.moved?/2`); `host`/`port`/`scheme`
+  # are the dial target after the reverse baseline (`upstream_target/3`),
+  # `decoded_headers` the list sent, after the reverse Host policy. The
+  # recording keeps each value only when it is not the client's
+  # (`Proxy.ForwardedTarget`). A mocked stream is never sent, so its
+  # recording gets neither.
+  defp forwarded_target_opts(%{target_rewritten?: true}, scheme, host, port, decoded_headers) do
+    [
+      forwarded_url: build_request_url(scheme, bracket_host(host), port, decoded_headers),
+      forwarded_host:
+        find_pseudo(decoded_headers, ":authority") || h2_header_value(decoded_headers, "host")
+    ]
+  end
+
+  defp forwarded_target_opts(_pipeline_meta, _scheme, _host, _port, _decoded_headers), do: []
+
+  defp bracket_host(host) when is_binary(host) do
+    if String.contains?(host, ":") and not String.starts_with?(host, "["),
+      do: "[" <> host <> "]",
+      else: host
+  end
+
+  defp bracket_host(host), do: host
 
   # Recorded request URL: built from the ORIGINAL client pseudo-headers
   # (`:scheme`/`:authority`/`:path`) when available, so a rewrite_host/

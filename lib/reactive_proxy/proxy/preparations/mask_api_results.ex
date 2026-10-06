@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.Preparations.MaskApiResults do
     |> mask_field(:response_trailing_headers, &DataMasker.mask_headers(&1, scope))
     |> mask_field(:query_params, &DataMasker.mask_query_params(&1, scope))
     |> mask_field(:url, &DataMasker.mask_url_query(&1, scope))
+    |> mask_field(:forwarded_url, &DataMasker.mask_url_query(&1, scope))
     |> mask_field(:request_text_body, &DataMasker.mask_body(&1, scope))
     |> mask_field(:response_text_body, &DataMasker.mask_body(&1, scope))
     |> mask_field(:original_request, &mask_original_request(&1, scope))

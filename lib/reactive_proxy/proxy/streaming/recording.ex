@@ -73,6 +73,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.CredentialRedaction
+  alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
@@ -91,6 +92,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     defstruct request_headers: [],
               request_body_tee: nil,
               request_url: nil,
+              # Where the request was sent and the Host it was sent with,
+              # when a pipeline moved it (`Proxy.ForwardedTarget`); nil on
+              # every other recording, mocks included.
+              forwarded_url: nil,
+              forwarded_host: nil,
               record_id: nil,
               started_at: nil,
               started_mono: nil,
@@ -198,6 +204,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     * `:request_url` — explicit URL when the codec already computed one;
        otherwise built from `:scheme`/`:authority`/`:path` at emit time.
     * `:record_id` — pre-allocated UUIDv7; otherwise generated at emit.
+    * `:forwarded_url` / `:forwarded_host` — the URL the codec sent the
+       request to and the Host it sent, passed only for a request whose
+       target or Host a pipeline changed; recorded when not the client's
+       (`Proxy.ForwardedTarget`).
 
   Body-storage opts (all optional; pass them when the codec wants
   inline body bytes recorded for small bodies and a truncation marker
@@ -224,6 +234,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       started_mono: Keyword.get(opts, :started_mono) || System.monotonic_time(:microsecond),
       request_headers: Keyword.get(opts, :request_headers, []),
       request_url: Keyword.get(opts, :request_url) || Keyword.get(opts, :url),
+      forwarded_url: Keyword.get(opts, :forwarded_url),
+      forwarded_host: Keyword.get(opts, :forwarded_host),
       record_id: Keyword.get(opts, :record_id),
       body_storage_config: build_body_storage_config(opts)
     }
@@ -1091,11 +1103,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     pipeline_meta = Map.get(ctx, :pipeline_meta) || %{}
 
+    recorded_url = acc.request_url || build_url(scheme, authority, clean_path)
+
+    {forwarded_url, forwarded_host} =
+      forwarded_target(acc, recorded_url, regular, authority, ctx.tenant_id)
+
     prepared_request =
       %{
         record_id: acc.record_id || Uniq.UUID.uuid7(),
         method: method,
-        url: acc.request_url || build_url(scheme, authority, clean_path),
+        url: recorded_url,
         headers: request_headers_map,
         query_params: query_params,
         body: request_body,
@@ -1162,6 +1179,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # before and after the rules; the recorder stores them next to the
       # originals (`HttpExchangeRecorder`, `rewritten_bodies`).
       |> maybe_put(:rewritten_bodies, rewritten_bodies(pipeline_meta, ctx))
+      # Where a pipeline sent the request, when not where the client asked
+      # (`Proxy.ForwardedTarget`).
+      |> maybe_put(:forwarded_url, forwarded_url)
+      |> maybe_put(:forwarded_host, forwarded_host)
       # The head as the client sent it, when a pipeline changed it
       # (`Proxy.OriginalRequest`); its headers redacted as the forwarded
       # ones are above.
@@ -1397,6 +1418,37 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   end
 
   defp build_url(scheme, authority, path), do: "#{scheme}://#{authority}#{path}"
+
+  # The forwarded URL and Host to record (`Proxy.ForwardedTarget`), compared
+  # with the client's: the recorded URL, and the recorded `:authority`, which
+  # is the client's on every path. The recorded `host` header is only the
+  # fallback: on HTTP/2 it is the header as forwarded, so a rewritten Host
+  # compared with it would never differ. A forwarded Host is redacted as the
+  # recorded `host` header would be.
+  defp forwarded_target(%{forwarded_url: nil, forwarded_host: nil}, _url, _regular, _auth, _t),
+    do: {nil, nil}
+
+  defp forwarded_target(acc, recorded_url, regular, authority, tenant_id) do
+    recorded_host =
+      authority ||
+        Enum.find_value(regular, fn {name, value} ->
+          if String.downcase(name) == "host", do: value
+        end)
+
+    {url, host} =
+      ForwardedTarget.for_recording(
+        acc.forwarded_url,
+        acc.forwarded_host,
+        recorded_url,
+        recorded_host
+      )
+
+    {url, host && redact_host(host, tenant_id)}
+  end
+
+  defp redact_host(host, tenant_id) do
+    %{"host" => host} |> DataRedactor.redact_headers(tenant_id) |> Map.get("host", host)
+  end
 
   defp split_path_and_query(path) do
     case String.split(path, "?", parts: 2) do

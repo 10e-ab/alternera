@@ -49,6 +49,22 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-5") =~ "boom"
   end
 
+  test "entries the plugin skipped are listed under their step, with the reasons" do
+    reason = ~s|rewrites[1]: rewrite_url: "ftp://x" is not an absolute http(s) URL|
+
+    doc =
+      render_steps([
+        %{plugin: "rewrite", outcome: :applied, summary: %{}, skipped_entries: [reason]},
+        %{"plugin" => "rewrite", "outcome" => "applied", "skipped_entries" => ["a", "b"]},
+        %{plugin: "rewrite", outcome: :applied, summary: %{}}
+      ])
+
+    assert text(doc, "#steps-1-skipped") =~ "1 entry was not applied"
+    assert text(doc, "#steps-1-skipped") =~ "not an absolute http(s) URL"
+    assert text(doc, "#steps-2-skipped") =~ "2 entries were not applied"
+    assert doc |> LazyHTML.query("#steps-3-skipped") |> Enum.count() == 0
+  end
+
   test "a record read back from JSONB renders the same" do
     doc =
       render_steps([

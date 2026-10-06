@@ -42,6 +42,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :id,
       :method,
       :url,
+      :forwarded_url,
+      :forwarded_host,
       :status_code,
       :request_headers,
       :response_headers,
@@ -120,6 +122,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :request_body_decompressed,
         :original_request,
         :original_response,
+        :forwarded_url,
+        :forwarded_host,
         :client_ip,
         :user_agent,
         :requested_at,
@@ -823,6 +827,18 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? true
 
       description ~s{The response headers as the upstream sent them, when a pipeline's response step changed them: "headers" (redacted like response_headers). Nil when no step changed the response head; then response_headers is the original. The response_headers column records the head as the client got it.}
+    end
+
+    attribute :forwarded_url, :string do
+      allow_nil? true
+
+      description ~s{The URL the request was sent to (scheme, host, port, path and query), when a pipeline's request steps moved it away from the URL the client asked for. Nil when no pipeline changed the target, and for a mocked request, which is not forwarded. The url column keeps the client's URL.}
+    end
+
+    attribute :forwarded_host, :string do
+      allow_nil? true
+
+      description ~s{The Host header (HTTP/2: :authority) the request was sent with, when a pipeline changed the request's target or Host and the value sent is not the client's. Nil otherwise. The Host recorded in request_headers is the client's.}
     end
 
     attribute :client_ip, :string do

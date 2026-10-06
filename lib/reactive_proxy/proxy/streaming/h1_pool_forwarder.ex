@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -2101,13 +2102,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         # The head as the client sent it, for the recording: the engine's
         # input, built from `parsed` before the mutation is applied.
-        original = OriginalRequest.from_pipeline_request(build_pipeline_request(state, parsed))
+        input = build_pipeline_request(state, parsed)
+        original = OriginalRequest.from_pipeline_request(input)
 
         parsed =
           mutated_req
           |> pipeline_request_to_h1_parsed(parsed)
           |> stash_pipeline_meta(mutated_req, applied)
           |> put_in([:pipeline_meta, :original_request], original)
+          |> put_in(
+            [:pipeline_meta, :target_rewritten?],
+            ForwardedTarget.moved?(input, mutated_req)
+          )
 
         {:transformed, parsed}
 
@@ -4456,6 +4462,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_forward_via_bridge(state, parsed, _outbound_protocol) do
+    # The bridge sends `parsed.headers` as they are: the reverse Host
+    # policy is not applied on this leg.
+    parsed = put_forwarded_target(state, parsed, :bridge)
+
     # H2's `:path` pseudo-header MUST be the origin-form path-and-query
     # (RFC 7540 §8.1.2.3). Proxy-form request lines (`GET
     # http://h:p/abs HTTP/1.1`) arrive on the inbound socket as
@@ -5365,6 +5375,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_forward(state, parsed) do
+    parsed = put_forwarded_target(state, parsed, :pool)
+
     # When the inbound request used the absolute-URI proxy form (e.g.
     # `GET https://h/p HTTP/1.1`), the URL's scheme is authoritative for
     # upstream — we MUST honor it regardless of `state.upstream_scheme`
@@ -6952,12 +6964,49 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       started_mono: Map.get(parsed, :arrived_mono),
       record_id: exchange_record_id(parsed),
       url: url,
+      forwarded_url: get_in(parsed, [:forwarded_target, :url]),
+      forwarded_host: get_in(parsed, [:forwarded_target, :host]),
       on_overflow: overflow_strategy_for(state.tenant_id, url),
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
     )
   end
+
+  # Where this request is sent and the Host it is sent with, once the dial
+  # target is final (after `apply_reverse_baseline/2`), for a request whose
+  # target or Host a pipeline changed (`ForwardedTarget.moved?/2`). The recording
+  # keeps each value only when it is not the client's
+  # (`Proxy.ForwardedTarget`). A mocked request never reaches the forward
+  # legs, so it records neither. `leg` says which Host goes out: the H1 pool
+  # applies the reverse site's `:rewrite` Host policy at send time
+  # (`reverse_upstream_headers_block/2`), the H1→H2 bridge does not.
+  defp put_forwarded_target(state, parsed, leg) do
+    if get_in(parsed, [:pipeline_meta, :target_rewritten?]) == true do
+      scheme = state |> upstream_scheme_for(parsed) |> to_string()
+      path = upstream_path_and_query(parsed.target)
+
+      Map.put(parsed, :forwarded_target, %{
+        url: "#{scheme}://#{bracket_ipv6(parsed.host)}:#{parsed.port}#{path}",
+        host: forwarded_host_header(state, parsed, leg)
+      })
+    else
+      parsed
+    end
+  end
+
+  defp upstream_path_and_query("http://" <> _ = target), do: uri_path_and_query(target)
+  defp upstream_path_and_query("https://" <> _ = target), do: uri_path_and_query(target)
+  defp upstream_path_and_query(target), do: target
+
+  defp forwarded_host_header(
+         %{reverse: %{host_header_policy: :rewrite, fixed_upstream: fixed}},
+         _parsed,
+         :pool
+       ),
+       do: reverse_host_value(fixed)
+
+  defp forwarded_host_header(_state, parsed, _leg), do: header_value(parsed.headers, "host")
 
   # The exchange id `read_request_head/1` minted for this request. Falls back
   # to a fresh id for the handful of callers that synthesize a `parsed` map

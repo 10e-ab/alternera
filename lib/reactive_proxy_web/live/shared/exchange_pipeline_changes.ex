@@ -74,7 +74,7 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
         ExchangeChanges.build(exchange, executions, tenant_id)
 
       {:ok, []} ->
-        without_executions(exchange, tenant_id, executions_may_arrive?(exchange))
+        without_executions(exchange, actor, tenant_id, executions_may_arrive?(exchange))
 
       {:error, error} ->
         Logger.error(
@@ -82,15 +82,17 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
             "for its expanded row: #{inspect(error)}"
         )
 
-        without_executions(exchange, tenant_id, true)
+        without_executions(exchange, actor, tenant_id, true)
     end
   end
 
   defp changes(_exchange, _actor, _tenant_id), do: nil
 
-  defp without_executions(exchange, tenant_id, provisional?) do
+  # The forwarded URL then comes from the upstream connection the request was
+  # sent on, read as `actor` (`ExchangeChanges.build/4`).
+  defp without_executions(exchange, actor, tenant_id, provisional?) do
     exchange
-    |> ExchangeChanges.build([], tenant_id)
+    |> ExchangeChanges.build([], tenant_id, actor: actor)
     |> Map.put(:pipeline_count, length(applied_pipeline_ids(exchange)))
     |> Map.put(:provisional?, provisional?)
   end

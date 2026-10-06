@@ -30,9 +30,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
       the reason.
 
   Nothing is forwarded, recorded or written; a step that raises is caught
-  by the runner as on live traffic. The result holds raw values: `mask/2`
-  masks it for the viewer as the monitor would (`DataMasker`, scoped by
-  `MaskingAccess.scope/2`).
+  by the runner as on live traffic. The result holds raw values, and what
+  changed is judged on them (`:changed` on the request and response,
+  `:changed?` on a body). `mask/2` then prepares it for display with the
+  shared masking code (`DataMasker.shown_headers/3`, `shown_url/3`,
+  `shown_body/3`): every value, before and after, the request URL's query,
+  the headers of both sides and both bodies, redacted as the tenant's
+  recording would store it and masked for the viewer's scope
+  (`MaskingAccess.scope/2`). A value a step wrote under a masked name is
+  masked like a recorded one, and a masked value a step replaced still
+  reads as changed.
   """
 
   require Logger
@@ -40,6 +47,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.{Matcher, Runner}
+  alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.RecordedBody
@@ -52,15 +60,28 @@ defmodule ReactiveProxy.Pipelines.Preview do
               before: binary(),
               after: binary(),
               outcomes: [Runner.outcome()],
-              content_type: String.t() | nil
+              content_type: String.t() | nil,
+              changed?: boolean()
             }
 
   @type result :: %{
+          tenant_id: String.t() | nil,
           match: %{matched?: boolean(), host?: boolean(), conditions: [map()]},
-          request: %{before: map(), after: map()},
+          request: %{
+            before: map(),
+            after: map(),
+            changed: %{method: boolean(), url: boolean(), headers: [String.t()]}
+          },
           directives: map(),
           request_outcomes: [Runner.outcome()],
-          response: nil | %{before: map(), after: map(), outcomes: [Runner.outcome()]},
+          response:
+            nil
+            | %{
+                before: map(),
+                after: map(),
+                outcomes: [Runner.outcome()],
+                changed: %{status: boolean(), headers: [String.t()]}
+              },
           bodies: %{request: body_result(), response: body_result()}
         }
 
@@ -94,9 +115,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     body_opts = body_options(tenant_id, opts)
 
+    before_view = request_view(request)
+    after_view = request_view(after_request)
+
     %{
+      tenant_id: tenant_id,
       match: match(pipeline, request),
-      request: %{before: request_view(request), after: request_view(after_request)},
+      request: %{
+        before: before_view,
+        after: after_view,
+        changed: %{
+          method: before_view.method != after_view.method,
+          url: before_view.url != after_view.url,
+          headers: DataMasker.changed_keys(before_view.headers, after_view.headers)
+        }
+      },
       directives: directives,
       request_outcomes: in_phase(request_outcomes, prepared.steps, :request),
       response: response(prepared, exchange),
@@ -114,14 +147,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   @doc """
-  Masks a result for the viewer: `scope` is `MaskingAccess.scope/2`'s
-  answer, `:unmasked` or the tenant id whose masking settings apply.
+  Prepares a result for display to a viewer: `scope` is
+  `MaskingAccess.scope/2`'s answer, `:unmasked` or the tenant id whose
+  masking settings apply. Every value is redacted by the result's tenant
+  (`DataRedactor`, whatever the scope: a value the recording would not
+  store is not shown) and masked under `scope`, before and after alike;
+  the `:changed` flags, judged on the raw values, are kept.
   """
   @spec mask(result(), :unmasked | String.t()) :: result()
   def mask(result, scope) do
+    tenant_id = Map.get(result, :tenant_id) || if(is_binary(scope), do: scope)
+
     result
-    |> update_in([:request, :before], &mask_request(&1, scope))
-    |> update_in([:request, :after], &mask_request(&1, scope))
+    |> update_in([:request, :before], &mask_request(&1, tenant_id, scope))
+    |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
+    |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope))
     |> Map.update!(:response, fn
       nil ->
         nil
@@ -129,8 +169,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
       response ->
         %{
           response
-          | before: mask_response(response.before, scope),
-            after: mask_response(response.after, scope)
+          | before: mask_response(response.before, tenant_id, scope),
+            after: mask_response(response.after, tenant_id, scope),
+            outcomes: mask_outcomes(response.outcomes, tenant_id, scope)
         }
     end)
     |> Map.update!(:bodies, fn bodies ->
@@ -139,8 +180,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
           {side,
            %{
              body
-             | before: DataMasker.mask_body(before, scope),
-               after: DataMasker.mask_body(after_body, scope)
+             | before: DataMasker.shown_body(before, tenant_id, scope),
+               after: DataMasker.shown_body(after_body, tenant_id, scope)
            }}
 
         other ->
@@ -208,19 +249,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
     do: %{method: request.method, url: request_url(request), headers: request.headers}
 
   # The URL after the steps: a step may change host, port, path, scheme or
-  # query without touching `url`, so it is rebuilt from the parts.
-  defp request_url(request) do
-    port =
-      case {request[:scheme], request[:port]} do
-        {_, nil} -> ""
-        {"http", 80} -> ""
-        {"https", 443} -> ""
-        {_, port} -> ":#{port}"
-      end
-
-    query = if request[:query_string] in [nil, ""], do: "", else: "?" <> request.query_string
-    "#{request[:scheme]}://#{request[:host]}#{port}#{request[:path]}#{query}"
-  end
+  # query without touching `url`, so it is rebuilt from the parts, the way
+  # the proxy builds it (`HttpUtils.build_url/1`). A host rewrite leaves the
+  # port in `:host` as well as in `:port` ("localhost:8114" and 8114);
+  # `build_url/1` takes the hostname alone, so the port appears once.
+  defp request_url(request), do: HttpUtils.build_url(request)
 
   # The outcomes of the steps that take part in `phase`: a step that does
   # not run in it (a response Rewrite step in the request phase) runs as
@@ -283,10 +316,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {after_response, [outcomes]} =
           Runner.run_response([prepared], Map.put(before, :body, <<>>))
 
+        after_response = Map.take(after_response, [:status, :headers])
+
         %{
           before: before,
-          after: Map.take(after_response, [:status, :headers]),
-          outcomes: outcomes
+          after: after_response,
+          outcomes: outcomes,
+          changed: %{
+            status: before.status != after_response.status,
+            headers: DataMasker.changed_keys(before.headers, after_response.headers)
+          }
         }
     end
   end
@@ -335,7 +374,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {:skipped, "the rewritten body would be over the #{cap}-byte cap"}
 
       {new_body, [outcomes]} ->
-        %{before: body, after: new_body, outcomes: outcomes}
+        %{before: body, after: new_body, outcomes: outcomes, changed?: body != new_body}
     end
   end
 
@@ -353,27 +392,52 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # -- masking --------------------------------------------------------------
 
-  defp mask_request(view, scope) do
+  defp mask_request(view, tenant_id, scope) do
     %{
       view
-      | headers: DataMasker.mask_headers(view.headers, scope),
-        url: mask_url(view.url, scope)
+      | headers: DataMasker.shown_headers(view.headers, tenant_id, scope),
+        url: DataMasker.shown_url(view.url, tenant_id, scope)
     }
   end
 
-  defp mask_response(view, scope),
-    do: %{view | headers: DataMasker.mask_headers(view.headers, scope)}
+  defp mask_response(view, tenant_id, scope),
+    do: %{view | headers: DataMasker.shown_headers(view.headers, tenant_id, scope)}
 
-  defp mask_url(url, scope) do
-    case URI.parse(url) do
-      %URI{query: query} = uri when is_binary(query) and query != "" ->
-        masked =
-          query |> decode_query() |> DataMasker.mask_query_params(scope) |> URI.encode_query()
+  # A Rewrite step's summary lists its rewrites, with the header and query
+  # values it writes: those under a masked or redacted name are shown as
+  # the after column shows them.
+  defp mask_outcomes(outcomes, tenant_id, scope) when is_list(outcomes) do
+    Enum.map(outcomes, fn
+      %{summary: %{rewrites: rewrites} = summary} = outcome when is_list(rewrites) ->
+        %{
+          outcome
+          | summary: %{
+              summary
+              | rewrites: Enum.map(rewrites, &mask_rewrite(&1, tenant_id, scope))
+            }
+        }
 
-        URI.to_string(%{uri | query: masked})
-
-      _ ->
-        url
-    end
+      outcome ->
+        outcome
+    end)
   end
+
+  defp mask_outcomes(outcomes, _tenant_id, _scope), do: outcomes
+
+  defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
+       when type in ["headers", "header", "query"] do
+    shown =
+      if type == "query",
+        do: &DataMasker.shown_query_params(&1, tenant_id, scope),
+        else: &DataMasker.shown_headers(&1, tenant_id, scope)
+
+    Enum.reduce(["add", "set", "modify"], rewrite, fn key, acc ->
+      case Map.get(acc, key) do
+        %{} = values -> Map.put(acc, key, shown.(values))
+        _ -> acc
+      end
+    end)
+  end
+
+  defp mask_rewrite(rewrite, _tenant_id, _scope), do: rewrite
 end

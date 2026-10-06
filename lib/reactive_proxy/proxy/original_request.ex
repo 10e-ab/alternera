@@ -3,9 +3,13 @@ defmodule ReactiveProxy.Proxy.OriginalRequest do
   The request head as the client sent it, kept on an exchange whose head a
   pipeline changed (`http_exchanges.original_request`).
 
-  An exchange records its request head as it was forwarded, after the
-  pipelines ran, and its request body as the client sent it (a rewritten
-  body is kept apart, in `rewritten_bodies`). For a request the pipelines
+  An exchange records its request method and headers as they were
+  forwarded, after the pipelines ran, but its `url` and `Host` header as the
+  client sent them (recording and mock matching use the client's address),
+  and its request body as the client sent it (a rewritten body is kept
+  apart, in `rewritten_bodies`). Where a request was sent is therefore not
+  on the exchange: the pipeline executions' `transformed_url` and the
+  upstream connection carry it. For a request the pipelines
   changed, the codecs (`H1PoolForwarder`, `H2HolderCodec`) put the engine's
   input, which is the head before any step ran, into the pipeline meta;
   `Streaming.Recording` redacts its headers as it redacts the forwarded

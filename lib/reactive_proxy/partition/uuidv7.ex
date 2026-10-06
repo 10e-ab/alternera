@@ -91,7 +91,13 @@ defmodule ReactiveProxy.Partition.UUIDv7 do
     case Ecto.UUID.dump(uuid_string) do
       {:ok, raw} ->
         <<ms::big-48, _::bitstring>> = raw
-        {:ok, DateTime.from_unix!(ms, :millisecond)}
+
+        # A UUID of another version (a v4's random first bits) can hold a
+        # millisecond count past what a DateTime takes.
+        case DateTime.from_unix(ms, :millisecond) do
+          {:ok, datetime} -> {:ok, datetime}
+          {:error, _} -> {:error, :invalid_uuid}
+        end
 
       :error ->
         {:error, :invalid_uuid}

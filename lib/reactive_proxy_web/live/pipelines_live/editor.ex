@@ -26,27 +26,64 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   likewise. Save writes `steps`; a refusal the resource names by position
   (`Pipelines.Changes.ValidateSteps`, "step N: …") is shown at that step.
 
-  A pipeline made from a recorded exchange (`source_exchange_id`) shows the
-  preview (`PreviewPanel`) beside the form. It runs when the editor opens
-  and again after every change to the fields, the conditions or the steps;
-  the exchange is read on the first run and kept, and Refresh reads it
-  again.
+  The Linked Exchange box sets the pipeline's `source_exchange_id`, as the
+  Mock/Spy editor's box sets a test's: a pasted id (Update) that names an
+  exchange the user can read in the tenant, the pipeline's last match (Link
+  to last match), or none (Clear). Enter in the id box links it as Update
+  does: the input belongs to a form of its own, so Enter does not submit
+  (save) the pipeline form. It changes the editor's state at once
+  and is written on save (`Pipelines.Changes.ValidateSourceExchange` checks
+  it again there, and `Changes.SnapshotLinkedExchange` copies the exchange
+  into `linked_exchange_snapshot`).
+
+  The preview (`PreviewPanel`) sits beside the form and runs against the
+  linked exchange or the pipeline's last match (`PipelinesLive.LastMatch`),
+  whichever the selector above it names (`preview` in the URL, given as the
+  `preview_choice` assign: "source" or "last"); without a choice, or with one
+  that is not available, the linked exchange when there is one, else the
+  last match. The last match is read once, when the editor connects, and
+  kept until Refresh with "Last match" selected, so the preview does not
+  move while the pipeline is edited. A pipeline with neither has no
+  preview; a new pipeline has no last match. The preview runs when the
+  editor opens and again after every change to the fields, the conditions
+  or the steps; the exchange is read on the first run and kept, and Refresh
+  reads it again. Once the saved linked exchange is no longer stored, the
+  preview runs against the pipeline's copy of it (`linked_exchange_snapshot`,
+  `Testing.ExchangeSnapshot.as_exchange/2`), and the selector and panel say
+  so. The exchange it runs against also gives the step editors
+  their `json_paths` and `name_hints` and a new Rewrite or Transform step
+  its default side. Whether the preview is shown is sent to the page as
+  `{:pipeline_editor_preview_shown, boolean}` (it widens the modal), a
+  choice in the selector as `{:pipeline_editor_preview, choice}`.
+
+  Under the header, a saved pipeline shows its linked exchange and its last
+  match in the last hour (`PipelinesLive.ActivityLinks`).
+
+  Save builds the update from the pipeline as the page handed it in
+  (`given_pipeline`), not from `@pipeline`: label and condition edits are
+  made on `@pipeline` in place, and a changeset whose data already holds
+  the new values sees no change to write.
   """
   use ReactiveProxyWeb, :live_component
+  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ProxyUserCondition
+  alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing).
-  @read_only_events ~w(toggle_history run_preview)
+  @read_only_events ~w(toggle_history run_preview set_preview_source)
 
   @no_json_paths %{request: [], response: []}
 
@@ -95,7 +132,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  def update(%{pipeline: pipeline} = assigns, socket) do
+  # The page rendered the editor again with the pipeline it opened on (a
+  # patch that changed `preview_choice`): the unsaved edits stay, only the other
+  # assigns and the preview's exchange follow.
+  def update(%{pipeline: given} = assigns, %{assigns: %{given_pipeline: given}} = socket) do
+    {:ok,
+     socket
+     |> assign(Map.delete(assigns, :pipeline))
+     |> assign_preview_target()
+     |> refresh_preview()}
+  end
+
+  def update(%{pipeline: given} = assigns, socket) do
+    pipeline = given
+
     pipeline = %{
       pipeline
       | conditions: list_to_map_for_ui(pipeline.conditions),
@@ -120,7 +170,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
       |> assign_new(:show_history, fn -> false end)
-      |> assign_preview_exchange(pipeline)
+      |> assign(:given_pipeline, given)
+      |> assign(:linked_exchange_id, Map.get(pipeline, :source_exchange_id))
+      |> assign(:exchange_id_input, "")
+      |> assign_new(:preview_choice, fn -> nil end)
+      |> assign_last_match()
+      |> assign_preview_target()
       |> assign(:new_label_key, "")
       |> assign(:new_label_value, "")
       # Read on every update: the note under the conditions follows the
@@ -132,23 +187,112 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:ok, socket}
   end
 
-  # The exchange the preview runs against is read once per editor session
-  # (`:preview_exchange`, nil until the first run reads it) and kept; it is
-  # read again only for another exchange or on Refresh.
-  defp assign_preview_exchange(socket, pipeline) do
-    exchange_id = Map.get(pipeline, :source_exchange_id)
+  # The pipeline's last match, read once when the editor connects (a saved
+  # pipeline only) and kept until Refresh re-reads it.
+  defp assign_last_match(socket) do
+    pipeline_id = socket.assigns.pipeline.id
 
-    if Map.has_key?(socket.assigns, :preview_exchange_id) and
-         socket.assigns.preview_exchange_id == exchange_id do
-      socket
-    else
-      socket
-      |> assign(:preview_exchange_id, exchange_id)
-      |> assign(:preview_exchange, nil)
-      |> assign(:preview, nil)
-      |> assign(:json_paths, @no_json_paths)
-      |> assign(:name_hints, NameHints.none())
+    cond do
+      Map.has_key?(socket.assigns, :last_match) -> socket
+      is_nil(pipeline_id) or not connected?(socket) -> assign(socket, :last_match, nil)
+      true -> assign(socket, :last_match, fetch_last_match(socket))
     end
+  end
+
+  defp fetch_last_match(socket) do
+    %{pipeline: pipeline, current_user: user, tenant_id: tenant_id} = socket.assigns
+    LastMatch.fetch(pipeline.id, user, tenant_id)
+  end
+
+  # What the preview selector offers, in order: the linked exchange, then
+  # the last match when it ran on a recorded exchange. Each with its time,
+  # the linked exchange's from its UUIDv7 id.
+  defp preview_options(assigns) do
+    linked =
+      case assigns.linked_exchange_id do
+        nil -> []
+        id -> [%{kind: :source, exchange_id: id, at: exchange_time(id)}]
+      end
+
+    last =
+      case assigns.last_match do
+        {:ok, %{exchange_id: id, at: at}} when is_binary(id) ->
+          [%{kind: :last, exchange_id: id, at: at}]
+
+        _ ->
+          []
+      end
+
+    linked ++ last
+  end
+
+  defp exchange_time(exchange_id) do
+    case UUIDv7.to_datetime(exchange_id) do
+      {:ok, at} ->
+        at
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline preview: no time in exchange id #{exchange_id}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  # The option the preview runs against: the one `preview_choice` names when it is
+  # offered, else the first offered (the linked exchange before the last
+  # match), else none.
+  defp chosen_option(options, requested) do
+    kind =
+      case requested do
+        "source" -> :source
+        "last" -> :last
+        _ -> nil
+      end
+
+    Enum.find(options, &(&1.kind == kind)) || List.first(options)
+  end
+
+  # Settles which exchange the preview runs against. The exchange is read
+  # once per editor session (`:preview_exchange`, nil until the first run
+  # reads it) and kept; it is read again only for another exchange or on
+  # Refresh. The page hears whether a preview is shown when that changes.
+  defp assign_preview_target(socket) do
+    options = preview_options(socket.assigns)
+    chosen = chosen_option(options, socket.assigns.preview_choice)
+    exchange_id = chosen && chosen.exchange_id
+
+    socket =
+      socket
+      |> assign(:preview_options, options)
+      |> assign(:preview_kind, chosen && chosen.kind)
+
+    socket =
+      if Map.has_key?(socket.assigns, :preview_exchange_id) and
+           socket.assigns.preview_exchange_id == exchange_id do
+        socket
+      else
+        reset_preview_exchange(socket, exchange_id)
+      end
+
+    shown? = not is_nil(exchange_id)
+
+    if Map.get(socket.assigns, :preview_shown_sent) != shown? and connected?(socket) do
+      send(self(), {:pipeline_editor_preview_shown, shown?})
+    end
+
+    assign(socket, :preview_shown_sent, shown?)
+  end
+
+  defp reset_preview_exchange(socket, exchange_id) do
+    socket
+    |> assign(:preview_exchange_id, exchange_id)
+    |> assign(:preview_exchange, nil)
+    |> assign(:preview_copy_at, nil)
+    |> assign(:preview, nil)
+    |> assign(:json_paths, @no_json_paths)
+    |> assign(:name_hints, NameHints.none())
   end
 
   # The JSON paths of the exchange's two bodies, offered as completions by
@@ -614,23 +758,138 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # Refresh: reads the exchange again (it may have been deleted since the
-  # editor opened) and re-runs the preview.
+  # editor opened) and re-runs the preview. With "Last match" selected it
+  # first looks for the last match again, so the preview moves to a newer
+  # one.
   def handle_event("run_preview", _params, socket) do
-    if Map.get(socket.assigns.pipeline, :source_exchange_id) do
-      {:noreply, socket |> assign(:preview_exchange, nil) |> refresh_preview()}
-    else
-      Logger.warning("PipelinesLive.Editor ignored run_preview: no source exchange")
-      {:noreply, socket}
+    case socket.assigns.preview_kind do
+      nil ->
+        Logger.warning("PipelinesLive.Editor ignored run_preview: no exchange to preview against")
+        {:noreply, socket}
+
+      kind ->
+        socket =
+          if kind == :last,
+            do: assign(socket, :last_match, fetch_last_match(socket)),
+            else: socket
+
+        {:noreply,
+         socket
+         |> assign_preview_target()
+         |> assign(:preview_exchange, nil)
+         |> refresh_preview()}
     end
   end
+
+  # The preview selector. The choice goes into the URL through the page,
+  # which hands it back as `preview_choice`.
+  def handle_event("set_preview_source", %{"source" => choice}, socket)
+      when choice in ["source", "last"] do
+    send(self(), {:pipeline_editor_preview, choice})
+    {:noreply, socket}
+  end
+
+  def handle_event("set_preview_source", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored a preview choice: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # The Linked Exchange box, as the Mock/Spy editor's: the pasted id, then
+  # Update links it once it names an exchange the user can read in the
+  # tenant; Clear removes the link. Both change the editor's state; Save
+  # writes it.
+  def handle_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
+    {:noreply, assign(socket, :exchange_id_input, exchange_id)}
+  end
+
+  # Update, or Enter in the box (its own form's submit, which carries the
+  # input's value).
+  def handle_event("update_exchange_link", params, socket) do
+    typed = Map.get(params, "exchange_id", socket.assigns.exchange_id_input)
+
+    case String.trim(typed || "") do
+      "" -> {:noreply, socket}
+      exchange_id -> {:noreply, link_exchange(socket, exchange_id)}
+    end
+  end
+
+  def handle_event("link_last_match", _params, socket) do
+    case socket.assigns.last_match do
+      {:ok, %{exchange_id: exchange_id}} when is_binary(exchange_id) ->
+        {:noreply, link_exchange(socket, exchange_id)}
+
+      other ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored link_last_match: no last match (#{inspect(other)})"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_exchange_link", _params, socket) do
+    Logger.info("PipelinesLive.Editor cleared the linked exchange of #{pipeline_label(socket)}")
+
+    {:noreply,
+     socket
+     |> assign(:linked_exchange_id, nil)
+     |> assign_preview_target()
+     |> refresh_preview()}
+  end
+
+  defp link_exchange(socket, exchange_id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with {:ok, uuid} <- cast_exchange_id(exchange_id),
+         {:ok, _exchange} <- readable_exchange(uuid, user, tenant_id) do
+      Logger.info("PipelinesLive.Editor linked #{pipeline_label(socket)} to exchange #{uuid}")
+
+      socket
+      |> assign(:linked_exchange_id, uuid)
+      |> assign(:exchange_id_input, "")
+      |> assign_preview_target()
+      |> refresh_preview()
+    else
+      {:error, message} ->
+        push_event(socket, "notification", %{type: "error", message: message})
+    end
+  end
+
+  defp cast_exchange_id(exchange_id) do
+    case Ecto.UUID.cast(exchange_id) do
+      {:ok, uuid} ->
+        {:ok, uuid}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor: #{inspect(exchange_id)} is not an exchange id")
+        {:error, "#{exchange_id} is not an exchange id"}
+    end
+  end
+
+  defp readable_exchange(uuid, user, tenant_id) do
+    case Ash.get(HttpExchange, uuid, actor: user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        Logger.warning(
+          "PipelinesLive.Editor: exchange #{uuid} not found or not readable in tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "No exchange with id #{uuid} is recorded for this tenant"}
+    end
+  end
+
+  defp pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
 
   # Re-runs the preview against the editor's current state, saved or not:
   # on open and after every change to the fields, the conditions or the
   # steps. The exchange is read on the first run only (`:preview_exchange`)
-  # and kept for the rest of the session; the result is masked on every
-  # run. A pipeline without a source exchange has no preview.
+  # and kept until another is chosen or Refresh; the result is masked on
+  # every run. Without an exchange to run against there is no preview.
   defp refresh_preview(socket) do
-    case Map.get(socket.assigns.pipeline, :source_exchange_id) do
+    case socket.assigns.preview_exchange_id do
       nil ->
         socket
 
@@ -640,10 +899,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         socket =
           case socket.assigns.preview_exchange do
             nil ->
-              exchange = PreviewPanel.load_exchange(exchange_id, user, tenant_id)
+              {exchange, copy_at} = load_preview_exchange(socket, exchange_id)
 
               socket
               |> assign(:preview_exchange, exchange)
+              |> assign(:preview_copy_at, copy_at)
               |> assign(:json_paths, json_paths(exchange))
               |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
 
@@ -654,6 +914,59 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         exchange = socket.assigns.preview_exchange
         preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id)
         assign(socket, :preview, preview)
+    end
+  end
+
+  # The exchange the preview runs against, and the time of the copy when it
+  # runs against the pipeline's copy of its linked exchange
+  # (`linked_exchange_snapshot`): the linked exchange as saved, once it is
+  # no longer stored. A link changed in the editor and not saved yet has no
+  # copy.
+  defp load_preview_exchange(socket, exchange_id) do
+    %{current_user: user, tenant_id: tenant_id, given_pipeline: given} = socket.assigns
+
+    case PreviewPanel.load_exchange(exchange_id, user, tenant_id) do
+      :gone ->
+        if socket.assigns.preview_kind == :source and not is_nil(Map.get(given, :id)) and
+             Map.get(given, :source_exchange_id) == exchange_id do
+          load_copy(given.id, exchange_id, user, tenant_id)
+        else
+          {:gone, nil}
+        end
+
+      state ->
+        {state, nil}
+    end
+  end
+
+  defp load_copy(pipeline_id, exchange_id, user, tenant_id) do
+    Pipelines.Pipeline
+    |> Ash.Query.filter(id == ^pipeline_id)
+    |> Ash.Query.select([:linked_exchange_snapshot, :linked_exchange_snapshot_at])
+    |> Ash.read_one(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok,
+       %{
+         linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy,
+         linked_exchange_snapshot_at: at
+       }} ->
+        Logger.info(
+          "Pipeline preview: exchange #{exchange_id} is gone; pipeline #{pipeline_id} " <>
+            "previews against its copy from #{inspect(at)}"
+        )
+
+        {{:ok, ExchangeSnapshot.as_exchange(copy, tenant_id)}, at}
+
+      {:ok, _no_copy} ->
+        {:gone, nil}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
+            "#{exchange_id}: #{inspect(error)}"
+        )
+
+        {:gone, nil}
     end
   end
 
@@ -742,9 +1055,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           conditions: params["conditions"] || [],
           steps: params["steps"] || [],
           labels: params["labels"] || %{},
-          # From the pipeline the editor opened on (a seed from an
-          # exchange), never from the form.
-          source_exchange_id: Map.get(socket.assigns.pipeline, :source_exchange_id)
+          # The Linked Exchange box (a seed from an exchange starts
+          # linked to it), never from the form.
+          source_exchange_id: socket.assigns.linked_exchange_id
         },
         actor: socket.assigns.current_user
       )
@@ -775,11 +1088,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       continue: params["continue"],
       conditions: params["conditions"] || [],
       steps: params["steps"] || [],
-      labels: params["labels"] || %{}
+      labels: params["labels"] || %{},
+      # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
+      source_exchange_id: socket.assigns.linked_exchange_id
     }
 
+    # The changeset starts from the pipeline as the page handed it in, not
+    # from `@pipeline`: label and condition edits are made on `@pipeline`
+    # in place, and Ash writes only what differs from the changeset's data,
+    # so an edited `@pipeline` would make those edits look like no change.
     result =
-      socket.assigns.pipeline
+      socket.assigns.given_pipeline
       |> Ash.Changeset.for_update(:update, update_attrs, actor: socket.assigns.current_user)
       |> Ash.update()
 
@@ -1304,10 +1623,119 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # The time of the saved pipeline's copy of its linked exchange, while the
+  # editor still links that exchange.
+  defp linked_copy_at(given, linked_exchange_id) do
+    if linked_exchange_id && Map.get(given, :source_exchange_id) == linked_exchange_id,
+      do: Map.get(given, :linked_exchange_snapshot_at)
+  end
+
+  defp last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
+  defp last_match_exchange_id(_last_match), do: nil
+
+  # The Linked Exchange box: markup and classes as the Mock/Spy editor's
+  # (`TestsLive.Editor.basic_fields_section/1`), plus Link to last match.
+  attr :linked_exchange_id, :string, default: nil
+  attr :exchange_id_input, :string, default: ""
+  attr :saved?, :boolean, required: true
+  attr :last_match_exchange_id, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp linked_exchange_box(assigns) do
+    ~H"""
+    <div
+      id="pipeline-linked-exchange"
+      class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
+    >
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Linked Exchange
+      </label>
+      <%= if @linked_exchange_id do %>
+        <div class="flex items-center gap-2 mb-2">
+          <span
+            id="pipeline-linked-exchange-id"
+            class="text-sm text-gray-600 dark:text-gray-300 font-mono flex-1 truncate"
+          >
+            {@linked_exchange_id}
+          </span>
+          <button
+            type="button"
+            phx-hook="CopyContent"
+            id={"copy-exchange-id-#{@linked_exchange_id}"}
+            data-copy-text={@linked_exchange_id}
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            title="Copy exchange ID"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+      <% else %>
+        <p id="pipeline-linked-exchange-none" class="text-sm text-gray-500 dark:text-gray-300 mb-2">
+          No exchange linked
+        </p>
+      <% end %>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <%!-- Belongs to its own form (`form`), not the pipeline form it
+          sits in: Enter here submits that one, which links the id as Update
+          does, instead of saving the pipeline. --%>
+        <input
+          type="text"
+          id="exchange_id_input"
+          form="pipeline-linked-exchange-form"
+          placeholder="Paste Exchange ID"
+          value={@exchange_id_input}
+          phx-change="set_exchange_id_input"
+          phx-target={@myself}
+          name="exchange_id"
+          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        />
+        <div class="flex gap-2">
+          <button
+            type="button"
+            id="pipeline-linked-exchange-update"
+            phx-click="update_exchange_link"
+            phx-target={@myself}
+            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+          >
+            Update
+          </button>
+          <button
+            :if={@saved?}
+            type="button"
+            id="pipeline-linked-exchange-last-match"
+            phx-click="link_last_match"
+            phx-target={@myself}
+            disabled={is_nil(@last_match_exchange_id)}
+            title={
+              if @last_match_exchange_id,
+                do: "Link the exchange this pipeline last matched",
+                else: "No match in the last hour"
+            }
+            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+          >
+            Link to last match
+          </button>
+          <%= if @linked_exchange_id do %>
+            <button
+              type="button"
+              id="pipeline-linked-exchange-clear"
+              phx-click="clear_exchange_link"
+              phx-target={@myself}
+              data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
+              class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+            >
+              Clear
+            </button>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   @impl true
   def render(assigns) do
-    assigns =
-      assign(assigns, :preview_shown?, not is_nil(Map.get(assigns.pipeline, :source_exchange_id)))
+    assigns = assign(assigns, :preview_shown?, not is_nil(assigns.preview_exchange_id))
 
     ~H"""
     <div id="pipeline-editor" class="mt-3">
@@ -1335,6 +1763,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
           </button>
         <% end %>
+      </div>
+
+      <%!-- Source exchange and last match, read once the editor is connected. --%>
+      <div :if={@pipeline.id} class="-mt-2 mb-4">
+        <.live_component
+          module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
+          id={"pipeline-editor-activity-#{@pipeline.id}"}
+          id_prefix="pipeline-editor-activity"
+          pipeline_id={@pipeline.id}
+          source_exchange_id={@linked_exchange_id}
+          copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
+          tenant_id={@tenant_id}
+          current_user={@current_user}
+        />
       </div>
 
       <p
@@ -1366,6 +1808,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           "min-w-0",
           @preview_shown? && "xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto xl:pr-2"
         ]}>
+          <%!-- The Linked Exchange box's own form, empty: its input sits in
+            the pipeline form below and names this one, since forms cannot
+            nest. --%>
+          <form
+            id="pipeline-linked-exchange-form"
+            phx-submit="update_exchange_link"
+            phx-target={@myself}
+            class="hidden"
+          >
+          </form>
           <form
             id="pipeline-editor-form"
             phx-target={@myself}
@@ -1389,6 +1841,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             >
               <%!-- Left Column: Basic Fields + Conditions --%>
               <div class="space-y-4">
+                <.linked_exchange_box
+                  linked_exchange_id={@linked_exchange_id}
+                  exchange_id_input={@exchange_id_input}
+                  saved?={not is_nil(@pipeline.id)}
+                  last_match_exchange_id={last_match_exchange_id(@last_match)}
+                  myself={@myself}
+                />
                 <div>
                   <label
                     for="pipeline_name"
@@ -1963,9 +2422,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id="pipeline-editor-preview-column"
           class="min-w-0 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto"
         >
+          <PreviewPanel.selector
+            :if={@pipeline.id}
+            options={@preview_options}
+            selected={@preview_kind}
+            copy_at={@preview_copy_at}
+            current_user={@current_user}
+            target={@myself}
+          />
           <PreviewPanel.panel
-            exchange_id={@pipeline.source_exchange_id}
+            exchange_id={@preview_exchange_id}
             preview={@preview}
+            copy_at={@preview_copy_at}
+            current_user={@current_user}
             target={@myself}
           />
         </aside>

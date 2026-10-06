@@ -1102,7 +1102,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   step's overrides, anything else as key and value) and, for a failed or
   unavailable step, its error. A step that also ran on the response head
   shows that outcome on a line of its own (`response` in the entry,
-  `Pipelines.StepOutcomes`).
+  `Pipelines.StepOutcomes`). Entries of the stored step its plugin could
+  not use (`skipped_entries`, `ReactiveProxy.Plugin.load/1`) are listed
+  under it with their reasons: the step's badge says how its other entries
+  went, so a skipped one is otherwise invisible.
 
   `steps` are the `summary.steps` entries of a pipeline execution, or a
   tester's step outcomes. Keys and the outcome are atoms on a live record and
@@ -1137,6 +1140,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
             summary: shown_summary(detail(step, :summary)),
             error: detail(step, :error),
+            skipped: List.wrap(detail(step, :skipped_entries)),
             response: response,
             bodies: bodies
           }
@@ -1165,6 +1169,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         <p :if={row.error} class="mt-1 text-xs text-red-700 dark:text-red-400 break-all">
           {row.error}
         </p>
+        <div
+          :if={row.skipped != []}
+          id={"#{@id}-#{row.position}-skipped"}
+          class="mt-1 ml-4 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <p>
+            {length(row.skipped)} {if length(row.skipped) == 1,
+              do: "entry was not applied",
+              else: "entries were not applied"}:
+          </p>
+          <ul class="ml-4 list-disc">
+            <li :for={entry <- row.skipped} class="break-all">{entry}</li>
+          </ul>
+        </div>
         <div :if={is_map(row.summary) and map_size(row.summary) > 0} class="mt-1 ml-4 space-y-1">
           <div :for={{key, value} <- Enum.sort_by(row.summary, &to_string(elem(&1, 0)))}>
             {render_step_summary(to_string(key), value)}

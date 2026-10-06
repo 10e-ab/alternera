@@ -507,7 +507,11 @@
               </div>
 
               <%!-- Details Content --%>
-              <.pipeline_details pipeline={pipeline} />
+              <.pipeline_details
+                pipeline={pipeline}
+                tenant_id={@tenant_id}
+                current_user={@current_user}
+              />
             </:expanded>
           </.reactive_expandable_table>
         </div>
@@ -534,11 +538,7 @@
             end
           }
           on_cancel="close_editor"
-          size={
-            if @selected_pipeline && Map.get(@selected_pipeline, :source_exchange_id),
-              do: "4xl",
-              else: "2xl"
-          }
+          size={if @editor_wide?, do: "4xl", else: "2xl"}
         >
           <:body>
             <%= if @show_editor do %>
@@ -549,6 +549,7 @@
                 tenant_id={@tenant_id}
                 current_user={@current_user}
                 read_only={not @can_write_pipelines}
+                preview_choice={@editor_preview}
               />
             <% end %>
           </:body>

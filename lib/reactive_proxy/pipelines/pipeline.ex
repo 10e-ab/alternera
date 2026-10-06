@@ -70,7 +70,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       allow_nil?: true
     )
 
-    ignore_attributes([:inserted_at, :updated_at])
+    # The copy of the linked exchange is a cache of recorded traffic, not
+    # part of the pipeline's definition: versions do not carry it.
+    ignore_attributes([
+      :inserted_at,
+      :updated_at,
+      :linked_exchange_snapshot,
+      :linked_exchange_snapshot_at
+    ])
   end
 
   actions do
@@ -114,6 +121,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         end
       end
 
+      # A copy of the linked exchange, when one is given.
+      change ReactiveProxy.Pipelines.Changes.SnapshotLinkedExchange
+
       # Clear pipeline cache after creation
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
 
@@ -153,6 +163,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
       change ReactiveProxy.Pipelines.Changes.SeedFromExchange
+      change ReactiveProxy.Pipelines.Changes.SnapshotLinkedExchange
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
 
       change {ReactiveProxy.Pipelines.Changes.ValidateConditions, []} do
@@ -196,7 +207,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :continue,
         :conditions,
         :steps,
-        :labels
+        :labels,
+        :source_exchange_id
       ]
 
       require_atomic? false
@@ -204,6 +216,15 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       # Extract and set tenant from route params for API requests
       # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
       change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+
+      # The editor's Linked Exchange box: a new link must name an exchange
+      # the pipeline's tenant recorded.
+      change ReactiveProxy.Pipelines.Changes.ValidateSourceExchange
+
+      # A copy of a newly linked exchange; clearing the link clears it.
+      change ReactiveProxy.Pipelines.Changes.SnapshotLinkedExchange do
+        only_when_valid? true
+      end
 
       # Clear pipeline cache after update
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
@@ -346,16 +367,37 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       description "Key-value labels for organizing and filtering pipelines"
     end
 
-    # The exchange the pipeline was made from (Create Pipeline in the
-    # monitor or Search, the `from-exchange` route, the MCP tool), which the
-    # editor's preview runs against. Not a foreign key: exchanges live in the
+    # The exchange the pipeline is linked to: the one it was made from
+    # (Create Pipeline in the monitor or Search, the `from-exchange` route,
+    # the MCP tool) or one linked in the editor's Linked Exchange box, which
+    # the editor's preview can run against. Not a foreign key: exchanges live in the
     # partitioned traffic store and retention deletes them, so the id may
     # name an exchange that is no longer stored. Not exported: an exchange id
     # means nothing in another tenant or installation.
     attribute :source_exchange_id, :uuid do
       public? true
 
-      description "The recorded exchange this pipeline was made from, if any; it may no longer be stored"
+      description "The recorded exchange this pipeline is linked to (the one it was made from, or one linked in the editor), if any; it may no longer be stored"
+    end
+
+    # A copy of the linked exchange, taken whenever `source_exchange_id` is
+    # set or changed (`Changes.SnapshotLinkedExchange`) and cleared with it,
+    # so the editor's preview, its completions and the "Linked exchange"
+    # line still work once retention has removed the exchange. Built by
+    # `Testing.ExchangeSnapshot.build_for_pipeline/1` from the exchange as
+    # recorded (already redacted); masked where it is shown, as the
+    # exchange is. Private (not in the JSON:API or the MCP tools: it holds
+    # raw recorded values) and not selected by default: the proxy's reads
+    # of the pipelines never need it, the editor loads it when the linked
+    # exchange is gone.
+    attribute :linked_exchange_snapshot, :map do
+      public? false
+      select_by_default? false
+    end
+
+    # When the copy above was taken.
+    attribute :linked_exchange_snapshot_at, :utc_datetime_usec do
+      public? false
     end
 
     create_timestamp :inserted_at, public?: true
