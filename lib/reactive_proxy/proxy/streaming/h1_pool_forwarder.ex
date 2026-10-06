@@ -2529,10 +2529,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The upstream's headers, kept for the recording when a response step
-  # changed them (`Proxy.OriginalResponse`).
+  # changed them (`Proxy.OriginalResponse`), with the names in the
+  # upstream's casing like the recorded ones.
   defp put_original_response(parsed, before_headers, after_headers) do
     case {Map.get(parsed, :pipeline_meta),
-          OriginalResponse.changed(before_headers, after_headers)} do
+          OriginalResponse.changed(
+            restore_response_header_case(parsed, before_headers),
+            restore_response_header_case(parsed, after_headers)
+          )} do
       {%{} = pipeline_meta, %{} = original} ->
         Map.put(parsed, :pipeline_meta, Map.put(pipeline_meta, :original_response, original))
 
@@ -2556,6 +2560,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       nil ->
         parsed
+    end
+  end
+
+  # `lowercased_name => original_case_name` for the upstream's response
+  # head (status line dropped). `H1Connection` hands the forwarder the
+  # header list with lowercased names, while the raw head keeps them as the
+  # upstream sent them; what the forwarder records from the list takes each
+  # name back from here. HTTP/1.1 only: H2 names are lowercase by spec.
+  defp response_header_case_map(raw_resp_head) do
+    case :binary.split(raw_resp_head, "\r\n") do
+      [_status_line, block] -> original_header_case_map(block)
+      _ -> %{}
+    end
+  end
+
+  # Names the upstream sent get its casing back; names it did not send (a
+  # step's new header) keep their own.
+  defp restore_response_header_case(parsed, headers) do
+    case Map.get(parsed, :response_header_case, %{}) do
+      case_map when case_map == %{} ->
+        headers
+
+      case_map ->
+        Enum.map(headers, fn {k, v} ->
+          name = to_string(k)
+          {Map.get(case_map, String.downcase(name), name), v}
+        end)
     end
   end
 
@@ -6125,13 +6156,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # generic error leg below records a 502 and the worker is dropped.
     case H1Connection.recv_response_head_skipping_interim(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
+        # `resp_headers` names are lowercased by the parse; the recording
+        # takes the upstream's own casing back from this map.
+        parsed = Map.put(parsed, :response_header_case, response_header_case_map(raw_resp_head))
+
         # T102 (response side): apply rule response-header transformations
         # before capture so the recording AND every response path (spy
         # buffered + streaming) see the transformed headers.
         {parsed, resp_headers, raw_resp_head} =
           maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
 
-        acc = Recording.capture_response_headers(acc, status_pseudo(status) ++ resp_headers)
+        acc =
+          Recording.capture_response_headers(
+            acc,
+            status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
+          )
 
         # T103: spy with a response-body assertion. Hold the response
         # head, buffer the decoded body (to the per-tenant cap), then
