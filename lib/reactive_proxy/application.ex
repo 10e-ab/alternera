@@ -186,6 +186,9 @@ defmodule ReactiveProxy.Application do
       # Compressed mock bodies, keyed by test version and coding, so a mock
       # with a remembered content-encoding is compressed once, not per serve.
       ReactiveProxy.Testing.MockCompressionCache,
+      # Prepared Lua states of Script pipeline steps, one per script source.
+      # Owns the public table the sandboxed call processes read and fill.
+      ReactiveProxy.Plugins.Script.Cache,
 
       # Failed web sign-in counters (per address, per account); read by the
       # sign-in action, so it must be up before the Endpoint.

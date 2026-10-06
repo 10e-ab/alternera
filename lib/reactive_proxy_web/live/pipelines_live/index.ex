@@ -2671,7 +2671,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   # The detail lines of one step. A Rewrite step lists its rewrites and a
   # Transform step its body actions, under its direction; a Configuration
-  # step its overrides; any other plugin its one-line description. A gated
+  # step its overrides; a Map step its fields after its one-line
+  # description; any other plugin its one-line description. A gated
   # step without its licence says so.
   defp step_lines(step) do
     settings = step_settings(step)
@@ -2685,6 +2686,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
       {:ok, Plugins.Configuration = plugin} ->
         configuration_lines(settings) ++ licence_lines(plugin)
+
+      {:ok, Plugins.Map = plugin} ->
+        map_lines(settings) ++ licence_lines(plugin)
 
       {:ok, plugin} ->
         [{"Settings", plugin.describe(settings)}] ++ licence_lines(plugin)
@@ -2712,6 +2716,59 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     case side_lines(direction_label(settings), actions) do
       [] -> [{"Actions", "none"}]
       lines -> lines
+    end
+  end
+
+  # A Map step: its one-line description, then one line per field under its
+  # direction (`company_code ← CompanyCode`, `source = "erp"`). A value is
+  # masked when its `to` names a credential, as a json_set value is.
+  defp map_lines(settings) do
+    side = direction_label(settings)
+
+    fields =
+      case settings["fields"] do
+        list when is_list(list) -> Enum.map(list, &map_field_line(side, &1))
+        _ -> []
+      end
+
+    [{"Map", Plugins.Map.describe(settings)} | fields]
+  end
+
+  defp map_field_line(side, %{} = field) do
+    to = to_string(field["to"] || "")
+
+    text =
+      case {field["from"], field["value"]} do
+        {from, _value} when from not in [nil, ""] ->
+          default =
+            if field["default"] in [nil, ""],
+              do: "",
+              else: " (default #{literal_text(field["default"])})"
+
+          "#{to} ← #{literal_text(from)}#{default}"
+
+        {_from, value} ->
+          "#{to} = #{mask_sensitive(last_field_segment(to), literal_text(value))}"
+      end
+
+    {"#{side} field", text}
+  end
+
+  defp map_field_line(side, other), do: {"#{side} field", compact_map(other)}
+
+  # A setting is JSON text; one stored through the API as JSON itself is
+  # shown encoded.
+  defp literal_text(nil), do: ""
+  defp literal_text(text) when is_binary(text), do: text
+
+  defp literal_text(value) do
+    case Jason.encode(value) do
+      {:ok, json} ->
+        json
+
+      {:error, reason} ->
+        Logger.warning("Map step setting #{inspect(value)} is not JSON: #{inspect(reason)}")
+        inspect(value)
     end
   end
 

@@ -12,9 +12,9 @@ the request is forwarded, and the steps that work on the response run on
 the upstream's response on the way back. Each step is run by a
 **plugin**: **Rewrite** changes the head of the request or of the
 response (headers, and on the request path, query, host and protocol),
-**Transform** changes the body of the request or of the response, and
-**Configuration** replaces three tenant settings for the matched
-requests. A pipeline never answers a request itself — for that, use a
+**Transform** changes the body of the request or of the response,
+**Script** runs a Lua script on a JSON body, and **Configuration** replaces three tenant
+settings for the matched requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
 rewritten host, path, query or URL does not change what a mock or spy
@@ -69,6 +69,7 @@ requests and changes nothing.
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
+| Script        | `script`        | Runs a Lua script on a JSON body and sends on what it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
 A plugin checks its settings on every save, in the editor, over the
@@ -381,6 +382,116 @@ a pipeline rewrote has an **After pipelines** / **Before pipelines**
 switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
+
+## The Script plugin
+
+A **Script** step hands a JSON body to a script in Lua and sends on what
+the script returns. It is for what Transform's actions cannot express:
+renaming and projecting fields, conditions, computed values, filtering,
+reshaping by data.
+
+```json
+{"plugin": "script", "settings": {"direction": "response", "language": "lua",
+  "source": "return map(payload.resultSet1, function(item)\n  return obj(\"code\", item.CompanyCode, \"price\", item.ItemListPrice)\nend)"}}
+```
+
+`language` is `lua`, the only language today. The source is a Lua 5.3
+chunk of at most 64 KiB; it is compiled when you save it, and a syntax
+error refuses the step with its line (`line 3: syntax error before:
+'='`). The editor checks the source while you type and shows the same
+message under it.
+
+The decoded body is the global `payload`; the chunk's return value,
+written as JSON, is the new body. A script that returns nothing (or
+`nil`) leaves the body as it was.
+
+| JSON | Lua |
+|------|-----|
+| object | a table with string keys |
+| array | a table with keys 1..n |
+| string, number, `true`, `false` | string, number (64-bit integer or float), boolean |
+| `null` | `json.null`, a value that is not `nil` |
+
+Reading a field that is not there gives `nil`, so `if item.discount then`
+works. `json.null` is a table, and so true in a condition: test for it
+with `item.x == json.null`. A JSON object keeps its key order through the
+script; keys the script adds come after the original ones. A table a
+script builds itself is an array when its keys are exactly 1..n and an
+object otherwise, and an empty one is an object.
+
+Plain Lua table constructors lose key order and drop keys whose value is
+`nil`. That is right for Lua and wrong for an API mapping, so the script
+gets helpers:
+
+| Helper | Purpose |
+|--------|---------|
+| `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept |
+| `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
+| `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
+| `json.null` | JSON null |
+| `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
+
+A mapping that turns each element of the `resultSet1` array into an
+object of three renamed fields, and makes that array the body:
+
+```
+return map(payload.resultSet1, function(item)
+  return obj(
+    "company_code", item.CompanyCode,
+    "item_number", item.ItemNumber,
+    "list_price", item.ItemListPrice)
+end)
+```
+
+A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
+`loadfile`, `loadstring`, `dofile`, `print`, `debug`, `collectgarbage`
+and `string.dump`: it sees the body and nothing else, not the headers,
+the method, the path or the status. Each call starts from the prepared
+script, so a global one request sets is gone in the next. A call has
+limits:
+
+- **Time**: one second. A script still running then is stopped.
+- **Memory**: sixteen machine words per byte of the body, at least
+  128 MiB, for everything the call holds. A single string operation
+  (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
+  `json.encode`) that would build a string larger than a quarter of that
+  stops with an error before it starts.
+
+A script stopped by a limit, a runtime error (reported with its line,
+`error: line 3: …`), or a body that is not JSON leaves the body as it
+was; the [execution](#step-outcomes) records the reason (`timeout`,
+`memory_limit`, `not_json`, `no_result`, or the error) and the proxy's
+log names the tenant, the pipeline and the step, never the body. A
+result that cannot be written as JSON, such as a function, makes the
+step fail. When it ran, the step records its run time (`time_us`).
+
+When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
+against, a new Script step starts with a script generated from its
+input instead of `return payload`. The input is the body the step will
+get: the exchange's body on the step's side as the earlier enabled steps
+on that side leave it, run as the preview runs them (with body
+transformations off for the tenant, an earlier body step does not run,
+and neither does the script, so there is no input to build from). The
+script has an `obj(...)` per object, keys in the input's order, and a
+`map(...)` per array of objects, so that as written it returns its input
+unchanged and every field is there to rename, drop or compute. Only key
+names go into it, never values. A key that is not a Lua name is read
+with brackets (`payload["temperature 2m"]`), and each nested object is
+read once into a `local` with `or {}`, so a body without it gives nulls
+rather than an error. When the input is not JSON the step starts with
+`return payload`.
+
+**Generate from step input**, beside the language, builds that script
+again from the step's input as the steps before it are now; it asks
+first when the source holds something else, and says why under the
+button when there is no JSON input. Switching **Request body** and
+**Response body** swaps the generated script for the other side's (or
+`return payload`, when that input is not JSON) as long as you have not
+edited it; an edited source stays.
+
+A Script step costs about twice what decoding and writing the JSON
+costs, most of it moving the data into Lua and back, so prefer a
+Transform step where its actions are enough.
 
 ## The Configuration plugin [pro]
 
@@ -750,10 +861,13 @@ editor and not saved yet), the panel says it is no longer stored.
 ### Steps
 
 **Add step...** lists the plugins this installation may use; picking one
-appends a step with empty settings (a Rewrite or Transform step on the
-request). Each step is headed with its position, its [step id](#step-ids)
+appends a step with empty settings: a Rewrite step on the request, a
+Transform or Script step on the response when the pipeline was made
+from an exchange without a request body and on the request otherwise,
+and a Script step with a script that returns the body as it is
+([generated from its input](#the-script-plugin) when that is JSON). Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
-for a Rewrite or Transform step by its direction, **Request** or
+for a Rewrite, Transform or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
 and down arrows to move it and a bin to remove it. Below the header,
 **Id & description** opens the step's id and description fields; they
@@ -769,8 +883,9 @@ step's description, flagged the same way when it is not valid. The
 preview shows each step's description under the step in its step lists.
 Below that the step shows
 its plugin's own form: the [Rewrite or
-Transform](#the-rewrite-and-transform-plugins) direction and list, or
-the [Configuration](#the-configuration-plugin) fields. With no steps the
+Transform](#the-rewrite-and-transform-plugins) direction and list, the
+[Script](#the-script-plugin) source,
+or the [Configuration](#the-configuration-plugin) fields. With no steps the
 editor says "No steps. A pipeline without steps matches requests and
 changes nothing."
 
@@ -899,7 +1014,10 @@ as failed with its error, unless the request already did.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, left the body **unchanged** or were
-**skipped** (with the reason), and names any action that was skipped.
+**skipped** (with the reason), and names any action that was skipped. A
+body step's own line shows what its plugin recorded: a Script step its
+run time, and a skipped step its
+reason (`not_json`, `timeout`, `error: line 3: …`).
 The bodies themselves, as sent and after the pipelines, are under
 **Changes on this exchange**.
 

@@ -48,7 +48,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
         ]
       })
 
-    {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
+    {:ok, conn: log_in_user(conn, user), pipeline: pipeline, tenant: tenant}
   end
 
   test "each row names its steps in order with their descriptions", %{conn: conn} do
@@ -138,5 +138,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
 
     assert view |> element("#pipeline-#{disabled.id}-step-0[data-disabled='true']") |> render() =~
              "Step 1: off · Rewrite (disabled)"
+  end
+
+  test "the expanded details list a Map step's fields", %{conn: conn, tenant: tenant} do
+    mapped =
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "Mapped pipeline",
+        host_pattern: "map.example.com",
+        priority: 20,
+        steps: [
+          %{
+            "plugin" => "map",
+            "settings" => %{
+              "direction" => "response",
+              "each" => "resultSet1",
+              "fields" => [
+                %{"to" => "company_code", "from" => "CompanyCode"},
+                %{"to" => "source", "value" => ~s("erp")},
+                %{"to" => "api_password", "value" => ~s("hunter2")}
+              ]
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+    render_click(view, "toggle_expand", %{"id" => mapped.id})
+    html = render(view)
+
+    assert html =~ "Step 1: map-1 · Map"
+    assert html =~ "Response: each of resultSet1 → 3 fields"
+    assert html =~ "company_code ← CompanyCode"
+    assert html =~ "source = &quot;erp&quot;"
+    refute html =~ "hunter2"
   end
 end

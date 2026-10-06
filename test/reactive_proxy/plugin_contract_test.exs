@@ -38,6 +38,8 @@ defmodule ReactiveProxy.PluginContractTest do
     ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
     assert "rewrite" in ids
     assert "transform" in ids
+    assert "map" in ids
+    assert "script" in ids
     assert "configuration" in ids
     refute "request_transform" in ids
     refute "response_transform" in ids
@@ -131,6 +133,12 @@ defmodule ReactiveProxy.PluginContractTest do
   end
 
   defp assert_field_type(%{type: :list, item: :string}), do: :ok
+
+  defp assert_field_type(%{type: :list, item: %{fields: [_ | _] = fields}}) do
+    keys = Enum.map(fields, & &1.key)
+    assert keys == Enum.uniq(keys)
+    Enum.each(fields, &assert_schema_field/1)
+  end
 
   defp assert_field_type(%{type: :list, item: %{tag: tag, variants: [_ | _] = variants}}) do
     assert is_binary(tag)

@@ -119,8 +119,9 @@ defmodule ReactiveProxy.Plugin do
     * `aliases` — other spellings an `:enum` accepts, each to the value it
       is read as (an older vocabulary).
     * `range` — `{min, max}` of an `:integer`.
-    * `item` — what a `:list` holds: `:string`, or objects told apart by
-      one key (`t:schema_variants/0`).
+    * `item` — what a `:list` holds: `:string`, objects told apart by
+      one key (`t:schema_variants/0`), or objects all of one shape
+      (`%{fields: [schema_field]}`).
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -130,7 +131,7 @@ defmodule ReactiveProxy.Plugin do
           optional(:values) => [String.t()],
           optional(:aliases) => %{String.t() => String.t()},
           optional(:range) => {integer(), integer()},
-          optional(:item) => :string | schema_variants()
+          optional(:item) => :string | schema_variants() | %{fields: [schema_field()]}
         }
 
   @typedoc """

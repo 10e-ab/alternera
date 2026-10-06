@@ -311,11 +311,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     # them (mock matching and recording use the client's address), so a
     # `rewrite_host` leaves both unchanged on the row; only the execution's
     # `transformed_url` says where the request went.
-    @client_url "https://mule.local:443/dassault-sapi/v1/ping"
-    @forwarded_url "https://localhost:8113/dassault-sapi/v1/ping"
+    @client_url "https://api.local:443/orders-api/v1/ping"
+    @forwarded_url "https://localhost:8113/orders-api/v1/ping"
 
     defp rewritten_host_exchange(attrs \\ %{}) do
-      headers = %{"host" => "mule.local", "accept" => "application/json"}
+      headers = %{"host" => "api.local", "accept" => "application/json"}
 
       exchange(
         Map.merge(
@@ -344,7 +344,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
       %{
         execution("e1", steps)
-        | original_url: "https://mule.local/dassault-sapi/v1/ping",
+        | original_url: "https://api.local/orders-api/v1/ping",
           transformed_url: @forwarded_url
       }
     end
@@ -354,7 +354,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
 
       assert count(doc, "#pipeline-changes-request[data-changed='true']") == 1
       assert count(doc, "#pipeline-changes-request-url[data-changed='true']") == 1
-      assert text(doc, "#pipeline-changes-request-url") =~ "mule.local:443"
+      assert text(doc, "#pipeline-changes-request-url") =~ "api.local:443"
       assert text(doc, "#pipeline-changes-request-url") =~ "localhost:8113"
       assert text(doc, "#pipeline-changes-request-url-host") =~ "localhost:8113"
 
@@ -372,7 +372,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     end
 
     test "a header a pipeline added still shows beside the moved host" do
-      headers = %{"host" => "mule.local", "accept" => "application/json", "x-env" => "dev"}
+      headers = %{"host" => "api.local", "accept" => "application/json", "x-env" => "dev"}
       exchange = rewritten_host_exchange(%{request_headers: headers})
 
       doc =
@@ -394,12 +394,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     end
 
     test "an execution that did not move the URL shows no URL change, whatever the port form" do
-      headers = %{"host" => "mule.local", "accept" => "application/json", "x-env" => "dev"}
+      headers = %{"host" => "api.local", "accept" => "application/json", "x-env" => "dev"}
       exchange = rewritten_host_exchange(%{request_headers: headers})
 
       execution = %{
         rewrite_host_execution()
-        | transformed_url: "https://mule.local/dassault-sapi/v1/ping"
+        | transformed_url: "https://api.local/orders-api/v1/ping"
       }
 
       doc = render_modal(exchange, [execution])
@@ -414,7 +414,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
         rewrite_host_execution()
         | id: "e1",
           summary: %{"steps" => [], "pipeline_order" => 0},
-          transformed_url: "https://other.local:9000/dassault-sapi/v1/ping"
+          transformed_url: "https://other.local:9000/orders-api/v1/ping"
       }
 
       last = %{
@@ -431,17 +431,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     end
 
     test "an HTTP/2 exchange, recorded under the client's :authority too, shows the same" do
-      headers = %{"host" => "mule.local", "user-agent" => "mint/1.10.1"}
+      headers = %{"host" => "api.local", "user-agent" => "mint/1.10.1"}
 
       exchange =
         rewritten_host_exchange(%{
-          url: "https://mule.local/dassault-sapi/v1/ping",
+          url: "https://api.local/orders-api/v1/ping",
           client_protocol: "HTTP/2",
           upstream_protocol: "HTTP/2",
           request_headers: headers,
           original_request: %{
             "method" => "GET",
-            "url" => "https://mule.local/dassault-sapi/v1/ping",
+            "url" => "https://api.local/orders-api/v1/ping",
             "headers" => headers
           }
         })
@@ -475,7 +475,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
         render_modal(rewritten_host_exchange(), [
           %{
             rewrite_host_execution()
-            | transformed_url: "https://mule.local/dassault-sapi/v1/ping"
+            | transformed_url: "https://api.local/orders-api/v1/ping"
           }
         ])
 

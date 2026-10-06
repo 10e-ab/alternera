@@ -167,9 +167,9 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
   end
 
   describe "reference-plugins" do
-    test "has one section per installed plugin, read from the registry" do
+    test "has one section per shipped plugin, read from the registry" do
       page = page!("reference-plugins")
-      plugins = ReactiveProxy.Plugins.all()
+      plugins = ReactiveProxy.Plugins.shipped()
 
       assert h2_texts(page) == Enum.map(plugins, & &1.__plugin__().name)
 
@@ -193,7 +193,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
     test "marks a licence-gated plugin's section as gated" do
       page = page!("reference-plugins")
 
-      for plugin <- ReactiveProxy.Plugins.all() do
+      for plugin <- ReactiveProxy.Plugins.shipped() do
         meta = plugin.__plugin__()
 
         assert {2, _id, _text, gated?} =
@@ -206,7 +206,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
     test "lists each plugin's settings, read from its settings_schema/0" do
       page = page!("reference-plugins")
 
-      for plugin <- ReactiveProxy.Plugins.all(),
+      for plugin <- ReactiveProxy.Plugins.shipped(),
           fields = plugin.settings_schema(),
           fields != [] do
         meta = plugin.__plugin__()

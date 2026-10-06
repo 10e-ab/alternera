@@ -22,7 +22,8 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
 
   `field` is a dot-separated path of object keys (`user.address.city`); a
   leading `$.` is accepted and ignored. A segment that names an array
-  element by index (`items.0.price`) addresses that element. `json_set`
+  element by index (`items.0.price`) addresses that element
+  (`Plugins.JsonPath`, shared with the Map plugin). `json_set`
   creates missing (or null) objects along the path, and skips when a string,
   number or boolean is in the way; its `value` is read as JSON
   (`"42"` is a number, `"\\"42\\""` a string, `"{\\"a\\": 1}"` an object), and
@@ -43,6 +44,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   """
 
   alias Jason.OrderedObject
+  alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.RegexCache
 
   @actions ~w(replace append prepend regex_replace json_set json_remove json_merge)
@@ -105,7 +107,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   end
 
   defp validate_action(action, t) when action in ["json_set", "json_remove"] do
-    if path_segments(Map.get(t, "field")) == [],
+    if JsonPath.segments(Map.get(t, "field")) == [],
       do: {:error, "#{action} needs a field"},
       else: :ok
   end
@@ -151,13 +153,17 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
 
   defp apply_one("json_set", body, t) do
     with_json_object(body, fn json ->
-      set_path(json, path_segments(Map.get(t, "field")), json_value(Map.get(t, "value")))
+      set_path(
+        json,
+        JsonPath.segments(Map.get(t, "field")),
+        JsonPath.literal(Map.get(t, "value"))
+      )
     end)
   end
 
   defp apply_one("json_remove", body, t) do
     with_json_object(body, fn json ->
-      {:ok, remove_path(json, path_segments(Map.get(t, "field")))}
+      {:ok, remove_path(json, JsonPath.segments(Map.get(t, "field")))}
     end)
   end
 
@@ -186,7 +192,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
     end
   end
 
-  defp decode_ordered(text), do: Jason.decode(text, objects: :ordered_objects)
+  defp decode_ordered(text), do: JsonPath.decode(text)
 
   defp encode_json(json) do
     case Jason.encode(json) do
@@ -194,25 +200,6 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
       {:error, error} -> {:skip, "result is not encodable as JSON (#{Exception.message(error)})"}
     end
   end
-
-  defp json_value(value) when is_binary(value) do
-    case decode_ordered(value) do
-      {:ok, decoded} -> decoded
-      {:error, _reason} -> value
-    end
-  end
-
-  defp json_value(nil), do: nil
-  defp json_value(value), do: value
-
-  defp path_segments(field) when is_binary(field) do
-    field
-    |> String.trim()
-    |> String.replace_prefix("$.", "")
-    |> String.split(".", trim: true)
-  end
-
-  defp path_segments(_field), do: []
 
   defp set_path(_json, [], _value), do: {:skip, "no field"}
 
@@ -234,7 +221,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   end
 
   defp set_path(list, [segment | rest], value) when is_list(list) do
-    case index(segment, list) do
+    case JsonPath.index(segment, list) do
       {:ok, i} when rest == [] ->
         {:ok, List.replace_at(list, i, value)}
 
@@ -261,7 +248,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   end
 
   defp remove_path(list, [segment | rest]) when is_list(list) do
-    case {index(segment, list), rest} do
+    case {JsonPath.index(segment, list), rest} do
       {{:ok, i}, []} -> List.delete_at(list, i)
       {{:ok, i}, rest} -> List.update_at(list, i, &remove_path(&1, rest))
       {:error, _rest} -> list
@@ -294,13 +281,6 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
     if List.keymember?(values, key, 0),
       do: %{object | values: List.keyreplace(values, key, 0, {key, value})},
       else: %{object | values: values ++ [{key, value}]}
-  end
-
-  defp index(segment, list) do
-    case Integer.parse(segment) do
-      {i, ""} when i >= 0 and i < length(list) -> {:ok, i}
-      _ -> :error
-    end
   end
 
   defp value(t), do: to_string(Map.get(t, "value") || "")

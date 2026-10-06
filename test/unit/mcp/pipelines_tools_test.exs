@@ -49,10 +49,10 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert Enum.filter(@old, &(&1 in names)) == []
   end
 
-  test "the create description names every installed plugin" do
+  test "the create description names every shipped plugin" do
     description = Ash.Resource.Info.action(PipelinesTools, :create_pipeline).description
 
-    for plugin <- ReactiveProxy.Plugins.all() do
+    for plugin <- ReactiveProxy.Plugins.shipped() do
       id = plugin.__plugin__().id
       assert description =~ "- #{id}:", "create_pipeline does not describe the #{id} plugin"
     end
