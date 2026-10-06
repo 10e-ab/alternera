@@ -180,7 +180,8 @@ defmodule ReactiveProxy.Mcp do
       Steps: [{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Custom": "value"}}]}}]
       A step's "id" (the step id, not the plugin id) is optional: a slug (lowercase letters, digits and "-"), at most
       64 characters, unique in the pipeline; one left out becomes "<plugin>-<n>", e.g. "rewrite-1". A step may also carry
-      a "description" (free text, at most 500 characters).
+      a "description" (free text, at most 500 characters) and "enabled" (boolean, default true): a step with
+      "enabled": false is kept but does not run, and its executions list it as "disabled".
 
       See create_pipeline action for full format documentation.
       """
@@ -201,6 +202,7 @@ defmodule ReactiveProxy.Mcp do
       Update an existing pipeline.
 
       Only provided fields will be updated. Steps keep their step ids when sent back with them.
+      A step's "enabled": false disables it (kept, not run); true or no key enables it.
       """
     end
 

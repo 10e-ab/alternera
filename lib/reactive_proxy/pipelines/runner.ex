@@ -8,7 +8,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       %{plugin: plugin_id, id: String.t() | nil, module: module | nil,
         feature: atom | nil, opts: term, error: [String.t()] | nil,
-        skipped: [String.t()], contexts: %{phase => context}, needs: [phase]}
+        skipped: [String.t()], contexts: %{phase => context}, needs: [phase],
+        disabled: boolean}
 
   `id` is the stored step id (`Pipelines.Step`), nil for a step stored
   before steps had ids; `plugin` is the plugin id. Every outcome carries
@@ -34,8 +35,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   the `context` each of them is called with. The compiler embeds the result as a literal, so the request
   path builds none of it.
 
+  A disabled step (`"enabled" => false`, `Pipelines.Step`) is prepared as
+  `disabled: true` without its plugin being looked up or its settings
+  loaded: no `module`, no `needs`, no contexts. It runs in no phase,
+  contributes nothing to `needs_phase?/2` (so a disabled body step does
+  not make a codec hold the body), and is logged nowhere. Disabled wins
+  over everything else: a disabled step whose plugin is not installed,
+  not licensed or refuses its settings is still just disabled.
+
   In every phase steps run in list order. For each step the runner:
 
+    * records it as `:disabled` in the request phase when it is disabled;
     * skips it as `:unavailable` when it has an `error`;
     * skips it as `:unlicensed` when its plugin's feature is not enabled
       (asked on every run, so a licence change applies to the next request);
@@ -69,22 +79,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @type phase :: :request | :response | :request_body | :response_body
 
   @type prepared_step :: %{
-          plugin: String.t() | nil,
-          id: String.t() | nil,
-          module: module() | nil,
-          feature: atom() | nil,
-          opts: term(),
-          error: [String.t()] | nil,
-          skipped: [String.t()],
-          contexts: %{optional(phase()) => map()},
-          needs: [phase()]
+          required(:plugin) => String.t() | nil,
+          required(:id) => String.t() | nil,
+          required(:module) => module() | nil,
+          required(:feature) => atom() | nil,
+          required(:opts) => term(),
+          required(:error) => [String.t()] | nil,
+          required(:skipped) => [String.t()],
+          required(:contexts) => %{optional(phase()) => map()},
+          required(:needs) => [phase()],
+          optional(:disabled) => boolean()
         }
 
   @type outcome :: %{
           required(:step) => non_neg_integer(),
           required(:plugin) => String.t() | nil,
           optional(:id) => String.t(),
-          required(:outcome) => :applied | :unlicensed | :unavailable | :failed | :skipped,
+          required(:outcome) =>
+            :applied | :unlicensed | :unavailable | :failed | :skipped | :disabled,
           required(:summary) => map(),
           required(:error) => String.t() | nil,
           optional(:skipped_entries) => [String.t()]
@@ -123,6 +135,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
     settings = step["settings"] || step[:settings] || %{}
     step_id = Step.id(step)
 
+    if Step.enabled?(step) do
+      prepare_enabled(id, settings, index, identity, step_id)
+    else
+      disabled(id, step_id)
+    end
+  end
+
+  defp prepare_step(other, _index, _identity) do
+    Logger.warning("Pipeline step is not an object: #{inspect(other)}")
+    unavailable(nil, nil, nil, nil, ["step is not an object"])
+  end
+
+  defp prepare_enabled(id, settings, index, identity, step_id) do
     case Plugins.fetch(id) do
       {:ok, module} ->
         prepare_with(module, settings, index, identity, step_id)
@@ -138,9 +163,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp prepare_step(other, _index, _identity) do
-    Logger.warning("Pipeline step is not an object: #{inspect(other)}")
-    unavailable(nil, nil, nil, nil, ["step is not an object"])
+  # A disabled step: its plugin is not looked up and its settings are not
+  # loaded, so nothing about it is logged on a cache fill or a compile.
+  defp disabled(id, step_id) do
+    %{
+      plugin: id,
+      id: step_id,
+      module: nil,
+      feature: nil,
+      opts: nil,
+      error: nil,
+      skipped: [],
+      contexts: %{},
+      needs: [],
+      disabled: true
+    }
   end
 
   @doc """
@@ -353,6 +390,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # ── one step ────────────────────────────────────────────────────────────
 
+  # Only the request phase visits every step; the later phases skip a
+  # disabled step (`asks_for?/2`).
+  defp run_head(%{disabled: true} = step, _phase, _message, _pipeline, index),
+    do: {:skip, outcome(step, index, :disabled, %{}, nil)}
+
   defp run_head(%{error: [_ | _] = errors} = step, _phase, _message, _pipeline, index),
     do: {:skip, outcome(step, index, :unavailable, %{}, Enum.join(errors, "; "))}
 
@@ -455,6 +497,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp licensed?(%{feature: feature}), do: ReactiveProxy.Licensing.feature_enabled?(feature)
   defp licensed?(%{module: module}), do: Plugins.licensed?(module)
 
+  defp asks_for?(%{disabled: true}, _phase), do: false
   defp asks_for?(%{error: [_ | _]}, _phase), do: false
   defp asks_for?(%{module: nil}, _phase), do: false
   defp asks_for?(%{needs: needs}, phase), do: phase in needs

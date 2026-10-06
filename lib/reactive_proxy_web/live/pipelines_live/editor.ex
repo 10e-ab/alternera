@@ -33,6 +33,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`set_step_id`, `set_step_description`) keeps the typed value on the
   step; the preview shows each step's description under it.
 
+  Each step's header has an Enabled switch (`toggle_step_enabled`,
+  `pipeline-step-N-enabled`). A disabled step (`"enabled" => false` on
+  save, `Pipelines.Step`) keeps its card, muted and badged "Disabled", and
+  its fields stay editable: save still checks its settings, so enabling it
+  later holds no surprise. It does not run, in the preview or on traffic.
+  A stored step whose plugin is not licensed or not installed can be
+  switched as well; save counts that as unchanged.
+
   A stored step whose plugin is not licensed is shown read-only with a note
   and can be removed, never edited; one whose plugin is not installed
   likewise. Save writes `steps`; a refusal the resource names by position
@@ -329,6 +337,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             plugin
             |> new_step(settings, stored_text(normalized, "id"))
             |> Map.put(:description, stored_text(normalized, "description"))
+            |> Map.put(:enabled, Pipelines.Step.enabled?(normalized))
             |> Map.put(:stored, stored_skipped(plugin, settings))
           ]
 
@@ -393,7 +402,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       plugin: plugin,
       settings: settings,
       step_id: step_id,
-      description: ""
+      description: "",
+      enabled: true
     }
 
   # A stored step id or description as its field shows it: "" for none (a
@@ -652,6 +662,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   def handle_event("set_step_description", params, socket),
     do: set_step_field(socket, params, "step_description", :description)
+
+  # A step's Enabled switch, by the step's key (it stays with the step when
+  # it moves).
+  def handle_event("toggle_step_enabled", %{"key" => key}, socket) do
+    if Enum.any?(socket.assigns.steps, &(&1.key == key)) do
+      steps =
+        Enum.map(socket.assigns.steps, fn
+          %{key: ^key} = step -> Map.put(step, :enabled, not step_enabled?(step))
+          step -> step
+        end)
+
+      {:noreply,
+       socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+    else
+      Logger.warning("PipelinesLive.Editor ignored toggle_step_enabled #{inspect(key)}")
+      {:noreply, socket}
+    end
+  end
 
   def handle_event("move_step", %{"index" => index, "direction" => direction}, socket) do
     steps = socket.assigns.steps
@@ -1264,14 +1292,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The steps in their stored form, in list order. A blank step id or
-  # description is left out: the resource gives the step its id.
+  # description is left out: the resource gives the step its id. A
+  # disabled step says so; an enabled one stores no `enabled`.
   defp stored_steps(steps) do
     Enum.map(steps, fn step ->
       %{"plugin" => step.plugin, "settings" => step.settings}
       |> put_typed("id", Map.get(step, :step_id))
       |> put_typed("description", Map.get(step, :description))
+      |> put_disabled(step_enabled?(step))
     end)
   end
+
+  defp put_disabled(stored, true = _enabled?), do: stored
+  defp put_disabled(stored, false = _enabled?), do: Map.put(stored, "enabled", false)
+
+  defp step_enabled?(step), do: Map.get(step, :enabled, true) != false
 
   defp put_typed(stored, key, value) do
     case String.trim(value || "") do
@@ -1603,11 +1638,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The one step that carries the note on what body transformation costs
-  # (or that it is off): the first Transform step with an action. The note
-  # is the same for every Transform step, so it is shown once.
+  # (or that it is off): the first enabled Transform step with an action
+  # (a disabled one does not hold a body). The note is the same for every
+  # Transform step, so it is shown once.
   defp body_note_index(steps) do
     Enum.find_index(steps, fn step ->
-      step.plugin == "transform" and
+      step_enabled?(step) and step.plugin == "transform" and
         match?([_ | _], (step.settings || %{})["actions"])
     end)
   end
@@ -1679,12 +1715,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id={"pipeline-step-#{index}"}
           data-pipeline-step
           data-plugin={step.plugin}
-          class="p-3 border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"
+          data-disabled={not step_enabled?(step) && "true"}
+          class={[
+            "p-3 border rounded-md",
+            if(step_enabled?(step),
+              do: "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800",
+              else:
+                "border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 opacity-70"
+            )
+          ]}
         >
           <div class="flex items-center justify-between gap-2 mb-2">
             <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
               <span id={"pipeline-step-#{index}-title"}>
                 {index + 1}. {Enum.at(@effective_ids, index)} · {plugin_name(step.plugin)}
+              </span>
+              <span
+                :if={not step_enabled?(step)}
+                id={"pipeline-step-#{index}-disabled"}
+                class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+              >
+                Disabled
               </span>
               <span
                 :if={step_side(step.settings)}
@@ -1695,6 +1746,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 {String.capitalize(step_side(step.settings))}
               </span>
             </span>
+            <%!-- Move up, move down, the on/off switch and remove, together. --%>
             <div class="flex items-center gap-1">
               <button
                 type="button"
@@ -1722,6 +1774,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               >
                 <.icon name="hero-arrow-down" class="h-3 w-3" />
               </button>
+              <.step_enabled_switch index={index} step={step} myself={@myself} />
               <button
                 type="button"
                 id={"pipeline-step-#{index}-remove"}
@@ -1792,6 +1845,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # A step's Enabled switch: a button with the switch role (not a checkbox:
+  # the cards sit inside the pipeline form, whose change event a checkbox
+  # would also fire). It has no visible label: its accessible name says
+  # which step it switches, and its tooltip what a click does.
+  attr :index, :integer, required: true
+  attr :step, :map, required: true
+  attr :myself, :any, required: true
+
+  defp step_enabled_switch(assigns) do
+    assigns = assign(assigns, :enabled?, step_enabled?(assigns.step))
+
+    ~H"""
+    <button
+      type="button"
+      role="switch"
+      id={"pipeline-step-#{@index}-enabled"}
+      aria-checked={to_string(@enabled?)}
+      aria-label={"Step #{@index + 1} enabled"}
+      title={
+        if @enabled?,
+          do: "Enabled: click to disable this step",
+          else: "Disabled: click to enable this step"
+      }
+      phx-click="toggle_step_enabled"
+      phx-value-key={@step.key}
+      phx-target={@myself}
+      class="inline-flex items-center"
+    >
+      <span class={[
+        "relative inline-flex h-4 w-7 shrink-0 rounded-full transition-colors",
+        if(@enabled?, do: "bg-blue-600", else: "bg-gray-300 dark:bg-gray-600")
+      ]}>
+        <span class={[
+          "absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform",
+          if(@enabled?, do: "translate-x-3.5", else: "translate-x-0.5")
+        ]} />
+      </span>
+    </button>
+    """
+  end
+
   # The errors of each step's Id and Description fields, index =>
   # %{id: message | nil, description: message | nil}, only for a step with
   # one: the live check first, else what the last save was refused with.
@@ -1836,22 +1930,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <div id={@section} data-error={@error? && "true"} class="group/meta mb-2">
-      <button
-        type="button"
-        id={"#{@section}-toggle"}
-        aria-controls={"#{@section}-fields"}
-        aria-expanded={to_string(@error?)}
-        phx-click={
-          JS.toggle_attribute({"data-open", "true"}, to: "##{@section}")
-          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
-        }
-        class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-      >
-        <.icon
-          name="hero-chevron-right"
-          class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
-        /> Id &amp; description
-      </button>
+      <div class="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          id={"#{@section}-toggle"}
+          aria-controls={"#{@section}-fields"}
+          aria-expanded={to_string(@error?)}
+          phx-click={
+            JS.toggle_attribute({"data-open", "true"}, to: "##{@section}")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+          }
+          class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+        >
+          <.icon
+            name="hero-chevron-right"
+            class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
+          /> Id &amp; description
+        </button>
+      </div>
       <div
         id={"#{@section}-fields"}
         class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"

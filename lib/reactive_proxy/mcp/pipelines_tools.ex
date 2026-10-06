@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       A pipeline matches requests by host pattern and conditions, then runs
       its steps in order. Each step is a plugin with that plugin's settings:
       {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
-      "description": "<text>"}. Pipelines are evaluated by priority (lower
+      "description": "<text>", "enabled": false}. Pipelines are evaluated by priority (lower
       first); the first match ends evaluation unless continue is true.
 
       ## Step ids and descriptions
@@ -133,6 +133,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       step. "description" is optional free text about the step, at most 500
       characters, no control characters but the line break; it is not
       recorded on executions.
+
+      ## Disabling a step
+      "enabled" is optional, true or false (default true). A step with
+      "enabled": false is kept but never runs: it changes nothing, holds no
+      body, and its executions list it with outcome "disabled". Its settings
+      are still checked, so it can be enabled again as it is. A disabled
+      step is stored as "enabled": false; an enabled one without the key.
 
       ## Plugins
       - rewrite: changes the head of the request or of the response.
@@ -237,7 +244,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :steps, {:array, :map} do
-        description ~s(Ordered steps, each {"plugin": plugin id, "settings": {...}, "id": optional step id, "description": optional text}; see Plugins and Step ids above)
+        description ~s(Ordered steps, each {"plugin": plugin id, "settings": {...}, "id": optional step id, "description": optional text, "enabled": optional boolean, default true}; see Plugins, Step ids and Disabling a step above)
         default []
       end
 
@@ -392,7 +399,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :steps, {:array, :map} do
-        description "Replacement steps (see create_pipeline); omit to keep the current steps. Send each step's \"id\" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default"
+        description ~s|Replacement steps (see create_pipeline); omit to keep the current steps. Send each step's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a step (it is kept but does not run); true or no key enables it|
       end
 
       argument :labels, :map do
@@ -892,8 +899,16 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   # "transform-1 (transform): Transform (response): 2 actions" — step id,
   # plugin id and description of the settings, what the list shows per
   # step; a step stored before steps had ids shows its plugin id alone in
-  # front.
-  defp step_label(%{"plugin" => id} = step) do
+  # front. A disabled step ends in " [disabled]".
+  defp step_label(%{"plugin" => _id} = step) do
+    if Step.enabled?(step),
+      do: enabled_step_label(step),
+      else: enabled_step_label(step) <> " [disabled]"
+  end
+
+  defp step_label(_step), do: "invalid step"
+
+  defp enabled_step_label(%{"plugin" => id} = step) do
     prefix =
       case Step.id(step) do
         nil -> id
@@ -905,8 +920,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       :error -> "#{prefix}: not installed"
     end
   end
-
-  defp step_label(_step), do: "invalid step"
 
   defp format_pipeline(rule) do
     %{

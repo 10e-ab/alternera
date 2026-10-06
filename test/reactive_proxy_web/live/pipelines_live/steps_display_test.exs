@@ -107,4 +107,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       Licensing.delete_test_override(:features)
     end
   end
+
+  test "a disabled step is grey and says so, in the row and the details",
+       %{conn: conn, pipeline: pipeline} do
+    disabled =
+      insert_pipeline(%{
+        tenant_id: pipeline.tenant_id,
+        name: "Half off",
+        host_pattern: "off.example.com",
+        priority: 20,
+        steps: [
+          %{
+            "id" => "off",
+            "plugin" => "rewrite",
+            "enabled" => false,
+            "settings" => %{
+              "direction" => "request",
+              "rewrites" => [%{"type" => "rewrite", "new_path" => "/v3"}]
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+
+    assert has_element?(view, "[data-pipeline-steps]", "off · Rewrite (disabled)")
+    refute has_element?(view, "[data-pipeline-steps]", "rewrite-1 · Rewrite (disabled)")
+
+    render_click(view, "toggle_expand", %{"id" => disabled.id})
+
+    assert view |> element("#pipeline-#{disabled.id}-step-0[data-disabled='true']") |> render() =~
+             "Step 1: off · Rewrite (disabled)"
+  end
 end

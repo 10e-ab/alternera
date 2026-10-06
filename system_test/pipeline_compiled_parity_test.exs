@@ -463,6 +463,59 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     end
   end
 
+  test "10. disabled steps do not run and are recorded as disabled in both modes", %{
+    tenant: tenant,
+    api_key: api_key
+  } do
+    ids =
+      create_pipelines!(tenant.id, api_key, [
+        pipeline("disabled steps", "/parity-disabled", [
+          "request"
+          |> rewrite([%{"type" => "headers", "add" => %{"X-Parity-Disabled" => "ran"}}])
+          |> Map.put("id", "off-request")
+          |> Map.put("enabled", false),
+          "request"
+          |> rewrite([%{"type" => "headers", "add" => %{"X-Parity-Enabled" => "ran"}}])
+          |> Map.put("id", "on-request"),
+          "response"
+          |> rewrite([%{"type" => "headers", "set" => %{"X-Parity-Disabled-Resp" => "ran"}}])
+          |> Map.put("id", "off-response")
+          |> Map.put("enabled", false)
+        ])
+      ])
+
+    request = fn -> [to: TestServer.url("/parity-disabled")] end
+
+    {interpreted, compiled} =
+      run_both(tenant.id, request, fn -> [upstream("/parity-disabled")] end)
+
+    assert_parity(interpreted, compiled)
+
+    [up] = interpreted.upstream
+    assert header(up, "x-parity-enabled") == "ran"
+    assert header(up, "x-parity-disabled") == nil
+    assert header(interpreted.client, "x-parity-disabled-resp") == nil
+
+    assert_recorded(interpreted, compiled, ids)
+
+    [pid] = ids
+    i_steps = recorded_steps(tenant.id, pid, interpreted.exchange_id)
+    c_steps = recorded_steps(tenant.id, pid, compiled.exchange_id)
+
+    outcomes = fn steps -> Enum.map(steps, &{&1["id"], &1["outcome"]}) end
+
+    assert outcomes.(i_steps) == [
+             {"off-request", "disabled"},
+             {"on-request", "applied"},
+             {"off-response", "disabled"}
+           ],
+           "interpreted steps: #{inspect(i_steps)}"
+
+    assert outcomes.(c_steps) == outcomes.(i_steps),
+           "PARITY: recorded steps differ\ninterpreted: #{inspect(i_steps)}\n" <>
+             "compiled:    #{inspect(c_steps)}"
+  end
+
   # ── runner ─────────────────────────────────────────────────────────────
 
   # Runs the request once interpreted, then compiles + activates and runs it
@@ -591,6 +644,30 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
       assert id in interpreted.applied_pipeline_ids,
              "pipeline #{id} not in #{inspect(interpreted.applied_pipeline_ids)}"
     end)
+  end
+
+  # The `summary.steps` of the pipeline's execution on the exchange.
+  defp recorded_steps(tenant_id, pipeline_id, exchange_id, attempts \\ 50) do
+    executions =
+      case SystemTestHelper.list_pipeline_executions(tenant_id,
+             pipeline_id: pipeline_id,
+             limit: 20
+           ) do
+        {:ok, list} -> list
+        {:error, reason} -> flunk("failed to list pipeline executions: #{inspect(reason)}")
+      end
+
+    case Enum.find(executions, &(&1["exchange_id"] == exchange_id)) do
+      nil when attempts > 0 ->
+        Process.sleep(100)
+        recorded_steps(tenant_id, pipeline_id, exchange_id, attempts - 1)
+
+      nil ->
+        flunk("no pipeline execution recorded for exchange #{exchange_id}")
+
+      execution ->
+        get_in(execution, ["summary", "steps"]) || []
+    end
   end
 
   defp configuration_step(tenant_id, pipeline_id, exchange_id, attempts \\ 50) do

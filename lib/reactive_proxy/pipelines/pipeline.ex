@@ -354,13 +354,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     end
 
     # Ordered steps: %{"id" => step id, "description" => text (optional),
-    # "plugin" => plugin id, "settings" => map}. See Pipelines.Step.
+    # "enabled" => false (only on a disabled step), "plugin" => plugin id,
+    # "settings" => map}. See Pipelines.Step.
     attribute :steps, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description ~s|Ordered steps, each {"plugin": plugin id, "settings": that plugin's settings, "id": step id, "description": text}. The step id is optional on write: a slug (lowercase letters, digits and "-", starting with a letter or digit), at most 64 characters, unique in the pipeline; <plugin>-<n> when left out, kept on reorder. The description is optional free text, at most 500 characters, no control characters but the line break|
+      description ~s|Ordered steps, each {"plugin": plugin id, "settings": that plugin's settings, "id": step id, "description": text, "enabled": boolean}. The step id is optional on write: a slug (lowercase letters, digits and "-", starting with a letter or digit), at most 64 characters, unique in the pipeline; <plugin>-<n> when left out, kept on reorder. The description is optional free text, at most 500 characters, no control characters but the line break. "enabled" is optional, true or false (default true): a disabled step is kept but does not run, and executions record it as "disabled"; it is stored as "enabled": false, an enabled step without the key|
     end
 
     # Key-value labels for organizing and filtering pipelines

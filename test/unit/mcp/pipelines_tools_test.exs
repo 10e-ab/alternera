@@ -139,6 +139,43 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert inspect(error) =~ "step 1: description is longer than 500 characters"
   end
 
+  test "a step's enabled is stored, documented and marked in the list; a non-boolean is the tool's error" do
+    tenant = TestHelpers.create_tenant()
+
+    description = Ash.Resource.Info.action(PipelinesTools, :create_pipeline).description
+    assert description =~ ~s("enabled": false)
+
+    assert {:ok, %{id: id}} =
+             run(
+               :create_pipeline,
+               %{
+                 name: "half off",
+                 host_pattern: "off.test",
+                 steps: [Map.put(@header_step, "enabled", false), @header_step]
+               },
+               tenant
+             )
+
+    assert {:ok, %{steps: [%{"id" => "rewrite-1", "enabled" => false}, second]}} =
+             run(:get_pipeline, %{pipeline_id: id}, tenant)
+
+    refute Map.has_key?(second, "enabled")
+
+    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
+    assert [first, other] = listed.steps
+    assert first =~ ~r/^rewrite-1 \(rewrite\): .* \[disabled\]$/
+    refute other =~ "[disabled]"
+
+    assert {:error, error} =
+             run(
+               :update_pipeline,
+               %{pipeline_id: id, steps: [Map.put(@header_step, "enabled", "off")]},
+               tenant
+             )
+
+    assert inspect(error) =~ "step 1: enabled must be true or false"
+  end
+
   test "a step id that is not a slug is the tool's error" do
     tenant = TestHelpers.create_tenant()
     bad = Map.put(@header_step, "id", "Not OK")

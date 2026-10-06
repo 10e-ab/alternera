@@ -28,8 +28,17 @@ defmodule ReactiveProxy.Pipelines.Step do
   break. It is not unique, does not identify the step and is not recorded
   on executions.
 
-  Neither is part of the step as its plugin sees it (`definition/1`), so
-  changing either does not change the step.
+  `enabled` is optional: a step is enabled unless it says
+  `"enabled" => false`. A disabled step is stored with that key and an
+  enabled one without it (`normalize/1` drops `true`), so steps stored
+  before the key existed are enabled. A disabled step never runs
+  (`Pipelines.Runner` prepares it as disabled and records its outcome as
+  `:disabled`); its settings are still checked on every write, so enabling
+  it again holds no surprise. Anything but a boolean is refused
+  (`enabled_error/1`).
+
+  None of the three is part of the step as its plugin sees it
+  (`definition/1`), so changing any of them does not change the step.
   """
 
   @type t :: %{required(String.t()) => term()}
@@ -52,9 +61,10 @@ defmodule ReactiveProxy.Pipelines.Step do
   @doc """
   The stored form of a step: string keys, `settings` defaulting to `%{}`,
   `id` and `description` trimmed and left out when absent or blank (a
-  description's line breaks as `\\n`). An id or description that is not a
-  string is kept as it came, for `id_error/1` or `description_error/1` to
-  refuse.
+  description's line breaks as `\\n`), `enabled` kept only when `false`.
+  An id or description that is not a string, or an `enabled` that is not a
+  boolean, is kept as it came, for `id_error/1`, `description_error/1` or
+  `enabled_error/1` to refuse.
   Returns `:error` for anything that is not an object naming a plugin.
   """
   @spec normalize(term()) :: {:ok, t()} | :error
@@ -69,6 +79,10 @@ defmodule ReactiveProxy.Pipelines.Step do
         |> put_present(
           "description",
           normalize_description(Map.get(step, "description", Map.get(step, :description)))
+        )
+        |> put_present(
+          "enabled",
+          normalize_enabled(Map.get(step, "enabled", Map.get(step, :enabled)))
         )
 
       {:ok, normalized}
@@ -96,6 +110,10 @@ defmodule ReactiveProxy.Pipelines.Step do
   end
 
   defp normalize_description(other), do: other
+
+  # Enabled is the default, so it is not stored.
+  defp normalize_enabled(true), do: nil
+  defp normalize_enabled(other), do: other
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(text), do: text
@@ -127,6 +145,22 @@ defmodule ReactiveProxy.Pipelines.Step do
   end
 
   def description(_step), do: nil
+
+  @doc """
+  Whether the step runs: true unless it says `enabled` is `false`. Takes a
+  stored step, string or atom keys.
+  """
+  @spec enabled?(term()) :: boolean()
+  def enabled?(%{} = step), do: Map.get(step, "enabled", Map.get(step, :enabled)) != false
+  def enabled?(_step), do: true
+
+  @doc """
+  Why `enabled` is not a valid value for a step's `enabled`, or nil when
+  it is (a boolean). Takes the value as `normalize/1` stores it.
+  """
+  @spec enabled_error(term()) :: String.t() | nil
+  def enabled_error(enabled) when is_boolean(enabled), do: nil
+  def enabled_error(_enabled), do: "enabled must be true or false"
 
   @doc """
   Why `id` is not a valid step id, or nil when it is.
@@ -275,12 +309,13 @@ defmodule ReactiveProxy.Pipelines.Step do
 
   @doc """
   The step as its plugin sees it: its plugin and settings, without the
-  step id and the description. Two steps with the same definition are the
-  same step to `ValidateSteps`' exemptions.
+  step id, the description and `enabled`. Two steps with the same
+  definition are the same step to `ValidateSteps`' exemptions, so
+  disabling or enabling a stored step does not change it.
   """
   @spec definition(t()) :: t()
   def definition(%{} = step),
-    do: Map.drop(step, ["id", :id, "description", :description])
+    do: Map.drop(step, ["id", :id, "description", :description, "enabled", :enabled])
 
   defp plugin(%{} = step), do: Map.get(step, "plugin", Map.get(step, :plugin))
   defp plugin(_step), do: nil

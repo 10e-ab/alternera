@@ -334,6 +334,32 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
              inspect(json["errors"])
     end
 
+    test "a step's enabled is stored and returned; a non-boolean answers 400", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      step = %{
+        "plugin" => "rewrite",
+        "enabled" => false,
+        "settings" => %{
+          "direction" => "request",
+          "rewrites" => [%{"type" => "headers", "add" => %{"X-Off" => "1"}}]
+        }
+      }
+
+      json = post_pipeline(conn, tenant_id, %{"name" => "Off", "steps" => [step]}, 201)
+
+      assert [%{"enabled" => false, "id" => "rewrite-1"}] =
+               json["data"]["attributes"]["steps"]
+
+      bad = Map.put(step, "enabled", "no")
+      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Off", "steps" => [bad]}, 400)
+      details = Enum.map(json["errors"], &(&1["detail"] || ""))
+
+      assert Enum.any?(details, &(&1 =~ "step 1: enabled must be true or false")),
+             inspect(json["errors"])
+    end
+
     test "an unknown plugin answers 400 naming the step and the plugin", %{
       conn: conn,
       tenant_id: tenant_id

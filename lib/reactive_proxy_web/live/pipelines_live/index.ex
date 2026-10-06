@@ -2438,9 +2438,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       <.pipeline_detail_box
         :for={{step, index} <- Enum.with_index(@pipeline.steps || [])}
         id={"pipeline-#{@pipeline.id}-step-#{index}"}
-        label={"Step #{index + 1}: #{step_label(step)}"}
+        label={"Step #{index + 1}: #{step_label(step)}#{if Step.enabled?(step), do: "", else: " (disabled)"}"}
         description={Step.description(step)}
         lines={step_lines(step)}
+        muted={not Step.enabled?(step)}
       />
 
       <div class="text-xs text-gray-600 dark:text-gray-300">
@@ -2487,10 +2488,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   attr :label, :string, required: true
   attr :description, :string, default: nil, doc: "a muted line under the label"
   attr :lines, :list, required: true
+  attr :muted, :boolean, default: false, doc: "greyed out: a disabled step"
 
   defp pipeline_detail_box(assigns) do
     ~H"""
-    <div :if={@lines != []} id={@id}>
+    <div :if={@lines != []} id={@id} data-disabled={@muted && "true"} class={@muted && "opacity-60"}>
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
       <p
         :if={@description}
@@ -3819,8 +3821,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # A pipeline's steps by step id and plugin name, in order, each with its
   # plugin's one-line description (`describe/1`) and the step's own
   # description as the title. Rendered in stream rows,
-  # so it carries no icon. A gated step whose plugin is not licensed, or a
-  # step whose plugin is not installed, says it is not applied.
+  # so it carries no icon. A disabled step is grey and says so, whatever its
+  # plugin; a gated step whose plugin is not licensed, or a step whose
+  # plugin is not installed, says it is not applied.
   attr :pipeline, :map, required: true
 
   def pipeline_steps_badges(assigns) do
@@ -3828,8 +3831,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       Enum.map(assigns.pipeline.steps || [], fn step ->
         settings = step_settings(step)
 
-        case Plugins.fetch(step_plugin_id(step)) do
-          {:ok, plugin} ->
+        case {Step.enabled?(step), Plugins.fetch(step_plugin_id(step))} do
+          {false, plugin} ->
+            %{
+              name: step_label(step),
+              title:
+                case plugin do
+                  {:ok, plugin} -> plugin.describe(settings)
+                  :error -> "Plugin not installed"
+                end,
+              description: Step.description(step),
+              active?: false,
+              note: "disabled"
+            }
+
+          {true, {:ok, plugin}} ->
             licensed? = Plugins.licensed?(plugin)
 
             %{
@@ -3840,7 +3856,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               note: if(licensed?, do: nil, else: "not licensed")
             }
 
-          :error ->
+          {true, :error} ->
             %{
               name: step_label(step),
               title: "Plugin not installed",

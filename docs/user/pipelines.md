@@ -107,6 +107,21 @@ recorded on executions. Changing a step's id or description does not
 change the step: a step whose plugin is not licensed can still be given
 another of either.
 
+### Disabling a step
+
+A step can be switched off without removing it: `"enabled": false` on
+the step, or the switch next to the step's trash can in the editor. A disabled step
+does not run on traffic or in the editor's preview, changes nothing, and
+does not make the proxy hold a body for it; its executions list it with
+the outcome `disabled`. A pipeline whose steps are all disabled still
+matches requests and records executions. Its settings are still checked
+on save, so it can be switched back on as it is. `enabled` is `true` or
+`false` ("step 2: enabled must be true or false" otherwise); a disabled
+step is stored with `"enabled": false` and an enabled one without the
+key. Like the id and description, switching a step on or off does not
+change it: a step whose plugin is not licensed or not installed can be
+disabled or enabled again.
+
 ## Conditions
 
 Every pipeline has a **Host Pattern** (required) and any number of match
@@ -488,8 +503,9 @@ order, such as **rewrite-1 · Rewrite**; hovering it shows the plugin's
 one-line description of the step's settings, such as "1 request
 transformation" or "retry_policy safe, timeout_ms 30000", and the step's
 description when it has one. A
-step that is not applied is grey and says why: **(not licensed)** or
-**(not installed)**. Every column header sorts; the default order is
+step that is not applied is grey and says why: **(disabled)**,
+**(not licensed)** or **(not installed)**; the expanded row's step box
+of a disabled step is greyed and its label ends in **(disabled)**. Every column header sorts; the default order is
 priority ascending.
 
 Expanding a row shows the pipeline's **ID** with a copy button, its
@@ -742,7 +758,9 @@ for a Rewrite or Transform step by its direction, **Request** or
 and down arrows to move it and a bin to remove it. Below the header,
 **Id & description** opens the step's id and description fields; they
 are closed until you open them, and open on their own while one of them
-has an error. A step you add has its [default step id](#step-ids) in
+has an error. The header's **Enabled** switch [disables the
+step](#disabling-a-step): its card turns grey and reads **Disabled**,
+its fields stay editable, and the preview lists it as `disabled`. A step you add has its [default step id](#step-ids) in
 **Id**, a saved step shows its own, and a field you
 clear shows as its placeholder the step id the step gets on save. A step
 id that is not valid, or that another step has, is flagged under the
@@ -873,6 +891,7 @@ outcomes:
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
 | `failed`      | The plugin raised or returned something the engine could not use; the error is shown and the exchange carried on without the step |
 | `skipped`     | The step had nothing to do in that phase, or a body phase skipped the body, with the reason |
+| `disabled`    | The step is [disabled](#disabling-a-step); it did not run |
 
 A step that also changed the response head shows that outcome on a
 **Response** line beneath it; a failed response step marks the execution

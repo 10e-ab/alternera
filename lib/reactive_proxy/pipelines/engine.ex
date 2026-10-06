@@ -460,7 +460,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # monitor shows per exchange. It is repeated on every row of a cascade.
   #
   # `summary.steps` is one entry per step: its step id, its plugin, its outcome
-  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), the
+  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`, `disabled`), the
   # plugin's own summary and, for a stored step loaded leniently, the
   # entries its plugin skipped (`skipped_entries`, `Pipelines.Runner`). A failed step makes the row `success: false` and
   # puts the first failure in `error_message`.

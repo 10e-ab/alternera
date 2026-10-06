@@ -43,6 +43,14 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
   exemptions above compare steps without their ids and descriptions
   (`Step.definition/1`), so changing either on a stored step does not
   count as changing it.
+
+  A step may carry `enabled`, a boolean ("step 2: enabled must be true or
+  false" otherwise); a disabled step is stored as `"enabled" => false`,
+  an enabled one without the key. A disabled step is checked like any
+  other, so it can be enabled later without surprises, and the exemptions
+  ignore `enabled` as well: disabling or enabling a stored gated or
+  unknown-plugin step leaves it unchanged. A pipeline whose steps are all
+  disabled is valid.
   """
   use Ash.Resource.Change
 
@@ -116,7 +124,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
           {:ok, normalized} ->
             {id_errors, seen} = id_errors(normalized, position, seen)
             # Reversed at the end: the id's error first, then the description's.
-            {description_errors(normalized, position) ++ id_errors ++ errors, seen}
+            {enabled_errors(normalized, position) ++
+               description_errors(normalized, position) ++ id_errors ++ errors, seen}
 
           :error ->
             {errors, seen}
@@ -150,6 +159,15 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
   defp description_errors(_step_without_description, _position), do: []
 
+  defp enabled_errors(%{"enabled" => enabled}, position) do
+    case Step.enabled_error(enabled) do
+      nil -> []
+      message -> ["step #{position}: #{message}"]
+    end
+  end
+
+  defp enabled_errors(_enabled_step, _position), do: []
+
   defp check(step, stored, import?) do
     with {:ok, step} <- normalize(step) do
       case fetch_plugin(step) do
@@ -172,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSteps do
 
       :error ->
         {:error,
-         ~s(must be an object with a "plugin", optional "settings", "id" and "description")}
+         ~s(must be an object with a "plugin", optional "settings", "id", "description" and "enabled")}
     end
   end
 

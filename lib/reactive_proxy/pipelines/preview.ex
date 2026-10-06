@@ -15,7 +15,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
     * **request** — the request before and after the request phase
       (`Pipelines.Runner.run_request/2`), the directives its Configuration
       steps would set, and each step's outcome. It runs whether or not the
-      pipeline matches, so a pipeline still being written shows its effect;
+      pipeline matches, so a pipeline still being written shows its effect.
+      A disabled step does not run in any phase and is listed as
+      `:disabled`;
     * **response** — the recorded response head before and after the
       response phase (`Runner.run_response/2`), when the exchange has one;
       it starts from the headers as the upstream sent them
@@ -258,10 +260,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # The outcomes of the steps that take part in `phase`: a step that does
   # not run in it (a response Rewrite step in the request phase) runs as
   # `:skipped` and would only clutter the list. A step that cannot run
-  # (`:unavailable`) stays, with its reason.
+  # (`:unavailable`) stays, with its reason, and so does a disabled one
+  # (`:disabled`), so the list shows every step that does not run.
   defp in_phase(outcomes, steps, phase) do
     Enum.filter(outcomes, fn outcome ->
       case Enum.at(steps, outcome.step) do
+        %{disabled: true} -> true
         %{error: [_ | _]} -> true
         %{contexts: contexts} -> Map.has_key?(contexts, phase)
         _ -> true

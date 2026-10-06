@@ -46,7 +46,9 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       characters), unique within the pipeline. A step without one gets
       `<plugin id>-<n>` (`rewrite-1`, `transform-2`), and keeps that step id
       when steps are reordered. A step may also carry a free-text
-      `description`; see [Step ids](pipelines.md#step-ids).
+      `description`, and `enabled`: `false` keeps the step but stops it
+      from running; see [Step ids](pipelines.md#step-ids) and [Disabling a
+      step](pipelines.md#disabling-a-step).
 
       A plugin runs in the phases listed for it, and a step only in those
       its settings ask for: a Rewrite or Transform step runs on the side its

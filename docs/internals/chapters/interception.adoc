@@ -300,7 +300,10 @@ recorded, and readers stand `<plugin>-<position>` in for a missing step
 id (`Step.display_id/2`). A description is free text, trimmed (a blank
 one is left out), at most 500 characters, without control characters but
 the line feed (`Step.description_error/1`); it is not unique, not part
-of the step's identity and not prepared, run or recorded. A pipeline never answers a request
+of the step's identity and not prepared, run or recorded. A disabled step
+carries `"enabled" => false`; `Step.normalize/1` drops `"enabled" => true`,
+so an enabled step stores no key and steps stored before the key existed
+are enabled without a migration (`Step.enabled?/1`). A pipeline never answers a request
 itself; no plugin produces a response, and answering without an upstream
 is what mocks are for.
 
@@ -522,7 +525,12 @@ The exemptions compare a step's plugin and settings only
 description is still the stored step. A given step id that is not valid,
 or that an earlier step of the list has, is refused at that step ("step
 2: id …"), and so is a description that is not valid ("step 2:
-description …"), next to the plugin's errors. Once the list is accepted,
+description …"), next to the plugin's errors, and so is an `enabled` that
+is not a boolean ("step 2: enabled must be true or false",
+`Step.enabled_error/1`). A disabled step is checked like any other, so it
+can be enabled again without surprises; `Step.definition/1` leaves
+`enabled` out as well, so switching a stored gated or unknown-plugin step
+on or off keeps its exemption. Once the list is accepted,
 `Step.assign_ids/2` gives every step written without a step id one, in
 list order: the id of an identical stored step (same plugin and
 settings) that no step of the list has, else its default. A step id is
@@ -550,6 +558,15 @@ The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context; a step with no
 licence feature costs no licence lookup.
 
+A disabled step (`"enabled" => false`) is prepared as `disabled: true`
+before its plugin is looked up: no `module`, no `needs`, no contexts, no
+settings loaded and nothing logged, so a disabled step whose plugin is
+not installed, not licensed or refuses its settings is just disabled.
+With empty `needs` it asks for no phase, so `needs_phase?/2` never names
+it and a disabled body step does not make a codec hold a body. The
+compiler embeds the same prepared form, so interpreted and compiled
+evaluation treat it alike.
+
 Every outcome carries the step's `id` when it has one; a step prepared
 before step ids existed (embedded by an older compile) has no `id` key and
 its outcomes none. Every log line about a step names it as `<index>
@@ -563,8 +580,10 @@ of the execution summary, so the record says what of a step was not
 applied; the pipeline editor shows them under a stored step that is
 unchanged.
 
-In every phase steps run in list order. A step with an `error` is skipped
-as `:unavailable`; a step whose plugin `licensed?/1` refuses is skipped
+In every phase steps run in list order. A disabled step is recorded as
+`:disabled` in the request phase, which visits every step, and is not
+visited by the later phases; it logs nothing per request. A step with an
+`error` is skipped as `:unavailable`; a step whose plugin `licensed?/1` refuses is skipped
 as `:unlicensed`; in the request phase, a step that does not run there (a
 response Rewrite step, a Transform step) is `:skipped`, and the later
 phases visit only the steps that run in them. Otherwise the phase is called inside a `catch` of every

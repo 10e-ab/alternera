@@ -49,6 +49,22 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-5") =~ "boom"
   end
 
+  test "a disabled step has a grey disabled badge and a muted row, live or from JSONB" do
+    doc =
+      render_steps([
+        %{id: "off", plugin: "rewrite", outcome: :disabled, summary: %{}},
+        %{"id" => "off-too", "plugin" => "transform", "outcome" => "disabled", "summary" => %{}}
+      ])
+
+    for position <- [1, 2] do
+      row = LazyHTML.query(doc, "#steps-#{position}[data-step-outcome='disabled']")
+      assert Enum.count(row) == 1
+      assert [class] = LazyHTML.attribute(row, "class")
+      assert class =~ "opacity-60"
+      assert text(doc, "#steps-#{position} span.bg-gray-100") =~ "disabled"
+    end
+  end
+
   test "a step's id heads its row before the plugin's; one recorded without shows the plugin alone" do
     doc =
       render_steps([

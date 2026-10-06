@@ -1128,7 +1128,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   name (`1. rewrite-1 · Rewrite`; a step recorded before steps had ids
   shows its plugin's name alone), the step's description when `descriptions`
   has one for its step id (a muted line under the label), its outcome
-  (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), what the
+  (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`, `disabled`:
+  a disabled step's row is muted), what the
   plugin recorded (a Rewrite step's rewrites, a Configuration
   step's overrides, anything else as key and value) and, for a failed or
   unavailable step, its error. A step that also ran on the response head
@@ -1191,7 +1192,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         :for={row <- @rows}
         id={"#{@id}-#{row.position}"}
         data-step-outcome={row.outcome}
-        class="py-2 first:pt-0"
+        class={["py-2 first:pt-0", row.outcome == "disabled" && "opacity-60"]}
       >
         <div class="flex items-center gap-2 text-sm">
           <span class="font-medium text-gray-800 dark:text-gray-200">
@@ -1325,6 +1326,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
 
   defp outcome_class("failed"), do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  # A disabled step was turned off on purpose: grey, like `skipped`, not a
+  # warning.
+  defp outcome_class("disabled"),
+    do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   defp outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
     do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"

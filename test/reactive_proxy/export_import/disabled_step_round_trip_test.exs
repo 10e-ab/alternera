@@ -1,0 +1,53 @@
+defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
+  @moduledoc """
+  A disabled pipeline step (`"enabled" => false`) travels with an export
+  and lands disabled on import; an enabled step carries no `enabled` key
+  either way.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.ExportImport.{Exporter, Importer}
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.TestHelpers
+
+  @header %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]
+    }
+  }
+
+  test "export and import keep a disabled step disabled" do
+    source = TestHelpers.create_tenant()
+    target = TestHelpers.create_tenant()
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: source.id,
+        name: "Half off",
+        host_pattern: "api\\.example\\.com",
+        steps: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
+      })
+      |> Ash.create!(authorize?: false, tenant: source.id)
+
+    document = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
+    assert document =~ "enabled: false"
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(document, target.id, :create_only)
+
+    assert [imported] = Ash.read!(Pipeline, authorize?: false, tenant: target.id)
+    assert imported.steps == pipeline.steps
+    assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.steps
+    refute Map.has_key?(second, "enabled")
+
+    # An update by import keeps it disabled too.
+    assert {:ok, %{pipelines: %{updated: 1}}} =
+             Importer.apply_import(document, target.id, :overwrite_all)
+
+    assert [%{steps: [%{"enabled" => false} | _]}] =
+             Ash.read!(Pipeline, authorize?: false, tenant: target.id)
+  end
+end
