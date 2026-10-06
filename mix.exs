@@ -189,11 +189,17 @@ defmodule ReactiveProxy.MixProject do
       # another. Takes `mix test` arguments; `--help` documents the knobs.
       "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["tailwind reactive_proxy", "esbuild reactive_proxy", "esbuild docs"],
+      "assets.build": [
+        "tailwind reactive_proxy",
+        "esbuild reactive_proxy",
+        "esbuild docs",
+        "esbuild lua_editor"
+      ],
       "assets.deploy": [
         "tailwind reactive_proxy --minify",
         "esbuild reactive_proxy --minify",
         "esbuild docs --minify",
+        "esbuild lua_editor --minify",
         "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],

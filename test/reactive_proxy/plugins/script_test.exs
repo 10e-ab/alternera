@@ -517,6 +517,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       assert result(~s{return tostring(("x").dump == nil)}) == "true"
       assert result("return tostring(_G.os == nil and rawget(_G, 'print') == nil)") == "true"
+      # Luerl's eprint writes to the node's standard output.
+      assert result("return tostring(rawget(_G, 'eprint') == nil)") == "true"
     end
 
     test "what is left is the safe library" do

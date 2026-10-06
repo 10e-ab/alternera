@@ -1,0 +1,140 @@
+// LuaEditor: a CodeMirror 6 editor over the Script step's source textarea
+// (PipelinesLive.Plugins.ScriptEditor).
+//
+// The hook sits on the <textarea> itself, which stays the form's field and
+// the single source of truth: its phx-change/phx-debounce, LiveView's form
+// recovery and the CopyContent button keep reading it. The editor is drawn
+// into the sibling element named by data-editor-parent (phx-update="ignore",
+// so patches leave CodeMirror's DOM alone). CodeMirror lives in a separate
+// bundle (assets/js/lua_editor.js, URL in data-editor-src), injected once per
+// page load as a classic <script> from our own origin, which the CSP's
+// script-src 'self' allows without a nonce. Until it has loaded (or if it
+// fails to) the textarea stays visible and works as before.
+//
+// Sync model:
+//   editor → textarea: every change the user makes is written into
+//     textarea.value and an `input` event is dispatched on it, so the
+//     textarea's own phx-change and 500 ms debounce run as if it was typed.
+//   server → editor: a source the server replaces (Generate from step
+//     input, the starter swapped on a direction change) arrives as the
+//     push_event "lua_editor:set" {id, source} and always wins. Otherwise,
+//     when a patch leaves the textarea with a value other than the
+//     editor's, the editor takes it only while it is not focused and has
+//     no edit the server has not echoed yet; else the textarea is put back
+//     to the editor's text (a stale echo of an older debounced value must
+//     not undo what was typed since). Remote changes are annotated in the
+//     editor so they are not sent back.
+// Because the hook is on the patched textarea, updated() runs on every
+// patch and re-reads data-read-only, data-fields (the step input's JSON
+// paths, names only) and data-error-line/data-error-message (the error
+// marker). The textarea's `hidden` attribute is set by the hook and kept
+// out of patches with ignoreAttributes.
+
+let loader = null;
+
+function loadEditor(src) {
+  if (window.ReactiveProxyLuaEditor) return Promise.resolve(window.ReactiveProxyLuaEditor);
+  if (loader) return loader;
+
+  loader = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.onload = () => resolve(window.ReactiveProxyLuaEditor);
+    script.onerror = () => {
+      loader = null;
+      reject(new Error(`failed to load ${src}`));
+    };
+    document.head.appendChild(script);
+  });
+
+  return loader;
+}
+
+function isDark() {
+  return document.documentElement.getAttribute("data-theme") === "dark";
+}
+
+function parseFields(el) {
+  try {
+    const fields = JSON.parse(el.dataset.fields || "[]");
+    return Array.isArray(fields) ? fields : [];
+  } catch (err) {
+    console.error("LuaEditor: data-fields is not JSON", err);
+    return [];
+  }
+}
+
+export default {
+  mounted() {
+    this.dirty = false;
+    this.handleEvent("lua_editor:set", ({ id, source }) => {
+      if (id !== this.el.id) return;
+      this.el.value = source;
+      this.dirty = false;
+      if (this.editor) this.editor.setDoc(source);
+    });
+
+    loadEditor(this.el.dataset.editorSrc)
+      .then((lib) => this.open(lib))
+      .catch((err) => console.error("LuaEditor:", err));
+  },
+
+  open(lib) {
+    const parent = document.getElementById(this.el.dataset.editorParent);
+    if (this.gone || !lib || !parent || this.editor) return;
+
+    this.editor = lib.create({
+      parent,
+      doc: this.el.value,
+      readOnly: this.el.dataset.readOnly === "true",
+      fields: parseFields(this.el),
+      isDark: isDark(),
+      labelledBy: this.el.dataset.labelledBy,
+      onChange: (doc) => {
+        this.el.value = doc;
+        this.dirty = true;
+        this.el.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+    });
+
+    this.js().ignoreAttributes(this.el, ["hidden"]);
+    this.el.hidden = true;
+    this.syncError();
+
+    this.themeObserver = new MutationObserver(() => this.editor.setDark(isDark()));
+    this.themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+  },
+
+  updated() {
+    if (!this.editor) return;
+
+    const doc = this.editor.getDoc();
+    if (this.el.value === doc) {
+      this.dirty = false;
+    } else if (!this.dirty && !this.editor.hasFocus()) {
+      this.editor.setDoc(this.el.value);
+    } else {
+      this.el.value = doc;
+    }
+
+    this.editor.setReadOnly(this.el.dataset.readOnly === "true");
+    this.editor.setFields(parseFields(this.el));
+    this.syncError();
+  },
+
+  syncError() {
+    const line = parseInt(this.el.dataset.errorLine || "", 10);
+    this.editor.setError(Number.isNaN(line) ? null : line, this.el.dataset.errorMessage || null);
+  },
+
+  destroyed() {
+    this.gone = true;
+    if (this.themeObserver) this.themeObserver.disconnect();
+    if (this.editor) this.editor.destroy();
+    this.editor = null;
+    this.el.hidden = false;
+  },
+};

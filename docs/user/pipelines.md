@@ -403,6 +403,19 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
+The source is edited in a code editor with line numbers and Lua
+colouring; the line a syntax error names is marked in it. **Ctrl-Space**
+lists completions: the globals and helpers below, the members of `json`,
+`xml`, `string`, `table`, `math` and `utf8` after their dot, a few
+snippets (`pairs` and `ipairs` loops, `if`, `function`, `local input =
+json.decode(body)`), and, when the pipeline has an exchange to
+[preview](#previewing-against-the-recorded-exchange) against, the field
+names of that exchange's JSON body on the step's side after `input.`
+(key names only, as recorded, before any step). The list also opens by
+itself after such a dot. **Enter** or **Tab** takes the highlighted
+completion. Otherwise **Tab** indents; to move the focus out of the
+editor with the keyboard, press **Esc** and then **Tab**.
+
 A script is string in, string out. It gets two globals:
 
 | Global | What it holds |
@@ -676,8 +689,8 @@ and for text with characters XML cannot hold.
 ### Limits and failures
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
-`loadfile`, `loadstring`, `dofile`, `print`, `debug`, `collectgarbage`
-and `string.dump`: it sees the body and its content type and nothing
+`loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
+`collectgarbage` and `string.dump`: it sees the body and its content type and nothing
 else, not the other headers, the method, the path or the status, and
 the content type is the only header it can change. Each
 call starts from the prepared script, so a global one request sets is

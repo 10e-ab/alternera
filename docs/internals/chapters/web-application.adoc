@@ -333,6 +333,62 @@ never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
 
+[[web-lua-editor]]
+==== The Script step's code editor
+
+The Lua source of a Script step
+(`PipelinesLive.Plugins.ScriptEditor`) is edited in CodeMirror 6, which
+lives in a third esbuild entry, `assets/js/lua_editor.js` (the
+`:lua_editor` profile, one classic script at
+`priv/static/assets/js/lua_editor.js`, about 120 KB gzipped), so `app.js`
+does not carry it. The `LuaEditor` hook in `app.js`
+(`assets/js/hooks/lua_editor.js`) sits on the source `<textarea>` and,
+on its first mount in a page, appends a `<script>` with the URL from
+`data-editor-src` (a `~p` static path, so a deploy gets the digested
+name); the CSP's `script-src 'self'` lets a same-origin script in
+without a nonce. The bundle publishes `window.ReactiveProxyLuaEditor`,
+and the hook then draws the editor into the sibling element named by
+`data-editor-parent`, which is `phx-update="ignore"` so patches leave
+CodeMirror's DOM alone, and hides the textarea (`hidden`, kept out of
+patches with `ignoreAttributes`). Until the script has loaded, or if it
+fails, the textarea is shown and works as before.
+
+The textarea stays the form's field. Each change the user makes in the
+editor is written into `textarea.value` and an `input` event is
+dispatched on it, so its `phx-change` and 500 ms `phx-debounce`, form
+recovery and the `CopyContent` button all read the textarea as before.
+The other way, a source the server replaces (the starter from "Generate
+from step input" or the swap on a direction change) arrives as the
+`"lua_editor:set"` event that `ScriptEditor.update/2` pushes whenever
+the settings' source differs from the component's own, and always
+replaces the editor's text. Because the hook is on the patched textarea,
+its `updated/0` runs on every patch: it re-reads `data-read-only`
+(an `EditorState.readOnly` compartment), `data-fields` and
+`data-error-line`/`data-error-message`; when the patched value differs
+from the editor's text it takes it only while the editor is not focused
+and has no edit the server has not yet echoed, and otherwise writes the
+editor's text back. LiveView does not patch the value of a focused
+field, but the hidden textarea is never the focused one, so without that
+rule a render of an older debounced value would undo what was typed
+since. Text brought in from the textarea is annotated so the editor's
+update listener does not send it back.
+
+Completion (`assets/js/lua_editor/completions.js`, plain functions with
+no CodeMirror import) offers the globals the sandboxed Luerl state has
+(`Script.Lua.removed_globals/0` gone), the members of `json`, `xml`,
+`string`, `table`, `math` and `utf8` after their dot, a few snippets,
+and after `input.` the field names of the step's side of the preview
+exchange: `data-fields` is the `json_paths` the pipeline editor already
+computes (`Pipelines.JsonPaths`, key names and array positions, never
+values), every array position folded into one `[n]` child. It is the
+exchange's body as recorded, not the step input after the earlier
+steps. Nothing is offered inside a string or a comment (the Lua stream
+mode names those tokens `string` and `comment`). The error marker is the
+first message of the save's refusal, or else of the check as typed, that
+names a line (`line 3: ...`); Luerl counts lines from the chunk's first
+line, which is the editor's line 1. The theme follows `data-theme` on
+`<html>` live through a `MutationObserver`.
+
 [[web-new-deploys]]
 === New deploys
 

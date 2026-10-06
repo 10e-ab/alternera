@@ -1120,7 +1120,8 @@ insert casts to the owner, which deletes the least recently used entries
 above the bound. A miss is prepared by the call that needs it, inside its
 limits. `Script.Lua.prepare/1` builds the state: `:luerl.init/0`; the
 globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
-`loadstring`, `dofile` (luerl_sandbox's list), `print`, `debug`,
+`loadstring`, `dofile` (luerl_sandbox's list), `print`, `eprint` (Luerl's
+own, which writes to the node's standard output), `debug`,
 `collectgarbage` and `string.dump` set to nil (`Script.Lua.removed_globals/0`;
 `string.dump` goes with the `string` table every string's metatable
 points at); `string.rep`, `string.format`, `string.gsub` and

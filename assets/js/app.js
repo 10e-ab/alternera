@@ -35,6 +35,7 @@ import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
+import LuaEditor from "./hooks/lua_editor";
 import DocsHash from "./hooks/docs_hash";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
@@ -2258,6 +2259,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,
     MermaidDiagram: MermaidDiagram,
+    LuaEditor: LuaEditor,
     DocsHash: DocsHash,
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,

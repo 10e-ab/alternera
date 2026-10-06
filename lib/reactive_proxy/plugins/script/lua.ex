@@ -97,6 +97,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     ["loadstring"],
     ["dofile"],
     ["print"],
+    # Luerl's own: writes its arguments to the node's standard output.
+    ["eprint"],
     ["debug"],
     ["collectgarbage"],
     ["string", "dump"]
