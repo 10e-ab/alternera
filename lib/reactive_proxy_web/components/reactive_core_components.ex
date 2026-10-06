@@ -20,16 +20,24 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   @doc """
   Renders a modal dialog with backdrop.
 
+  The panel never grows past the viewport. The title stays at the top, the
+  `:actions` float in the panel's bottom-right corner, and the body scrolls
+  beneath them, so buttons belong in `:actions`: a button at the end of
+  `:body` scrolls out of view with it. A
+  submit button for a form that lives in `:body` points at the form with
+  HTML's `form` attribute, which keeps `phx-submit`, Enter-to-submit and
+  validation working from outside the `<form>` element.
+
   ## Examples
 
       <.reactive_modal :if={@show_modal} id="add-user" title="Add User" on_cancel="hide_modal">
         <:body>
-          <.form for={@form} phx-submit="save">
+          <.form for={@form} id="add-user-form" phx-submit="save">
             <.input field={@form[:email]} type="email" label="Email" />
           </.form>
         </:body>
         <:actions>
-          <button type="submit" class="btn btn-primary">Save</button>
+          <button type="submit" form="add-user-form" class="btn btn-primary">Save</button>
           <button type="button" phx-click="hide_modal" class="btn">Cancel</button>
         </:actions>
       </.reactive_modal>
@@ -48,8 +56,14 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "accessible name for modals that render no visible title of their own"
 
-  slot :body, required: true, doc: "modal body content"
-  slot :actions, doc: "modal action buttons (footer)"
+  slot :body,
+    required: true,
+    doc: "modal body content; scrolls on its own when taller than the screen"
+
+  slot :actions,
+    doc:
+      "modal action buttons, floating in the bottom-right corner over the scrolling body. " <>
+        "A submit button for a form in :body names it with form=\"<form id>\""
 
   def reactive_modal(assigns) do
     has_title? = present?(assigns.title)
@@ -83,6 +97,12 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       >
       </div>
 
+      <%!-- The panel is capped at the viewport and scrolls its body, not the
+           overlay: the title and the floating :actions stay on screen however
+           tall the body is, so Save/Cancel never need scrolling to. The
+           caps match the gutter around the panel: p-4 (2rem) on a phone,
+           sm:my-8 (4rem) above it. dvh, so a phone's collapsing address
+           bar cannot push the buttons under the browser chrome. --%>
       <div class="fixed inset-0 z-10 overflow-y-auto">
         <div class="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
           <%!-- Modal panel. focus_wrap keeps Tab inside the dialog, which is what
@@ -94,29 +114,38 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             <div
               id={"#{@id}-panel"}
               class={[
-                "relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all sm:my-8 sm:w-full",
+                "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
                 @size_class
               ]}
             >
-              <div class="bg-white dark:bg-gray-800 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
-                <div class="sm:flex sm:items-start">
-                  <div class="mt-3 w-full text-center sm:mt-0 sm:text-left">
-                    <h2
-                      :if={@has_title}
-                      class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
-                      id={"#{@id}-title"}
-                    >
-                      {@title}
-                    </h2>
-                    <div class={[@has_title && "mt-4"]}>
-                      {render_slot(@body)}
-                    </div>
-                  </div>
-                </div>
+              <div
+                :if={@has_title}
+                class="shrink-0 bg-white dark:bg-gray-800 px-4 pt-8 text-center sm:px-6 sm:pt-6 sm:text-left"
+              >
+                <h2
+                  class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
+                  id={"#{@id}-title"}
+                >
+                  {@title}
+                </h2>
               </div>
               <div
+                id={"#{@id}-body"}
+                class={[
+                  "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-center sm:px-6 sm:text-left",
+                  if(@has_title, do: "pt-4", else: "pt-8 sm:pt-6"),
+                  if(@actions != [], do: "pb-20", else: "pb-4")
+                ]}
+              >
+                {render_slot(@body)}
+              </div>
+              <%!-- The actions float over the bottom-right corner of the body
+                   instead of taking a full-width footer row; the body's pb-20
+                   lets its last line scroll clear of them. --%>
+              <div
                 :if={@actions != []}
-                class="bg-gray-50 dark:bg-gray-700 px-4 py-3 sm:flex sm:flex-row-reverse sm:px-6 gap-3"
+                id={"#{@id}-actions"}
+                class="absolute bottom-3 right-6 z-10 flex flex-row-reverse items-center gap-3 rounded-lg bg-white/90 p-2 shadow-lg ring-1 ring-gray-900/10 backdrop-blur-sm dark:bg-gray-800/90 dark:ring-white/10"
               >
                 {render_slot(@actions)}
               </div>

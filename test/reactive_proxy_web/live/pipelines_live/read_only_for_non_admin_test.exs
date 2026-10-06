@@ -167,7 +167,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, "#pipeline_name[value='Readable A']")
         assert has_element?(view, "#pipeline-editor-cancel", "Close")
         refute has_element?(view, "#pipeline-editor-save")
-        refute has_element?(view, "#pipeline-editor-form button[type='submit']")
+        refute has_element?(view, "button[type='submit'][form='pipeline-editor-form']")
       end
 
       test "is sent back to the list from /pipelines/new", %{conn: conn, tenant: tenant} do

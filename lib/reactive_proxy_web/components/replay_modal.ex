@@ -1531,7 +1531,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
 
           <div
             :if={!@load_error}
-            class="grid grid-cols-2 divide-x divide-gray-200 dark:divide-gray-700 h-[72vh]"
+            class="grid grid-cols-2 divide-x divide-gray-200 dark:divide-gray-700 h-[min(72vh,calc(100dvh-13rem))]"
           >
             <%!-- Request column --%>
             <div class="pr-6 h-full overflow-y-auto">

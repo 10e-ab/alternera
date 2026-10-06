@@ -2222,7 +2222,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       >
         <div class={[
           "min-w-0",
-          @preview_shown? && "xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto xl:pr-2"
+          @preview_shown? && "xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2"
         ]}>
           <%!-- The Linked Exchange box's own form, empty: its input sits in
             the pipeline form below and names this one, since forms cannot
@@ -2830,32 +2830,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 />
               </div>
             </fieldset>
-
-            <div class="flex justify-end gap-3 mt-6">
-              <button
-                type="button"
-                id="pipeline-editor-cancel"
-                phx-click={JS.push("close_editor")}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
-              >
-                {if @read_only, do: "Close", else: "Cancel"}
-              </button>
-              <button
-                :if={not @read_only}
-                id="pipeline-editor-save"
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
-              >
-                {if @pipeline.id, do: "Update Pipeline", else: "Create Pipeline"}
-              </button>
-            </div>
           </form>
         </div>
 
         <aside
           :if={@preview_shown?}
           id="pipeline-editor-preview-column"
-          class="min-w-0 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto"
+          class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto"
         >
           <div class={[column_header_class(), "mb-4"]}>
             <PreviewPanel.selector

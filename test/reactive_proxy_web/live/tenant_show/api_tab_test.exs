@@ -60,7 +60,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTabTest do
       |> render_click()
 
       view
-      |> form("form[phx-submit='confirm_regenerate']", %{"expires_in_days" => "30"})
+      |> form("#regenerate-admin-api-key-form", %{"expires_in_days" => "30"})
       |> render_submit()
 
       require Ash.Query

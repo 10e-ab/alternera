@@ -281,27 +281,29 @@
                 </p>
               </div>
             <% end %>
-
-            <div class="flex justify-end space-x-3 pt-4">
-              <button
-                type="button"
-                phx-click="cancel_edit_api_key"
-                phx-target={@myself}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-              >
-                Save
-              </button>
-            </div>
           </div>
         </form>
       <% end %>
     </:body>
+    <:actions>
+      <button
+        :if={@edit_api_key}
+        type="submit"
+        form="edit-api-key-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+      >
+        Save
+      </button>
+      <button
+        :if={@edit_api_key}
+        type="button"
+        phx-click="cancel_edit_api_key"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 
   <%!-- Regenerate API Key Modal --%>
@@ -316,7 +318,11 @@
       size="sm"
     >
       <:body>
-        <form phx-submit="confirm_regenerate" phx-target={@myself}>
+        <form
+          id="regenerate-user-api-key-form"
+          phx-submit="confirm_regenerate"
+          phx-target={@myself}
+        >
           <div class="space-y-4">
             <p class="text-sm text-gray-600 dark:text-gray-300">
               Regenerate <strong class="text-gray-900 dark:text-white">{regen_key && (regen_key.name || "Unnamed Key")}</strong>? The old key is deleted immediately.
@@ -340,25 +346,26 @@
                 <option value="365">1 year</option>
               </select>
             </div>
-            <div class="flex justify-end space-x-3 pt-2">
-              <button
-                type="button"
-                phx-click="cancel_regenerate"
-                phx-target={@myself}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-              >
-                Regenerate
-              </button>
-            </div>
           </div>
         </form>
       </:body>
+      <:actions>
+        <button
+          type="submit"
+          form="regenerate-user-api-key-form"
+          class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+        >
+          Regenerate
+        </button>
+        <button
+          type="button"
+          phx-click="cancel_regenerate"
+          phx-target={@myself}
+          class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+        >
+          Cancel
+        </button>
+      </:actions>
     </.reactive_modal>
   <% end %>
 
@@ -394,15 +401,6 @@
               />
             </div>
           </div>
-
-          <button
-            type="button"
-            phx-click="hide_create_modal"
-            phx-target={@myself}
-            class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-          >
-            Close
-          </button>
         </div>
       <% else %>
         <form
@@ -552,26 +550,37 @@
                 </option>
               </select>
             </div>
-
-            <div class="flex justify-end space-x-3 pt-4">
-              <button
-                type="button"
-                phx-click="hide_create_modal"
-                phx-target={@myself}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-              >
-                Generate API Key
-              </button>
-            </div>
           </div>
         </form>
       <% end %>
     </:body>
+    <:actions>
+      <button
+        :if={@new_api_key_credentials}
+        type="button"
+        phx-click="hide_create_modal"
+        phx-target={@myself}
+        class="w-full px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+      >
+        Close
+      </button>
+      <button
+        :if={!@new_api_key_credentials}
+        type="submit"
+        form="create-api-key-form"
+        class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
+      >
+        Generate API Key
+      </button>
+      <button
+        :if={!@new_api_key_credentials}
+        type="button"
+        phx-click="hide_create_modal"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+      >
+        Cancel
+      </button>
+    </:actions>
   </.reactive_modal>
 </div>
