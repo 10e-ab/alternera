@@ -1855,7 +1855,7 @@
                 <div :if={not @drift_sample.gone?}>
                   <div
                     :if={has_diff_changes?(@drift_sample.response_diff)}
-                    class="mt-2 max-h-[45vh] overflow-y-auto bg-gray-900 rounded"
+                    class="mt-2 max-h-[45vh] overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
                   >
                     <.colorized_diff
                       diff={
@@ -2291,7 +2291,7 @@
               <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
                 Body Changed <.section_badge state={states.body} />
               </h3>
-              <div class="max-h-[55vh] overflow-y-auto bg-gray-900 rounded">
+              <div class="max-h-[55vh] overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded">
                 <.colorized_diff
                   diff={shown_diff}
                   context_lines={3}

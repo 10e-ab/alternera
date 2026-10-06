@@ -21,10 +21,10 @@ defmodule ReactiveProxyWeb.TestController do
      key's role and its user's role there) must be high enough. Test mode is
      always on here, so a tenant-bound key may reach another tenant where its
      user holds that role through an enabled membership. Required roles: `tenant_admin` for anything that
-     changes tenant settings, compiles rules, pauses rate limiting or seeds
+     changes tenant settings, compiles pipelines, pauses rate limiting or seeds
      the IP cache with a tenant (the same bar the resources' own policies
      set); `test_admin` to mint test identities or read the tenant CA; any
-     role to read exchanges, rule executions, compilation state and
+     role to read exchanges, pipeline executions, compilation state and
      rate-limit stats. The installation-wide endpoints (the metrics report,
      engine stats, the proxy-user cache, passthrough flush) name no tenant and
      need only a valid key. Four of them do not, because what they change
@@ -59,12 +59,12 @@ defmodule ReactiveProxyWeb.TestController do
   - GET /api/test/exchanges - Query exchanges (API key's tenant, or `?tenant_id=`)
   - GET /api/test/exchanges/:id - Get specific exchange (API key's tenant, or `?tenant_id=`)
 
-  ### Routing Rules (compilation & evaluation)
-  - POST /api/test/routing-rules/compile-and-activate - Compile and activate rules
-  - POST /api/test/routing-rules/deactivate-compiled - Deactivate compiled mode
-  - GET  /api/test/routing-rules/evaluation-mode - Get current evaluation mode
-  - GET  /api/test/routing-rules/compilation-status - Get compilation status
-  - GET  /api/test/routing-rules/engine-stats - Get routing engine stats
+  ### Pipelines (compilation & evaluation)
+  - POST /api/test/pipelines/compile-and-activate - Compile and activate pipelines
+  - POST /api/test/pipelines/deactivate-compiled - Deactivate compiled mode
+  - GET  /api/test/pipelines/evaluation-mode - Get current evaluation mode
+  - GET  /api/test/pipelines/compilation-status - Get compilation status
+  - GET  /api/test/pipelines/engine-stats - Get routing engine stats
 
   ### Test Identities
   - POST /api/test/tenants/:id/test-identities - Mint basic-auth proxy users
@@ -81,7 +81,7 @@ defmodule ReactiveProxyWeb.TestController do
 
   ### Other
   - POST /api/test/passthrough-stats/flush - Flush passthrough stats to DB
-  - GET  /api/test/rule-executions - List rule executions
+  - GET  /api/test/pipeline-executions - List pipeline executions
   """
 
   use ReactiveProxyWeb, :controller
@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.TestController do
               :get_evaluation_mode,
               :get_compilation_status,
               :get_rate_limit_stats,
-              :list_rule_executions
+              :list_pipeline_executions
             ]
 
   plug :audit_log_request
@@ -995,6 +995,10 @@ defmodule ReactiveProxyWeb.TestController do
       proxy_user_id: ex.proxy_user_id,
       method: ex.method,
       url: ex.url,
+      # Where a pipeline sent the request, when that is not the client's URL
+      # or Host (`Proxy.ForwardedTarget`); nil otherwise.
+      forwarded_url: ex.forwarded_url,
+      forwarded_host: ex.forwarded_host,
       query_params: ex.query_params,
       # Use status_code from DB, return as 'status' for API
       status: ex.status_code,
@@ -1028,11 +1032,11 @@ defmodule ReactiveProxyWeb.TestController do
       first_byte_response_time_us: ex.first_byte_response_time_us,
       request_body_received_us: ex.request_body_received_us,
       retry_count: ex.retry_count,
-      rules_applied: ex.rules_applied,
-      applied_rule_ids: ex.applied_rule_ids,
-      compiled_rules_version: ex.compiled_rules_version,
-      rule_evaluation_time_us: ex.rule_evaluation_time_us,
-      rule_evaluation_mode: ex.rule_evaluation_mode,
+      pipelines_applied: ex.pipelines_applied,
+      applied_pipeline_ids: ex.applied_pipeline_ids,
+      compiled_pipelines_version: ex.compiled_pipelines_version,
+      pipeline_evaluation_time_us: ex.pipeline_evaluation_time_us,
+      pipeline_evaluation_mode: ex.pipeline_evaluation_mode,
       test_executed: ex.test_executed,
       executed_test_id: ex.executed_test_id,
       test_execution_id: ex.test_execution_id,
@@ -1105,13 +1109,13 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   # ============================================================================
-  # Routing Rules Endpoints
+  # Pipelines Endpoints
   # ============================================================================
 
   @doc """
-  POST /api/test/routing-rules/compile-and-activate
+  POST /api/test/pipelines/compile-and-activate
 
-  Compile routing rules for a tenant and activate the compiled version.
+  Compile pipelines for a tenant and activate the compiled version.
 
   ## Request Body
   ```json
@@ -1135,9 +1139,9 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   defp do_compile_and_activate(conn, tenant_id, params) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
-    alias ReactiveProxy.RoutingRules.{CompilationSupervisor, RuleEvaluator, Storage}
-
+    alias ReactiveProxy.Pipelines
+    alias ReactiveProxy.Pipelines.CompilationSupervisor
+    alias ReactiveProxy.Pipelines.Storage
     compiler_options = Map.get(params, "compiler_options", %{})
 
     # Use synchronous compilation so we can reliably get the version and activate it
@@ -1157,12 +1161,12 @@ defmodule ReactiveProxyWeb.TestController do
               Storage.set_active_version(tenant_id, version)
 
               # Invalidate caches so the proxy picks up the compiled module
-              RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-              RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-              RoutingRuleEngine.clear_cache(tenant_id)
+              Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+              Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+              Pipelines.Engine.clear_cache(tenant_id)
 
               # Check the current evaluation mode
-              mode = RuleEvaluator.get_evaluation_mode(tenant_id, nil)
+              mode = Pipelines.Evaluator.get_evaluation_mode(tenant_id, nil)
 
               mode_str =
                 case mode do
@@ -1197,7 +1201,7 @@ defmodule ReactiveProxyWeb.TestController do
 
       {:error, error} ->
         Logger.error(
-          "[TestController] Failed to compile rules for tenant #{tenant_id}: #{inspect(error)}"
+          "[TestController] Failed to compile pipelines for tenant #{tenant_id}: #{inspect(error)}"
         )
 
         conn
@@ -1207,7 +1211,7 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   @doc """
-  POST /api/test/routing-rules/deactivate-compiled
+  POST /api/test/pipelines/deactivate-compiled
 
   Deactivate compiled mode and revert to interpreted mode.
 
@@ -1219,19 +1223,18 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def deactivate_compiled(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
-    alias ReactiveProxy.RoutingRules.{RuleEvaluator, Storage}
-
+    alias ReactiveProxy.Pipelines
+    alias ReactiveProxy.Pipelines.Storage
     Storage.set_active_version(tenant_id, nil)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-    RoutingRuleEngine.clear_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Engine.clear_cache(tenant_id)
 
     json(conn, %{success: true, mode: "interpreted"})
   end
 
   @doc """
-  GET /api/test/routing-rules/evaluation-mode
+  GET /api/test/pipelines/evaluation-mode
 
   Get the current evaluation mode for a tenant.
 
@@ -1247,9 +1250,9 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def get_evaluation_mode(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.RoutingRules.RuleEvaluator
+    alias ReactiveProxy.Pipelines
 
-    mode = RuleEvaluator.get_evaluation_mode(tenant_id, nil)
+    mode = Pipelines.Evaluator.get_evaluation_mode(tenant_id, nil)
 
     mode_str =
       case mode do
@@ -1261,7 +1264,7 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   @doc """
-  GET /api/test/routing-rules/compilation-status
+  GET /api/test/pipelines/compilation-status
 
   Get compilation status for a tenant.
 
@@ -1282,7 +1285,7 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def get_compilation_status(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.RoutingRules.Storage
+    alias ReactiveProxy.Pipelines.Storage
 
     case Storage.get_compilation_status(tenant_id) do
       {:ok, status} ->
@@ -1308,7 +1311,7 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   @doc """
-  GET /api/test/routing-rules/engine-stats
+  GET /api/test/pipelines/engine-stats
 
   Get routing engine statistics (cache hits/misses, etc).
 
@@ -1321,9 +1324,9 @@ defmodule ReactiveProxyWeb.TestController do
   ```
   """
   def get_engine_stats(conn, _params) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
+    alias ReactiveProxy.Pipelines
 
-    stats = RoutingRuleEngine.get_stats()
+    stats = Pipelines.Engine.get_stats()
     json(conn, %{success: true, stats: stats})
   end
 
@@ -1675,13 +1678,13 @@ defmodule ReactiveProxyWeb.TestController do
   end
 
   @doc """
-  GET /api/test/rule-executions
+  GET /api/test/pipeline-executions
 
-  List rule executions for a tenant, optionally filtered by routing rule.
+  List pipeline executions for a tenant, optionally filtered by pipeline.
 
   ## Query Parameters
   - tenant_id: The tenant UUID (required)
-  - routing_rule_id: Filter by routing rule UUID (optional)
+  - pipeline_id: Filter by pipeline UUID (optional)
   - limit: Max results (default: 100, max: 500)
 
   ## Response
@@ -1693,11 +1696,11 @@ defmodule ReactiveProxyWeb.TestController do
   }
   ```
   """
-  def list_rule_executions(conn, %{"tenant_id" => tenant_id} = params) do
-    alias ReactiveProxy.RoutingRules.RuleExecution
+  def list_pipeline_executions(conn, %{"tenant_id" => tenant_id} = params) do
+    alias ReactiveProxy.Pipelines.PipelineExecution
     require Ash.Query
 
-    routing_rule_id = params["routing_rule_id"]
+    pipeline_id = params["pipeline_id"]
     limit = min(parse_int(params["limit"], 100), 500)
     # Bound the scan via the indexed `inserted_at` so we don't full-scan all
     # weekly partitions as the table grows. Mirrors the `since_seconds`
@@ -1706,11 +1709,11 @@ defmodule ReactiveProxyWeb.TestController do
     cutoff = DateTime.from_unix!(System.os_time(:second) - since_seconds)
 
     query =
-      if routing_rule_id do
-        RuleExecution
-        |> Ash.Query.for_read(:by_rule, %{routing_rule_id: routing_rule_id})
+      if pipeline_id do
+        PipelineExecution
+        |> Ash.Query.for_read(:by_pipeline, %{pipeline_id: pipeline_id})
       else
-        RuleExecution
+        PipelineExecution
         |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
       end
 
@@ -1726,7 +1729,7 @@ defmodule ReactiveProxyWeb.TestController do
             %{
               id: ex.id,
               tenant_id: ex.tenant_id,
-              routing_rule_id: ex.routing_rule_id,
+              pipeline_id: ex.pipeline_id,
               exchange_id: ex.exchange_id,
               request_id: ex.request_id,
               success: ex.success,
@@ -1735,7 +1738,7 @@ defmodule ReactiveProxyWeb.TestController do
               original_url: ex.original_url,
               transformed_url: ex.transformed_url,
               conditions_matched: ex.conditions_matched,
-              transformations_applied: ex.transformations_applied,
+              summary: ex.summary,
               error_message: ex.error_message,
               inserted_at: ex.inserted_at
             }
@@ -1749,12 +1752,12 @@ defmodule ReactiveProxyWeb.TestController do
 
       {:error, error} ->
         Logger.error(
-          "[TestController] Failed to list rule executions for #{tenant_id}: #{inspect(error)}"
+          "[TestController] Failed to list pipeline executions for #{tenant_id}: #{inspect(error)}"
         )
 
         conn
         |> put_status(:internal_server_error)
-        |> json(%{error: "Failed to list rule executions"})
+        |> json(%{error: "Failed to list pipeline executions"})
     end
   end
 

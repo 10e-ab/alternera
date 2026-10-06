@@ -307,7 +307,7 @@ defmodule ReactiveProxy.Testing.TestExecutorCredentialRedactionTest do
       assert info.request_snapshot.body_redacted == true
 
       # The codecs keep the whole map and add the request they matched on.
-      spy_info = Map.put(info, :rule_request, request)
+      spy_info = Map.put(info, :pipeline_request, request)
 
       {{status, results}, log} = with_executor_logs(fn -> record_spy(spy_info, ctx.tenant_id) end)
 
@@ -365,7 +365,7 @@ defmodule ReactiveProxy.Testing.TestExecutorCredentialRedactionTest do
       # Nothing but the map `execute_spy/3` returned says this request
       # carries credentials.
       unmarked_request = Map.delete(token_request(marked: true), :auth_info)
-      spy_info = Map.put(info, :rule_request, unmarked_request)
+      spy_info = Map.put(info, :pipeline_request, unmarked_request)
 
       {status, results} = record_spy(spy_info, ctx.tenant_id)
 
@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Testing.TestExecutorCredentialRedactionTest do
 
       assert info.request_snapshot.body == @request_body
 
-      {status, _results} = record_spy(Map.put(info, :rule_request, request), ctx.tenant_id)
+      {status, _results} = record_spy(Map.put(info, :pipeline_request, request), ctx.tenant_id)
       assert status == :failure
 
       row = stored(ctx.test_id)

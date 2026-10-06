@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Policies.ChangingAnyAttribute do
 
       policy [action_type([:create, :update]),
               {ReactiveProxy.Policies.ChangingAnyAttribute,
-               attributes: [:mock_version, :spy_version, :rule_version]}] do
+               attributes: [:mock_version, :spy_version, :compiled_pipelines_version]}] do
         forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :compiled_proxy_users}
         authorize_if always()
       end

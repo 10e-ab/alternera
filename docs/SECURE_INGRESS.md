@@ -270,7 +270,7 @@ the internals guide, "The relay preamble". What it means in operation:
 - **Real client attribution.** On an authenticated channel the address the
   relay asserts becomes the connection's recorded client address and port
   (`inbound_connections.client_ip`, `client_port`) and the client IP the
-  rules and recordings see. It is attribution only: IP authentication,
+  pipelines and recordings see. It is attribution only: IP authentication,
   admission and the failed-authentication limiter always use the observed
   peer address, and an anonymous channel's asserted address is ignored.
   Relayed connections are recorded with `rpsr/1` as their ALPN protocol.
@@ -302,8 +302,8 @@ mechanism. Operationally:
   `Access denied`, an error-level log line containing `SSRF protection
   blocked passthrough`, and the connection row closed with the reason
   `ssrf_blocked`.
-- An intercepted tunnel is not checked at `CONNECT` time, because rules may
-  still rewrite the host; the upstream dial validates the final target. A
+- An intercepted tunnel is not checked at `CONNECT` time, because a
+  pipeline may still rewrite the host; the upstream dial validates the final target. A
   request to a blocked address is therefore answered `200 Connection
   Established`, has its inner TLS terminated, and is then refused with a
   `502` whose body ends in `request blocked by SSRF protection`, recorded

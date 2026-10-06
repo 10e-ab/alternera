@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
   alias ReactiveProxyWeb.Live.Shared.Pagination
-  alias ReactiveProxyWeb.RuleWriteAccess
+  alias ReactiveProxyWeb.PipelineWriteAccess
 
   # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
   # attribute by the formatter, which renders the backslash-n verbatim, so
@@ -139,12 +139,12 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   def handle_event("extract_certificate_from_host", %{"extract" => params}, socket) do
     %{current_user: user, tenant: tenant} = socket.assigns
 
-    case RuleWriteAccess.check(user, tenant.id) do
+    case PipelineWriteAccess.check(user, tenant.id) do
       :granted ->
         extract_certificate_from_host(socket, params)
 
       access ->
-        RuleWriteAccess.log_refusal(
+        PipelineWriteAccess.log_refusal(
           "SslVerificationTab extract_certificate_from_host",
           user,
           tenant.id,
@@ -152,7 +152,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         )
 
         message =
-          RuleWriteAccess.refusal_message(access, "extract a certificate from a host")
+          PipelineWriteAccess.refusal_message(access, "extract a certificate from a host")
 
         notify_parent({:error, message})
         {:noreply, socket}

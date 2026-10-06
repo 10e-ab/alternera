@@ -81,7 +81,7 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     ReactiveProxy.Monitoring,
     ReactiveProxy.Proxy,
     ReactiveProxy.Telemetry,
-    ReactiveProxy.RoutingRules,
+    ReactiveProxy.Pipelines,
     ReactiveProxy.Accounts,
     ReactiveProxy.SSL,
     ReactiveProxy.Testing,

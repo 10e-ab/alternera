@@ -18,7 +18,8 @@
 | Relay | The companion process that carries client traffic to the secure ingress over ALPN `rpsr/1` with a preamble.
 | Exchange | One request and its response, the unit of recording.
 | Mock, spy, probe | Test types: answer instead of the upstream; assert on real traffic; generate traffic on a schedule.
-| Rule | A routing rule: conditions plus request and response transformations, evaluated before mocks.
+| Pipeline | A match (host pattern and conditions) plus an ordered list of plugin steps, evaluated before mocks.
+| Plugin, step | A capability a pipeline step uses (`rewrite`, `transform`, `configuration`); a step names the plugin and holds its settings.
 | Island | The `RecordingAndCleanupSupervisor`, whose crashes never reach the listener.
 | Never drop | The recording policy: a row leaves a buffer only when durably inserted or quarantined as poison; buffers absorb bursts in memory, and nothing stalls or sheds traffic.
 | Snapshot | A per-minute metrics row, per tenant or per node.
@@ -54,11 +55,7 @@ reference for each variable's default. Some are read elsewhere.
 a "proxy server disabled" note instead of `DOWN`, so a web-only node stays
 in rotation) and `ENABLE_SSL_DEBUG` (`ReactiveProxy.Application`, OTP
 `:ssl` debug logging) are read at boot or per request.
-`ROUTING_RULES_CACHE_TTL_MS` (600000), `ROUTING_RULES_MAX_PENDING` (50000)
-and `ROUTING_MAX_CONCURRENT` (500) are read by `Proxy.RoutingRuleEngine`
-into module attributes, so they are fixed at *compile* time: setting them
-on a release has no effect, and changing them means a rebuild. The
-Observatory and conformance runners read their own set when a run starts:
+The Observatory and conformance runners read their own set when a run starts:
 `OBSERVATORY_PROTOCOLS`, `OBSERVATORY_PAYLOAD`, `OBSERVATORY_METHODS`,
 `OBSERVATORY_WARMUP_ROUNDS`, `OBSERVATORY_SCENARIOS`, `LOAD_TEST_MULTIPLIER`,
 `GIT_SSH_KEY_PATH`,
@@ -128,7 +125,7 @@ Where to look under `lib/reactive_proxy/`, by chapter.
 | `proxy/` | Forward door, `CONNECT`, admission, authentication, secure ingress, recorders, buffers, stream budget | <<inbound-lifecycle>>, <<recording>>
 | `proxy/streaming/` | Codecs, pools, holders, bridging, WebSocket relay, grammar | <<streaming-path>>
 | `reverse_proxy/` | Listeners, ingress, site cache | <<reverse-ingress>>
-| `routing_rules/`, `testing/` | Rules, tests, compilers, runtimes, probes, scenarios, staleness | <<interception>>
+| `pipelines/`, `plugins/`, `testing/` | Pipelines, plugins, tests, compilers, runtimes, probes, scenarios, staleness | <<interception>>
 | `ssl/` | Every certificate resource, stores, minting, verification | <<tls>>
 | `accounts/`, `policies/`, `checks/`, `settings/`, `rate_limiting/` | Identities, roles, license checks, API-key role checks, settings, rate limits | <<tenancy-and-auth>>
 | `telemetry/`, `monitoring/` | Metrics aggregation, health, heartbeat, notifications | <<observability>>

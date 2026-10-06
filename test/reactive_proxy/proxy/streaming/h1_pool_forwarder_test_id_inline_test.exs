@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTestIdInlineTest do
   # The fix being guarded removed a `loop/1` short-circuit that returned
   # `{:fallback, raw_bytes}` for such requests. With the short-circuit gone the
   # request flows through the normal inline dispatch
-  # (`dispatch_after_rules` → `maybe_serve_url_header_mock` →
+  # (`dispatch_after_pipelines` → `maybe_serve_url_header_mock` →
   # `ReactiveProxy.Testing.TestExecutor.execute/2`) and is answered on the
   # inbound socket directly.
   #

@@ -11,8 +11,8 @@ forwarding path. All live on `ReactiveProxy.Accounts.Tenant`.
 
 Per-tenant cap on how much of a request or response body the streaming forwarder
 will buffer in memory for recording, spy buffering, inline body assertions, and
-routing-rule body transformations (when `body_transformations_enabled` is on).
-It does **not** govern body-condition matching for rules and tests — that is
+pipeline body transformations (when `body_transformations_enabled` is on).
+It does **not** govern body-condition matching for pipelines and tests — that is
 `body_match_max_bytes`, below, gated by the separate `body_matching_enabled`
 switch.
 
@@ -63,13 +63,13 @@ A non-positive `body_inspect_max_bytes` falls back to
 **Type:** `:boolean`
 **Default:** `false`
 
-When `true`, a routing rule or a test (mock or spy) may match on the request
+When `true`, a pipeline or a test (mock or spy) may match on the request
 body: the proxy buffers a request body, up to `body_match_max_bytes`, before
-applying the rules, for a request whose method, host, path, headers and query
-already satisfy a rule or test that has a body condition (`request_body`,
-`request_body_json`, `request_body_xml`) and whose body decides which rules
-fire (`ReactiveProxy.RoutingRules.BodyMatch`) or which test matches
-(`ReactiveProxy.Testing.BodyMatch`). A body read for the rules is the one the
+running the pipelines, for a request whose method, host, path, headers and query
+already satisfy a pipeline or test that has a body condition (`request_body`,
+`request_body_json`, `request_body_xml`) and whose body decides which pipelines
+run (`ReactiveProxy.Pipelines.BodyMatch`) or which test matches
+(`ReactiveProxy.Testing.BodyMatch`). A body read for the pipelines is the one the
 tests are matched on. When `false` (the default), no request body is buffered
 for matching and body conditions never match.
 
@@ -85,8 +85,8 @@ A `ReactiveProxy.Testing.Test` create/update is validated
 cannot be body-only: an enabled body condition needs at least one other
 enabled condition (method, host, path, header or query), so buffering only
 ever happens for requests that can otherwise already be narrowed down. A
-routing rule whose conditions are body conditions only is refused unless its
-host pattern names one host (`RoutingRules.Changes.ValidateConditions`).
+pipeline whose conditions are body conditions only is refused unless its
+host pattern names one host (`Pipelines.Changes.ValidateConditions`).
 
 ## `body_match_max_bytes` *(operator-tunable)*
 
@@ -107,9 +107,10 @@ recording on bridged exchanges, spy buffering and body assertions.
 **Type:** `:boolean`
 **Default:** `false`
 
-When `true`, a routing rule's `body` transformations
-(`ReactiveProxy.RoutingRules.BodyTransform`) are applied. The request or
-response a rule with one fired for is held in memory, up to
+When `true`, the body actions of a pipeline's Transform steps
+(`ReactiveProxy.Plugins.Transform`, `Plugins.Transform.Body`) are
+applied. The request or
+response a pipeline with one matched is held in memory, up to
 `body_inspect_max_bytes`, decoded (gzip, deflate, br, zstd), rewritten,
 re-compressed with its original coding and sent with a new `Content-Length`
 (`ReactiveProxy.Proxy.Streaming.BodyRewrite`). This is the most expensive
@@ -117,11 +118,11 @@ setting on this page: every such exchange loses streaming, and the upstream
 (for a request) or the client (for a response) sees nothing until the whole
 body has arrived.
 
-A body over the cap (or one the rule would make larger than it), one in a
+A body over the cap (or one the pipeline would make larger than it), one in a
 coding the proxy cannot decode, a request without a body, a 206 response, a HEAD/204/304 response or a `text/event-stream`
-response is forwarded untouched. The rule execution records what became of
-the transformations under `transformations_applied.body`. When `false`, body
-transformations are skipped and bodies stream; the rules' other
+response is forwarded untouched. The pipeline execution records what became
+of the body transformations under `summary.body`. When `false`, body
+transformations are skipped and bodies stream; the pipelines' other
 transformations still apply.
 
 ## `streaming_bridge_h1_to_h2` and compression

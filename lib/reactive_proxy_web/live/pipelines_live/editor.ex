@@ -1,0 +1,2899 @@
+defmodule ReactiveProxyWeb.PipelinesLive.Editor do
+  @moduledoc """
+  The pipeline editor: the match fields (name, description, host pattern,
+  priority, enabled, continue, labels, conditions) and the ordered list of
+  steps.
+
+  Steps are added from `ReactiveProxy.Plugins.available/0` (the Add step
+  picker), moved up or down, and removed. Each step whose plugin is
+  installed and licensed mounts that plugin's editor (`plugin.editor/0`), a
+  LiveComponent given `id`, `index`, `plugin` (the step's plugin id),
+  `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`, `name_hints`
+  and `notify` (this editor's `@myself`). `json_paths` is `%{request: [...],
+  response: [...]}`, the JSON paths of the source exchange's bodies
+  (`Pipelines.JsonPaths`), empty without one, for a step editor to offer as
+  completions; `name_hints` are its header and query parameter names with
+  their values masked for the viewer (`PipelinesLive.NameHints`), likewise
+  empty without one. A step editor reports
+  a change with `notify_step_settings_changed/2`, which hands this editor
+  `{:step_settings_changed, index, settings}` through `send_update/2`: one
+  message, so it is handled before any event the page sends after it.
+  A step's header names its position, its step id (typed, or the one save
+  gives it) and its plugin, and, when its settings carry a `direction`
+  (Rewrite, Transform), that side as a badge. Under it, collapsed behind an
+  "Id & description" toggle (`step_meta/1`: client-side, shown on its own
+  while a field has an error or focus), the step's Id field, its step id
+  (`Pipelines.Step`): a step added from
+  the picker gets its default step id (`<plugin>-<n>`) at once; a stored
+  step shows its stored one. A cleared field shows as placeholder the step
+  id save will give the step (`Step.assign_ids/2`, the rule the resource
+  applies), and a step id that is not a slug or that another step has is
+  flagged under the field as it is typed. Under the Id, the step's
+  optional Description, checked as it is typed too. Each change
+  (`set_step_id`, `set_step_description`) keeps the typed value on the
+  step; the preview shows each step's description under it.
+
+  A stored step whose plugin is not licensed is shown read-only with a note
+  and can be removed, never edited; one whose plugin is not installed
+  likewise. Save writes `steps`; a refusal the resource names by position
+  (`Pipelines.Changes.ValidateSteps`, "step N: …") is shown at that step.
+
+  The Linked Exchange box sets the pipeline's `source_exchange_id`, as the
+  Mock/Spy editor's box sets a test's: a pasted id (Update) that names an
+  exchange the user can read in the tenant, the pipeline's last match (Link
+  to last match), or none (Clear). Enter in the id box links it as Update
+  does: the input belongs to a form of its own, so Enter does not submit
+  (save) the pipeline form. It changes the editor's state at once
+  and is written on save (`Pipelines.Changes.ValidateSourceExchange` checks
+  it again there, and `Changes.SnapshotLinkedExchange` copies the exchange
+  into `linked_exchange_snapshot`).
+
+  The preview (`PreviewPanel`) sits beside the form and runs against the
+  linked exchange or the pipeline's last match (`PipelinesLive.LastMatch`),
+  whichever the selector above it names (`preview` in the URL, given as the
+  `preview_choice` assign: "source" or "last"); without a choice, or with one
+  that is not available, the linked exchange when there is one, else the
+  last match. The last match is read once, when the editor connects, and
+  kept until Refresh with "Last match" selected, so the preview does not
+  move while the pipeline is edited. A pipeline with neither has no
+  preview; a new pipeline has no last match. The preview runs when the
+  editor opens and again after every change to the fields, the conditions
+  or the steps; the exchange is read on the first run and kept, and Refresh
+  reads it again. Once the saved linked exchange is no longer stored, the
+  preview runs against the pipeline's copy of it (`linked_exchange_snapshot`,
+  `Testing.ExchangeSnapshot.as_exchange/2`), and the selector and panel say
+  so. The exchange it runs against also gives the step editors
+  their `json_paths` and `name_hints` and a new Rewrite or Transform step
+  its default side. Whether the preview is shown is sent to the page as
+  `{:pipeline_editor_preview_shown, boolean}` (it widens the modal), a
+  choice in the selector as `{:pipeline_editor_preview, choice}`.
+
+  Under the header, a saved pipeline shows its linked exchange and its last
+  match in the last hour (`PipelinesLive.ActivityLinks`).
+
+  Save builds the update from the pipeline as the page handed it in
+  (`given_pipeline`), not from `@pipeline`: label and condition edits are
+  made on `@pipeline` in place, and a changeset whose data already holds
+  the new values sees no change to write.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Ash.Query
+  require Logger
+
+  alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.JsonPaths
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.Testing.ExchangeSnapshot
+  alias ReactiveProxyWeb.Components.ProxyUserCondition
+  alias ReactiveProxyWeb.PipelinesLive.LastMatch
+  alias ReactiveProxyWeb.PipelinesLive.NameHints
+  alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
+  alias ReactiveProxyWeb.PipelineWriteAccess
+
+  # What a read-only editor still answers: the history panel and the
+  # preview are reads (the preview sends and writes nothing).
+  @read_only_events ~w(toggle_history run_preview set_preview_source)
+
+  @no_json_paths %{request: [], response: []}
+
+  @doc """
+  Called by a step editor (a plugin's LiveComponent) with the step's new
+  settings. `assigns` are the step editor's own: `notify` names this editor
+  and `index` the step.
+  """
+  @spec notify_step_settings_changed(map(), map()) :: :ok
+  def notify_step_settings_changed(%{notify: notify, index: index}, settings)
+      when is_map(settings) do
+    send_update(notify, %{step_settings_changed: {index, settings}})
+    :ok
+  end
+
+  # Convert list to map for UI editing
+  defp list_to_map_for_ui(nil), do: %{}
+  defp list_to_map_for_ui([]), do: %{}
+
+  defp list_to_map_for_ui(list) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.into(%{}, fn {item, idx} -> {"item_#{idx}", item} end)
+  end
+
+  defp list_to_map_for_ui(map) when is_map(map), do: map
+
+  # A step editor's change (`notify_step_settings_changed/2`). An index the
+  # list no longer has (the step was removed in between) changes nothing.
+  @impl true
+  def update(%{step_settings_changed: {index, settings}}, socket) do
+    steps = socket.assigns.steps
+
+    cond do
+      socket.assigns.read_only ->
+        Logger.warning("PipelinesLive.Editor ignored a step change: the editor is read-only")
+        {:ok, socket}
+
+      index in 0..(length(steps) - 1)//1 ->
+        steps = List.update_at(steps, index, &Map.put(&1, :settings, settings))
+        {:ok, socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+
+      true ->
+        Logger.warning("PipelinesLive.Editor ignored a change to step #{index}: no such step")
+        {:ok, socket}
+    end
+  end
+
+  # The page rendered the editor again with the pipeline it opened on (a
+  # patch that changed `preview_choice`): the unsaved edits stay, only the other
+  # assigns and the preview's exchange follow.
+  def update(%{pipeline: given} = assigns, %{assigns: %{given_pipeline: given}} = socket) do
+    {:ok,
+     socket
+     |> assign(Map.delete(assigns, :pipeline))
+     |> assign_preview_target()
+     |> refresh_preview()}
+  end
+
+  def update(%{pipeline: given} = assigns, socket) do
+    pipeline = given
+
+    pipeline = %{
+      pipeline
+      | conditions: list_to_map_for_ui(pipeline.conditions),
+        labels: pipeline.labels || %{}
+    }
+
+    changeset = build_changeset(pipeline)
+    socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
+
+    socket =
+      socket
+      |> assign(assigns)
+      |> assign_new(:read_only, fn -> false end)
+      |> assign(:pipeline, pipeline)
+      |> assign(:steps, editor_steps(pipeline.steps))
+      |> assign(:step_errors, %{})
+      |> assign(:form, to_form(changeset))
+      |> assign(:form_params, %{})
+      |> assign(:form_error, nil)
+      |> assign(:condition_types, condition_types())
+      |> assign_new(:proxy_user_options, fn ->
+        ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      end)
+      |> assign_new(:show_history, fn -> false end)
+      |> assign(:given_pipeline, given)
+      |> assign(:linked_exchange_id, Map.get(pipeline, :source_exchange_id))
+      |> assign(:exchange_id_input, "")
+      |> assign_new(:preview_choice, fn -> nil end)
+      |> assign_last_match()
+      |> assign_preview_target()
+      |> assign(:new_label_key, "")
+      |> assign(:new_label_value, "")
+      # Read on every update: the note under the conditions follows the
+      # tenant setting, and both reads are settings-cache lookups.
+      |> assign(:body_matching_enabled, Settings.body_matching_enabled?(socket_tenant_id))
+      |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(socket_tenant_id))
+      |> refresh_preview()
+
+    {:ok, socket}
+  end
+
+  # The pipeline's last match, read once when the editor connects (a saved
+  # pipeline only) and kept until Refresh re-reads it.
+  defp assign_last_match(socket) do
+    pipeline_id = socket.assigns.pipeline.id
+
+    cond do
+      Map.has_key?(socket.assigns, :last_match) -> socket
+      is_nil(pipeline_id) or not connected?(socket) -> assign(socket, :last_match, nil)
+      true -> assign(socket, :last_match, fetch_last_match(socket))
+    end
+  end
+
+  defp fetch_last_match(socket) do
+    %{pipeline: pipeline, current_user: user, tenant_id: tenant_id} = socket.assigns
+    LastMatch.fetch(pipeline.id, user, tenant_id)
+  end
+
+  # What the preview selector offers, in order: the linked exchange, then
+  # the last match when it ran on a recorded exchange. Each with its time,
+  # the linked exchange's from its UUIDv7 id.
+  defp preview_options(assigns) do
+    linked =
+      case assigns.linked_exchange_id do
+        nil -> []
+        id -> [%{kind: :source, exchange_id: id, at: exchange_time(id)}]
+      end
+
+    last =
+      case assigns.last_match do
+        {:ok, %{exchange_id: id, at: at}} when is_binary(id) ->
+          [%{kind: :last, exchange_id: id, at: at}]
+
+        _ ->
+          []
+      end
+
+    linked ++ last
+  end
+
+  defp exchange_time(exchange_id) do
+    case UUIDv7.to_datetime(exchange_id) do
+      {:ok, at} ->
+        at
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline preview: no time in exchange id #{exchange_id}: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  # The option the preview runs against: the one `preview_choice` names when it is
+  # offered, else the first offered (the linked exchange before the last
+  # match), else none.
+  defp chosen_option(options, requested) do
+    kind =
+      case requested do
+        "source" -> :source
+        "last" -> :last
+        _ -> nil
+      end
+
+    Enum.find(options, &(&1.kind == kind)) || List.first(options)
+  end
+
+  # Settles which exchange the preview runs against. The exchange is read
+  # once per editor session (`:preview_exchange`, nil until the first run
+  # reads it) and kept; it is read again only for another exchange or on
+  # Refresh. The page hears whether a preview is shown when that changes.
+  defp assign_preview_target(socket) do
+    options = preview_options(socket.assigns)
+    chosen = chosen_option(options, socket.assigns.preview_choice)
+    exchange_id = chosen && chosen.exchange_id
+
+    socket =
+      socket
+      |> assign(:preview_options, options)
+      |> assign(:preview_kind, chosen && chosen.kind)
+
+    socket =
+      if Map.has_key?(socket.assigns, :preview_exchange_id) and
+           socket.assigns.preview_exchange_id == exchange_id do
+        socket
+      else
+        reset_preview_exchange(socket, exchange_id)
+      end
+
+    shown? = not is_nil(exchange_id)
+
+    if Map.get(socket.assigns, :preview_shown_sent) != shown? and connected?(socket) do
+      send(self(), {:pipeline_editor_preview_shown, shown?})
+    end
+
+    assign(socket, :preview_shown_sent, shown?)
+  end
+
+  defp reset_preview_exchange(socket, exchange_id) do
+    socket
+    |> assign(:preview_exchange_id, exchange_id)
+    |> assign(:preview_exchange, nil)
+    |> assign(:preview_copy_at, nil)
+    |> assign(:preview, nil)
+    |> assign(:json_paths, @no_json_paths)
+    |> assign(:name_hints, NameHints.none())
+  end
+
+  # The JSON paths of the exchange's two bodies, offered as completions by
+  # the step editors. Only a body stored inline as text is read; the paths
+  # are key names and array positions, never values.
+  defp json_paths({:ok, exchange}) do
+    %{
+      request: JsonPaths.paths(Map.get(exchange, :request_text_body)),
+      response: JsonPaths.paths(Map.get(exchange, :response_text_body))
+    }
+  end
+
+  defp json_paths(_state), do: @no_json_paths
+
+  # The steps as the editor holds them: each with a key that stays with the
+  # step when it moves, so its editor keeps its LiveComponent id.
+  defp editor_steps(steps) when is_list(steps) do
+    Enum.flat_map(steps, fn step ->
+      case Pipelines.Step.normalize(step) do
+        {:ok, %{"plugin" => plugin, "settings" => settings} = normalized} ->
+          [
+            plugin
+            |> new_step(settings, stored_text(normalized, "id"))
+            |> Map.put(:description, stored_text(normalized, "description"))
+            |> Map.put(:stored, stored_skipped(plugin, settings))
+          ]
+
+        :error ->
+          Logger.warning(
+            "PipelinesLive.Editor dropped a stored step it cannot read: #{inspect(step)}"
+          )
+
+          []
+      end
+    end)
+  end
+
+  defp editor_steps(_steps), do: []
+
+  # A stored step is loaded leniently for traffic (`ReactiveProxy.Plugin`'s
+  # `load/1`): the entries its plugin cannot use are skipped. Kept with the
+  # settings they were worked out for, so the note goes once the step is
+  # edited.
+  defp stored_skipped(plugin_id, settings) do
+    skipped =
+      with {:ok, plugin} <- Plugins.fetch(plugin_id),
+           {:ok, _opts, skipped} <- plugin.load(settings) do
+        skipped
+      else
+        _unavailable_or_unusable -> []
+      end
+
+    %{settings: settings, skipped: skipped}
+  end
+
+  defp step_skipped(%{stored: %{settings: settings, skipped: skipped}, settings: settings}),
+    do: skipped
+
+  defp step_skipped(_step), do: []
+
+  # The settings a step added from the picker starts with. Rewrite and
+  # Transform need a direction. Rewrite starts on the request; Transform on
+  # the response when the exchange the pipeline was made from sent an empty
+  # request body (a GET), and on the request otherwise.
+  defp initial_settings("rewrite", _exchange),
+    do: %{"direction" => "request", "rewrites" => []}
+
+  defp initial_settings("transform", exchange),
+    do: %{"direction" => transform_direction(exchange), "actions" => []}
+
+  defp initial_settings(_id, _exchange), do: %{}
+
+  defp transform_direction({:ok, exchange}) do
+    empty? =
+      (Map.get(exchange, :request_body_size) || 0) == 0 and
+        Map.get(exchange, :request_text_body) in [nil, ""]
+
+    if empty?, do: "response", else: "request"
+  end
+
+  defp transform_direction(_no_exchange), do: "request"
+
+  defp new_step(plugin, settings, step_id),
+    do: %{
+      key: "s#{System.unique_integer([:positive])}",
+      plugin: plugin,
+      settings: settings,
+      step_id: step_id,
+      description: ""
+    }
+
+  # A stored step id or description as its field shows it: "" for none (a
+  # step stored before steps had ids then shows the id save gives it as
+  # its placeholder), a value that is not a string as text.
+  defp stored_text(step, key) do
+    case Map.fetch(step, key) do
+      {:ok, text} when is_binary(text) -> text
+      {:ok, other} -> inspect(other)
+      :error -> ""
+    end
+  end
+
+  # The step id each step has, or will get on save: the typed one, else the
+  # one `Step.assign_ids/2` gives it from the pipeline's stored steps, as
+  # the resource does.
+  defp effective_ids(steps, stored) do
+    steps
+    |> stored_steps()
+    |> Pipelines.Step.assign_ids(stored_step_list(stored))
+    |> Enum.map(&Pipelines.Step.id/1)
+  end
+
+  # The steps as save writes them: a step with a blank Id field gets the
+  # step id its placeholder shows, so a step stored before steps had ids
+  # gets one at the next save even when nothing else changed.
+  defp steps_with_ids(steps, stored),
+    do: Pipelines.Step.assign_ids(stored_steps(steps), stored_step_list(stored))
+
+  defp stored_step_list(steps) when is_list(steps) do
+    Enum.flat_map(steps, fn step ->
+      case Pipelines.Step.normalize(step) do
+        {:ok, step} -> [step]
+        :error -> []
+      end
+    end)
+  end
+
+  defp stored_step_list(_steps), do: []
+
+  # The live check of each step's Id field, index => message: the format
+  # (`Step.id_error/1`), then a step id an earlier step has. A blank field
+  # gets a step id on save and is not flagged.
+  defp id_errors(steps) do
+    {errors, _seen} =
+      steps
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, %{}}, fn {step, index}, {errors, seen} ->
+        step_id = String.trim(step.step_id || "")
+
+        cond do
+          step_id == "" ->
+            {errors, seen}
+
+          message = Pipelines.Step.id_error(step_id) ->
+            {Map.put(errors, index, sentence(message)), seen}
+
+          earlier = Map.get(seen, step_id) ->
+            {Map.put(
+               errors,
+               index,
+               "Id #{inspect(step_id)} is already used by step #{earlier}"
+             ), seen}
+
+          true ->
+            {errors, Map.put(seen, step_id, index + 1)}
+        end
+      end)
+
+    errors
+  end
+
+  # The live check of each step's Description field, index => message
+  # (`Step.description_error/1` on the description as it is stored).
+  defp description_errors(steps) do
+    steps
+    |> Enum.with_index()
+    |> Enum.reduce(%{}, fn {step, index}, errors ->
+      with {:ok, %{"description" => description}} <-
+             Pipelines.Step.normalize(%{
+               "plugin" => "-",
+               "description" => Map.get(step, :description)
+             }),
+           message when is_binary(message) <- Pipelines.Step.description_error(description) do
+        Map.put(errors, index, sentence(message))
+      else
+        _valid_or_blank -> errors
+      end
+    end)
+  end
+
+  # The description of each step by its effective step id, for the
+  # preview's step lists (`PipelineExecutionComponents.step_outcomes/1`).
+  defp step_descriptions(steps, stored) do
+    steps
+    |> steps_with_ids(stored)
+    |> Enum.reduce(%{}, fn step, acc ->
+      case {Pipelines.Step.id(step), Pipelines.Step.description(step)} do
+        {step_id, description} when is_binary(step_id) and is_binary(description) ->
+          Map.put_new(acc, step_id, description)
+
+        _without ->
+          acc
+      end
+    end)
+  end
+
+  # A read-only editor (the member may not write pipelines) renders its fields
+  # disabled and has no Save, so none of the editing events can come from the
+  # page itself. One pushed by hand changes nothing, not even the form state.
+  @impl true
+  def handle_event(event, _params, %{assigns: %{read_only: true}} = socket)
+      when event not in @read_only_events do
+    {:noreply, refuse_write(socket, event, read_only_access(socket))}
+  end
+
+  def handle_event("update_new_label", %{"field" => "key", "value" => value}, socket) do
+    {:noreply, assign(socket, :new_label_key, value)}
+  end
+
+  def handle_event("update_new_label", %{"field" => "value", "value" => value}, socket) do
+    {:noreply, assign(socket, :new_label_value, value)}
+  end
+
+  def handle_event("add_label", params, socket) do
+    # Accept both the phx-click path (values tracked in assigns via
+    # update_new_label) and a legacy form-submit payload, if any.
+    key = params["key"] || socket.assigns.new_label_key || ""
+    value = params["value"] || socket.assigns.new_label_value || ""
+    trimmed_key = String.trim(key)
+
+    if trimmed_key == "" do
+      {:noreply, socket}
+    else
+      pipeline = socket.assigns.pipeline
+      updated_labels = Map.put(pipeline.labels || %{}, trimmed_key, value)
+      updated_pipeline = Map.put(pipeline, :labels, updated_labels)
+
+      {:noreply,
+       socket
+       |> assign(:pipeline, updated_pipeline)
+       |> assign(:new_label_key, "")
+       |> assign(:new_label_value, "")}
+    end
+  end
+
+  def handle_event("remove_label", %{"key" => key}, socket) do
+    pipeline = socket.assigns.pipeline
+    updated_labels = Map.delete(pipeline.labels || %{}, key)
+    updated_pipeline = Map.put(pipeline, :labels, updated_labels)
+
+    {:noreply, assign(socket, :pipeline, updated_pipeline)}
+  end
+
+  def handle_event("update_label_value", %{"key" => key, "value" => value}, socket) do
+    pipeline = socket.assigns.pipeline
+    updated_labels = Map.put(pipeline.labels || %{}, key, value)
+    updated_pipeline = Map.put(pipeline, :labels, updated_labels)
+    {:noreply, assign(socket, :pipeline, updated_pipeline)}
+  end
+
+  @impl true
+  def handle_event("validate", %{"pipeline" => pipeline_params}, socket) do
+    # Merge the current conditions with params
+    pipeline = socket.assigns.pipeline
+
+    updated_params = Map.put(pipeline_params, "conditions", pipeline.conditions)
+
+    changeset =
+      pipeline
+      |> build_changeset(updated_params)
+      |> Map.put(:action, :validate)
+
+    # DON'T update the pipeline in the socket - this causes Ash to not see changes
+    # Only update the form to show validation errors. The typed params are
+    # kept so a condition or label edit rebuilds the form with them
+    # (`rebuild_form/2`) instead of the values the editor opened with.
+    {:noreply,
+     socket
+     |> assign(:form, to_form(changeset))
+     |> assign(:form_params, Map.delete(pipeline_params, "conditions"))
+     |> refresh_preview()}
+  end
+
+  # Fallback for validate events that don't have pipeline params
+  # (e.g., when a condition dropdown changes)
+  def handle_event("validate", _params, socket) do
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("save", %{"pipeline" => pipeline_params} = params, socket) do
+    # The role is read again: the editor can have been open since before the
+    # user's role changed.
+    case PipelineWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
+      :granted ->
+        # Include the current conditions and steps from the component state
+        pipeline = socket.assigns.pipeline
+
+        # A step id or description typed just before Save may not have
+        # arrived as its own change yet; the submitted form carries it.
+        steps =
+          socket.assigns.steps
+          |> with_typed(:step_id, submitted(params, "step_id"))
+          |> with_typed(:description, submitted(params, "step_description"))
+
+        complete_params =
+          pipeline_params
+          |> Map.put("conditions", pipeline.conditions)
+          |> Map.put("steps", steps_with_ids(steps, pipeline.steps))
+          |> Map.put("labels", pipeline.labels || %{})
+
+        save_pipeline(assign(socket, :steps, steps), pipeline.id, complete_params)
+
+      access ->
+        {:noreply, refuse_write(socket, "save", access)}
+    end
+  end
+
+  # The Add step picker. Only an installed plugin this installation may use
+  # is added: the picker offers no other, so anything else came from outside
+  # the page.
+  @impl true
+  def handle_event("add_step", %{"step_plugin" => id}, socket) when id not in ["", nil] do
+    case Plugins.fetch(id) do
+      {:ok, plugin} ->
+        if Plugins.licensed?(plugin) do
+          %{steps: steps, pipeline: pipeline} = socket.assigns
+          taken = steps |> effective_ids(Map.get(pipeline, :steps)) |> Enum.reject(&is_nil/1)
+          step_id = Pipelines.Step.default_id(id, taken)
+
+          steps =
+            steps ++
+              [new_step(id, initial_settings(id, socket.assigns.preview_exchange), step_id)]
+
+          {:noreply,
+           socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+        else
+          Logger.warning("PipelinesLive.Editor refused to add a #{id} step: not licensed")
+          {:noreply, socket}
+        end
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor refused to add a step: no plugin #{inspect(id)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_step", _params, socket), do: {:noreply, socket}
+
+  # A step's Id or Description field: the form's change, `_target` naming
+  # the field (`step_id[<step key>]`, `step_description[<step key>]`). Kept
+  # as typed; save trims it.
+  def handle_event("set_step_id", params, socket),
+    do: set_step_field(socket, params, "step_id", :step_id)
+
+  def handle_event("set_step_description", params, socket),
+    do: set_step_field(socket, params, "step_description", :description)
+
+  def handle_event("move_step", %{"index" => index, "direction" => direction}, socket) do
+    steps = socket.assigns.steps
+
+    with {from, ""} <- Integer.parse(to_string(index)),
+         to = if(direction == "up", do: from - 1, else: from + 1),
+         true <- direction in ["up", "down"],
+         true <- from in 0..(length(steps) - 1)//1 and to in 0..(length(steps) - 1)//1 do
+      step = Enum.at(steps, from)
+      steps = steps |> List.delete_at(from) |> List.insert_at(to, step)
+
+      {:noreply,
+       socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+    else
+      _ ->
+        Logger.warning("PipelinesLive.Editor ignored move_step #{index} #{direction}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_step", %{"index" => index}, socket) do
+    steps = socket.assigns.steps
+
+    case Integer.parse(to_string(index)) do
+      {at, ""} when at >= 0 and at < length(steps) ->
+        {:noreply,
+         socket
+         |> assign(:steps, List.delete_at(steps, at))
+         |> assign(:step_errors, %{})
+         |> refresh_preview()}
+
+      _ ->
+        Logger.warning("PipelinesLive.Editor ignored remove_step #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_event("add_condition", %{"condition_type" => condition_type}, socket)
+      when condition_type != "" do
+    pipeline = socket.assigns.pipeline
+
+    # Handle both list and map formats
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    new_condition = default_condition(condition_type)
+
+    new_key = "cond_#{System.unique_integer([:positive])}"
+    new_conditions = Map.put(conditions, new_key, new_condition)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(:pipeline, updated_pipeline)
+     |> assign(:form, to_form(changeset))
+     |> refresh_preview()}
+  end
+
+  @impl true
+  def handle_event("add_condition", _params, socket) do
+    # Ignore when no selection
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_event("remove_condition", %{"key" => key}, socket) do
+    pipeline = socket.assigns.pipeline
+
+    # Handle both list and map formats
+    conditions =
+      case Map.get(pipeline, :conditions) do
+        nil ->
+          %{}
+
+        [] ->
+          %{}
+
+        list when is_list(list) ->
+          list
+          |> Enum.with_index()
+          |> Enum.into(%{}, fn {item, idx} -> {"cond_#{idx}", item} end)
+
+        map when is_map(map) ->
+          map
+      end
+
+    new_conditions = Map.delete(conditions, key)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+     |> refresh_preview()}
+  end
+
+  # The proxy user select names itself after its condition: a change event
+  # carries the input's own name and value, not its phx-value-* attributes.
+  @impl true
+  def handle_event("update_condition", %{"proxy_user_condition" => _} = params, socket) do
+    {key, value} = ProxyUserCondition.changed(params)
+
+    handle_event(
+      "update_condition",
+      %{"key" => key, "field" => "value", "value" => value},
+      socket
+    )
+  end
+
+  @impl true
+  def handle_event(
+        "update_condition",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
+    pipeline = socket.assigns.pipeline
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+     |> refresh_preview()}
+  end
+
+  @impl true
+  def handle_event(
+        "update_condition_form",
+        %{"key" => key, "field" => field, "value" => value},
+        socket
+      ) do
+    pipeline = socket.assigns.pipeline
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+     |> refresh_preview()}
+  end
+
+  @impl true
+  def handle_event(
+        "update_condition",
+        %{"key" => key, "field" => field} = params,
+        socket
+      )
+      when not is_map_key(params, "value") do
+    # Handle select dropdown change events which send the value differently
+    # The value comes directly in params with the name attribute as key
+    value = Map.get(params, "operator") || ""
+
+    pipeline = socket.assigns.pipeline
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    # Update the specific field of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put(field, value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+     |> refresh_preview()}
+  end
+
+  @impl true
+  def handle_event("update_condition_operator", params, socket) do
+    case extract_operator_key_value(params) do
+      {nil, _} ->
+        {:noreply, socket}
+
+      {_, nil} ->
+        {:noreply, socket}
+
+      {key, value} ->
+        updated_pipeline = update_condition_operator(socket.assigns.pipeline, key, value)
+        changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+        {:noreply,
+         socket
+         |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+         |> refresh_preview()}
+    end
+  end
+
+  @impl true
+  def handle_event("update_condition_method", %{"key" => key, "value" => method_value}, socket) do
+    pipeline = socket.assigns.pipeline
+
+    # Get current conditions as a map
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    # Update the method value of the condition
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put("value", method_value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+
+    updated_pipeline = Map.put(pipeline, :conditions, new_conditions)
+    changeset = build_changeset(updated_pipeline, socket.assigns.form_params)
+
+    {:noreply,
+     socket
+     |> assign(form: to_form(changeset), pipeline: updated_pipeline)
+     |> refresh_preview()}
+  end
+
+  @impl true
+  def handle_event("update_condition", params, socket) do
+    # Fallback handler for unmatched update_condition events
+    require Logger
+    Logger.debug("Ignoring update_condition event: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_history", _params, socket) do
+    {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
+  end
+
+  # Refresh: reads the exchange again (it may have been deleted since the
+  # editor opened) and re-runs the preview. With "Last match" selected it
+  # first looks for the last match again, so the preview moves to a newer
+  # one.
+  def handle_event("run_preview", _params, socket) do
+    case socket.assigns.preview_kind do
+      nil ->
+        Logger.warning("PipelinesLive.Editor ignored run_preview: no exchange to preview against")
+        {:noreply, socket}
+
+      kind ->
+        socket =
+          if kind == :last,
+            do: assign(socket, :last_match, fetch_last_match(socket)),
+            else: socket
+
+        {:noreply,
+         socket
+         |> assign_preview_target()
+         |> assign(:preview_exchange, nil)
+         |> refresh_preview()}
+    end
+  end
+
+  # The preview selector. The choice goes into the URL through the page,
+  # which hands it back as `preview_choice`.
+  def handle_event("set_preview_source", %{"source" => choice}, socket)
+      when choice in ["source", "last"] do
+    send(self(), {:pipeline_editor_preview, choice})
+    {:noreply, socket}
+  end
+
+  def handle_event("set_preview_source", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored a preview choice: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # The Linked Exchange box, as the Mock/Spy editor's: the pasted id, then
+  # Update links it once it names an exchange the user can read in the
+  # tenant; Clear removes the link. Both change the editor's state; Save
+  # writes it.
+  def handle_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
+    {:noreply, assign(socket, :exchange_id_input, exchange_id)}
+  end
+
+  # Update, or Enter in the box (its own form's submit, which carries the
+  # input's value).
+  def handle_event("update_exchange_link", params, socket) do
+    typed = Map.get(params, "exchange_id", socket.assigns.exchange_id_input)
+
+    case String.trim(typed || "") do
+      "" -> {:noreply, socket}
+      exchange_id -> {:noreply, link_exchange(socket, exchange_id)}
+    end
+  end
+
+  def handle_event("link_last_match", _params, socket) do
+    case socket.assigns.last_match do
+      {:ok, %{exchange_id: exchange_id}} when is_binary(exchange_id) ->
+        {:noreply, link_exchange(socket, exchange_id)}
+
+      other ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored link_last_match: no last match (#{inspect(other)})"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("clear_exchange_link", _params, socket) do
+    Logger.info("PipelinesLive.Editor cleared the linked exchange of #{pipeline_label(socket)}")
+
+    {:noreply,
+     socket
+     |> assign(:linked_exchange_id, nil)
+     |> assign_preview_target()
+     |> refresh_preview()}
+  end
+
+  defp link_exchange(socket, exchange_id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with {:ok, uuid} <- cast_exchange_id(exchange_id),
+         {:ok, _exchange} <- readable_exchange(uuid, user, tenant_id) do
+      Logger.info("PipelinesLive.Editor linked #{pipeline_label(socket)} to exchange #{uuid}")
+
+      socket
+      |> assign(:linked_exchange_id, uuid)
+      |> assign(:exchange_id_input, "")
+      |> assign_preview_target()
+      |> refresh_preview()
+    else
+      {:error, message} ->
+        push_event(socket, "notification", %{type: "error", message: message})
+    end
+  end
+
+  defp cast_exchange_id(exchange_id) do
+    case Ecto.UUID.cast(exchange_id) do
+      {:ok, uuid} ->
+        {:ok, uuid}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor: #{inspect(exchange_id)} is not an exchange id")
+        {:error, "#{exchange_id} is not an exchange id"}
+    end
+  end
+
+  defp readable_exchange(uuid, user, tenant_id) do
+    case Ash.get(HttpExchange, uuid, actor: user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        Logger.warning(
+          "PipelinesLive.Editor: exchange #{uuid} not found or not readable in tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "No exchange with id #{uuid} is recorded for this tenant"}
+    end
+  end
+
+  defp pipeline_label(socket), do: "pipeline #{socket.assigns.pipeline.id || "(new)"}"
+
+  # Re-runs the preview against the editor's current state, saved or not:
+  # on open and after every change to the fields, the conditions or the
+  # steps. The exchange is read on the first run only (`:preview_exchange`)
+  # and kept until another is chosen or Refresh; the result is masked on
+  # every run. Without an exchange to run against there is no preview.
+  defp refresh_preview(socket) do
+    case socket.assigns.preview_exchange_id do
+      nil ->
+        socket
+
+      exchange_id ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+        socket =
+          case socket.assigns.preview_exchange do
+            nil ->
+              {exchange, copy_at} = load_preview_exchange(socket, exchange_id)
+
+              socket
+              |> assign(:preview_exchange, exchange)
+              |> assign(:preview_copy_at, copy_at)
+              |> assign(:json_paths, json_paths(exchange))
+              |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
+
+            _loaded ->
+              socket
+          end
+
+        exchange = socket.assigns.preview_exchange
+        preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id)
+        assign(socket, :preview, preview)
+    end
+  end
+
+  # The exchange the preview runs against, and the time of the copy when it
+  # runs against the pipeline's copy of its linked exchange
+  # (`linked_exchange_snapshot`): the linked exchange as saved, once it is
+  # no longer stored. A link changed in the editor and not saved yet has no
+  # copy.
+  defp load_preview_exchange(socket, exchange_id) do
+    %{current_user: user, tenant_id: tenant_id, given_pipeline: given} = socket.assigns
+
+    case PreviewPanel.load_exchange(exchange_id, user, tenant_id) do
+      :gone ->
+        if socket.assigns.preview_kind == :source and not is_nil(Map.get(given, :id)) and
+             Map.get(given, :source_exchange_id) == exchange_id do
+          load_copy(given.id, exchange_id, user, tenant_id)
+        else
+          {:gone, nil}
+        end
+
+      state ->
+        {state, nil}
+    end
+  end
+
+  defp load_copy(pipeline_id, exchange_id, user, tenant_id) do
+    Pipelines.Pipeline
+    |> Ash.Query.filter(id == ^pipeline_id)
+    |> Ash.Query.select([:linked_exchange_snapshot, :linked_exchange_snapshot_at])
+    |> Ash.read_one(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok,
+       %{
+         linked_exchange_snapshot: %{"exchange_id" => ^exchange_id} = copy,
+         linked_exchange_snapshot_at: at
+       }} ->
+        Logger.info(
+          "Pipeline preview: exchange #{exchange_id} is gone; pipeline #{pipeline_id} " <>
+            "previews against its copy from #{inspect(at)}"
+        )
+
+        {{:ok, ExchangeSnapshot.as_exchange(copy, tenant_id)}, at}
+
+      {:ok, _no_copy} ->
+        {:gone, nil}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline preview: failed to read pipeline #{pipeline_id}'s copy of exchange " <>
+            "#{exchange_id}: #{inspect(error)}"
+        )
+
+        {:gone, nil}
+    end
+  end
+
+  # The pipeline `Preview.run/3` takes, from the editor's current state:
+  # the host pattern and name as the form holds them (the last change
+  # event), the conditions converted to the stored list as save converts
+  # them, and the steps in their stored form.
+  defp preview_pipeline(socket) do
+    %{pipeline: pipeline, form: form, steps: steps, tenant_id: tenant_id} = socket.assigns
+    params = prepare_params(%{"conditions" => pipeline.conditions}, tenant_id)
+
+    %{
+      id: pipeline.id,
+      name: Ecto.Changeset.get_field(form.source, :name),
+      tenant_id: tenant_id,
+      host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
+      conditions: params["conditions"],
+      steps: steps_with_ids(steps, pipeline.steps)
+    }
+  end
+
+  # Why the editor is read-only, for the message: "not a tenant admin" and
+  # "could not be determined" must not read the same.
+  defp read_only_access(socket) do
+    case PipelineWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
+      :unknown -> :unknown
+      _ -> :denied
+    end
+  end
+
+  # Logs the refusal and hands the message to the page, which owns the
+  # notification.
+  defp refuse_write(socket, event, access) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    PipelineWriteAccess.log_refusal("PipelinesLive.Editor #{event}", user, tenant_id, access)
+    message = PipelineWriteAccess.refusal_message(access, "change pipelines")
+    send(self(), {:pipeline_write_refused, message})
+    assign(socket, :form_error, message)
+  end
+
+  # The change event carries every `operator_<key>` select of the form (path
+  # and body conditions both have one), so `_target` names the one that
+  # changed; the first `operator_` key is the fallback when it is absent.
+  defp extract_operator_key_value(%{"_target" => ["operator_" <> _ = field_name]} = params)
+       when is_map_key(params, field_name) do
+    {String.replace_prefix(field_name, "operator_", ""), Map.fetch!(params, field_name)}
+  end
+
+  defp extract_operator_key_value(params) do
+    case Enum.find(params, fn {k, _v} -> String.starts_with?(k, "operator_") end) do
+      {field_name, val} ->
+        key = String.replace_prefix(field_name, "operator_", "")
+        {key, val}
+
+      nil ->
+        {nil, nil}
+    end
+  end
+
+  defp update_condition_operator(pipeline, key, value) do
+    conditions = list_to_map_for_ui(Map.get(pipeline, :conditions))
+
+    updated_condition =
+      Map.get(conditions, key, %{})
+      |> Map.put("operator", value)
+
+    new_conditions = Map.put(conditions, key, updated_condition)
+    Map.put(pipeline, :conditions, new_conditions)
+  end
+
+  defp save_pipeline(socket, nil, pipeline_params) do
+    params = prepare_params(pipeline_params, socket.assigns.tenant_id)
+
+    result =
+      ReactiveProxy.Pipelines.Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: params["tenant_id"],
+          name: params["name"],
+          host_pattern: params["host_pattern"],
+          description: params["description"],
+          priority: params["priority"],
+          enabled: params["enabled"],
+          continue: params["continue"],
+          conditions: params["conditions"] || [],
+          steps: params["steps"] || [],
+          labels: params["labels"] || %{},
+          # The Linked Exchange box (a seed from an exchange starts
+          # linked to it), never from the form.
+          source_exchange_id: socket.assigns.linked_exchange_id
+        },
+        actor: socket.assigns.current_user
+      )
+      |> Ash.create()
+
+    case result do
+      {:ok, _pipeline} ->
+        # Clear the pipelines cache for this tenant so changes are reflected immediately
+        Pipelines.clear_cache(params["tenant_id"])
+        send(self(), {:pipeline_saved, :created})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
+        {:noreply, assign_save_error(socket, error)}
+    end
+  end
+
+  defp save_pipeline(socket, _id, pipeline_params) do
+    params = prepare_params(pipeline_params, socket.assigns.tenant_id)
+
+    update_attrs = %{
+      name: params["name"],
+      host_pattern: params["host_pattern"],
+      description: params["description"],
+      priority: params["priority"],
+      enabled: params["enabled"],
+      continue: params["continue"],
+      conditions: params["conditions"] || [],
+      steps: params["steps"] || [],
+      labels: params["labels"] || %{},
+      # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
+      source_exchange_id: socket.assigns.linked_exchange_id
+    }
+
+    # The changeset starts from the pipeline as the page handed it in, not
+    # from `@pipeline`: label and condition edits are made on `@pipeline`
+    # in place, and Ash writes only what differs from the changeset's data,
+    # so an edited `@pipeline` would make those edits look like no change.
+    result =
+      socket.assigns.given_pipeline
+      |> Ash.Changeset.for_update(:update, update_attrs, actor: socket.assigns.current_user)
+      |> Ash.update()
+
+    case result do
+      {:ok, _updated_pipeline} ->
+        # Clear the pipelines cache for this tenant so changes are reflected immediately
+        Pipelines.clear_cache(params["tenant_id"])
+        send(self(), {:pipeline_saved, :updated})
+        {:noreply, socket}
+
+      {:error, error} ->
+        Logger.error("Failed to update pipeline: #{inspect(error)}")
+        {:noreply, assign_save_error(socket, error)}
+    end
+  end
+
+  # The steps in their stored form, in list order. A blank step id or
+  # description is left out: the resource gives the step its id.
+  defp stored_steps(steps) do
+    Enum.map(steps, fn step ->
+      %{"plugin" => step.plugin, "settings" => step.settings}
+      |> put_typed("id", Map.get(step, :step_id))
+      |> put_typed("description", Map.get(step, :description))
+    end)
+  end
+
+  defp put_typed(stored, key, value) do
+    case String.trim(value || "") do
+      "" -> stored
+      _text -> Map.put(stored, key, value)
+    end
+  end
+
+  defp set_step_field(socket, %{"_target" => [param, key]} = params, param, field) do
+    value = get_in(params, [param, key])
+
+    if is_binary(value) and Enum.any?(socket.assigns.steps, &(&1.key == key)) do
+      steps = with_typed(socket.assigns.steps, field, %{key => value})
+
+      {:noreply,
+       socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
+    else
+      Logger.warning("PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
+      {:noreply, socket}
+    end
+  end
+
+  defp set_step_field(socket, params, param, _field) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored a #{param} change: #{inspect(params["_target"])}"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The steps with `field` set to the values typed into their fields, by
+  # step key.
+  defp with_typed(steps, _field, values) when map_size(values) == 0, do: steps
+
+  defp with_typed(steps, field, values) do
+    Enum.map(steps, fn step ->
+      case Map.fetch(values, step.key) do
+        {:ok, value} when is_binary(value) -> Map.put(step, field, value)
+        _not_typed -> step
+      end
+    end)
+  end
+
+  # The fields `param` of a submitted form (`<param>[<step key>]`).
+  defp submitted(params, param) do
+    case Map.get(params, param) do
+      %{} = values -> values
+      _none -> %{}
+    end
+  end
+
+  # A refused save: a message that names a step ("step N: …", from
+  # `Changes.ValidateSteps`) goes to that step, everything else to the
+  # message above the form.
+  defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
+    {step_errors, other} =
+      Enum.reduce(errors, {%{}, []}, fn error, {by_step, rest} ->
+        case step_error(error) do
+          {index, message} -> {Map.update(by_step, index, [message], &(&1 ++ [message])), rest}
+          nil -> {by_step, rest ++ [error]}
+        end
+      end)
+
+    form_error =
+      cond do
+        other != [] -> format_error(%Ash.Error.Invalid{errors: other})
+        step_errors != %{} -> "The pipeline was not saved: a step needs attention."
+        true -> nil
+      end
+
+    socket
+    |> assign(:step_errors, step_errors)
+    |> assign(:form_error, form_error)
+  end
+
+  defp assign_save_error(socket, error) do
+    socket
+    |> assign(:step_errors, %{})
+    |> assign(:form_error, format_error(error))
+  end
+
+  defp step_error(%{field: :steps, message: message}) when is_binary(message) do
+    case Regex.run(~r/^step (\d+): (.*)$/s, message, capture: :all_but_first) do
+      [position, text] -> {String.to_integer(position) - 1, text}
+      nil -> nil
+    end
+  end
+
+  defp step_error(_error), do: nil
+
+  defp build_changeset(pipeline, params \\ %{}) do
+    # Simple changeset for form validation
+    types = %{
+      name: :string,
+      description: :string,
+      host_pattern: :string,
+      priority: :integer,
+      enabled: :boolean,
+      continue: :boolean,
+      conditions: :map
+    }
+
+    {pipeline, types}
+    |> Ecto.Changeset.cast(params, Map.keys(types))
+    |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
+    |> Ecto.Changeset.validate_number(:priority, greater_than: 0, less_than_or_equal_to: 1000)
+  end
+
+  defp prepare_params(params, tenant_id) do
+    # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
+    enabled_value = Map.get(params, "enabled") in ["on", "true", true]
+    continue_value = Map.get(params, "continue") in ["on", "true", true]
+
+    params
+    |> Map.put("tenant_id", tenant_id)
+    |> Map.put("enabled", enabled_value)
+    |> Map.put("continue", continue_value)
+    |> Map.update("priority", 100, fn p ->
+      case p do
+        p when is_binary(p) -> String.to_integer(p)
+        p when is_integer(p) -> p
+        _ -> 100
+      end
+    end)
+    |> Map.update("conditions", %{}, &convert_map_to_list/1)
+    |> Map.update("labels", %{}, &prepare_labels/1)
+  end
+
+  defp prepare_labels(labels) when is_map(labels) do
+    labels
+    |> Enum.reject(fn {key, _value} -> is_nil(key) or key == "" end)
+    |> Enum.map(fn {key, value} -> {to_string(key), to_string(value || "")} end)
+    |> Map.new()
+  end
+
+  defp prepare_labels(_), do: %{}
+
+  defp convert_map_to_list(value) when is_map(value) do
+    # Convert map to list of values for Ash
+    Map.values(value)
+  end
+
+  defp convert_map_to_list(value) when is_list(value), do: value
+
+  defp convert_map_to_list(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, parsed} when is_map(parsed) -> Map.values(parsed)
+      {:ok, parsed} when is_list(parsed) -> parsed
+      _ -> []
+    end
+  end
+
+  defp convert_map_to_list(_), do: []
+
+  defp format_error(%Ash.Error.Invalid{errors: errors}) do
+    Enum.map_join(errors, ", ", fn
+      %{field: field, message: message} when not is_nil(field) ->
+        "#{Phoenix.Naming.humanize(to_string(field))}: #{message}"
+
+      %{message: message} ->
+        message
+
+      error ->
+        inspect(error)
+    end)
+  end
+
+  defp format_error(error) when is_binary(error), do: error
+  defp format_error(error), do: inspect(error)
+
+  # The condition a new row of each type starts as.
+  defp default_condition("path"),
+    do: %{"type" => "path", "pattern" => "", "operator" => "equals"}
+
+  defp default_condition("method"),
+    do: %{"type" => "method", "value" => "GET"}
+
+  defp default_condition("protocol"),
+    do: %{"type" => "protocol", "value" => "https"}
+
+  # Presence checks: the single text input writes the name into
+  # "pattern"; a value can only be set through the API or import.
+  defp default_condition("headers"),
+    do: %{"type" => "headers", "pattern" => "", "operator" => "exists"}
+
+  defp default_condition("query"),
+    do: %{"type" => "query", "pattern" => "", "operator" => "exists"}
+
+  defp default_condition("port"),
+    do: %{"type" => "port", "value" => ""}
+
+  defp default_condition("client_ip"),
+    do: %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
+
+  defp default_condition("proxy_user"),
+    do: %{"type" => "proxy_user", "value" => ""}
+
+  # The body types take the shape the tests editor writes, which is the
+  # shape `Pipelines.Matcher` reads.
+  defp default_condition("request_body"),
+    do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
+
+  defp default_condition("request_body_json"),
+    do: %{"type" => "request_body_json", "json_path" => "", "expected_value" => ""}
+
+  defp default_condition("request_body_xml"),
+    do: %{"type" => "request_body_xml", "xpath" => "", "expected_value" => ""}
+
+  defp default_condition(type),
+    do: %{"type" => type, "value" => ""}
+
+  defp condition_types do
+    [
+      {"Path Pattern", "path"},
+      {"Method", "method"},
+      {"Protocol", "protocol"},
+      {"Headers", "headers"},
+      {"Query Parameters", "query"},
+      {"Port", "port"},
+      {"Client IP", "client_ip"},
+      {"Proxy User", "proxy_user"},
+      {"Request Body", "request_body"},
+      {"Request Body JSON", "request_body_json"},
+      {"Request Body XML", "request_body_xml"}
+    ]
+  end
+
+  # The label in the "Add condition..." picker: the three body types say what
+  # choosing them costs before they are chosen, as in the tests editor. The
+  # condition rows keep the plain label.
+  defp condition_picker_label(label, type) do
+    if Pipelines.Matcher.body_condition?(%{"type" => type}),
+      do: label <> " (holds the body in memory)",
+      else: label
+  end
+
+  # The field a JSON or XML body condition names its location in.
+  defp body_path_field("request_body_json"), do: "json_path"
+  defp body_path_field("request_body_xml"), do: "xpath"
+
+  # The cap as the note shows it: whole kilobytes when it is a multiple of
+  # 1024 (the default 65,536 reads "64 KB"), one decimal otherwise.
+  defp format_kb(bytes) when is_integer(bytes) and rem(bytes, 1024) == 0,
+    do: "#{div(bytes, 1024)} KB"
+
+  defp format_kb(bytes) when is_integer(bytes),
+    do: "#{:erlang.float_to_binary(bytes / 1024, decimals: 1)} KB"
+
+  @doc """
+  The one note under a pipeline's match conditions when the pipeline has a
+  body condition: that the condition never holds while the tenant has body
+  matching off, or what evaluating it costs while it is on. Renders nothing
+  without a body condition. The pipeline counterpart of
+  `ReactiveProxyWeb.TestsLive.Editor.body_matching_note/1`, whose wording is
+  about tests.
+  """
+  attr :conditions, :any, required: true
+  attr :enabled, :boolean, required: true
+  attr :max_bytes, :integer, required: true
+  attr :tenant_id, :string, default: nil
+
+  def pipeline_body_matching_note(assigns) do
+    conditions =
+      case assigns.conditions do
+        map when is_map(map) -> Map.values(map)
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    assigns =
+      assign(assigns, :body?, Enum.any?(conditions, &Pipelines.Matcher.body_condition?/1))
+
+    ~H"""
+    <div
+      :if={@body? and not @enabled}
+      id="pipeline-body-matching-off-note"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body matching is off for this tenant, so a body condition never holds and this pipeline never applies.
+          </p>
+          <p>
+            Turn on
+            <.link
+              :if={@tenant_id}
+              id="pipeline-body-matching-settings-link"
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body matching
+            </.link>
+            <span :if={!@tenant_id}>Allow body matching</span>
+            in the tenant's Proxy Settings to use body conditions.
+          </p>
+        </div>
+      </div>
+    </div>
+    <div
+      :if={@body? and @enabled}
+      id="pipeline-body-matching-cost-note"
+      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
+        </div>
+        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
+          <p>
+            To evaluate a body condition the proxy reads the request body, up to the tenant's body matching cap ({format_kb(
+              @max_bytes
+            )}), before it applies pipelines.
+          </p>
+          <p>
+            This happens for every request that matches this pipeline's other conditions, and holds each of those requests until the client has sent the whole body, so keep those conditions narrow.
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The one step that carries the note on what body transformation costs
+  # (or that it is off): the first Transform step with an action. The note
+  # is the same for every Transform step, so it is shown once.
+  defp body_note_index(steps) do
+    Enum.find_index(steps, fn step ->
+      step.plugin == "transform" and
+        match?([_ | _], (step.settings || %{})["actions"])
+    end)
+  end
+
+  # The side a step works on, shown after its name in the step header: the
+  # settings' `direction` (Rewrite and Transform), nil for a step whose
+  # settings have none (Configuration) or an invalid one.
+  defp step_side(%{"direction" => side}) when side in ["request", "response"], do: side
+  defp step_side(_settings), do: nil
+
+  # The ordered step list with the Add step picker. A step whose plugin is
+  # installed and licensed mounts that plugin's editor; any other stored step
+  # is shown read-only with a note, and can only be moved or removed.
+  attr :steps, :list, required: true
+
+  attr :stored_steps, :list,
+    default: [],
+    doc: "The pipeline's stored steps, for the step ids save gives"
+
+  attr :step_errors, :map, required: true
+  attr :tenant_id, :string, default: nil
+  attr :read_only, :boolean, required: true
+  attr :json_paths, :map, required: true
+  attr :name_hints, :map, required: true
+  attr :myself, :any, required: true
+
+  defp pipeline_steps(assigns) do
+    assigns =
+      assigns
+      |> assign(:available, Plugins.available())
+      |> assign(:last, length(assigns.steps) - 1)
+      |> assign(:body_note_index, body_note_index(assigns.steps))
+      |> assign(:effective_ids, effective_ids(assigns.steps, assigns.stored_steps))
+      |> assign_field_errors()
+
+    ~H"""
+    <div id="pipeline-steps">
+      <div class={[column_header_class(), "justify-between mb-4"]}>
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
+        <%!-- ResetPicker puts it back to "Add step..." after a choice: the
+             server cannot, LiveView never patches a focused input. --%>
+        <select
+          id="pipeline-add-step-picker"
+          phx-hook="ResetPicker"
+          name="step_plugin"
+          phx-change="add_step"
+          phx-target={@myself}
+          aria-label="Add step"
+          class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        >
+          <option value="" selected>Add step...</option>
+          <option
+            :for={plugin <- @available}
+            value={plugin.__plugin__().id}
+            title={plugin.__plugin__().description}
+          >
+            {plugin.__plugin__().name}
+          </option>
+        </select>
+      </div>
+
+      <p :if={@steps == []} id="pipeline-steps-empty" class="text-sm text-gray-500 dark:text-gray-300">
+        No steps. A pipeline without steps matches requests and changes nothing.
+      </p>
+
+      <div class="space-y-3">
+        <div
+          :for={{step, index} <- Enum.with_index(@steps)}
+          id={"pipeline-step-#{index}"}
+          data-pipeline-step
+          data-plugin={step.plugin}
+          class="p-3 border border-gray-200 dark:border-gray-700 rounded-md bg-white dark:bg-gray-800"
+        >
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+              <span id={"pipeline-step-#{index}-title"}>
+                {index + 1}. {Enum.at(@effective_ids, index)} · {plugin_name(step.plugin)}
+              </span>
+              <span
+                :if={step_side(step.settings)}
+                id={"pipeline-step-#{index}-side"}
+                data-side={step_side(step.settings)}
+                class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+              >
+                {String.capitalize(step_side(step.settings))}
+              </span>
+            </span>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                id={"pipeline-step-#{index}-move-up"}
+                phx-click="move_step"
+                phx-value-index={index}
+                phx-value-direction="up"
+                phx-target={@myself}
+                disabled={index == 0}
+                aria-label={"Move step #{index + 1} up"}
+                class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
+              >
+                <.icon name="hero-arrow-up" class="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                id={"pipeline-step-#{index}-move-down"}
+                phx-click="move_step"
+                phx-value-index={index}
+                phx-value-direction="down"
+                phx-target={@myself}
+                disabled={index == @last}
+                aria-label={"Move step #{index + 1} down"}
+                class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
+              >
+                <.icon name="hero-arrow-down" class="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                id={"pipeline-step-#{index}-remove"}
+                phx-click="remove_step"
+                phx-value-index={index}
+                phx-target={@myself}
+                aria-label={"Remove step #{index + 1}"}
+                class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <.step_meta index={index} error?={Map.has_key?(@field_errors, index)}>
+            <.step_id_field
+              index={index}
+              step={step}
+              placeholder={Enum.at(@effective_ids, index)}
+              error={field_error(@field_errors, index, :id)}
+              myself={@myself}
+            />
+            <.step_description_field
+              index={index}
+              step={step}
+              error={field_error(@field_errors, index, :description)}
+              myself={@myself}
+            />
+          </.step_meta>
+
+          <%= case step_state(step.plugin) do %>
+            <% {:ok, plugin} -> %>
+              <.live_component
+                module={plugin.editor()}
+                id={"pipeline-step-editor-#{step.key}"}
+                index={index}
+                plugin={step.plugin}
+                settings={step.settings}
+                errors={settings_errors(@step_errors, index)}
+                tenant_id={@tenant_id}
+                read_only={@read_only}
+                json_paths={@json_paths}
+                name_hints={@name_hints}
+                body_note={index == @body_note_index}
+                notify={@myself}
+              />
+              <.skipped_entries index={index} skipped={step_skipped(step)} />
+            <% {:unlicensed, plugin} -> %>
+              <div id={"pipeline-step-#{index}-unlicensed"} class="text-sm space-y-1">
+                <p class="text-gray-700 dark:text-gray-300">{plugin.describe(step.settings)}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
+                </p>
+              </div>
+              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
+            <% :unavailable -> %>
+              <p
+                id={"pipeline-step-#{index}-unavailable"}
+                class="text-xs text-gray-500 dark:text-gray-300"
+              >
+                The plugin "{step.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
+              </p>
+              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The errors of each step's Id and Description fields, index =>
+  # %{id: message | nil, description: message | nil}, only for a step with
+  # one: the live check first, else what the last save was refused with.
+  defp assign_field_errors(assigns) do
+    %{steps: steps, step_errors: step_errors} = assigns
+    id_errors = id_errors(steps)
+    description_errors = description_errors(steps)
+
+    field_errors =
+      for index <- 0..(length(steps) - 1)//1,
+          errors = %{
+            id: Map.get(id_errors, index) || saved_error(step_errors, index, "id "),
+            description:
+              Map.get(description_errors, index) ||
+                saved_error(step_errors, index, "description ")
+          },
+          errors.id || errors.description,
+          into: %{},
+          do: {index, errors}
+
+    assign(assigns, :field_errors, field_errors)
+  end
+
+  defp field_error(field_errors, index, field),
+    do: field_errors |> Map.get(index, %{}) |> Map.get(field)
+
+  # A step's Id and Description fields, collapsed under a toggle so a step
+  # shows its header (which names the step id) and its settings. The
+  # toggle flips `data-open` on the section client-side (`JS`, no round
+  # trip; LiveView keeps the attribute through later patches); the server
+  # marks a section whose fields have an error `data-error`, which shows it
+  # whatever the toggle says, and a focused field keeps it shown while it
+  # is edited (`focus-within` on the fields, not the section: the toggle
+  # keeps focus after a click, and would hold the fields open), also once
+  # its error is fixed.
+  attr :index, :integer, required: true
+  attr :error?, :boolean, required: true
+  slot :inner_block, required: true
+
+  defp step_meta(assigns) do
+    assigns = assign(assigns, :section, "pipeline-step-#{assigns.index}-meta")
+
+    ~H"""
+    <div id={@section} data-error={@error? && "true"} class="group/meta mb-2">
+      <button
+        type="button"
+        id={"#{@section}-toggle"}
+        aria-controls={"#{@section}-fields"}
+        aria-expanded={to_string(@error?)}
+        phx-click={
+          JS.toggle_attribute({"data-open", "true"}, to: "##{@section}")
+          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+        }
+        class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+      >
+        <.icon
+          name="hero-chevron-right"
+          class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
+        /> Id &amp; description
+      </button>
+      <div
+        id={"#{@section}-fields"}
+        class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
+      >
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  # A save error about a step's id ("id …", `Changes.ValidateSteps`) shows
+  # under its Id field, one about its description ("description …") under
+  # that field; the others under its settings.
+  @own_field_prefixes ["id ", "description "]
+
+  defp saved_error(step_errors, index, prefix) do
+    step_errors
+    |> Map.get(index, [])
+    |> Enum.find(&String.starts_with?(&1, prefix))
+    |> case do
+      nil -> nil
+      message -> sentence(message)
+    end
+  end
+
+  # "id …" as a sentence: only the first letter changes.
+  defp sentence(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+
+  defp settings_errors(step_errors, index) do
+    step_errors
+    |> Map.get(index, [])
+    |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
+  end
+
+  # A step's Id field. Its own `phx-change` (`set_step_id`) inside the
+  # pipeline form, which names the field in `_target`; save reads it from
+  # the submitted form too.
+  attr :index, :integer, required: true
+  attr :step, :map, required: true
+  attr :placeholder, :string, default: nil
+  attr :error, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp step_id_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label
+        for={"pipeline-step-#{@index}-id"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Id
+      </label>
+      <input
+        type="text"
+        id={"pipeline-step-#{@index}-id"}
+        name={"step_id[#{@step.key}]"}
+        value={@step.step_id}
+        placeholder={@placeholder}
+        maxlength={@max_length}
+        autocomplete="off"
+        spellcheck="false"
+        phx-change="set_step_id"
+        phx-target={@myself}
+        phx-debounce="300"
+        aria-invalid={to_string(@error != nil)}
+        aria-describedby={@error && "pipeline-step-#{@index}-id-error"}
+        class={[
+          "mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
+          if(@error,
+            do: "border-red-500 dark:border-red-400",
+            else: "border-gray-300 dark:border-gray-600"
+          )
+        ]}
+      />
+      <p
+        :if={@error}
+        id={"pipeline-step-#{@index}-id-error"}
+        role="alert"
+        class="mt-1 text-xs text-red-600 dark:text-red-400"
+      >
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  # A step's Description field, under its Id: `set_step_description`, as
+  # the Id field.
+  attr :index, :integer, required: true
+  attr :step, :map, required: true
+  attr :error, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp step_description_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label
+        for={"pipeline-step-#{@index}-description"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Description <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+      </label>
+      <textarea
+        id={"pipeline-step-#{@index}-description"}
+        name={"step_description[#{@step.key}]"}
+        rows="2"
+        maxlength={@max_length}
+        phx-change="set_step_description"
+        phx-target={@myself}
+        phx-debounce="300"
+        aria-invalid={to_string(@error != nil)}
+        aria-describedby={@error && "pipeline-step-#{@index}-description-error"}
+        class={[
+          "mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white",
+          if(@error,
+            do: "border-red-500 dark:border-red-400",
+            else: "border-gray-300 dark:border-gray-600"
+          )
+        ]}
+      >{Phoenix.HTML.Form.normalize_value("textarea", @step.description)}</textarea>
+      <p
+        :if={@error}
+        id={"pipeline-step-#{@index}-description-error"}
+        role="alert"
+        class="mt-1 text-xs text-red-600 dark:text-red-400"
+      >
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  @doc """
+  The save errors of one step, under the step. Plugin editors render this
+  with their `index` and `errors` so the message sits at the step it names.
+  """
+  attr :index, :integer, required: true
+  attr :errors, :list, required: true
+
+  def step_errors(assigns) do
+    ~H"""
+    <ul
+      :if={@errors != []}
+      id={"pipeline-step-#{@index}-errors"}
+      role="alert"
+      class="mt-2 text-xs text-red-600 dark:text-red-400 space-y-1"
+    >
+      <li :for={error <- @errors}>{error}</li>
+    </ul>
+    """
+  end
+
+  # The entries of a stored step that traffic skips, under the step.
+  attr :index, :integer, required: true
+  attr :skipped, :list, required: true
+
+  defp skipped_entries(assigns) do
+    ~H"""
+    <div
+      :if={@skipped != []}
+      id={"pipeline-step-#{@index}-skipped"}
+      class="mt-2 text-xs text-amber-700 dark:text-amber-300"
+    >
+      <p>
+        {length(@skipped)} {if length(@skipped) == 1,
+          do: "entry is not applied",
+          else: "entries are not applied"}: {Enum.join(@skipped, "; ")}
+      </p>
+      <p class="text-gray-500 dark:text-gray-300">
+        The step's other entries apply. Fix or remove the entry to save a change to this step.
+      </p>
+    </div>
+    """
+  end
+
+  defp step_state(id) do
+    case Plugins.fetch(id) do
+      {:ok, plugin} ->
+        if Plugins.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
+
+      :error ->
+        :unavailable
+    end
+  end
+
+  defp plugin_name(id) do
+    case Plugins.fetch(id) do
+      {:ok, plugin} -> plugin.__plugin__().name
+      :error -> id
+    end
+  end
+
+  # The time of the saved pipeline's copy of its linked exchange, while the
+  # editor still links that exchange.
+  defp linked_copy_at(given, linked_exchange_id) do
+    if linked_exchange_id && Map.get(given, :source_exchange_id) == linked_exchange_id,
+      do: Map.get(given, :linked_exchange_snapshot_at)
+  end
+
+  defp last_match_exchange_id({:ok, %{exchange_id: id}}) when is_binary(id), do: id
+  defp last_match_exchange_id(_last_match), do: nil
+
+  # The Linked Exchange box: markup and classes as the Mock/Spy editor's
+  # (`TestsLive.Editor.basic_fields_section/1`), plus Link to last match.
+  attr :linked_exchange_id, :string, default: nil
+  attr :exchange_id_input, :string, default: ""
+  attr :saved?, :boolean, required: true
+  attr :last_match_exchange_id, :string, default: nil
+  attr :myself, :any, required: true
+
+  defp linked_exchange_box(assigns) do
+    ~H"""
+    <div
+      id="pipeline-linked-exchange"
+      class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
+    >
+      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Linked Exchange
+      </label>
+      <%= if @linked_exchange_id do %>
+        <div class="flex items-center gap-2 mb-2">
+          <span
+            id="pipeline-linked-exchange-id"
+            class="text-sm text-gray-600 dark:text-gray-300 font-mono flex-1 truncate"
+          >
+            {@linked_exchange_id}
+          </span>
+          <button
+            type="button"
+            phx-hook="CopyContent"
+            id={"copy-exchange-id-#{@linked_exchange_id}"}
+            data-copy-text={@linked_exchange_id}
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+            title="Copy exchange ID"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+      <% else %>
+        <p id="pipeline-linked-exchange-none" class="text-sm text-gray-500 dark:text-gray-300 mb-2">
+          No exchange linked
+        </p>
+      <% end %>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <%!-- Belongs to its own form (`form`), not the pipeline form it
+          sits in: Enter here submits that one, which links the id as Update
+          does, instead of saving the pipeline. --%>
+        <input
+          type="text"
+          id="exchange_id_input"
+          form="pipeline-linked-exchange-form"
+          placeholder="Paste Exchange ID"
+          value={@exchange_id_input}
+          phx-change="set_exchange_id_input"
+          phx-target={@myself}
+          name="exchange_id"
+          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        />
+        <div class="flex gap-2">
+          <button
+            type="button"
+            id="pipeline-linked-exchange-update"
+            phx-click="update_exchange_link"
+            phx-target={@myself}
+            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+          >
+            Update
+          </button>
+          <button
+            :if={@saved?}
+            type="button"
+            id="pipeline-linked-exchange-last-match"
+            phx-click="link_last_match"
+            phx-target={@myself}
+            disabled={is_nil(@last_match_exchange_id)}
+            title={
+              if @last_match_exchange_id,
+                do: "Link the exchange this pipeline last matched",
+                else: "No match in the last hour"
+            }
+            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+          >
+            Link to last match
+          </button>
+          <%= if @linked_exchange_id do %>
+            <button
+              type="button"
+              id="pipeline-linked-exchange-clear"
+              phx-click="clear_exchange_link"
+              phx-target={@myself}
+              data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
+              class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+            >
+              Clear
+            </button>
+          <% end %>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The header row each editor column opens with: tall enough for the two
+  # activity lines (linked exchange, last match), content at its foot, so
+  # the first box of every column starts at the same height.
+  defp column_header_class, do: "min-h-11 flex items-end gap-2"
+
+  @impl true
+  def render(assigns) do
+    assigns = assign(assigns, :preview_shown?, not is_nil(assigns.preview_exchange_id))
+
+    ~H"""
+    <div id="pipeline-editor" class="mt-3">
+      <div class="flex items-center gap-3 mb-4">
+        <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+          {cond do
+            @read_only -> "Pipeline"
+            @pipeline.id -> "Edit Pipeline"
+            true -> "Create New Pipeline"
+          end}
+          <.help_link topic={:pipeline_editor} />
+        </h3>
+        <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
+          <button
+            type="button"
+            phx-click="toggle_history"
+            phx-target={@myself}
+            class={[
+              "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
+              @show_history && "bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300",
+              !@show_history &&
+                "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+            ]}
+          >
+            <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
+          </button>
+        <% end %>
+      </div>
+
+      <p
+        :if={@read_only}
+        id="pipeline-editor-read-only-note"
+        class="text-sm text-gray-600 dark:text-gray-300 mb-4"
+      >
+        Read-only: changing pipelines needs the tenant admin role.
+      </p>
+
+      <%= if @form_error do %>
+        <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+          {@form_error}
+        </div>
+      <% end %>
+
+      <%!-- With a source exchange the preview sits to the right of the form
+           on wide screens, each column scrolling on its own so the preview
+           stays in view while the form scrolls; below xl it stacks under
+           the form. --%>
+      <div
+        id={@preview_shown? && "pipeline-editor-with-preview"}
+        class={[
+          @preview_shown? &&
+            "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start"
+        ]}
+      >
+        <div class={[
+          "min-w-0",
+          @preview_shown? && "xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto xl:pr-2"
+        ]}>
+          <%!-- The Linked Exchange box's own form, empty: its input sits in
+            the pipeline form below and names this one, since forms cannot
+            nest. --%>
+          <form
+            id="pipeline-linked-exchange-form"
+            phx-submit="update_exchange_link"
+            phx-target={@myself}
+            class="hidden"
+          >
+          </form>
+          <form
+            id="pipeline-editor-form"
+            phx-target={@myself}
+            phx-change="validate"
+            phx-submit="save"
+            class="space-y-4"
+          >
+            <%!-- Two-column layout on large screens, single column on mobile.
+             A fieldset so that one attribute disables every field and button
+             in it for a member who may only read the pipeline. --%>
+            <fieldset
+              id="pipeline-editor-fields"
+              disabled={@read_only}
+              class={[
+                "grid grid-cols-1 gap-6 min-w-0 border-0 p-0 m-0",
+                if(@preview_shown?,
+                  do: "lg:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2",
+                  else: "lg:grid-cols-2"
+                )
+              ]}
+            >
+              <%!-- Left Column: Basic Fields + Conditions. Each column opens
+                    with a header row of one height (`column_header_class/0`):
+                    the source exchange and last match here, Steps beside
+                    it, the preview selector in the third, so the boxes
+                    under them start level. --%>
+              <div class="space-y-4">
+                <div class={column_header_class()}>
+                  <%!-- Read once the editor is connected. --%>
+                  <.live_component
+                    :if={@pipeline.id}
+                    module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
+                    id={"pipeline-editor-activity-#{@pipeline.id}"}
+                    id_prefix="pipeline-editor-activity"
+                    pipeline_id={@pipeline.id}
+                    source_exchange_id={@linked_exchange_id}
+                    copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
+                    tenant_id={@tenant_id}
+                    current_user={@current_user}
+                  />
+                </div>
+                <.linked_exchange_box
+                  linked_exchange_id={@linked_exchange_id}
+                  exchange_id_input={@exchange_id_input}
+                  saved?={not is_nil(@pipeline.id)}
+                  last_match_exchange_id={last_match_exchange_id(@last_match)}
+                  myself={@myself}
+                />
+                <div>
+                  <label
+                    for="pipeline_name"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Name
+                  </label>
+                  <input
+                    type="text"
+                    id="pipeline_name"
+                    name="pipeline[name]"
+                    value={@form[:name].value}
+                    required
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="Enter pipeline name"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    for="pipeline_description"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Description (Optional)
+                  </label>
+                  <textarea
+                    id="pipeline_description"
+                    name="pipeline[description]"
+                    rows="2"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="Enter pipeline description"
+                  >{@form[:description].value}</textarea>
+                </div>
+
+                <div>
+                  <label
+                    for="pipeline_host_pattern"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Host Pattern
+                  </label>
+                  <input
+                    type="text"
+                    id="pipeline_host_pattern"
+                    name="pipeline[host_pattern]"
+                    value={@form[:host_pattern].value}
+                    required
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="*.example.com or localhost:8082"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    for="pipeline_priority"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    Priority (lower = higher priority)
+                  </label>
+                  <input
+                    type="number"
+                    id="pipeline_priority"
+                    name="pipeline[priority]"
+                    value={@form[:priority].value}
+                    min="1"
+                    max="1000"
+                    required
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    placeholder="100"
+                  />
+                </div>
+
+                <.input
+                  field={@form[:enabled]}
+                  type="checkbox"
+                  label="Enabled"
+                />
+
+                <div>
+                  <.input
+                    field={@form[:continue]}
+                    type="checkbox"
+                    label="Continue Processing"
+                  />
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+                    When enabled, matching pipelines with lower priority will also be evaluated and applied
+                  </p>
+                </div>
+
+                <%!-- Labels Section --%>
+                <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Labels
+                    </h4>
+                    <span class="text-xs text-gray-500 dark:text-gray-300">
+                      Key-value pairs to organize and filter pipelines
+                    </span>
+                  </div>
+
+                  <div class="space-y-2">
+                    <div
+                      :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
+                      class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                    >
+                      <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
+                        {key}:
+                      </span>
+                      <input
+                        type="text"
+                        name={"label_value_#{key}"}
+                        value={value}
+                        phx-blur="update_label_value"
+                        phx-value-key={key}
+                        phx-target={@myself}
+                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        phx-click="remove_label"
+                        phx-value-key={key}
+                        phx-target={@myself}
+                        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+                        aria-label={"Remove label #{key}"}
+                      >
+                        <.icon name="hero-trash" class="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <%!-- Not a <form>: nesting forms is invalid HTML and would break
+                      the parent pipeline form's submit. Track field values via phx-blur
+                      and add the label with a phx-click button. --%>
+                    <div class="flex items-center gap-2">
+                      <input
+                        type="text"
+                        name="key"
+                        value={@new_label_key}
+                        phx-blur="update_new_label"
+                        phx-value-field="key"
+                        phx-target={@myself}
+                        placeholder="Key (e.g., env)"
+                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        name="value"
+                        value={@new_label_value}
+                        phx-blur="update_new_label"
+                        phx-value-field="value"
+                        phx-target={@myself}
+                        placeholder="Value (e.g., prod)"
+                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        phx-click="add_label"
+                        phx-target={@myself}
+                        class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <%!-- Conditions Section --%>
+                <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      Match Conditions
+                    </h4>
+                    <select
+                      id="pipeline-add-condition-picker"
+                      phx-change="add_condition"
+                      phx-target={@myself}
+                      name="condition_type"
+                      aria-label="Add match condition"
+                      class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      <option value="">Add condition...</option>
+                      <option :for={{label, value} <- @condition_types} value={value}>
+                        {condition_picker_label(label, value)}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div class="space-y-2">
+                    <div
+                      :for={{key, condition} <- Map.get(@pipeline, :conditions, %{})}
+                      id={"pipeline-condition-#{key}"}
+                      data-condition-type={condition["type"]}
+                      class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                    >
+                      <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                          <%= case condition["type"] do %>
+                            <% "path" -> %>
+                              Path Pattern
+                            <% "method" -> %>
+                              Method
+                            <% "protocol" -> %>
+                              Protocol
+                            <% "headers" -> %>
+                              Headers
+                            <% "query" -> %>
+                              Query Parameters
+                            <% "port" -> %>
+                              Port
+                            <% "client_ip" -> %>
+                              Client IP
+                            <% "proxy_user" -> %>
+                              Proxy User
+                            <% "request_body" -> %>
+                              Request Body
+                            <% "request_body_json" -> %>
+                              Request Body JSON
+                            <% "request_body_xml" -> %>
+                              Request Body XML
+                            <% _ -> %>
+                              {condition["type"] || "Condition"}
+                          <% end %>
+                        </span>
+                        <button
+                          aria-label="Remove condition"
+                          type="button"
+                          phx-click="remove_condition"
+                          phx-value-key={key}
+                          phx-target={@myself}
+                          class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                        >
+                          <.icon name="hero-trash" class="h-3 w-3" />
+                        </button>
+                      </div>
+
+                      <%= case condition["type"] do %>
+                        <% "method" -> %>
+                          <div class="flex flex-wrap gap-2">
+                            <div
+                              :for={
+                                method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                              }
+                              class="flex items-center"
+                            >
+                              <label class="flex items-center cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name={"method_condition_#{key}"}
+                                  value={method}
+                                  checked={Map.get(condition, "value") == method}
+                                  phx-click="update_condition"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-value-value={method}
+                                  phx-target={@myself}
+                                  class="mr-1"
+                                />
+                                <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                              </label>
+                            </div>
+                          </div>
+                        <% "protocol" -> %>
+                          <div class="flex items-center space-x-2">
+                            <label class="flex items-center">
+                              <input
+                                type="radio"
+                                name={"protocol_condition_#{key}"}
+                                value="http"
+                                checked={Map.get(condition, "value") == "http"}
+                                phx-click="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-value-value="http"
+                                phx-target={@myself}
+                                class="mr-1"
+                              /> HTTP
+                            </label>
+                            <label class="flex items-center">
+                              <input
+                                type="radio"
+                                name={"protocol_condition_#{key}"}
+                                value="https"
+                                checked={Map.get(condition, "value") == "https"}
+                                phx-click="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-value-value="https"
+                                phx-target={@myself}
+                                class="mr-1"
+                              /> HTTPS
+                            </label>
+                          </div>
+                        <% "path" -> %>
+                          <div>
+                            <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
+                              Pattern & Operator
+                            </div>
+                            <div class="flex space-x-2">
+                              <input
+                                type="text"
+                                id={"pipeline-condition-#{key}-pattern"}
+                                phx-blur="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="pattern"
+                                phx-target={@myself}
+                                value={Map.get(condition, "pattern", "")}
+                                placeholder="e.g., /api/* or /orders-sapi/v1/ping"
+                                class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              />
+                              <select
+                                id={"pipeline-condition-#{key}-operator"}
+                                name={"operator_#{key}"}
+                                aria-label="Path match operator"
+                                phx-change="update_condition_operator"
+                                phx-target={@myself}
+                                value={Map.get(condition, "operator", "equals")}
+                                class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              >
+                                <option
+                                  value="equals"
+                                  selected={Map.get(condition, "operator") == "equals"}
+                                >
+                                  Equals
+                                </option>
+                                <option
+                                  value="starts_with"
+                                  selected={Map.get(condition, "operator") == "starts_with"}
+                                >
+                                  Starts with
+                                </option>
+                                <option
+                                  value="contains"
+                                  selected={Map.get(condition, "operator") == "contains"}
+                                >
+                                  Contains
+                                </option>
+                                <option
+                                  value="regex"
+                                  selected={Map.get(condition, "operator") == "regex"}
+                                >
+                                  Regex
+                                </option>
+                              </select>
+                            </div>
+                          </div>
+                        <% "port" -> %>
+                          <input
+                            type="number"
+                            phx-blur="update_condition"
+                            phx-value-key={key}
+                            phx-value-field="value"
+                            phx-target={@myself}
+                            value={Map.get(condition, "value", "")}
+                            placeholder="e.g., 8080, 443"
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        <% "client_ip" -> %>
+                          <div class="space-y-2">
+                            <div class="grid grid-cols-2 gap-2">
+                              <select
+                                aria-label="Client IP match operator"
+                                phx-change="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="operator"
+                                phx-target={@myself}
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              >
+                                <option
+                                  value="equals"
+                                  selected={Map.get(condition, "operator") == "equals"}
+                                >
+                                  Equals
+                                </option>
+                                <option
+                                  value="starts_with"
+                                  selected={Map.get(condition, "operator") == "starts_with"}
+                                >
+                                  Starts with
+                                </option>
+                                <option
+                                  value="contains"
+                                  selected={Map.get(condition, "operator") == "contains"}
+                                >
+                                  Contains
+                                </option>
+                                <option
+                                  value="regex"
+                                  selected={Map.get(condition, "operator") == "regex"}
+                                >
+                                  Regex
+                                </option>
+                                <option
+                                  value="in_list"
+                                  selected={Map.get(condition, "operator") == "in_list"}
+                                >
+                                  In List
+                                </option>
+                              </select>
+                              <input
+                                type="text"
+                                phx-blur="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="pattern"
+                                phx-target={@myself}
+                                value={Map.get(condition, "pattern", "")}
+                                placeholder="e.g., 192.168.1.100"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              />
+                            </div>
+                          </div>
+                        <% "proxy_user" -> %>
+                          <ProxyUserCondition.select
+                            key={key}
+                            value={Map.get(condition, "value")}
+                            options={@proxy_user_options}
+                            target={@myself}
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        <% "request_body" -> %>
+                          <div class="flex space-x-2">
+                            <select
+                              id={"pipeline-condition-#{key}-operator"}
+                              name={"operator_#{key}"}
+                              aria-label="Request body match operator"
+                              phx-change="update_condition_operator"
+                              phx-target={@myself}
+                              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            >
+                              <option
+                                value="contains"
+                                selected={Map.get(condition, "operator", "contains") == "contains"}
+                              >
+                                Contains
+                              </option>
+                              <option
+                                value="equals"
+                                selected={Map.get(condition, "operator") == "equals"}
+                              >
+                                Equals (exact match)
+                              </option>
+                              <option
+                                value="regex"
+                                selected={Map.get(condition, "operator") == "regex"}
+                              >
+                                Regex
+                              </option>
+                            </select>
+                            <input
+                              type="text"
+                              id={"pipeline-condition-#{key}-value"}
+                              aria-label="Text to match in the request body"
+                              phx-blur="update_condition"
+                              phx-value-key={key}
+                              phx-value-field="value"
+                              phx-target={@myself}
+                              value={Map.get(condition, "value", "")}
+                              placeholder="Text to match in request body"
+                              class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            />
+                          </div>
+                        <% type when type in ["request_body_json", "request_body_xml"] -> %>
+                          <div class="space-y-2">
+                            <input
+                              type="text"
+                              id={"pipeline-condition-#{key}-#{body_path_field(type)}"}
+                              aria-label={
+                                if type == "request_body_json",
+                                  do: "JSON path",
+                                  else: "XPath"
+                              }
+                              phx-blur="update_condition"
+                              phx-value-key={key}
+                              phx-value-field={body_path_field(type)}
+                              phx-target={@myself}
+                              value={Map.get(condition, body_path_field(type), "")}
+                              placeholder={
+                                if type == "request_body_json",
+                                  do: "JSON path (e.g., $.user.role)",
+                                  else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                              }
+                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            />
+                            <input
+                              type="text"
+                              id={"pipeline-condition-#{key}-expected_value"}
+                              aria-label="Expected value"
+                              phx-blur="update_condition"
+                              phx-value-key={key}
+                              phx-value-field="expected_value"
+                              phx-target={@myself}
+                              value={Map.get(condition, "expected_value", "")}
+                              placeholder="Expected value (leave empty to check existence)"
+                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                            />
+                          </div>
+                        <% _ -> %>
+                          <input
+                            type="text"
+                            phx-blur="update_condition"
+                            phx-value-key={key}
+                            phx-value-field={
+                              if Map.get(condition, "type") == "port", do: "value", else: "pattern"
+                            }
+                            phx-target={@myself}
+                            value={
+                              Map.get(
+                                condition,
+                                if(Map.get(condition, "type") == "port",
+                                  do: "value",
+                                  else: "pattern"
+                                ),
+                                ""
+                              )
+                            }
+                            placeholder={
+                              case Map.get(condition, "type") do
+                                "headers" -> "e.g., Authorization"
+                                "query" -> "e.g., api_key"
+                                _ -> "Pattern"
+                              end
+                            }
+                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                      <% end %>
+                    </div>
+                  </div>
+                  <.pipeline_body_matching_note
+                    conditions={Map.get(@pipeline, :conditions, %{})}
+                    enabled={@body_matching_enabled}
+                    max_bytes={@body_match_max_bytes}
+                    tenant_id={@tenant_id}
+                  />
+                </div>
+              </div>
+
+              <%!-- Right Column: the steps --%>
+              <div class="space-y-4">
+                <.pipeline_steps
+                  steps={@steps}
+                  stored_steps={Map.get(@pipeline, :steps) || []}
+                  step_errors={@step_errors}
+                  tenant_id={@tenant_id}
+                  read_only={@read_only}
+                  json_paths={@json_paths}
+                  name_hints={@name_hints}
+                  myself={@myself}
+                />
+              </div>
+            </fieldset>
+
+            <div class="flex justify-end gap-3 mt-6">
+              <button
+                type="button"
+                id="pipeline-editor-cancel"
+                phx-click={JS.push("close_editor")}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+              >
+                {if @read_only, do: "Close", else: "Cancel"}
+              </button>
+              <button
+                :if={not @read_only}
+                id="pipeline-editor-save"
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
+              >
+                {if @pipeline.id, do: "Update Pipeline", else: "Create Pipeline"}
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <aside
+          :if={@preview_shown?}
+          id="pipeline-editor-preview-column"
+          class="min-w-0 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto"
+        >
+          <div class={[column_header_class(), "mb-4"]}>
+            <PreviewPanel.selector
+              :if={@pipeline.id}
+              options={@preview_options}
+              selected={@preview_kind}
+              copy_at={@preview_copy_at}
+              current_user={@current_user}
+              target={@myself}
+            />
+          </div>
+          <PreviewPanel.panel
+            exchange_id={@preview_exchange_id}
+            preview={@preview}
+            copy_at={@preview_copy_at}
+            current_user={@current_user}
+            descriptions={step_descriptions(@steps, Map.get(@pipeline, :steps))}
+            target={@myself}
+          />
+        </aside>
+      </div>
+
+      <%!-- Version History Panel --%>
+      <%= if @show_history && Map.get(@pipeline, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
+        <div class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
+          <.live_component
+            module={ReactiveProxyWeb.Components.VersionHistory}
+            id={"pipeline-history-#{Map.get(@pipeline, :id)}"}
+            version_module={ReactiveProxy.Pipelines.Pipeline.Version}
+            resource_id={Map.get(@pipeline, :id)}
+            tenant_id={@tenant_id}
+            resource_label="Pipeline"
+            current_user={@current_user}
+            can_restore={not @read_only}
+          />
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+end

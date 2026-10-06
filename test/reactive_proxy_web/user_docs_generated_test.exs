@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
   @moduledoc """
-  The four reference pages are generated from the code at compile time
+  The five reference pages are generated from the code at compile time
   (`specs/039-user-guide-full/contracts/generated-reference.md`): a page
   lists exactly what the source declares, so the source and the page cannot
   drift apart.
@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
   alias ReactiveProxyWeb.UserDocs.Generated
   alias ReactiveProxyWeb.UserDocs.Omitted
 
-  @slugs ~w(reference-settings reference-mcp-tools reference-json-api reference-licensing)
+  @slugs ~w(reference-settings reference-mcp-tools reference-json-api reference-licensing reference-plugins)
 
   defp page!(slug) do
     assert {:ok, page} = UserDocs.fetch(slug), "missing generated page #{slug}"
@@ -40,7 +40,13 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
     end
 
     test "is deterministic: the generator emits the same bytes twice" do
-      for mod <- [Generated.Settings, Generated.McpTools, Generated.JsonApi, Generated.Licensing] do
+      for mod <- [
+            Generated.Settings,
+            Generated.McpTools,
+            Generated.JsonApi,
+            Generated.Licensing,
+            Generated.Plugins
+          ] do
         assert mod.markdown() == mod.markdown()
       end
     end
@@ -102,7 +108,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
     test "shows the arguments of a tool with their required flag" do
       page = page!("reference-mcp-tools")
-      assert page.html =~ ~s(<h3 id="create_rule">)
+      assert page.html =~ ~s(<h3 id="create_pipeline">)
       assert page.html =~ code("conditions")
     end
   end
@@ -156,6 +162,81 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
         if feature in Licensing.free_features(),
           do: assert(row =~ cell("yes"), "#{feature} should be marked free"),
           else: assert(row =~ cell("no"), "#{feature} should not be marked free")
+      end
+    end
+  end
+
+  describe "reference-plugins" do
+    test "has one section per installed plugin, read from the registry" do
+      page = page!("reference-plugins")
+      plugins = ReactiveProxy.Plugins.all()
+
+      assert h2_texts(page) == Enum.map(plugins, & &1.__plugin__().name)
+
+      for plugin <- plugins do
+        meta = plugin.__plugin__()
+        row = Enum.find(rows(page.html), &(&1 =~ code(meta.id)))
+        assert row, "no row for #{meta.id}"
+
+        assert page.html =~
+                 Phoenix.HTML.html_escape(meta.description) |> Phoenix.HTML.safe_to_string()
+
+        assert Generated.Plugins.phases(plugin) != [], "#{meta.id} implements no phase"
+        assert row =~ Enum.join(Generated.Plugins.phases(plugin), ", ")
+
+        if meta.feature,
+          do: assert(row =~ code(meta.feature)),
+          else: assert(row =~ cell("none"))
+      end
+    end
+
+    test "marks a licence-gated plugin's section as gated" do
+      page = page!("reference-plugins")
+
+      for plugin <- ReactiveProxy.Plugins.all() do
+        meta = plugin.__plugin__()
+
+        assert {2, _id, _text, gated?} =
+                 Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == meta.name end)
+
+        assert gated? == (meta.feature != nil), meta.id
+      end
+    end
+
+    test "lists each plugin's settings, read from its settings_schema/0" do
+      page = page!("reference-plugins")
+
+      for plugin <- ReactiveProxy.Plugins.all(),
+          fields = plugin.settings_schema(),
+          fields != [] do
+        meta = plugin.__plugin__()
+        heading = "#{meta.name} settings"
+
+        # Under the plugin's h2, so a gated plugin's settings are gated too.
+        assert {3, _id, ^heading, gated?} =
+                 Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == heading end)
+
+        assert gated? == (meta.feature != nil)
+
+        for field <- fields do
+          row = Enum.find(rows(page.html), &(&1 =~ code(field.key)))
+          assert row, "no row for #{meta.id} #{field.key}"
+          assert row =~ cell(if field.required, do: "yes", else: "no")
+
+          for value <- Map.get(field, :values, []), do: assert(row =~ code(value))
+          for {alias, _} <- Map.get(field, :aliases, %{}), do: assert(row =~ code(alias))
+
+          with {min, max} <- Map.get(field, :range), do: assert(row =~ "#{min}–#{max}")
+
+          with %{variants: variants} <- Map.get(field, :item) do
+            for variant <- variants do
+              assert page.html =~ "<strong>#{code(variant.value)}</strong>",
+                     "no paragraph for #{meta.id} #{variant.value}"
+
+              for f <- variant.fields, do: assert(page.html =~ code(f.key))
+            end
+          end
+        end
       end
     end
   end

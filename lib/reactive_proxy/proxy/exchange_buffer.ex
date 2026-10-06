@@ -26,10 +26,10 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.RecordingBufferTables
   alias ReactiveProxy.Proxy.RecordingRetry
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
 
@@ -364,8 +364,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     # Handle test execution if present
     maybe_create_test_execution(exchange, opts)
 
-    # Save rule executions if present
-    maybe_save_rule_executions(exchange, opts)
+    # Save pipeline executions if present
+    maybe_save_pipeline_executions(exchange, opts)
   end
 
   # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing long
@@ -410,17 +410,17 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       response_is_truncated: Map.get(exchange, :response_is_truncated, false),
       request_body_decompressed: Map.get(exchange, :request_body_decompressed, false),
       response_body_decompressed: Map.get(exchange, :response_body_decompressed, false),
-      rules_applied: Map.get(exchange, :rules_applied, false),
-      applied_rule_ids: Map.get(exchange, :applied_rule_ids, []),
+      pipelines_applied: Map.get(exchange, :pipelines_applied, false),
+      applied_pipeline_ids: Map.get(exchange, :applied_pipeline_ids, []),
       # The rest of what HttpTab.exchange_base_fields/0 takes off a live row.
       # Map.take/2 drops silently, so a field missing here is not an error —
       # it is a column that renders blank until the operator reloads the page
       # and the row is refetched from the DB. Keep this map a superset of that
       # list.
       proxy_user_id: Map.get(exchange, :proxy_user_id),
-      rule_evaluation_mode: Map.get(exchange, :rule_evaluation_mode),
-      rule_evaluation_time_us: Map.get(exchange, :rule_evaluation_time_us),
-      compiled_rules_version: Map.get(exchange, :compiled_rules_version),
+      pipeline_evaluation_mode: Map.get(exchange, :pipeline_evaluation_mode),
+      pipeline_evaluation_time_us: Map.get(exchange, :pipeline_evaluation_time_us),
+      compiled_pipelines_version: Map.get(exchange, :compiled_pipelines_version),
       inbound_connection_id: Map.get(exchange, :inbound_connection_id),
       outbound_connection_id: Map.get(exchange, :outbound_connection_id),
       test_executed: Map.get(exchange, :test_executed, false),
@@ -464,12 +464,12 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     end
   end
 
-  defp maybe_save_rule_executions(exchange, opts) do
-    matching_rules = Keyword.get(opts, :matching_rules, [])
+  defp maybe_save_pipeline_executions(exchange, opts) do
+    matching_pipelines = Keyword.get(opts, :matching_pipelines, [])
     tenant_id = exchange.tenant_id
 
-    if matching_rules != [] do
-      RoutingRuleEngine.save_rule_executions(matching_rules, exchange.id, tenant_id)
+    if matching_pipelines != [] do
+      Pipelines.Engine.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id)
     end
   end
 

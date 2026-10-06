@@ -1245,11 +1245,11 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       states keep their natural height)
     * `body_id` - DOM id of the body pane. Defaults to
       `body-<type>-<record id>`; a second pane of the same record on the
-      page (the body after the rules) needs its own
+      page (the body after the pipelines) needs its own
     * `format_controls` - Whether a text body gets the Prettify / Raw /
       Expand nested buttons (default: true). Those re-read the body from the
       database by record id, so a pane showing anything else (the body after
-      the rules), or one on a page that does not handle those events, turns
+      the pipelines), or one on a page that does not handle those events, turns
       them off
 
   ## Examples

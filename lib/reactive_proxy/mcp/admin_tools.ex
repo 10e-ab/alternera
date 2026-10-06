@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Accounts.UserTenantMembership
-  alias ReactiveProxy.RoutingRules.Runtime, as: RoutingRulesRuntime
+  alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.TestsRuntime
@@ -33,7 +33,11 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   ]
 
   # clear_version_pins argument atom -> ProxyUser attribute
-  @version_pin_fields %{mock: :mock_version, spy: :spy_version, rule: :rule_version}
+  @version_pin_fields %{
+    mock: :mock_version,
+    spy: :spy_version,
+    pipeline: :compiled_pipelines_version
+  }
 
   actions do
     # --- User Lookup ---
@@ -425,8 +429,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       Update a proxy user's display name, active status, or authentication
       methods.
 
-      Also pins the compiled mock/spy/rule version served to this proxy
-      user via mock_version/spy_version/rule_version (0 = interpreted, N =
+      Also pins the compiled mock/spy/pipeline version served to this proxy
+      user via mock_version/spy_version/compiled_pipelines_version (0 = interpreted, N =
       that compiled version). Setting one of these to a non-nil value
       requires the compiled_proxy_users licence; this tool takes no version
       arguments to mean "leave unchanged", so clearing a pin back to the
@@ -492,9 +496,9 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         """
       end
 
-      argument :rule_version, :integer do
+      argument :compiled_pipelines_version, :integer do
         description """
-        Pin the compiled routing-rule version (0 = interpreted, N = that
+        Pin the compiled pipeline version (0 = interpreted, N = that
         version, omitted = leave unchanged). Requires the
         compiled_proxy_users licence; use clear_version_pins to reset to
         the tenant default.
@@ -504,13 +508,13 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       argument :clear_version_pins, {:array, :atom} do
         description """
         Pins to reset to the tenant default (nil): any subset of mock,
-        spy, rule. Never gated by the compiled_proxy_users licence — an
+        spy, pipeline. Never gated by the compiled_proxy_users licence — an
         absent argument and an explicit null are indistinguishable to this
         tool, so this is the only way to clear a pin (do not rely on
-        passing mock_version/spy_version/rule_version as null).
+        passing mock_version/spy_version/compiled_pipelines_version as null).
         """
 
-        constraints items: [one_of: [:mock, :spy, :rule]]
+        constraints items: [one_of: [:mock, :spy, :pipeline]]
       end
 
       run fn input, context ->
@@ -530,7 +534,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
                       :proxy_user_id,
                       :mock_version,
                       :spy_version,
-                      :rule_version,
+                      :compiled_pipelines_version,
                       :clear_version_pins
                     ])
                     |> Map.reject(fn {_k, v} -> is_nil(v) end)
@@ -1639,9 +1643,9 @@ defmodule ReactiveProxy.Mcp.AdminTools do
 
   defp ensure_masking_access_enabled!(_view_unmasked), do: :ok
 
-  # Builds the {mock_version, spy_version, rule_version} attrs update_proxy_user
+  # Builds the {mock_version, spy_version, compiled_pipelines_version} attrs update_proxy_user
   # should apply, from `clear_version_pins` (never gated — resets to nil) and
-  # the explicit mock_version/spy_version/rule_version arguments (gated: a
+  # the explicit mock_version/spy_version/compiled_pipelines_version arguments (gated: a
   # non-nil value requires :compiled_proxy_users). Mirrors the free/gated
   # split ProxyUsersTab.handle_event("update_user_version", ...) applies in
   # the LiveView. Returns {:ok, attrs} or {:error, message} on the first
@@ -1656,7 +1660,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         end
       end)
 
-    [:mock_version, :spy_version, :rule_version]
+    [:mock_version, :spy_version, :compiled_pipelines_version]
     |> Enum.reduce_while({:ok, cleared}, fn attr, {:ok, acc} ->
       case Map.get(arguments, attr) do
         nil ->
@@ -1694,8 +1698,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
   defp eagerly_load_version_module(:spy_version, tenant_id, version),
     do: TestsRuntime.load_module(tenant_id, :spy, version)
 
-  defp eagerly_load_version_module(:rule_version, tenant_id, version),
-    do: RoutingRulesRuntime.load_module(tenant_id, version)
+  defp eagerly_load_version_module(:compiled_pipelines_version, tenant_id, version),
+    do: PipelinesRuntime.load_module(tenant_id, version)
 
   # Formatters
 
@@ -1711,7 +1715,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       relay_client_address: user.relay_client_address,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
-      rule_version: user.rule_version,
+      compiled_pipelines_version: user.compiled_pipelines_version,
       inserted_at: user.inserted_at,
       updated_at: user.updated_at
     }

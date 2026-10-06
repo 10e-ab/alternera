@@ -73,9 +73,9 @@ defmodule ReactiveProxy.Contract.WebSocketFileStorageTest do
       :ok = FileCleanup.delete_week_files(:websocket_sessions, @tenant_id, 2026, 2)
     end
 
-    test "returns :ok for rule_executions (no file storage)" do
-      # rule_executions doesn't have file storage, should be a no-op
-      :ok = FileCleanup.delete_week_files(:rule_executions, @tenant_id, 2026, 2)
+    test "returns :ok for pipeline_executions (no file storage)" do
+      # pipeline_executions doesn't have file storage, should be a no-op
+      :ok = FileCleanup.delete_week_files(:pipeline_executions, @tenant_id, 2026, 2)
     end
 
     test "is idempotent - deleting non-existent directory succeeds" do

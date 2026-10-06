@@ -127,7 +127,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   end
 
   # ============================================================================
-  # Routing Rules (existing - verify still works)
+  # Pipelines (existing - verify still works)
   # ============================================================================
 
   # ============================================================================
@@ -217,59 +217,58 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
   end
 
   # ============================================================================
-  # Routing Rules (existing - verify still works)
+  # Pipelines (existing - verify still works)
   # ============================================================================
 
-  describe "Routing Rules JSON:API" do
-    test "list routing rules", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/routing-rules", api_key)
+  describe "Pipelines JSON:API" do
+    test "list pipelines", %{tenant: tenant, api_key: api_key} do
+      resp = json_api_get("/tenants/#{tenant.id}/pipelines", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
 
-    test "CRUD routing rule", %{tenant: tenant, api_key: api_key} do
+    test "CRUD pipeline", %{tenant: tenant, api_key: api_key} do
       # Create
       body = %{
         data: %{
-          type: "routing_rule",
+          type: "pipeline",
           attributes: %{
             tenant_id: tenant.id,
-            name: "system-test-rule-#{System.unique_integer([:positive])}",
+            name: "system-test-pipeline-#{System.unique_integer([:positive])}",
             host_pattern: "^.*system-test-host\\.local.*$",
             priority: 999,
             enabled: false,
             conditions: [],
-            request_transformations: [],
-            response_transformations: []
+            steps: []
           }
         }
       }
 
-      create_resp = json_api_post("/tenants/#{tenant.id}/routing-rules", body, api_key)
+      create_resp = json_api_post("/tenants/#{tenant.id}/pipelines", body, api_key)
       assert create_resp.status == 201
-      rule_id = create_resp.body["data"]["id"]
-      assert is_binary(rule_id)
+      pipeline_id = create_resp.body["data"]["id"]
+      assert is_binary(pipeline_id)
 
       # Read
-      get_resp = json_api_get("/tenants/#{tenant.id}/routing-rules/#{rule_id}", api_key)
+      get_resp = json_api_get("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", api_key)
       assert get_resp.status == 200
-      assert get_resp.body["data"]["attributes"]["name"] =~ "system-test-rule"
+      assert get_resp.body["data"]["attributes"]["name"] =~ "system-test-pipeline"
 
       # Update
       update_body = %{
         data: %{
-          type: "routing_rule",
-          id: rule_id,
+          type: "pipeline",
+          id: pipeline_id,
           attributes: %{description: "Updated by system test"}
         }
       }
 
-      patch_resp = json_api_patch("/tenants/#{tenant.id}/routing-rules/#{rule_id}", update_body, api_key)
+      patch_resp = json_api_patch("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", update_body, api_key)
       assert patch_resp.status == 200
       assert patch_resp.body["data"]["attributes"]["description"] == "Updated by system test"
 
       # Delete
-      del_resp = json_api_delete("/tenants/#{tenant.id}/routing-rules/#{rule_id}", api_key)
+      del_resp = json_api_delete("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", api_key)
       assert del_resp.status == 200
     end
   end
@@ -636,7 +635,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "Compilation Status JSON:API" do
     test "list compilation status", %{tenant: tenant, api_key: api_key} do
-      resp = json_api_get("/tenants/#{tenant.id}/compilation-status", api_key)
+      resp = json_api_get("/tenants/#{tenant.id}/pipeline-compilation-status", api_key)
       assert resp.status == 200
       assert is_list(resp.body["data"])
     end
@@ -733,7 +732,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "JSON:API authentication" do
     test "unauthenticated request is rejected", %{tenant: tenant} do
-      resp = Req.get!("#{@base_url}/api/json/tenants/#{tenant.id}/routing-rules",
+      resp = Req.get!("#{@base_url}/api/json/tenants/#{tenant.id}/pipelines",
         headers: [
           {"accept", "application/vnd.api+json"},
           {"content-type", "application/vnd.api+json"}
@@ -746,7 +745,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
     test "wrong tenant is rejected", %{api_key: api_key} do
       fake_tenant_id = "00000000-0000-0000-0000-000000000099"
 
-      resp = json_api_get("/tenants/#{fake_tenant_id}/routing-rules", api_key)
+      resp = json_api_get("/tenants/#{fake_tenant_id}/pipelines", api_key)
 
       # Should be 403 (forbidden) because API key is scoped to a different tenant
       assert resp.status in [403, 404]

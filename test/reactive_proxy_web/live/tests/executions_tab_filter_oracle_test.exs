@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTabFilterOracleTest do
 
   ## Ordering
 
-  As on the rule executions tab, the rows are NOT deleted before the live view
+  As on the pipeline executions tab, the rows are NOT deleted before the live view
   is pushed at: `load_execution_for_stream/2` re-reads the execution from the
   database to load its test name, so a live row only renders while its row
   exists. The live view is mounted *before* the executions are created

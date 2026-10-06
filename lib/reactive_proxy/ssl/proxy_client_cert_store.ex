@@ -54,7 +54,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
           auth_match: :any | :all,
           valid_from: DateTime.t(),
           valid_until: DateTime.t(),
-          rule_version: integer() | nil,
+          compiled_pipelines_version: integer() | nil,
           mock_version: integer() | nil,
           spy_version: integer() | nil
         }
@@ -363,7 +363,7 @@ defmodule ReactiveProxy.SSL.ProxyClientCertStore do
        auth_match: (proxy_user && proxy_user.auth_match) || :any,
        valid_from: cert.valid_from,
        valid_until: cert.valid_until,
-       rule_version: proxy_user && proxy_user.rule_version,
+       compiled_pipelines_version: proxy_user && proxy_user.compiled_pipelines_version,
        mock_version: proxy_user && proxy_user.mock_version,
        spy_version: proxy_user && proxy_user.spy_version
      }}

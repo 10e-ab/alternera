@@ -145,7 +145,7 @@
 
   **Phase 2: Remove Redundant Patterns (COMPLETE)**
   - Removed `authorize?: false` where `actor: current_user` already passed
-  - Files: `routing_rules_live/index.ex`, `scenarios_tab.ex`, `tests_list_tab.ex`, `web_socket_messages_tab.ex`
+  - Files: `routing_rules_live/index.ex` (now `pipelines_live/index.ex`), `scenarios_tab.ex`, `tests_list_tab.ex`, `web_socket_messages_tab.ex`
   - 11 locations fixed
 
   **Phase 3: Add actor: current_user (COMPLETE)**
@@ -172,11 +172,11 @@
     - `testing/test_execution.ex` - Tenant can access its own test executions
     - `testing/scenario.ex` - Tenant can access its own scenarios
     - `proxy/http_exchange.ex` - Tenant can access its own HTTP exchanges
-    - `routing_rules/routing_rule.ex` - Tenant can access its own routing rules
-    - `routing_rules/rule_execution.ex` - Tenant can access its own rule executions
+    - `routing_rules/routing_rule.ex` (now `pipelines/pipeline.ex`) - Tenant can access its own routing rules
+    - `routing_rules/rule_execution.ex` (now `pipelines/pipeline_execution.ex`) - Tenant can access its own rule executions
   - Removed `authorize?: false` from all MCP tool Ash calls:
     - `mcp/testing_tools.ex` - 19 occurrences
-    - `mcp/rules_tools.ex` - 8 occurrences
+    - `mcp/rules_tools.ex` (now `mcp/pipelines_tools.ex`) - 8 occurrences
     - `mcp/proxy_tools.ex` - 2 occurrences
 
 ### 4. Sensitive Data Exposure
@@ -267,7 +267,7 @@
 - **Fix:** Use `Integer.parse()` with pattern matching
 
 **ReDoS (Regex Denial of Service)** - MITIGATED
-- **Files:** `regex_cache.ex`, `routing_rule_matcher.ex`, `evaluator.ex`
+- **Files:** `regex_cache.ex`, `routing_rule_matcher.ex` (now `pipelines/matcher.ex`), `evaluator.ex`
 - **Original Concern:** User-provided regex patterns could cause exponential backtracking
 - **Research Findings:**
   - Erlang's `:re` module has **built-in protection** via `match_limit` (default: 10,000,000)

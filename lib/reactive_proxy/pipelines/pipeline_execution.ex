@@ -1,0 +1,229 @@
+defmodule ReactiveProxy.Pipelines.PipelineExecution do
+  @moduledoc """
+  Records the execution of a pipeline against a specific request.
+
+  One row per pipeline that ran on an exchange. `summary` holds the
+  pipeline-level timings and mode plus, under `steps`, each step's plugin,
+  outcome and the plugin's own summary; `success` is false and
+  `error_message` set when a step failed.
+
+  The table is partitioned (list by tenant, range by UUIDv7 id) and has no
+  foreign keys: rows are written by a raw `TrafficRepo` insert in
+  `Pipelines.Engine`, and the references below are declared `ignore?` so
+  codegen does not try to create constraints the partitioned table cannot
+  carry.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Pipelines,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "pipeline_executions"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :pipeline, ignore?: true
+      reference :tenant, ignore?: true
+      reference :exchange, ignore?: true
+    end
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :pipeline_id,
+        :tenant_id,
+        :exchange_id,
+        :request_id,
+        :method,
+        :original_url,
+        :transformed_url,
+        :conditions_matched,
+        :summary,
+        :execution_time_us,
+        :success,
+        :error_message
+      ]
+    end
+
+    read :by_pipeline do
+      argument :pipeline_id, :uuid, allow_nil?: false
+      filter expr(pipeline_id == ^arg(:pipeline_id))
+      prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
+    end
+
+    read :by_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [id: :desc])
+
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
+    end
+
+    # The window arrives as UUIDv7 id bounds rather than a number of minutes.
+    # A relative lookback and an absolute custom range are the same thing once
+    # resolved, and only the caller knows which the user picked — expressing
+    # it as minutes here meant a custom range lost where it sat and became a
+    # lookback ending now.
+    read :executions_in_window do
+      argument :tenant_id, :uuid, allow_nil?: false
+      argument :from_id, :string, allow_nil?: true
+      argument :to_id, :string, allow_nil?: true
+
+      filter expr(tenant_id == ^arg(:tenant_id))
+
+      prepare fn query, _context ->
+        query
+        |> then(fn q ->
+          case Ash.Query.get_argument(q, :from_id) do
+            nil -> q
+            from_id -> Ash.Query.do_filter(q, id: [greater_than_or_equal: from_id])
+          end
+        end)
+        |> then(fn q ->
+          case Ash.Query.get_argument(q, :to_id) do
+            nil -> q
+            to_id -> Ash.Query.do_filter(q, id: [less_than_or_equal: to_id])
+          end
+        end)
+      end
+
+      # Both bounds are optional, so a caller that names neither would ask for
+      # an unbounded scan of a partitioned table. `RequireTimeRange` refuses
+      # that outright; this supplies the tenant's default window instead, the
+      # same one the other named reads here fall back to.
+      prepare ReactiveProxy.Proxy.Preparations.DefaultTrafficWindow
+
+      prepare build(sort: [id: :desc], limit: 500)
+    end
+  end
+
+  policies do
+    # System actor bypass for internal operations (proxy engine, compilation)
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Users can only access executions for pipelines in their tenants
+    policy action_type(:read) do
+      authorize_if relates_to_actor_via([:tenant, :memberships, :user])
+    end
+
+    policy action_type(:create) do
+      # Pipeline executions are typically created by the system
+      authorize_if always()
+    end
+  end
+
+  preparations do
+    # Partitioned traffic table: every read must be able to prune partitions.
+    # See ReactiveProxy.Proxy.Errors.TimeRangeRequired.
+    prepare ReactiveProxy.Proxy.Preparations.RequireTimeRange
+  end
+
+  validations do
+    # Note: present() not needed - attributes have allow_nil? false
+    validate numericality(:execution_time_us, greater_than_or_equal_to: 0)
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :pipeline_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    # Request details
+    attribute :exchange_id, :uuid do
+      allow_nil? true
+      public? true
+      description "The HTTP exchange this pipeline execution is associated with"
+    end
+
+    attribute :request_id, :string do
+      public? true
+    end
+
+    attribute :method, :string do
+      public? true
+    end
+
+    attribute :original_url, :string do
+      public? true
+    end
+
+    attribute :transformed_url, :string do
+      public? true
+    end
+
+    # Execution details
+    attribute :conditions_matched, :boolean do
+      public? true
+    end
+
+    attribute :summary, :map do
+      default %{}
+      public? true
+    end
+
+    attribute :execution_time_us, :integer do
+      public? true
+    end
+
+    # Result
+    attribute :success, :boolean do
+      public? true
+    end
+
+    attribute :error_message, :string do
+      public? true
+    end
+
+    create_timestamp :inserted_at, public?: true
+  end
+
+  relationships do
+    belongs_to :pipeline, ReactiveProxy.Pipelines.Pipeline do
+      attribute_writable? false
+    end
+
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      attribute_writable? false
+    end
+
+    belongs_to :exchange, ReactiveProxy.Proxy.HttpExchange do
+      attribute_writable? false
+      attribute_type :uuid
+      define_attribute? false
+    end
+  end
+
+  calculations do
+    calculate :url_changed, :boolean, expr(original_url != transformed_url)
+
+    calculate :has_transformations,
+              :boolean,
+              expr(not is_nil(summary) and map_size(summary) > 0)
+
+    calculate :execution_date, :date, expr(fragment("?::date", inserted_at))
+  end
+end

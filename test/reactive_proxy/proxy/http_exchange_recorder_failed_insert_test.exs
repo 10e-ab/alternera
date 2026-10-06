@@ -122,23 +122,23 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
              end)
     end
 
-    test "matching rules are persisted against the recorded exchange", %{tenant: tenant} do
-      rule = ReactiveProxy.RoutingRuleFactory.insert_routing_rule(%{tenant_id: tenant.id})
+    test "matching pipelines are persisted against the recorded exchange", %{tenant: tenant} do
+      pipeline = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
 
       record_id =
         record_failure!(tenant,
           record_execution: true,
-          matching_rules: [
+          matching_pipelines: [
             %{
-              id: rule.id,
+              id: pipeline.id,
               execution_data: %{
-                routing_rule_id: rule.id,
+                pipeline_id: pipeline.id,
                 request_id: "req-#{System.unique_integer([:positive])}",
                 method: "GET",
                 original_url: "https://api.example.com:443",
                 transformed_url: "https://api.example.com:443",
                 conditions_matched: true,
-                transformations_applied: %{},
+                summary: %{},
                 execution_time_us: 12,
                 success: true,
                 error_message: nil
@@ -147,9 +147,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
           ]
         )
 
-      # save_rule_executions/3 spawns its own Task, so the row lands after the
+      # save_pipeline_executions/3 spawns its own Task, so the row lands after the
       # recording task has already exited.
-      assert_eventually(fn -> assert rule_execution_count(record_id) == 1 end, timeout: 5_000)
+      assert_eventually(fn -> assert pipeline_execution_count(record_id) == 1 end, timeout: 5_000)
     end
   end
 
@@ -295,16 +295,16 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderFailedInsertTest do
     )
   end
 
-  # Rule executions are written by RoutingRuleEngine through the `:traffic_repo`
+  # Pipeline executions are written by Pipelines.Engine through the `:traffic_repo`
   # indirection, which the test env points at the main Repo so its spawned Task
   # writes on a sandboxed connection. That is a different pool from the
   # TrafficRepo the exchange itself rides, so the row has to be read back from
   # where it was actually written.
-  defp rule_execution_count(exchange_id) do
+  defp pipeline_execution_count(exchange_id) do
     repo = Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
 
     repo.one(
-      from(r in "rule_executions",
+      from(r in "pipeline_executions",
         where: r.exchange_id == type(^exchange_id, :binary_id),
         select: count()
       )

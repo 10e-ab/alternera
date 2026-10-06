@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.ExportImport.Importer do
   @moduledoc """
-  Validates and applies imports of Tests, Rules, and Tenant Settings from YAML/ZIP.
+  Validates and applies imports of Tests, Pipelines, and Tenant Settings from YAML/ZIP.
   """
 
   require Logger
@@ -10,7 +10,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.MaskingAccess
-  alias ReactiveProxy.RoutingRules.{Overrides, RoutingRule}
+  alias ReactiveProxy.Pipelines.Changes.ValidateSteps
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
 
@@ -21,6 +24,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # size; a larger one has to travel as an archive, whose bodies are files of
   # their own.
   @max_yaml_bytes 10 * 1024 * 1024
+
+  @routing_rules_refusal "Routing rules were replaced by pipelines; this export predates that change and cannot be imported."
 
   @modes %{
     "create_only" => :create_only,
@@ -82,19 +87,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
          :ok <- refuse_unrecognised(parsed) do
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
-        rules: %{created: 0, updated: 0, skipped: 0, failed: 0},
+        pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0},
         settings: %{updated: 0, failed: 0, errors: []}
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
-      include_rules = Keyword.get(opts, :include_rules, true)
+      include_pipelines = Keyword.get(opts, :include_pipelines, true)
       include_settings = Keyword.get(opts, :include_settings, true)
 
       results =
         if include_tests, do: import_tests(parsed, tenant_id, mode, actor, results), else: results
 
       results =
-        if include_rules, do: import_rules(parsed, tenant_id, mode, actor, results), else: results
+        if include_pipelines,
+          do: import_pipelines(parsed, tenant_id, mode, actor, results),
+          else: results
 
       results =
         if include_settings, do: import_settings(parsed, tenant_id, actor, results), else: results
@@ -146,11 +153,17 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp normalize_archive(%{meta: meta, settings: settings, rules: rules, tests: tests} = archive) do
+  defp normalize_archive(
+         %{meta: meta, settings: settings, pipelines: pipelines, tests: tests} = archive
+       ) do
     bodies = Map.get(archive, :bodies, %{})
 
     {tests, test_errors} = documents(tests, "test")
-    {rules, rule_errors} = documents(rules, "routing rule")
+    {pipelines, pipeline_errors} = documents(pipelines, "pipeline")
+
+    old_rule_errors =
+      if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
+
     {settings, settings_errors} = settings_document(settings)
 
     # Resolve body_ref references in tests using the bodies map from the archive
@@ -160,9 +173,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
     %{
       format_version: format_version(meta),
       settings: settings,
-      rules: rules,
+      pipelines: pipelines,
       tests: resolved_tests,
-      errors: test_errors ++ rule_errors ++ settings_errors
+      errors: old_rule_errors ++ test_errors ++ pipeline_errors ++ settings_errors
     }
   end
 
@@ -277,19 +290,34 @@ defmodule ReactiveProxy.ExportImport.Importer do
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
-      rules: [],
+      pipelines: [],
       tests: [decode_inline_bodies(data)],
       errors: []
     }
   end
 
-  defp normalize_single(%{"resource_type" => "routing_rule"} = data) do
+  defp normalize_single(%{"resource_type" => "pipeline"} = data) do
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
-      rules: [data],
+      pipelines: [data],
       tests: [],
       errors: []
+    }
+  end
+
+  # Routing rules were replaced by pipelines without a compatibility layer.
+  # An export written before that is named as such rather than reported as
+  # an unknown document.
+  defp normalize_single(%{"resource_type" => "routing_rule"} = data) do
+    Logger.warning("Import: refused a routing_rule document written before pipelines")
+
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      errors: [@routing_rules_refusal]
     }
   end
 
@@ -297,7 +325,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     %{
       format_version: data["format_version"] || 1,
       settings: data,
-      rules: [],
+      pipelines: [],
       tests: [],
       errors: []
     }
@@ -310,21 +338,27 @@ defmodule ReactiveProxy.ExportImport.Importer do
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
-      rules: [],
+      pipelines: [],
       tests: [],
       errors: [unrecognised_error(data["resource_type"])]
     }
   end
 
   defp normalize_single(_data) do
-    %{format_version: 1, settings: nil, rules: [], tests: [], errors: [unrecognised_error(nil)]}
+    %{
+      format_version: 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      errors: [unrecognised_error(nil)]
+    }
   end
 
   defp unrecognised_error(nil),
-    do: "Unrecognised file: expected a test, routing_rule or tenant_settings export"
+    do: "Unrecognised file: expected a test, pipeline or tenant_settings export"
 
   defp unrecognised_error(type),
-    do: "Unknown resource_type #{inspect(type)}: expected test, routing_rule or tenant_settings"
+    do: "Unknown resource_type #{inspect(type)}: expected test, pipeline or tenant_settings"
 
   defp refuse_unrecognised(%{errors: []}), do: :ok
   defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}
@@ -349,14 +383,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {test_summary, test_changes, test_errors} =
       preview_tests(parsed.tests, tenant_id, mode, scope)
 
-    {rule_summary, rule_changes, rule_errors} = preview_rules(parsed.rules, tenant_id, mode)
+    {pipeline_summary, pipeline_changes, pipeline_errors} =
+      preview_pipelines(parsed.pipelines, tenant_id, mode)
 
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
-    errors = errors ++ parsed.errors ++ test_errors ++ rule_errors
-    changes = test_changes ++ rule_changes
-    warnings = warnings ++ probe_skip_warnings(parsed.tests)
+    errors = errors ++ parsed.errors ++ test_errors ++ pipeline_errors
+    changes = test_changes ++ pipeline_changes
+
+    warnings =
+      warnings ++
+        probe_skip_warnings(parsed.tests) ++
+        unlicensed_step_warnings(parsed.pipelines) ++ unknown_plugin_warnings(parsed.pipelines)
 
     preview = %{
       format_version: parsed.format_version,
@@ -366,7 +405,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       mode: mode,
       summary: %{
         tests: test_summary,
-        rules: rule_summary,
+        pipelines: pipeline_summary,
         settings: settings_summary
       },
       changes: changes
@@ -528,50 +567,50 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp contains_mask_token?(list) when is_list(list), do: Enum.any?(list, &contains_mask_token?/1)
   defp contains_mask_token?(_other), do: false
 
-  defp preview_rules(rules, tenant_id, mode) do
+  defp preview_pipelines(pipelines, tenant_id, mode) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
 
-    existing_rules =
-      case Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
+    existing_pipelines =
+      case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
         {:ok, results} ->
           results
 
         {:error, error} ->
-          Logger.error("Failed to read existing rules for preview: #{inspect(error)}")
+          Logger.error("Failed to read existing pipelines for preview: #{inspect(error)}")
           []
       end
 
-    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
 
     existing_by_name =
-      Map.new(existing_rules, fn r -> {r.name, r} end)
+      Map.new(existing_pipelines, fn r -> {r.name, r} end)
 
     {summary, changes, errors} =
-      Enum.reduce(rules, {summary, changes, errors}, fn rule_data, {sum, ch, errs} ->
-        name = rule_data["name"]
-        existing = find_existing(rule_data, existing_by_id, existing_by_name)
+      Enum.reduce(pipelines, {summary, changes, errors}, fn pipeline_data, {sum, ch, errs} ->
+        name = pipeline_data["name"]
+        existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
 
         cond do
           name == nil ->
-            {sum, ch, ["Rule missing required field: name" | errs]}
+            {sum, ch, ["Pipeline missing required field: name" | errs]}
 
           existing != nil and mode == :create_only ->
             {%{sum | skip: sum.skip + 1}, ch, errs}
 
           existing != nil ->
-            diff = compute_rule_diff(rule_data, existing, mode)
+            diff = compute_pipeline_diff(pipeline_data, existing, mode)
 
             if map_size(diff) == 0 do
               {%{sum | skip: sum.skip + 1}, ch, errs}
             else
-              change = %{resource_type: "routing_rule", name: name, action: :update, diff: diff}
+              change = %{resource_type: "pipeline", name: name, action: :update, diff: diff}
               {%{sum | update: sum.update + 1}, [change | ch], errs}
             end
 
           true ->
-            change = %{resource_type: "routing_rule", name: name, action: :create, diff: %{}}
+            change = %{resource_type: "pipeline", name: name, action: :create, diff: %{}}
             {%{sum | create: sum.create + 1}, [change | ch], errs}
         end
       end)
@@ -579,7 +618,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {summary, Enum.reverse(changes), Enum.reverse(errors)}
   end
 
-  # `test_params/1` and `rule_params/1` read the document as stated: nil for
+  # `test_params/1` and `pipeline_params/1` read the document as stated: nil for
   # every field it does not mention. What happens to those nils is the mode's
   # decision. A create and an overwrite (`:overwrite_all`) fill them from the
   # defaults below, so the record becomes the document; a merge
@@ -612,15 +651,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
     use_host_auth: true
   }
 
-  @rule_defaults %{
+  @pipeline_defaults %{
     host_pattern: ".*",
     priority: 100,
     enabled: true,
     continue: false,
     conditions: [],
-    request_transformations: [],
-    response_transformations: [],
-    metadata: %{},
+    steps: [],
     labels: %{}
   }
 
@@ -774,7 +811,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     "binary body (#{byte_size(body)} bytes, sha256:#{hash}…)"
   end
 
-  defp compute_rule_diff(imported_data, existing, mode) do
+  defp compute_pipeline_diff(imported_data, existing, mode) do
     field_mappings = [
       {"name", :name},
       {"host_pattern", :host_pattern},
@@ -783,13 +820,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"continue", :continue},
       {"description", :description},
       {"conditions", :conditions},
-      {"request_transformations", :request_transformations},
-      {"response_transformations", :response_transformations},
-      {"metadata", :metadata},
+      {"steps", :steps},
       {"labels", :labels}
     ]
 
-    unstated = unstated_for(mode, @rule_defaults)
+    unstated = unstated_for(mode, @pipeline_defaults)
+    imported_data = with_step_ids(imported_data, Map.get(existing, :steps))
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(
@@ -800,6 +836,29 @@ defmodule ReactiveProxy.ExportImport.Importer do
         unstated.(existing_key)
       )
     end)
+  end
+
+  # The imported steps with the step ids the write would give them
+  # (`Pipelines.Step.assign_ids/2`): an export made before steps had ids
+  # does not read as a change to steps that are otherwise the same.
+  defp with_step_ids(%{"steps" => steps} = data, existing_steps) when is_list(steps) do
+    normalized = Enum.map(steps, &normalized_step/1)
+
+    if Enum.all?(normalized, &is_map/1) do
+      previous = Enum.map(existing_steps || [], &normalized_step/1)
+      Map.put(data, "steps", Step.assign_ids(normalized, Enum.filter(previous, &is_map/1)))
+    else
+      data
+    end
+  end
+
+  defp with_step_ids(data, _existing_steps), do: data
+
+  defp normalized_step(step) do
+    case Step.normalize(step) do
+      {:ok, normalized} -> normalized
+      :error -> nil
+    end
   end
 
   # Match an imported entry to an existing record: by exported id when present
@@ -905,47 +964,47 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp import_rules(%{rules: rules}, tenant_id, mode, actor, results) do
-    existing_rules =
-      case Ash.read(RoutingRule, authorize?: false, tenant: tenant_id) do
-        {:ok, rules} ->
-          rules
+  defp import_pipelines(%{pipelines: pipelines}, tenant_id, mode, actor, results) do
+    existing_pipelines =
+      case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+        {:ok, existing} ->
+          existing
 
         {:error, error} ->
-          Logger.error("Failed to read existing rules for import: #{inspect(error)}")
+          Logger.error("Failed to read existing pipelines for import: #{inspect(error)}")
           []
       end
 
-    existing_by_id = Map.new(existing_rules, fn r -> {r.id, r} end)
-    existing_by_name = Map.new(existing_rules, fn r -> {r.name, r} end)
+    existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
+    existing_by_name = Map.new(existing_pipelines, fn r -> {r.name, r} end)
 
-    Enum.reduce(rules, results, fn rule_data, acc ->
-      name = rule_data["name"]
-      existing = find_existing(rule_data, existing_by_id, existing_by_name)
+    Enum.reduce(pipelines, results, fn pipeline_data, acc ->
+      name = pipeline_data["name"]
+      existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
 
       case {existing, mode} do
         {nil, _} ->
-          case create_rule_from_import(rule_data, tenant_id, actor) do
+          case create_pipeline_from_import(pipeline_data, tenant_id, actor) do
             {:ok, _} ->
-              update_in(acc, [:rules, :created], &(&1 + 1))
+              update_in(acc, [:pipelines, :created], &(&1 + 1))
 
             {:error, error} ->
-              Logger.error("Failed to import rule '#{name}': #{inspect(error)}")
-              update_in(acc, [:rules, :failed], &(&1 + 1))
+              Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
+              update_in(acc, [:pipelines, :failed], &(&1 + 1))
           end
 
         {_existing, :create_only} ->
-          update_in(acc, [:rules, :skipped], &(&1 + 1))
+          update_in(acc, [:pipelines, :skipped], &(&1 + 1))
 
         {existing, :update_existing} ->
           existing
-          |> update_rule_from_import(rule_data, tenant_id, actor)
-          |> count_write(acc, :rules, name)
+          |> update_pipeline_from_import(pipeline_data, tenant_id, actor)
+          |> count_write(acc, :pipelines, name)
 
         {existing, :overwrite_all} ->
           existing
-          |> overwrite_rule_from_import(rule_data, tenant_id, actor)
-          |> count_write(acc, :rules, name)
+          |> overwrite_pipeline_from_import(pipeline_data, tenant_id, actor)
+          |> count_write(acc, :pipelines, name)
       end
     end)
   end
@@ -1201,37 +1260,44 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp create_rule_from_import(data, tenant_id, actor) do
+  defp create_pipeline_from_import(data, tenant_id, actor) do
     params =
       data
-      |> rule_params()
-      |> with_defaults(@rule_defaults)
+      |> pipeline_params()
+      |> with_defaults(@pipeline_defaults)
       |> Map.put(:tenant_id, tenant_id)
 
     opts = build_ash_opts(tenant_id, actor)
 
-    RoutingRule
-    |> Ash.Changeset.for_create(:create, params, opts)
+    Pipeline
+    |> Ash.Changeset.for_create(:create, params, pipeline_import_opts(opts))
     |> Ash.create(Keyword.take(opts, [:tenant]))
   end
 
-  defp update_rule_from_import(existing, data, tenant_id, actor) do
-    params = data |> rule_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
-    write_rule(existing, params, tenant_id, actor)
+  defp update_pipeline_from_import(existing, data, tenant_id, actor) do
+    params = data |> pipeline_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
+    write_pipeline(existing, params, tenant_id, actor)
   end
 
-  defp overwrite_rule_from_import(existing, data, tenant_id, actor) do
-    params = data |> rule_params() |> with_defaults(@rule_defaults)
-    write_rule(existing, params, tenant_id, actor)
+  defp overwrite_pipeline_from_import(existing, data, tenant_id, actor) do
+    params = data |> pipeline_params() |> with_defaults(@pipeline_defaults)
+    write_pipeline(existing, params, tenant_id, actor)
   end
 
-  defp write_rule(existing, params, tenant_id, actor) do
+  defp write_pipeline(existing, params, tenant_id, actor) do
     opts = build_ash_opts(tenant_id, actor)
 
     existing
-    |> Ash.Changeset.for_update(:update, params, opts)
+    |> Ash.Changeset.for_update(:update, params, pipeline_import_opts(opts))
     |> Ash.update(Keyword.take(opts, [:tenant]))
   end
+
+  # An imported step naming a plugin this installation does not have is
+  # kept, not refused (`ValidateSteps.import_context/0`): the pipeline lands
+  # whole, the step is shown unavailable and never runs. The preview warns
+  # about each one (`unknown_plugin_warnings/1`).
+  defp pipeline_import_opts(opts),
+    do: Keyword.put(opts, :context, ValidateSteps.import_context())
 
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.
@@ -1360,7 +1426,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp absent_body_params(:replace, keys),
     do: %{keys.text => nil, keys.binary => nil, keys.file => nil, keys.storage => nil}
 
-  defp rule_params(data) do
+  defp pipeline_params(data) do
     %{
       name: data["name"],
       description: data["description"],
@@ -1369,55 +1435,60 @@ defmodule ReactiveProxy.ExportImport.Importer do
       enabled: data["enabled"],
       continue: data["continue"],
       conditions: data["conditions"],
-      request_transformations: data["request_transformations"],
-      response_transformations: data["response_transformations"],
-      metadata: import_rule_metadata(data),
+      steps: import_steps(data),
       labels: data["labels"]
     }
   end
 
-  # The configuration-override keys of a rule's metadata are licence-gated
-  # (`:rule_overrides`). An export carries them at whatever the source had
-  # them; the rule resource would refuse the WHOLE rule on an unlicensed
-  # target, so strip them first and let the rest of the rule land — the
-  # same treatment `Tenant.strip_unlicensed_settings/1` gives the licensed
-  # tenant settings above. A value that cannot be read is dropped the same
-  # way rather than failing the import; both are logged.
-  defp import_rule_metadata(%{"metadata" => metadata} = data) when is_map(metadata) do
-    readable =
-      case Overrides.normalize_metadata(metadata) do
-        {:ok, normalized} ->
-          normalized
+  # A step whose plugin is licence-gated is dropped on an installation
+  # without the feature, so the rest of the pipeline still lands: the
+  # resource would refuse the WHOLE pipeline otherwise. The same treatment
+  # `Tenant.strip_unlicensed_settings/1` gives the licensed tenant settings.
+  # The preview warns about each dropped step (`unlicensed_step_warnings/1`).
+  defp import_steps(%{"steps" => steps} = data) when is_list(steps) do
+    {kept, dropped} = Enum.split_with(steps, &licensed_step?/1)
 
-        {:error, invalid} ->
-          Logger.warning(
-            "Import: dropping unreadable configuration overrides of rule " <>
-              "#{inspect(data["name"])}: " <>
-              Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
-          )
-
-          # Only the unreadable keys go; a readable override next to one
-          # is kept and normalised like any other.
-          {:ok, normalized} =
-            metadata |> Overrides.strip_invalid() |> Overrides.normalize_metadata()
-
-          normalized
-      end
-
-    if Overrides.present?(readable) and not Overrides.licensed?() do
+    if dropped != [] do
       Logger.warning(
-        "Import: skipping configuration overrides of rule #{inspect(data["name"])} — " <>
-          "#{Overrides.feature()} is not enabled"
+        "Import: dropping #{length(dropped)} unlicensed step(s) of pipeline #{inspect(data["name"])}"
       )
+    end
 
-      Overrides.strip(readable)
-    else
-      readable
+    kept
+  end
+
+  # No steps key: the document makes no statement about the steps.
+  defp import_steps(_data), do: nil
+
+  defp licensed_step?(%{"plugin" => id}) do
+    case Plugins.fetch(id) do
+      {:ok, plugin} -> Plugins.licensed?(plugin)
+      # An unknown plugin is kept (`pipeline_import_opts/1`).
+      :error -> true
     end
   end
 
-  # No metadata block: the document makes no statement about the overrides.
-  defp import_rule_metadata(_data), do: nil
+  defp licensed_step?(_step), do: true
+
+  defp unlicensed_step_warnings(pipelines) do
+    for %{"steps" => steps} = pipeline <- pipelines,
+        is_list(steps),
+        step <- steps,
+        not licensed_step?(step) do
+      "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
+        "because this installation is not licensed for it"
+    end
+  end
+
+  defp unknown_plugin_warnings(pipelines) do
+    for %{"steps" => steps} = pipeline <- pipelines,
+        is_list(steps),
+        %{"plugin" => id} <- steps,
+        Plugins.fetch(id) == :error do
+      "Pipeline #{inspect(pipeline["name"])}: its #{id} step names a plugin that is not " <>
+        "installed here; the step will be imported but will not run"
+    end
+  end
 
   defp build_ash_opts(tenant_id, actor) do
     if actor,

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.RetryPolicy do
   @moduledoc """
   Which requests the HTTP/1.1 forwarder may re-send after the upstream
-  failed to answer them: the tenant's `retry_policy`, or a routing rule's
+  failed to answer them: the tenant's `retry_policy`, or a pipeline's
   `retry_policy` override for the requests it matches.
 
   A policy names a method set (RFC 9110 §9.2):

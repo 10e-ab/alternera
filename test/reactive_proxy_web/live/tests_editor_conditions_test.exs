@@ -122,6 +122,27 @@ defmodule ReactiveProxyWeb.TestsEditorConditionsTest do
     assert message =~ "No exchange with id #{missing}"
   end
 
+  test "Enter in the box links the id instead of saving the test", %{conn: conn, tenant: tenant} do
+    exchange = create_exchange(tenant, %{})
+    mock = create_test(tenant, %{})
+    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+
+    # The input belongs to the box's own form, which is not inside the test
+    # form, so the browser's implicit submit on Enter submits that.
+    assert has_element?(view, "#exchange_id_input[form='test-linked-exchange-form']")
+    assert has_element?(view, "form#test-linked-exchange-form")
+    refute has_element?(view, "#test-editor-form #test-linked-exchange-form")
+
+    view
+    |> element("#test-linked-exchange-form")
+    |> render_submit(%{"exchange_id" => " #{exchange.id} "})
+
+    assert has_element?(view, "#copy-exchange-id-#{exchange.id}")
+    # Linked in the editor only: nothing was saved.
+    assert Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false).created_from_request_id ==
+             nil
+  end
+
   describe "a Proxy User condition" do
     setup %{tenant: tenant} do
       alice = create_proxy_user(tenant, %{display_name: "Alice client"})

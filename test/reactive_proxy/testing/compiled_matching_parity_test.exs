@@ -324,7 +324,7 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       )
     end
 
-    test "equals does NOT normalize leading slashes (unlike rule matching)" do
+    test "equals does NOT normalize leading slashes (unlike pipeline matching)" do
       tests = [mock_test([%{"type" => "path", "operator" => "equals", "pattern" => "api/users"}])]
       assert_parity(tests, [{base_request(), false}])
     end
@@ -434,7 +434,7 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
     test "empty-string expected value is a presence check, like a nil one" do
       # The editor writes `"value" => ""` for a condition whose author filled
       # in the field name alone, so a blank reads as "the header is present" —
-      # the same rule the routing-rules engine applies. It used to compare
+      # the same rule the pipelines engine applies. It used to compare
       # `actual || ""` against `""`, which matched the requests WITHOUT the
       # header and skipped the ones with it: the exact inverse.
       tests = [

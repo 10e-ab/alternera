@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   modes:
 
     * `:proxy` (default) — loops the request back through the local proxy, so
-      it is authenticated, rule/mock/spy-processed, and (optionally) recorded
+      it is authenticated, pipeline/mock/spy-processed, and (optionally) recorded
       like any other client request. Tenant attribution and the
       record-or-not decision ride in a single-use `Proxy-Authorization:
       Internal <token>` minted by `ReactiveProxy.Proxy.InternalAuth` — NOT in

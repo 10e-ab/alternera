@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Settings.Defaults do
   def cleanup_interval_hours, do: get(:cleanup_interval_hours) || 1
 
   @doc """
-  Default number of compiled rule/mock/spy versions kept per tenant and kind
+  Default number of compiled pipeline/mock/spy versions kept per tenant and kind
   by `ReactiveProxy.CompiledVersionPruner` (0 = keep every version).
   """
   def compiled_versions_to_keep, do: get(:compiled_versions_to_keep) || 200
@@ -168,13 +168,13 @@ defmodule ReactiveProxy.Settings.Defaults do
   end
 
   @doc """
-  Get default weekly retention for rule executions.
-  Configured via RULE_EXECUTIONS_RETENTION_DEFAULT_WEEKS environment variable.
+  Get default weekly retention for pipeline executions.
+  Configured via PIPELINE_EXECUTIONS_RETENTION_DEFAULT_WEEKS environment variable.
   Falls back to RETENTION_DEFAULT_WEEKS if not set.
   """
-  @spec rule_executions_retention_default() :: pos_integer()
-  def rule_executions_retention_default do
-    get_retention_config(:rule_executions_default_weeks, retention_default())
+  @spec pipeline_executions_retention_default() :: pos_integer()
+  def pipeline_executions_retention_default do
+    get_retention_config(:pipeline_executions_default_weeks, retention_default())
   end
 
   @doc """
@@ -314,7 +314,7 @@ defmodule ReactiveProxy.Settings.Defaults do
     %{
       http_exchanges_retention: retention_default(),
       websocket_sessions_retention: websocket_retention_default(),
-      rule_executions_retention: rule_executions_retention_default(),
+      pipeline_executions_retention: pipeline_executions_retention_default(),
       test_executions_retention: test_executions_retention_default(),
       passthrough_stats_retention: passthrough_stats_retention_default(),
       certificate_errors_retention: certificate_errors_retention_default(),

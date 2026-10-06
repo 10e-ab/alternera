@@ -45,7 +45,7 @@ Tenant** and **Delete Tenant**. Disable writes the flag and nothing
 else: API keys and proxy users keep their own state, the tenant's traffic
 and the API requests for it are refused from the next request, and Enable
 puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
-enabled or still holds members, environments, variables, tests, rules,
+enabled or still holds members, environments, variables, tests, pipelines,
 saved searches, auth profiles, API keys, certificates or
 reverse sites; proxy users and all recorded traffic go with it. With the
 `multi_tenant` feature **← Back to Tenants** returns to the admin page's
@@ -82,7 +82,7 @@ shows an empty page, and an unknown id shows "Unknown tab".
 ## Settings groups
 
 The [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
-starts with three buttons: **Export All** (tests, rules and settings as
+starts with three buttons: **Export All** (tests, pipelines and settings as
 a ZIP), **Export Settings** and **Import**
 ([export and import](import-export.md#exporting)). Below them each
 card edits one slice of the settings with its own **Edit**
@@ -294,17 +294,17 @@ moments, and changing one does not change the other.
 
 | Setting | Default | What it limits |
 |---------|---------|----------------|
-| **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [routing rule](writing-rules.md#body-conditions), is evaluated at all |
-| **Allow body transformations** | off | Whether a routing rule's [body transformations](writing-rules.md#body-transformations) are applied |
-| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* rules are applied and a test is chosen, to evaluate a body condition. Nothing else |
-| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a rule transforms. Not body conditions |
+| **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [pipeline](pipelines.md#body-conditions), is evaluated at all |
+| **Allow body transformations** | off | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
+| **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition. Nothing else |
+| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms. Not body conditions |
 
 **Allow body matching** is off by default. While it is off no request
-body is held back for matching: a body condition never holds, so a rule
+body is held back for matching: a body condition never holds, so a pipeline
 or test that has one never matches. While it is on, the proxy first
 matches a request on method, host, path, headers and query, and only when
-that shows the body decides which rules apply or which test matches does
-it read the whole request body into memory before applying the rules. The
+that shows the body decides which pipelines apply or which test matches does
+it read the whole request body into memory before applying the pipelines. The
 tests are then matched on the same body; it is never read twice. Every
 other request streams to the upstream as before. A request with no body
 is matched against the empty body.
@@ -312,23 +312,23 @@ is matched against the empty body.
 Reading a body for matching has a cost. The body is held in memory, up
 to the cap, and the upstream does not see the request until the client
 has finished sending the body. This happens for every request that
-matches the other conditions of a rule or test with a body condition, so
-give such a rule or test a method, host and path that are as narrow as
+matches the other conditions of a pipeline or test with a body condition, so
+give such a pipeline or test a method, host and path that are as narrow as
 possible.
 
 **Allow body transformations** is off by default, and it is the more
-expensive of the two. While it is off, a rule's body transformations are
-skipped, every body streams as it arrives, and the rule's other
+expensive of the two. While it is off, a pipeline's body transformations are
+skipped, every body streams as it arrives, and the pipeline's other
 transformations still apply. While it is on, a request or response that
-a rule with a body transformation applies to is held in memory, up to
+a pipeline with a body transformation applies to is held in memory, up to
 the body inspection cap, decoded (gzip, deflate, br, zstd), rewritten,
 compressed again with its original coding, and only then sent on with a
 new `Content-Length`. The upstream, for a request, or the client, for a
 response, gets nothing until the whole body has arrived: every such
 exchange loses streaming and gains latency and memory. A body over the
-cap, or one the rule would make larger than it, one in a coding the proxy cannot decode, a request without a body, a
+cap, or one the pipeline would make larger than it, one in a coding the proxy cannot decode, a request without a body, a
 206 partial response, a HEAD, 204 or 304 response and a
-`text/event-stream` response are forwarded untouched, and the rule's
+`text/event-stream` response are forwarded untouched, and the pipeline's
 execution says the transformation was skipped and why.
 
 **Body matching cap (bytes)** is the largest request body read before
@@ -354,7 +354,7 @@ It limits four things:
 - how much of a response body is recorded on an exchange that is bridged
   between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with
   its full size,
-- the largest request or response body a rule's body transformations
+- the largest request or response body a pipeline's body transformations
   rewrite, decoded size included; a larger one goes through untouched.
 
 Emptying the box writes the default back. A value of 0 or less does not
@@ -368,14 +368,17 @@ it.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All
-Methods**. In this build the choice is stored and exported but not read:
-the streaming path retries once on a transient connection error only for
-GET, HEAD, OPTIONS, DELETE, PUT and TRACE requests without a body,
-whatever the policy says.
+Methods**. It decides which requests the HTTP/1.1 forward path re-sends
+once, on a fresh connection, when the upstream drops the connection before
+answering or a reused connection times out: none, GET, HEAD, OPTIONS and
+TRACE, those plus PUT and DELETE, or every method. Only a request without
+a body is re-sent. A pipeline's [Configuration
+step](pipelines.md#the-configuration-plugin) replaces the policy for the
+requests it matches.
 
 **Enable Response Decompression** (on by default) decompresses gzip,
 deflate and brotli responses so bodies are readable in the monitor and by
-rules; decompression stops at the installation's 32 MiB ceiling.
+pipelines; decompression stops at the installation's 32 MiB ceiling.
 
 Three bridge selects are always shown: **H2 → H1 Streaming Bridge** and
 **H1 → H2 Streaming Bridge** (Auto, Force On or Disabled) and **Bridge
@@ -489,7 +492,7 @@ Whenever a monitor tab has a filter set, the query scans newest-first
 and stops at this many rows, showing "Filtered search limited to most
 recent N rows" with a link to the
 [search page](search.md#simple-search). It applies to the HTTP,
-WebSocket sessions, WebSocket messages, SSL errors and rule executions
+WebSocket sessions, WebSocket messages, SSL errors and pipeline executions
 tabs, and caps the API's and MCP's reads of the same tables. The HTTP
 tab's [statistics cards](recording.md#http-statistics) stop at the same
 number of rows, with or without a filter. Lower it on a busy tenant

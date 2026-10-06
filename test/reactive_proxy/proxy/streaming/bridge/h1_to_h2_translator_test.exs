@@ -12,11 +12,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # which would kill the holders of H2 tests running at the same time.
   use ExUnit.Case, async: false
 
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
 
   setup do
-    # The request path reads settings/rules and the dial gets recorded; own
+    # The request path reads settings/pipelines and the dial gets recorded; own
     # both sandbox connections so neither depends on another test's owner.
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
 
@@ -73,6 +74,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       # is suppressed, yielding the no-Content-Length HEAD case under test.
       {:ok, conn} = Plug.Conn.chunk(conn, "would-be-body")
       conn
+    end
+  end
+
+  # Sends a 103 Early Hints head carrying a Link, then a final 200 without.
+  defmodule EarlyHintsPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      conn
+      |> Plug.Conn.inform(103, [{"link", "</style.css>; rel=preload; as=style"}])
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "final")
     end
   end
 
@@ -309,7 +326,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       tenant
     end
 
-    defp start_rewriting_translator(tenant, transformations) do
+    defp start_rewriting_translator(tenant, transformations, opts \\ []) do
       Process.flag(:trap_exit, true)
       {bandit_sup, upstream_port} = start_bandit()
 
@@ -326,10 +343,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       {test_sock, server_sock} = loopback_pair()
       :ok = :gen_tcp.controlling_process(server_sock, self())
 
-      rule = %{
+      pipeline = %{
         id: Ecto.UUID.generate(),
-        request_transformations: [],
-        response_transformations: transformations
+        steps:
+          Runner.prepare(
+            Keyword.get(opts, :steps, []) ++
+              [
+                %{
+                  "plugin" => "transform",
+                  "settings" => %{"direction" => "response", "actions" => transformations}
+                }
+              ]
+          )
       }
 
       {:ok, handle} =
@@ -341,7 +366,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           tenant_id: tenant.id,
           request_end_stream?: true,
           owner_pid: self(),
-          applied_rules: [rule]
+          applied_pipelines: [pipeline],
+          spy_info: Keyword.get(opts, :spy_info)
         )
 
       {test_sock, handle.ref}
@@ -352,7 +378,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       {sock, ref} =
         start_rewriting_translator(tenant, [
-          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+          %{"action" => "replace", "value" => "rewritten"}
         ])
 
       raw = recv_until(sock, "rewritten", 5_000)
@@ -367,9 +393,103 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                        %{
                          status: 200,
                          reason: :complete,
-                         response_body_rewrite: {:applied, []},
+                         response_body_rewrite:
+                           {:applied, [[%{plugin: "transform", outcome: :applied}]]},
                          response_rewritten_body: %{body: "rewritten"}
                        }}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    # The pipelines' response steps run before the spy: it evaluates the
+    # response the client receives, the rewritten body with its new length
+    # and the rewritten headers.
+    test "a spy evaluates the transformed body and headers" do
+      tenant = transforming_tenant()
+
+      spy_info = %{
+        test_id: "spy-after-pipeline",
+        test_name: "spy after pipeline",
+        tenant_id: tenant.id,
+        assertions: %{
+          "assertions" => [
+            %{"type" => "response_body", "operator" => "contains", "value" => "rewritten"},
+            %{
+              "type" => "response_header",
+              "header_name" => "x-rewritten",
+              "operator" => "equals",
+              "value" => "yes"
+            },
+            %{
+              "type" => "response_header",
+              "header_name" => "content-length",
+              "operator" => "equals",
+              "value" => "9"
+            }
+          ]
+        }
+      }
+
+      header_step = %{
+        "plugin" => "rewrite",
+        "settings" => %{
+          "direction" => "response",
+          "rewrites" => [%{"type" => "headers", "set" => %{"x-rewritten" => "yes"}}]
+        }
+      }
+
+      {sock, ref} =
+        start_rewriting_translator(
+          tenant,
+          [%{"action" => "replace", "value" => "rewritten"}],
+          steps: [header_step],
+          spy_info: spy_info
+        )
+
+      raw = recv_until(sock, "\r\n\r\nrewritten", 5_000)
+      [head, body] = :binary.split(raw, "\r\n\r\n")
+
+      assert body == "rewritten"
+      assert head =~ ~r/\r\nx-rewritten: yes\r\n/i
+      assert head =~ ~r/\r\nreactive-proxy-test-result: success(\r\n|$)/i
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{reason: :complete, spy_result: %{status: :success}}}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    test "a spy on a response the rewrite skips evaluates the body as forwarded" do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+
+      spy_info = %{
+        test_id: "spy-rewrite-skipped",
+        test_name: "spy rewrite skipped",
+        tenant_id: tenant.id,
+        assertions: %{
+          "assertions" => [
+            %{
+              "type" => "response_body",
+              "operator" => "contains",
+              "value" => "h2-upstream-echoed:"
+            }
+          ]
+        }
+      }
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          spy_info: spy_info
+        )
+
+      raw = recv_until(sock, "0\r\n\r\n", 5_000)
+      refute raw =~ "rewritten"
+      assert raw =~ ~r/\r\nreactive-proxy-test-result: success\r\n/i
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{spy_result: %{status: :success}}}},
                      5_000
 
       :gen_tcp.close(sock)
@@ -378,7 +498,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     test "with the setting off the body streams untouched and the skip is reported" do
       {sock, ref} =
         start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
-          %{"type" => "body", "action" => "replace", "value" => "rewritten"}
+          %{"action" => "replace", "value" => "rewritten"}
         ])
 
       raw = recv_until(sock, "h2-upstream-echoed:", 5_000)
@@ -390,6 +510,140 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert reason =~ "off"
       :gen_tcp.close(sock)
+    end
+  end
+
+  describe "response steps and interim (1xx) heads" do
+    # The pipelines' response steps run on the final head only, as the H1
+    # forwarder and the holder codec run them: a 103 is forwarded as the
+    # upstream sent it, and the recording's original response is the final
+    # head's, not the interim one's.
+    test "a 103 is forwarded untouched and the final head alone is transformed" do
+      Process.flag(:trap_exit, true)
+      {bandit_sup, upstream_port} = start_bandit(EarlyHintsPlug)
+
+      on_exit(fn ->
+        if Process.alive?(bandit_sup) do
+          try do
+            Supervisor.stop(bandit_sup, :normal, 1_000)
+          catch
+            :exit, _ -> :ok
+          end
+        end
+      end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      pipeline = %{
+        id: Ecto.UUID.generate(),
+        steps:
+          Runner.prepare([
+            %{
+              "plugin" => "rewrite",
+              "settings" => %{
+                "direction" => "response",
+                "rewrites" => [%{"type" => "headers", "remove" => ["link"]}]
+              }
+            }
+          ])
+      }
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          {"GET", "/early-hints", "HTTP/1.1"},
+          [{"host", "127.0.0.1:#{upstream_port}"}],
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: true,
+          owner_pid: self(),
+          applied_pipelines: [pipeline]
+        )
+
+      ref = handle.ref
+      raw = recv_until(test_sock, "final", 5_000)
+
+      [interim, final] = String.split(raw, "HTTP/1.1 200", parts: 2)
+      assert interim =~ "HTTP/1.1 103"
+      assert interim =~ ~r/\r\nlink: <\/style.css>/i
+      refute final =~ ~r/\r\nlink:/i
+
+      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, summary}}, 5_000
+
+      assert summary.status == 200
+      # The step removed nothing from the final head, so no original
+      # response rides home, and the response headers are the final head's.
+      assert summary.response_original_h1_headers == nil
+      refute Enum.any?(summary.response_h1_headers, fn {name, _} -> name == "link" end)
+      assert %{} != summary.response_step_outcomes
+
+      :gen_tcp.close(test_sock)
+    end
+
+    # The 502 written when a spy-buffered response is reset before any of it
+    # reached the client: the summary is what the client saw, so neither the
+    # upstream's original headers nor the steps' outcomes on its head remain.
+    test "a spy-buffered response reset upstream reports no response step outcomes" do
+      Process.flag(:trap_exit, true)
+      # Bandit will not reset a stream on demand: the upstream is scripted at
+      # the frame level, a head and one DATA frame, then RST_STREAM.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+      upstream = spawn_link(fn -> scripted_resetting_upstream(listener) end)
+      on_exit(fn -> Process.exit(upstream, :kill) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+      tenant_id = Ecto.UUID.generate()
+
+      pipeline = %{
+        id: Ecto.UUID.generate(),
+        steps:
+          Runner.prepare([
+            %{
+              "plugin" => "rewrite",
+              "settings" => %{
+                "direction" => "response",
+                "rewrites" => [%{"type" => "headers", "set" => %{"x-stepped" => "yes"}}]
+              }
+            }
+          ])
+      }
+
+      spy_info = %{
+        test_id: "spy-reset",
+        test_name: "spy reset",
+        tenant_id: tenant_id,
+        assertions: %{
+          "assertions" => [
+            %{"type" => "response_body", "operator" => "contains", "value" => "part"}
+          ]
+        }
+      }
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          {"GET", "/reset-mid-body", "HTTP/1.1"},
+          [{"host", "127.0.0.1:#{upstream_port}"}],
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: tenant_id,
+          request_end_stream?: true,
+          owner_pid: self(),
+          applied_pipelines: [pipeline],
+          spy_info: spy_info
+        )
+
+      ref = handle.ref
+      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, summary}}, 5_000
+
+      assert summary.status == 502
+      assert summary.response_original_h1_headers == nil
+      assert summary.response_step_outcomes == %{}
+      assert recv_until(test_sock, "\r\n\r\n", 2_000) =~ "HTTP/1.1 502"
+
+      :gen_tcp.close(test_sock)
     end
   end
 
@@ -749,6 +1003,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # Server side of the H2Connector handshake: consume the 24-byte client
   # preface, then advertise empty server SETTINGS and ACK the client's
   # SETTINGS (mirrors the fake servers in `h2_connector_test.exs`).
+  # A head and one DATA frame, neither with END_STREAM, then RST_STREAM
+  # (CANCEL); the socket stays open so the reset, not a close, ends it.
+  defp scripted_resetting_upstream(listener) do
+    {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+    ps = h2_server_handshake(sock)
+    {{:headers, sid, _es?, _eh?, _block}, _ps} = server_recv_frame_of_type(sock, ps, :headers)
+
+    {:ok, header_block, _hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":status", "200"},
+        {"content-type", "text/plain"}
+      ])
+
+    :ok = :gen_tcp.send(sock, encode_frame(0x1, 0x4, sid, header_block))
+    :ok = :gen_tcp.send(sock, encode_frame(0x0, 0x0, sid, "part"))
+    Process.sleep(100)
+    :ok = :gen_tcp.send(sock, encode_frame(0x3, 0x0, sid, <<0x8::32>>))
+
+    receive do
+      :never -> :ok
+    end
+  end
+
   defp h2_server_handshake(sock) do
     {:ok, _preface} = :gen_tcp.recv(sock, 24, 5_000)
     :ok = :gen_tcp.send(sock, encode_frame(0x4, 0x0, 0, <<>>))

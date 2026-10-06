@@ -1790,7 +1790,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         request_trailing_headers: []
       }
       |> put_reverse_exchange_fields(state)
-      |> put_rule_fields(parsed)
+      |> put_pipeline_fields(parsed)
       |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)
 
     response_struct = %Response{
@@ -1823,21 +1823,21 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       :ok
   end
 
-  # The rules ran on the handshake before it got here, and what they did
+  # The pipelines ran on the handshake before it got here, and what they did
   # belongs on its row as on any request's: the fields `Recording` copies
-  # from `ctx.rule_meta`, from which the recorder also writes the rule
-  # execution when the rules ask for one. Without them a rule could change a
-  # handshake and leave no trace.
-  defp put_rule_fields(prepared_request, parsed) do
-    case Map.get(parsed, :rule_meta) do
-      %{} = rule_meta ->
+  # from `ctx.pipeline_meta`, from which the recorder also writes the
+  # pipeline executions when the pipelines ask for them. Without them a
+  # pipeline could change a handshake and leave no trace.
+  defp put_pipeline_fields(prepared_request, parsed) do
+    case Map.get(parsed, :pipeline_meta) do
+      %{} = pipeline_meta ->
         Map.merge(prepared_request, %{
-          routing_rules_applied: Map.get(rule_meta, :routing_rules_applied, false),
-          matching_rules: Map.get(rule_meta, :matching_rules, []),
-          compiled_rules_version: Map.get(rule_meta, :compiled_rules_version),
-          rule_evaluation_time_us: Map.get(rule_meta, :rule_evaluation_time_us),
-          rule_evaluation_mode: Map.get(rule_meta, :rule_evaluation_mode),
-          record_execution: Map.get(rule_meta, :record_execution, false)
+          pipelines_applied: Map.get(pipeline_meta, :pipelines_applied, false),
+          matching_pipelines: Map.get(pipeline_meta, :matching_pipelines, []),
+          compiled_pipelines_version: Map.get(pipeline_meta, :compiled_pipelines_version),
+          pipeline_evaluation_time_us: Map.get(pipeline_meta, :pipeline_evaluation_time_us),
+          pipeline_evaluation_mode: Map.get(pipeline_meta, :pipeline_evaluation_mode),
+          record_execution: Map.get(pipeline_meta, :record_execution, false)
         })
 
       _ ->

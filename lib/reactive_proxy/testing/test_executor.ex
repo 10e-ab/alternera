@@ -899,28 +899,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     # Add response time to response data for ResponseTimeAssertion
     response_with_time = Map.put(response, :response_time_us, response_time_us)
 
-    # Add body fields for ResponseBodyAssertion
-    # The response from the proxy has a :body field, but ResponseBodyAssertion
-    # expects :response_text_body or :response_binary_body fields
-    response_with_body =
-      if body = Map.get(response_with_time, :body) do
-        # Try to convert to text if it's valid UTF-8, otherwise treat as binary
-        case String.valid?(body) do
-          true ->
-            response_with_time
-            |> Map.put(:response_text_body, body)
-            |> Map.put(:response_binary_body, nil)
-
-          false ->
-            response_with_time
-            |> Map.put(:response_text_body, nil)
-            |> Map.put(:response_binary_body, body)
-        end
-      else
-        response_with_time
-        |> Map.put(:response_text_body, nil)
-        |> Map.put(:response_binary_body, nil)
-      end
+    response_with_body = with_body_fields(response_with_time)
 
     # Load variables for assertion substitution
     variables = VariableSubstitutor.load_variables(tenant_id, test.environment_id)
@@ -970,6 +949,29 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Return the results - caller should record asynchronously
     {status, assertion_results, evaluation_duration, test, request, response, tenant_id}
+  end
+
+  # Add body fields for ResponseBodyAssertion. The response from the proxy has
+  # a :body field, but ResponseBodyAssertion expects :response_text_body or
+  # :response_binary_body: text when the body is valid UTF-8, binary otherwise.
+  defp with_body_fields(response) do
+    case Map.get(response, :body) do
+      body when body in [nil, false] ->
+        response
+        |> Map.put(:response_text_body, nil)
+        |> Map.put(:response_binary_body, nil)
+
+      body ->
+        if String.valid?(body) do
+          response
+          |> Map.put(:response_text_body, body)
+          |> Map.put(:response_binary_body, nil)
+        else
+          response
+          |> Map.put(:response_text_body, nil)
+          |> Map.put(:response_binary_body, body)
+        end
+    end
   end
 
   # A failing assertion used to log `inspect(assertion_results, pretty: true)`:

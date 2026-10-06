@@ -1,0 +1,48 @@
+defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
+  @moduledoc """
+  `HttpUtils.resolve_variables/2` substitutes the `${…}` placeholders a
+  rewritten header value may carry. A value without `${` is returned as it
+  came, without a pass per placeholder.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Proxy.HttpUtils
+
+  @data %{client_ip: "10.1.2.3", request_id: "req-1", method: "POST", path: "/api"}
+
+  test "a value without a placeholder is returned unchanged" do
+    for value <- ["1", "", "plain value", "$5 off", "{client_ip}", "$ {client_ip}"] do
+      assert HttpUtils.resolve_variables(value, @data) == value
+    end
+  end
+
+  test "each placeholder is substituted" do
+    assert HttpUtils.resolve_variables("${client_ip}", @data) == "10.1.2.3"
+    assert HttpUtils.resolve_variables("${request_id}", @data) == "req-1"
+    assert HttpUtils.resolve_variables("${method}", @data) == "POST"
+    assert HttpUtils.resolve_variables("${path}", @data) == "/api"
+
+    assert HttpUtils.resolve_variables("${timestamp}", @data) =~ ~r/^\d+$/
+  end
+
+  test "placeholders inside a longer value, repeated, and with defaults" do
+    assert HttpUtils.resolve_variables("ip=${client_ip}; ip2=${client_ip}", @data) ==
+             "ip=10.1.2.3; ip2=10.1.2.3"
+
+    assert HttpUtils.resolve_variables("${client_ip} ${method} ${path}", %{}) ==
+             "unknown GET /"
+
+    assert HttpUtils.resolve_variables("${request_id}", %{}) =~ ~r/^req-\d+-\d+$/
+  end
+
+  test "an unknown placeholder is left as written" do
+    assert HttpUtils.resolve_variables("${unknown} ${client_ip}", @data) ==
+             "${unknown} 10.1.2.3"
+  end
+
+  test "a value that is not a binary is returned unchanged" do
+    assert HttpUtils.resolve_variables(42, @data) == 42
+    assert HttpUtils.resolve_variables(nil, @data) == nil
+    assert HttpUtils.resolve_variables(["a"], @data) == ["a"]
+  end
+end

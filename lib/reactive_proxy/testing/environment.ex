@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Testing.Environment do
       ]
 
       # Extract tenant_id from route params for API requests
-      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
 
       # Set tenant_id from context if not provided
       change fn changeset, context ->

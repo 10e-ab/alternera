@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.RewrittenBodies do
   @moduledoc """
-  Reads the bodies a routing rule's body transformation rewrote, which the
+  Reads the bodies a pipeline's body transformation rewrote, which the
   recorder keeps next to an exchange's own bodies in `rewritten_bodies`
   (`HttpExchangeRecorder.store_rewritten_bodies/3`).
 

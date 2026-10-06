@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
   @moduledoc """
-  An exchange whose body a routing rule rewrote shows, in the monitor's
-  details, an "As sent" / "After rules" switch on that side: the body as the
-  client (or upstream) sent it first, the body after the rules beside it,
-  hidden until the switch is pressed. The body after the rules is masked like
+  An exchange whose body a pipeline rewrote shows, in the monitor's
+  details, an "After pipelines" / "Before pipelines" switch on that side: the
+  body after the pipelines first, the body as the client (or upstream) sent it
+  beside it, hidden until the switch is pressed. The body after the pipelines is masked like
   the original, and one that cannot be read says so.
   """
 
@@ -95,8 +95,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     |> Jason.decode!()
   end
 
-  test "the request side switches between the body as sent and after the rules", ctx do
-    after_body = ~s({"note": "after-rules-marker", "card": "#{@card}"})
+  test "the request side switches between the body as sent and after the pipelines", ctx do
+    after_body = ~s({"note": "after-pipelines-marker", "card": "#{@card}"})
     ex = exchange(ctx.tenant, %{"request" => inline(after_body)})
 
     {:ok, view, _html} = live(ctx.conn, "/monitor")
@@ -104,45 +104,45 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
 
     base = "#request-body-container-#{ex.id}"
 
-    # "As sent" shows first; the body after the rules is rendered, hidden.
-    assert has_element?(view, "#{base}-show-as-sent[aria-pressed='true']")
-    assert has_element?(view, "#{base}-show-after-rules[aria-pressed='false']")
-    assert has_element?(view, "#{base}-after-rules.hidden")
-    refute has_element?(view, "#{base}-as-sent.hidden")
+    # "After pipelines" shows first; the body before them is rendered, hidden.
+    assert has_element?(view, "#{base}-show-after-pipelines[aria-pressed='true']")
+    assert has_element?(view, "#{base}-show-before-pipelines[aria-pressed='false']")
+    assert has_element?(view, "#{base}-before-pipelines.hidden")
+    refute has_element?(view, "#{base}-after-pipelines.hidden")
 
-    as_sent = text_of(view, "#{base}-as-sent")
+    as_sent = text_of(view, "#{base}-before-pipelines")
     assert as_sent =~ "as-sent-marker"
-    refute as_sent =~ "after-rules-marker"
+    refute as_sent =~ "after-pipelines-marker"
 
-    after_rules = text_of(view, "#{base}-after-rules")
-    assert after_rules =~ "after-rules-marker"
-    refute after_rules =~ "as-sent-marker"
+    after_pipelines = text_of(view, "#{base}-after-pipelines")
+    assert after_pipelines =~ "after-pipelines-marker"
+    refute after_pipelines =~ "as-sent-marker"
 
     # Masked like the original: the card never reaches the page.
-    refute after_rules =~ @card
-    assert after_rules =~ @mask
+    refute after_pipelines =~ @card
+    assert after_pipelines =~ @mask
 
-    # The switch: "After rules" shows its pane and hides the other, and
+    # The switch: "After pipelines" shows its pane and hides the other, and
     # the other way round.
-    ops = js_ops(view, "#{base}-show-after-rules")
-    assert ["remove_class", %{"to" => "#{base}-after-rules"}] in Enum.map(ops, &drop_extra/1)
-    assert ["add_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
+    ops = js_ops(view, "#{base}-show-after-pipelines")
+    assert ["remove_class", %{"to" => "#{base}-after-pipelines"}] in Enum.map(ops, &drop_extra/1)
+    assert ["add_class", %{"to" => "#{base}-before-pipelines"}] in Enum.map(ops, &drop_extra/1)
 
-    ops = js_ops(view, "#{base}-show-as-sent")
-    assert ["remove_class", %{"to" => "#{base}-as-sent"}] in Enum.map(ops, &drop_extra/1)
-    assert ["add_class", %{"to" => "#{base}-after-rules"}] in Enum.map(ops, &drop_extra/1)
+    ops = js_ops(view, "#{base}-show-before-pipelines")
+    assert ["remove_class", %{"to" => "#{base}-before-pipelines"}] in Enum.map(ops, &drop_extra/1)
+    assert ["add_class", %{"to" => "#{base}-after-pipelines"}] in Enum.map(ops, &drop_extra/1)
 
-    # The pane after the rules has no Prettify / Raw buttons: they re-read
-    # the stored body, which is the one before the rules.
-    refute has_element?(view, "#{base}-after-rules [phx-click='show_raw_body']")
-    refute has_element?(view, "#{base}-after-rules [phx-click='prettify_body']")
+    # The pane after the pipelines has no Prettify / Raw buttons: they re-read
+    # the stored body, which is the one before the pipelines.
+    refute has_element?(view, "#{base}-after-pipelines [phx-click='show_raw_body']")
+    refute has_element?(view, "#{base}-after-pipelines [phx-click='prettify_body']")
 
     # The response was left alone: no switch on that side.
     refute has_element?(view, "#response-body-container-#{ex.id}-versions")
     assert has_element?(view, "#response-body-container-#{ex.id}")
   end
 
-  test "a body after the rules that cannot be read says so", ctx do
+  test "a body after the pipelines that cannot be read says so", ctx do
     ex =
       exchange(ctx.tenant, %{
         "response" => %{
@@ -156,8 +156,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     expand(view, ex.id)
 
     base = "#response-body-container-#{ex.id}"
-    assert has_element?(view, "#{base}-show-after-rules")
-    assert text_of(view, "#{base}-after-rules") =~ "could not be read"
+    assert has_element?(view, "#{base}-show-after-pipelines")
+    assert text_of(view, "#{base}-after-pipelines") =~ "could not be read"
     refute has_element?(view, "#request-body-container-#{ex.id}-versions")
   end
 

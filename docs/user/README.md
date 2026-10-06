@@ -79,11 +79,13 @@ app-link test below refuses a link to it.
 
 ## Generated pages
 
-`reference-settings`, `reference-mcp-tools`, `reference-json-api` and
-`reference-licensing` have no file: `lib/reactive_proxy_web/user_docs/generated/`
-emits their Markdown from the tenant resource, the MCP domain, the JSON:API
-routes and the licensing feature list. To change what they say, change the
-attribute, tool or feature description at the source. An MCP tool, a
+`reference-settings`, `reference-mcp-tools`, `reference-json-api`,
+`reference-licensing` and `reference-plugins` have no file:
+`lib/reactive_proxy_web/user_docs/generated/` emits their Markdown from the
+tenant resource, the MCP domain, the JSON:API routes, the licensing feature
+list and the plugin registry (`ReactiveProxy.Plugins`). To change what they
+say, change the attribute, tool, feature or plugin description, or a
+plugin's `settings_schema/0`, at the source. An MCP tool, a
 JSON:API resource or a licensing feature the guide must not mention is
 listed, with its reason, in `ReactiveProxyWeb.UserDocs.Omitted`; the
 generators skip it, and a whole MCP tools module or JSON:API domain can
@@ -118,9 +120,9 @@ Proxy users are managed on the tenant's
 - Only LiveView pages, with their own tab parameter: `/monitor`
   (`monitor_tab`), `/search` (`search_tab` for the mode, `search_type`
   for the traffic type), `/tests` (`tests_tab`),
-  `/routing-rules` (`rules_tab`), `/settings` (`settings_tab`), `/admin`
+  `/pipelines` (`pipelines_tab`), `/settings` (`settings_tab`), `/admin`
   (`admin_tab`), `/tenants/{tenant}` (`tenants_tab`), plus `/tests/new`,
-  `/routing-rules/new` and `/import`; a surface in
+  `/pipelines/new` and `/import`; a surface in
   `Coverage.undocumented/0` (sign-in, setup, change-password, the
   Observatory, Probes, Scenarios) is refused. A gated or
   admin-only target is linked all the same; the prose says who can open

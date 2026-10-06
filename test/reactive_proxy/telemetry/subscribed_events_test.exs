@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Telemetry.SubscribedEventsTest do
     [:reactive_proxy, :ssl, :client_handshake],
     [:reactive_proxy, :hot_path, :authentication],
     [:reactive_proxy, :hot_path, :test_matching],
-    [:reactive_proxy, :routing_rules, :apply, :stop],
+    [:reactive_proxy, :pipelines, :apply, :stop],
     [:reactive_proxy, :repo, :query],
     [:reactive_proxy, :traffic_repo, :query],
     [:reactive_proxy, :connection_admission, :rejected],

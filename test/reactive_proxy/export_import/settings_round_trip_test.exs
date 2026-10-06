@@ -56,7 +56,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     # retention + cleanup
     http_exchanges_retention: 2,
     websocket_sessions_retention: 3,
-    rule_executions_retention: 5,
+    pipeline_executions_retention: 5,
     test_executions_retention: 6,
     passthrough_stats_retention: 7,
     certificate_errors_retention: 8,

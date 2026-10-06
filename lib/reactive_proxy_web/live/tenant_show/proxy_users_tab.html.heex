@@ -157,7 +157,7 @@
           <%!-- Version selectors (only show when compiled versions exist). Each is
                a form, not a bare select: LiveView's client refuses a phx-change
                from an input outside a form, and reads phx-value-* off the form. --%>
-          <%= if has_any_versions?(@compiled_versions_licensed?, @available_versions, @rule_available_versions) do %>
+          <%= if has_any_versions?(@compiled_versions_licensed?, @available_versions, @pipeline_available_versions) do %>
             <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
               <%= if Map.get(@available_versions, "mock", []) != [] do %>
                 <form
@@ -233,37 +233,37 @@
                   </select>
                 </form>
               <% end %>
-              <%= if @rule_available_versions != [] do %>
+              <%= if @pipeline_available_versions != [] do %>
                 <form
-                  id={"proxy-user-version-rule-#{user.id}"}
+                  id={"proxy-user-version-pipeline-#{user.id}"}
                   phx-change="update_user_version"
                   phx-target={@myself}
                   class="flex items-center gap-1"
                 >
                   <input type="hidden" name="user-id" value={user.id} />
-                  <input type="hidden" name="type" value="rule" />
+                  <input type="hidden" name="type" value="pipeline" />
                   <label
-                    for={"proxy-user-version-rule-#{user.id}-select"}
+                    for={"proxy-user-version-pipeline-#{user.id}-select"}
                     class="text-xs text-gray-500 dark:text-gray-300"
                   >
-                    Rule:
+                    Pipeline:
                   </label>
                   <select
-                    id={"proxy-user-version-rule-#{user.id}-select"}
+                    id={"proxy-user-version-pipeline-#{user.id}-select"}
                     name="version"
                     class="text-xs py-0.5 px-1.5 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300"
                   >
-                    <option value="" selected={user.rule_version == nil}>
-                      Tenant Default {if(@rule_active_version,
-                        do: " (v#{@rule_active_version})",
+                    <option value="" selected={user.compiled_pipelines_version == nil}>
+                      Tenant Default {if(@pipeline_active_version,
+                        do: " (v#{@pipeline_active_version})",
                         else: ""
                       )}
                     </option>
-                    <option value="0" selected={user.rule_version == 0}>
+                    <option value="0" selected={user.compiled_pipelines_version == 0}>
                       Interpreted
                     </option>
-                    <%= for v <- version_options(@rule_available_versions, user.rule_version) do %>
-                      <option value={v} selected={user.rule_version == v}>
+                    <%= for v <- version_options(@pipeline_available_versions, user.compiled_pipelines_version) do %>
+                      <option value={v} selected={user.compiled_pipelines_version == v}>
                         v{v}
                       </option>
                     <% end %>

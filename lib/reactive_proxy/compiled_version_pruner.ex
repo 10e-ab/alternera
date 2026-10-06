@@ -1,14 +1,14 @@
 defmodule ReactiveProxy.CompiledVersionPruner do
   @moduledoc """
-  Prunes old compiled rule / mock / spy module versions for a tenant.
+  Prunes old compiled pipeline / mock / spy module versions for a tenant.
 
-  Compiled modules (`RoutingRules.CompiledModule` and
+  Compiled modules (`Pipelines.CompiledModule` and
   `Testing.CompiledTestModule`) accumulate one row per compile and
   nothing else ever deletes them — a busy tenant grows without bound (the
   System Test tenant reached ~8,000 rows / 185 MB in dev).
 
   The tenant setting `compiled_versions_to_keep` bounds that: per kind
-  (rules, mocks, spies) only the newest N versions are kept. `0` disables
+  (pipelines, mocks, spies) only the newest N versions are kept. `0` disables
   pruning for the tenant.
 
   ## Versions that are never deleted, regardless of N
@@ -17,14 +17,14 @@ defmodule ReactiveProxy.CompiledVersionPruner do
   delete set:
 
   * the tenant's **active** version — `compilation_status.active_version`
-    for rules, `test_compilation_status.active_versions[type]` for tests;
+    for pipelines, `test_compilation_status.active_versions[type]` for tests;
     `set_active_version` validates that the active version is listed in
     `available_versions`, so deleting it would wedge the status row;
-  * any version **pinned on a proxy user** — `proxy_users.rule_version`,
+  * any version **pinned on a proxy user** — `proxy_users.compiled_pipelines_version`,
     `mock_version`, `spy_version`; a pinned user routes through that exact
     version and would silently lose its routing.
 
-  After deleting, the compilation-status `available_versions` (rules) /
+  After deleting, the compilation-status `available_versions` (pipelines) /
   `available_versions_by_type` (tests) are re-derived from the surviving rows
   so the version pickers stop listing dead versions.
 
@@ -37,15 +37,15 @@ defmodule ReactiveProxy.CompiledVersionPruner do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
-  alias ReactiveProxy.RoutingRules.CompiledModule
-  alias ReactiveProxy.RoutingRules.Storage, as: RulesStorage
+  alias ReactiveProxy.Pipelines.CompiledModule
+  alias ReactiveProxy.Pipelines.Storage, as: PipelinesStorage
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.CompiledTestModule
   alias ReactiveProxy.Testing.TestsStorage
 
   @test_types [:mock, :spy]
 
-  @type stats :: %{rules: non_neg_integer(), mock: non_neg_integer(), spy: non_neg_integer()}
+  @type stats :: %{pipelines: non_neg_integer(), mock: non_neg_integer(), spy: non_neg_integer()}
 
   @doc """
   Prunes every kind of compiled module for the tenant according to its
@@ -53,7 +53,7 @@ defmodule ReactiveProxy.CompiledVersionPruner do
 
   Returns `{:ok, stats}` with the number of deleted versions per kind. A
   failure in one kind is logged and counted as 0 for that kind; the other
-  kinds still run. `{:ok, %{rules: 0, mock: 0, spy: 0}}` when pruning is
+  kinds still run. `{:ok, %{pipelines: 0, mock: 0, spy: 0}}` when pruning is
   disabled (`compiled_versions_to_keep == 0`).
   """
   @spec prune_tenant(Tenant.t()) :: {:ok, stats()}
@@ -61,12 +61,17 @@ defmodule ReactiveProxy.CompiledVersionPruner do
     keep = keep || Defaults.compiled_versions_to_keep()
 
     if keep <= 0 do
-      {:ok, %{rules: 0, mock: 0, spy: 0}}
+      {:ok, %{pipelines: 0, mock: 0, spy: 0}}
     else
       # Fail closed: without the pin list nothing can be proven safe to delete.
       case pinned_versions(tenant_id) do
         {:ok, pins} ->
-          rules = count_or_zero(prune_rules(tenant_id, keep, pins.rules), tenant_id, "rules")
+          pipelines =
+            count_or_zero(
+              prune_pipelines(tenant_id, keep, pins.pipelines),
+              tenant_id,
+              "pipelines"
+            )
 
           tests =
             Map.new(@test_types, fn type ->
@@ -78,32 +83,32 @@ defmodule ReactiveProxy.CompiledVersionPruner do
                )}
             end)
 
-          {:ok, Map.put(tests, :rules, rules)}
+          {:ok, Map.put(tests, :pipelines, pipelines)}
 
         {:error, _} ->
-          {:ok, %{rules: 0, mock: 0, spy: 0}}
+          {:ok, %{pipelines: 0, mock: 0, spy: 0}}
       end
     end
   end
 
   @doc """
-  Prunes compiled RULE modules for a tenant, keeping the newest `keep`
+  Prunes compiled PIPELINE modules for a tenant, keeping the newest `keep`
   versions plus the active version plus every version in `protected`.
 
   Returns `{:ok, deleted_count}`.
   """
-  @spec prune_rules(binary(), pos_integer(), [integer()]) ::
+  @spec prune_pipelines(binary(), pos_integer(), [integer()]) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def prune_rules(tenant_id, keep, protected \\ []) when keep > 0 do
-    with {:ok, status} <- rule_status(tenant_id),
-         protected = MapSet.new(protected ++ active_rule_versions(status)),
-         {:ok, modules} <- list_rule_modules(tenant_id),
+  def prune_pipelines(tenant_id, keep, protected \\ []) when keep > 0 do
+    with {:ok, status} <- pipeline_status(tenant_id),
+         protected = MapSet.new(protected ++ active_pipeline_versions(status)),
+         {:ok, modules} <- list_pipeline_modules(tenant_id),
          {:ok, deleted, survivors} <-
-           destroy_stale(CompiledModule, modules, keep, protected, tenant_id, "rules") do
+           destroy_stale(CompiledModule, modules, keep, protected, tenant_id, "pipelines") do
       # Always reconcile, not only after a delete: a compile racing an earlier
       # prune can rewrite available_versions from its pre-prune read and
       # resurrect dead versions in the picker; this tick heals it.
-      sync_rule_status(tenant_id, status, survivors)
+      sync_pipeline_status(tenant_id, status, survivors)
       {:ok, deleted}
     end
   end
@@ -131,22 +136,22 @@ defmodule ReactiveProxy.CompiledVersionPruner do
 
   @doc """
   Versions pinned on the tenant's proxy users, per kind:
-  `{:ok, %{rules: [..], mock: [..], spy: [..]}}`. `nil` (tenant default) and
+  `{:ok, %{pipelines: [..], mock: [..], spy: [..]}}`. `nil` (tenant default) and
   `0` (interpreted) are not versions and are dropped.
   """
   @spec pinned_versions(binary()) ::
-          {:ok, %{rules: [integer()], mock: [integer()], spy: [integer()]}} | {:error, term()}
+          {:ok, %{pipelines: [integer()], mock: [integer()], spy: [integer()]}} | {:error, term()}
   def pinned_versions(tenant_id) do
     query =
       ProxyUser
       |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.select([:id, :rule_version, :mock_version, :spy_version])
+      |> Ash.Query.select([:id, :compiled_pipelines_version, :mock_version, :spy_version])
 
     case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
       {:ok, users} ->
         {:ok,
          %{
-           rules: pins(users, :rule_version),
+           pipelines: pins(users, :compiled_pipelines_version),
            mock: pins(users, :mock_version),
            spy: pins(users, :spy_version)
          }}
@@ -217,13 +222,13 @@ defmodule ReactiveProxy.CompiledVersionPruner do
     end
   end
 
-  defp list_rule_modules(tenant_id) do
+  defp list_pipeline_modules(tenant_id) do
     # Never load :beam_bytecode here — thousands of rows × tens of KB each.
     CompiledModule
     |> Ash.Query.for_read(:versions_by_tenant, %{tenant_id: tenant_id})
     |> Ash.Query.select([:id, :version, :tenant_id])
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
-    |> log_list_error(tenant_id, "rules")
+    |> log_list_error(tenant_id, "pipelines")
   end
 
   defp list_test_modules(tenant_id, test_type) do
@@ -250,8 +255,8 @@ defmodule ReactiveProxy.CompiledVersionPruner do
   # The status row is the source of the active version, so a read FAILURE
   # (as opposed to "no row yet") must abort the prune — otherwise a DB blip
   # would leave the active version unprotected. `{:ok, nil}` = no row.
-  defp rule_status(tenant_id) do
-    case RulesStorage.get_compilation_status(tenant_id) do
+  defp pipeline_status(tenant_id) do
+    case PipelinesStorage.get_compilation_status(tenant_id) do
       {:ok, status} -> {:ok, status}
       {:error, :not_found} -> {:ok, nil}
       {:error, error} -> {:error, error}
@@ -272,8 +277,8 @@ defmodule ReactiveProxy.CompiledVersionPruner do
     end
   end
 
-  defp active_rule_versions(%{active_version: v}) when is_integer(v) and v > 0, do: [v]
-  defp active_rule_versions(_), do: []
+  defp active_pipeline_versions(%{active_version: v}) when is_integer(v) and v > 0, do: [v]
+  defp active_pipeline_versions(_), do: []
 
   defp active_test_versions(%{active_versions: active}, test_type) when is_map(active) do
     case Map.get(active, to_string(test_type)) do
@@ -289,13 +294,13 @@ defmodule ReactiveProxy.CompiledVersionPruner do
   # `store_bytecode` after `record_successful_compilation`, a manual delete):
   # the status `:update` validates `active_version in available_versions`, so
   # omitting it would make this sync fail on every tick forever.
-  defp sync_rule_status(_tenant_id, nil, _survivors), do: :ok
+  defp sync_pipeline_status(_tenant_id, nil, _survivors), do: :ok
 
-  defp sync_rule_status(tenant_id, status, survivors) do
-    versions = with_active(survivors, active_rule_versions(status), tenant_id, "rules")
+  defp sync_pipeline_status(tenant_id, status, survivors) do
+    versions = with_active(survivors, active_pipeline_versions(status), tenant_id, "pipelines")
 
     if Enum.sort(status.available_versions || []) != Enum.sort(versions) do
-      case ReactiveProxy.RoutingRules.update_compilation_status(
+      case ReactiveProxy.Pipelines.update_compilation_status(
              status,
              %{available_versions: versions},
              actor: ReactiveProxy.SystemActor.new(),
@@ -306,7 +311,7 @@ defmodule ReactiveProxy.CompiledVersionPruner do
 
         {:error, error} ->
           Logger.error(
-            "Failed to sync available rule versions after pruning for tenant #{tenant_id}: #{inspect(error)}"
+            "Failed to sync available pipeline versions after pruning for tenant #{tenant_id}: #{inspect(error)}"
           )
 
           :ok

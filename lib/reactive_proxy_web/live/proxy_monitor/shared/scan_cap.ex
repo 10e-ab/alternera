@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   # connection tables are here for Search; the monitor's Connections tab
   # applies no scan cap.
   @allowed_tables ~w(http_exchanges websocket_sessions websocket_messages certificate_errors
-                     rule_executions inbound_connections outbound_connections)
+                     pipeline_executions inbound_connections outbound_connections)
 
   @doc """
   The traffic tables a raw, schemaless query may name. `SearchLive` checks

@@ -40,12 +40,12 @@ defmodule ReactiveProxy.LicensingTest do
         Application.put_env(:reactive_proxy, :pro, false)
         Application.delete_env(:reactive_proxy, :features)
 
-        refute Licensing.feature_enabled?(:compiled_rules)
+        refute Licensing.feature_enabled?(:compiled_pipelines)
         refute Licensing.feature_enabled?(:multi_tenant)
 
         Application.put_env(:reactive_proxy, :pro, true)
 
-        assert Licensing.feature_enabled?(:compiled_rules)
+        assert Licensing.feature_enabled?(:compiled_pipelines)
         assert Licensing.feature_enabled?(:multi_tenant)
       after
         if is_nil(original_pro),
@@ -64,9 +64,9 @@ defmodule ReactiveProxy.LicensingTest do
 
       try do
         Application.put_env(:reactive_proxy, :pro, false)
-        Application.put_env(:reactive_proxy, :features, %{compiled_rules: true})
+        Application.put_env(:reactive_proxy, :features, %{compiled_pipelines: true})
 
-        assert Licensing.feature_enabled?(:compiled_rules)
+        assert Licensing.feature_enabled?(:compiled_pipelines)
         refute Licensing.feature_enabled?(:multi_tenant)
       after
         if is_nil(original_pro),
@@ -85,9 +85,13 @@ defmodule ReactiveProxy.LicensingTest do
 
       try do
         Application.put_env(:reactive_proxy, :pro, false)
-        Application.put_env(:reactive_proxy, :features, compiled_rules: true, multi_tenant: false)
 
-        assert Licensing.feature_enabled?(:compiled_rules)
+        Application.put_env(:reactive_proxy, :features,
+          compiled_pipelines: true,
+          multi_tenant: false
+        )
+
+        assert Licensing.feature_enabled?(:compiled_pipelines)
         refute Licensing.feature_enabled?(:multi_tenant)
       after
         if is_nil(original_pro),
@@ -112,7 +116,7 @@ defmodule ReactiveProxy.LicensingTest do
         assert Licensing.feature_enabled?(:test_staleness)
 
         # A still-gated feature stays off, confirming the free default doesn't leak.
-        refute Licensing.feature_enabled?(:compiled_rules)
+        refute Licensing.feature_enabled?(:compiled_pipelines)
 
         # An explicit override can still force a free feature off (re-gate hook).
         Application.put_env(:reactive_proxy, :features, %{test_staleness: false})
@@ -169,9 +173,9 @@ defmodule ReactiveProxy.LicensingTest do
         Application.put_env(:reactive_proxy, :pro, true)
 
         for feature <- ~w(
-          super_admin_bypass multi_tenant compiled_rules compiled_proxy_users
+          super_admin_bypass multi_tenant compiled_pipelines compiled_tests compiled_proxy_users
           protocol_bridging rate_limiting scheduled_probes scheduled_scenarios
-          test_staleness metrics variables
+          test_staleness metrics variables configuration_plugin
         )a do
           assert Licensing.feature_enabled?(feature),
                  "Feature #{feature} should be enabled on PRO"
@@ -181,6 +185,35 @@ defmodule ReactiveProxy.LicensingTest do
           do: Application.delete_env(:reactive_proxy, :pro),
           else: Application.put_env(:reactive_proxy, :pro, original_pro)
       end
+    end
+  end
+
+  describe "the pipeline gates" do
+    # Pipelines replaced routing rules: the configuration overrides became
+    # the Configuration plugin, and the one compile gate for rules, mocks and
+    # spies became one per half.
+    test "the old keys are gone and the new ones are features" do
+      for old <- [:compiled_rules, :rule_overrides] do
+        refute old in Licensing.features()
+        assert_raise ArgumentError, fn -> Licensing.feature_enabled?(old) end
+      end
+
+      for new <- [:compiled_pipelines, :compiled_tests, :configuration_plugin] do
+        assert new in Licensing.features()
+        assert is_binary(Licensing.description(new))
+      end
+    end
+
+    test "the two compile gates are independent" do
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+      Licensing.put_test_override(:features, %{compiled_pipelines: true, compiled_tests: false})
+      assert Licensing.feature_enabled?(:compiled_pipelines)
+      refute Licensing.feature_enabled?(:compiled_tests)
+
+      Licensing.put_test_override(:features, %{compiled_pipelines: false, compiled_tests: true})
+      refute Licensing.feature_enabled?(:compiled_pipelines)
+      assert Licensing.feature_enabled?(:compiled_tests)
     end
   end
 

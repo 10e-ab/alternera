@@ -42,6 +42,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :id,
       :method,
       :url,
+      :forwarded_url,
+      :forwarded_host,
       :status_code,
       :request_headers,
       :response_headers,
@@ -69,8 +71,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :http2_stream_id,
       :http2_multiplexed,
       :retry_count,
-      :rules_applied,
-      :applied_rule_ids,
+      :pipelines_applied,
+      :applied_pipeline_ids,
       :request_storage_type,
       :response_storage_type,
       :request_is_truncated,
@@ -118,6 +120,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :request_storage_type,
         :request_is_truncated,
         :request_body_decompressed,
+        :original_request,
+        :original_response,
+        :forwarded_url,
+        :forwarded_host,
         :client_ip,
         :user_agent,
         :requested_at,
@@ -144,12 +150,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :response_advertised_bytes,
         :retry_count,
         :responded_at,
-        # Routing rules tracking
-        :rules_applied,
-        :applied_rule_ids,
-        :compiled_rules_version,
-        :rule_evaluation_time_us,
-        :rule_evaluation_mode,
+        # Pipelines tracking
+        :pipelines_applied,
+        :applied_pipeline_ids,
+        :compiled_pipelines_version,
+        :pipeline_evaluation_time_us,
+        :pipeline_evaluation_mode,
         # Mock/Test tracking
         :test_executed,
         :executed_test_id,
@@ -808,7 +814,31 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :rewritten_bodies, :map do
       allow_nil? true
 
-      description ~s{The bodies a routing rule's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, file or capture_failed) and text or file_path. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
+      description ~s{The bodies a pipeline's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, file or capture_failed) and text or file_path. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
+    end
+
+    attribute :original_request, :map do
+      allow_nil? true
+
+      description ~s{The request head as the client sent it, when a pipeline changed it: "method", "url" and "headers" (redacted like request_headers). Nil when no pipeline changed the head; then request_headers, url and method are the original. The request_* columns record the head as forwarded.}
+    end
+
+    attribute :original_response, :map do
+      allow_nil? true
+
+      description ~s{The response headers as the upstream sent them, when a pipeline's response step changed them: "headers" (redacted like response_headers). Nil when no step changed the response head; then response_headers is the original. The response_headers column records the head as the client got it.}
+    end
+
+    attribute :forwarded_url, :string do
+      allow_nil? true
+
+      description ~s{The URL the request was sent to (scheme, host, port, path and query), when a pipeline's request steps moved it away from the URL the client asked for. Nil when no pipeline changed the target, and for a mocked request, which is not forwarded. The url column keeps the client's URL.}
+    end
+
+    attribute :forwarded_host, :string do
+      allow_nil? true
+
+      description ~s{The Host header (HTTP/2: :authority) the request was sent with, when a pipeline changed the request's target or Host and the value sent is not the client's. Nil otherwise. The Host recorded in request_headers is the client's.}
     end
 
     attribute :client_ip, :string do
@@ -985,32 +1015,41 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "Timestamp when the response was received"
     end
 
-    # Routing rules tracking
-    attribute :rules_applied, :boolean do
+    # Pipelines tracking
+    attribute :pipelines_applied, :boolean do
       default false
-      description "Whether any routing rules were applied to this exchange"
+      description "Whether any pipelines were applied to this exchange"
     end
 
-    attribute :applied_rule_ids, {:array, :uuid} do
+    attribute :applied_pipeline_ids, {:array, :uuid} do
       default []
-      description "IDs of routing rules that were applied to this exchange"
+      description "IDs of pipelines that were applied to this exchange"
     end
 
-    attribute :compiled_rules_version, :integer do
+    attribute :compiled_pipelines_version, :integer do
       allow_nil? true
-      description "Version of compiled rules used for evaluation (if compiled mode was used)"
+      description "Version of compiled pipelines used for evaluation (if compiled mode was used)"
     end
 
-    attribute :rule_evaluation_time_us, :integer do
+    attribute :pipeline_evaluation_time_us, :integer do
       allow_nil? true
-      description "Time taken to evaluate routing rules in microseconds"
+      description "Time taken to evaluate pipelines in microseconds"
     end
 
-    attribute :rule_evaluation_mode, :atom do
+    attribute :pipeline_evaluation_mode, :atom do
       allow_nil? true
-      constraints one_of: [:compiled, :interpreted, :interpreted_cached, :no_host_rules]
+      # `:no_host_rules` is what exchanges recorded before pipelines replaced
+      # routing rules wrote; it stays readable until retention has removed
+      # those rows. New exchanges write `:no_host_pipelines`.
+      constraints one_of: [
+                    :compiled,
+                    :interpreted,
+                    :interpreted_cached,
+                    :no_host_pipelines,
+                    :no_host_rules
+                  ]
 
-      description "Whether rules were evaluated in compiled or interpreted mode (with optional caching), or skipped due to no matching host rules"
+      description "Whether pipelines were evaluated in compiled or interpreted mode (with optional caching), or skipped because no pipeline's host pattern matched"
     end
 
     # Mock/Test tracking

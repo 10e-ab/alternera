@@ -8,12 +8,12 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
   just because the setup errored for an unrelated reason.
 
   Covers the six leaks fixed alongside `docs/LICENSED_FEATURES.md`:
-  `multi_tenant`, `test_staleness`, `rate_limiting`, `compiled_rules`,
+  `multi_tenant`, `test_staleness`, `rate_limiting`, `compiled_pipelines`,
   `compiled_proxy_users`, `protocol_bridging`.
 
   Also covers the inverse guarantee: moves BACK to the free-tier default
   (disable rate limiting, bridging policy → :any, clear a version pin, remove a
-  member, deactivate compiled rules) must stay allowed with the feature off, so
+  member, deactivate compiled pipelines) must stay allowed with the feature off, so
   a downgraded install is never locked into licensed settings.
 
   Also covers the same inverse guarantee for `:destroy` on every resource
@@ -28,9 +28,12 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
 
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.Mcp.{AdminTools, ReverseProxyTools, RulesTools, SettingsTools}
+  alias ReactiveProxy.Mcp.AdminTools
+  alias ReactiveProxy.Mcp.PipelinesTools
+  alias ReactiveProxy.Mcp.ReverseProxyTools
+  alias ReactiveProxy.Mcp.SettingsTools
+  alias ReactiveProxy.Pipelines.CompilationSupervisor
   alias ReactiveProxy.Proxy.ReverseSite
-  alias ReactiveProxy.RoutingRules.CompilationSupervisor
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SSL.ServerCertificate
   alias ReactiveProxy.TestHelpers
@@ -371,22 +374,29 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     end
   end
 
-  describe "compiled_rules" do
+  describe "compiled_pipelines" do
     test "CompilationSupervisor.compile_tenant is blocked when disabled", %{tenant: tenant} do
-      with_feature_disabled(:compiled_rules, fn ->
+      with_feature_disabled(:compiled_pipelines, fn ->
         assert {:error, :feature_not_enabled} = CompilationSupervisor.compile_tenant(tenant.id)
       end)
     end
 
-    test "MCP deactivate_rules stays allowed when disabled (revert to interpreted)", %{
-      tenant: tenant
-    } do
-      with_feature_disabled(:compiled_rules, fn ->
-        # No compiled rules exist for this tenant; the point is that the call
+    test "MCP deactivate_compiled_pipelines stays allowed when disabled (revert to interpreted)",
+         %{
+           tenant: tenant
+         } do
+      with_feature_disabled(:compiled_pipelines, fn ->
+        # No compiled pipelines exist for this tenant; the point is that the call
         # proceeds past the license gate instead of erroring with
-        # "Rule compilation requires a license".
+        # "Pipeline compilation requires a license".
         assert {:ok, %{status: "idle"}} =
-                 run_mcp(RulesTools, :deactivate_rules, %{}, tenant, :tenant_admin)
+                 run_mcp(
+                   PipelinesTools,
+                   :deactivate_compiled_pipelines,
+                   %{},
+                   tenant,
+                   :tenant_admin
+                 )
       end)
     end
   end
@@ -475,11 +485,11 @@ defmodule ReactiveProxy.LicensingEnforcementTest do
     test "MCP update_proxy_user sets a pin when licensed", %{tenant: tenant} do
       proxy_user = TestHelpers.create_proxy_user(tenant)
 
-      assert {:ok, %{rule_version: 5}} =
+      assert {:ok, %{compiled_pipelines_version: 5}} =
                run_mcp(
                  AdminTools,
                  :update_proxy_user,
-                 %{proxy_user_id: proxy_user.id, rule_version: 5},
+                 %{proxy_user_id: proxy_user.id, compiled_pipelines_version: 5},
                  tenant,
                  :tenant_admin
                )

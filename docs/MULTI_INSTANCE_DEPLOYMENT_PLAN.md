@@ -439,7 +439,7 @@ rows" from "your live rows".
 | H5 | System MITM CA material (`ssl/certificate_manager.ex:19-40,88-93`) | Each node generates its **own root CA** on first boot (local disk, `priv/ssl`), plus a per-node serial file. Clients trusting node A's CA get leaves signed by node B's different CA ⇒ TLS trust failures on ~half the connections. Verified: the default CA exists **only** as `priv/ssl/ca-cert.pem`/`ca-key.pem` files — no DB copy. |
 | H5b ✅ FIXED | Tenant-CA serial files (`certificate_manager.ex:389-392`) | **Fixed:** signing now uses a random 128-bit `-set_serial` per leaf; the whole serial-file mechanism (files, locking, recovery, even-length repair, the sign-retry) is deleted. No issuer+serial collision across nodes, and the retry-fallback-to-system-CA bug is gone. Original: Tenant CAs *are* DB-backed (`tenant_certificates.ca_cert_pem` + `ca_key_pem_encrypted` — verified with real rows in dev), but each node materializes its own serial file initialized to `"01"`. Two nodes signing leaves from the **same** tenant CA issue certificates with identical issuer+serial — an RFC 5280 violation that Firefox hard-fails (`SEC_ERROR_REUSED_ISSUER_AND_SERIAL`). |
 | H5c | Uploaded upstream-trust CAs (`accounts/ca_certificate.ex:57-69`) | The `ca_certificates` table stores only metadata + `certificate_file_path`; the PEM is written to **local disk** of the instance that handled the upload (`priv/ssl/tenants/{tenant_id}/ca_certs/`). Other instances never get the file ⇒ upstream TLS verification with that CA fails on every other node. |
-| H6 | Rule compilation version race (`compilation_supervisor.ex:352-364`) | `get_next_version` = read-max-plus-one, and `compiled_rule_modules` has `unique_index(:tenant_id, :version)`. Concurrent compiles of the same tenant on two nodes ⇒ unique violation, one compile fails. Compilation is per-node, not globally serialized. |
+| H6 | Pipeline compilation version race (`compilation_supervisor.ex:352-364`) | `get_next_version` = read-max-plus-one, and `compiled_pipeline_modules` has `unique_index(:tenant_id, :version)`. Concurrent compiles of the same tenant on two nodes ⇒ unique violation, one compile fails. Compilation is per-node, not globally serialized. |
 | H7 | `RateLimitManager` persistence clobber (`rate_limit_manager.ex`) | Persisted counters keyed by tenant/traffic/window with no node dimension — two instances shutting down overwrite each other (last-writer-wins, not a sum). |
 | H8 | MCP `SessionStore` (`mcp/session_store.ex:24`) | Node-local ETS sessions; an MCP session created on A is invisible on B. |
 
@@ -458,7 +458,7 @@ rows" from "your live rows".
 |---|-----------|--------|
 | D1 | `PassthroughStatsAggregator` (`passthrough_stats_aggregator.ex`) | Per-node hourly GenServer doing rollup **and delete** of minute rows ⇒ double-count / racy deletes with 2 nodes. Should be an Oban worker like its siblings. |
 | D2 | SettingsCache invalidation | Write-through only on the local node; other nodes converge via the ~60s poll. Acceptable window, or broadcast invalidation over PubSub once clustered. |
-| D3 | Rules eval-mode ETS TTL | Other nodes pick up rule changes after ≤5min TTL (bytecode + active_version are DB-backed, so they do converge). PubSub invalidation already exists but is local-only until clustered. |
+| D3 | Pipelines eval-mode ETS TTL | Other nodes pick up pipeline changes after ≤5min TTL (bytecode + active_version are DB-backed, so they do converge). PubSub invalidation already exists but is local-only until clustered. |
 | D4 | `CachedApiKeyAuth`, `Authenticator` caches | Revocations stale up to TTL per node. Same as today, just per-node. |
 | D6 | Test matcher caches (`:test_list_cache`, `:test_no_match_cache`, `:tests_enabled_state`) | Per-node ETS with **no TTL, no periodic reload and no cluster listener**: a mock enabled/disabled/deleted on node A is served in its OLD state by node B indefinitely — B converges only when a Test write runs on B, a NEW compiled version is activated (≤60s poll), or B restarts. The `"tests:changes"` broadcast in `system_controller.ex` has no subscribers. Surfaced (not introduced) by the 2026-08-26 local-invalidation fix, which added a per-tenant generation fence for the in-node loader race. Owed: broadcast `{:tests_changed, tenant_id}` / `{:test_enabled, tenant_id, test_id, bool}` from `TestMatcher.invalidate_for_tenant/1` and `TestsRuntime.set_test_enabled/3`, applied locally on every node (ignore self), plus a bounded TTL on the list cache as belt-and-braces. |
 | D5 | LiveView monitor live tail / notifications | StreamBuffer fans out via PubSub — local-only until nodes are clustered. With clustering, a monitor session on B sees traffic recorded on A. DB-backed history is unaffected either way. |
@@ -547,7 +547,7 @@ rows" from "your live rows".
    *Shared-volume for `priv/ssl` is a workable stopgap but couples instances
    to a shared FS and still leaves the serial-file write race — DB is cleaner
    and matches existing patterns.*
-8. **Rule compilation (H6): serialize per tenant with a Postgres advisory
+8. **Pipeline compilation (H6): serialize per tenant with a Postgres advisory
    lock** (`pg_advisory_xact_lock(hash(tenant_id))`) around
    get_next_version→store, or catch the unique violation and retry with a
    fresh version. Advisory lock is simpler to reason about.
@@ -626,12 +626,12 @@ solves H8/MCP for free. See "Web UI tier" in the round-one scope section.)*
 
 **Shared, single Postgres. Not per-instance databases.**
 
-- The DB *is* the product surface: recorded exchanges, tenants, rules,
+- The DB *is* the product surface: recorded exchanges, tenants, pipelines,
   monitor history. Separate DBs would split a tenant's traffic history across
   instances depending on LB routing — the monitor/search/replay story falls
   apart.
 - The shared DB is also the coordination substrate that already makes half the
-  system multi-instance safe (Oban leadership, compiled-rule bytecode,
+  system multi-instance safe (Oban leadership, compiled-pipeline bytecode,
   settings, the proposed instance registry).
 - DB scaling headroom, in order: connection pooling discipline (N instances ⇒
   N× `pool_size` connections to PG — size deliberately, consider PgBouncer),
@@ -663,7 +663,7 @@ not raw throughput on a single host.**
   (recording writes) and the upstreams. H1 upstream pools are per-instance, so
   pooled-connection reuse fragments slightly (N pools of size K instead of one
   of size N×K) — usually invisible, but relevant to the pool-size-16 tuning.
-- Per-node caches (auth, settings, certs, rules) start cold on each new
+- Per-node caches (auth, settings, certs, pipelines) start cold on each new
   instance; expect a brief warm-up blip after each rolling restart.
 
 ---
@@ -673,7 +673,7 @@ not raw throughput on a single host.**
 1. Phase 1 (identity + sweep scoping + orphan sweeper + Oban moves) — after
    this, 2 instances against the shared dev DB is *safe*, if feature-gapped.
 2. Phase 2 items 7–8 (shared CA, compile lock) — after this, 2 instances are
-   *correct* for MITM + rules.
+   *correct* for MITM + pipelines.
 3. Clustering + `/up` + HAProxy (items 9–10, 13) — after this, the UX is
    whole and rolling restarts are zero-downtime.
 4. Phase 3 quota policy — decide and document; implement global counters only

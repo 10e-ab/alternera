@@ -29,10 +29,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
@@ -52,7 +55,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   @page_param "http_page"
 
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
-  import ReactiveProxyWeb.Components.RuleExecutionComponents, only: [rule_execution_details: 1]
+
+  import ReactiveProxyWeb.Components.PipelineExecutionComponents,
+    only: [pipeline_executions_modal_body: 1]
+
   import ReactiveProxyWeb.NotificationHelpers
 
   @page_size 20
@@ -165,7 +171,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:rate_limit_stats, default_rate_limit_stats())
      |> assign(:loading, false)
      |> assign(:error_message, nil)
-     |> assign(:rule_executions_modal, nil)
+     |> assign(:pipeline_executions_modal, nil)
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
      )
@@ -422,6 +428,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> assign_new(:probes_enabled, fn -> ReactiveProxy.Features.probes_enabled?() end)
     # Read by the page at mount and on a tenant change (TestWriteAccess).
     |> assign(:can_create_test, assigns[:can_create_test] == true)
+    # Read by the page at mount and on a tenant change (PipelineWriteAccess).
+    |> assign(:can_create_pipeline, assigns[:can_create_pipeline] == true)
     |> sync_parent_masking_assigns(assigns)
   end
 
@@ -733,33 +741,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
-  def handle_event("show_rule_executions", %{"exchange-id" => exchange_id}, socket) do
+  def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
     current_user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:tenant_id]
 
     if current_user && tenant_id do
-      case load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
+      case load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
         {:ok, executions} ->
           {:noreply,
-           assign(socket, :rule_executions_modal, %{
+           assign(socket, :pipeline_executions_modal, %{
              exchange_id: exchange_id,
-             executions: executions
+             executions: executions,
+             changes:
+               ExchangeChanges.load(
+                 exchange_id,
+                 executions,
+                 current_user,
+                 tenant_id
+               )
            })}
 
         {:error, error} ->
           Logger.error(
-            "Failed to load rule executions for exchange #{exchange_id}: #{inspect(error)}"
+            "Failed to load pipeline executions for exchange #{exchange_id}: #{inspect(error)}"
           )
 
-          {:noreply, notify_error(socket, "Failed to load rule executions")}
+          {:noreply, notify_error(socket, "Failed to load pipeline executions")}
       end
     else
       {:noreply, notify_error(socket, "No tenant assigned")}
     end
   end
 
-  def handle_event("close_rule_executions_modal", _params, socket) do
-    {:noreply, assign(socket, :rule_executions_modal, nil)}
+  def handle_event("close_pipeline_executions_modal", _params, socket) do
+    {:noreply, assign(socket, :pipeline_executions_modal, nil)}
   end
 
   # HTTP exchange table events - forward to parent for now since they involve
@@ -1089,6 +1104,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       Logger.warning("[HttpTab] Refused create_probe: probes feature is disabled")
       {:noreply, notify_error(socket, "Probes are not enabled")}
     end
+  end
+
+  # Handle create_pipeline - opens the pipeline editor on a pipeline seeded
+  # from this exchange
+  def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
+    {:noreply, open_pipeline_editor(socket, request_id)}
   end
 
   # Navigate to Connections tab filtered by a specific connection ID
@@ -1513,8 +1534,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       url: request.url,
       requested_at: request.requested_at,
       status_code: nil,
-      rules_applied: Map.get(request, :rules_applied, false),
-      applied_rule_ids: Map.get(request, :applied_rule_ids, []),
+      pipelines_applied: Map.get(request, :pipelines_applied, false),
+      applied_pipeline_ids: Map.get(request, :applied_pipeline_ids, []),
       client_protocol: Map.get(request, :client_protocol, "HTTP/1.1"),
       # Include headers and query_params from broadcast for pending row expansion
       request_headers: Map.get(request, :request_headers, %{}),
@@ -2533,7 +2554,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
         if MapSet.member?(expanded_rows, exchange_id_str) do
           case load_expanded_exchange(exchange, current_user, tenant_id) do
-            {:ok, enriched} -> {enriched, Map.put(cache, exchange_id_str, enriched)}
+            {:ok, enriched} -> {enriched, cache_expanded(cache, exchange_id_str, enriched)}
             # Failed loads fall back to the base row and stay out of the
             # cache — the collapse path re-fetches from the DB instead.
             :error -> {exchange, cache}
@@ -2567,7 +2588,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       {:ok,
        loaded_exchange
        |> Map.put(:expanded, true)
-       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))}
+       |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+       |> ExchangePipelineChanges.put(current_user, tenant_id)}
     else
       {:error, error} ->
         Logger.warning(
@@ -2773,11 +2795,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :response_is_truncated,
       :response_body_decompressed,
       :proxy_user_id,
-      :rules_applied,
-      :applied_rule_ids,
-      :rule_evaluation_mode,
-      :rule_evaluation_time_us,
-      :compiled_rules_version,
+      :pipelines_applied,
+      :applied_pipeline_ids,
+      :pipeline_evaluation_mode,
+      :pipeline_evaluation_time_us,
+      :compiled_pipelines_version,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
@@ -3068,6 +3090,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # The row menu opens the pipeline editor on a pipeline seeded from this
+  # exchange (`PipelineFromExchange.seed/2`), and creates nothing. Writing a
+  # pipeline needs the tenant admin role, read again here: the menu leaves the
+  # item out for everyone else, and that stops nobody from pushing the event.
+  defp open_pipeline_editor(socket, request_id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        return_to = socket.assigns[:return_to] || ~p"/monitor"
+
+        push_navigate(socket,
+          to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+        )
+
+      access ->
+        PipelineWriteAccess.log_refusal(
+          "ProxyMonitor.HttpTab create_pipeline",
+          user,
+          tenant_id,
+          access
+        )
+
+        notify_error(socket, PipelineWriteAccess.refusal_message(access, "create pipelines"))
+    end
+  end
+
   # Render the expanded state for a row. For completed exchanges: load the
   # full exchange (with bodies/headers) from the DB and stream_insert, which
   # re-renders the row with is_expanded=true and the response data. For
@@ -3111,14 +3160,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           load_proxy_user_cached(loaded_exchange, current_user, tenant_id)
 
         cached =
-          Map.put(
-            loaded_exchange_with_user,
-            :proxy_user_name,
-            get_proxy_user_name(loaded_exchange_with_user)
-          )
+          loaded_exchange_with_user
+          |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
+          |> ExchangePipelineChanges.put(current_user, tenant_id)
 
         socket
-        |> update(:expanded_exchange_cache, &Map.put(&1, exchange_id, cached))
+        |> update(:expanded_exchange_cache, &cache_expanded(&1, exchange_id, cached))
         |> stream_insert(:http_exchanges, Map.put(cached, :expanded, true))
         # Clear the client-added queued-spinner class now that data is loaded.
         |> push_event("mark_row_expand_queued", %{id: exchange_id, queued: false})
@@ -3132,6 +3179,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         # collapses the row before it completes (force_restream_exchange).
         push_event(socket, "mark_row_expand_queued", %{id: exchange_id, queued: true})
     end
+  end
+
+  # A row whose Changes panel was built before its pipeline executions were
+  # written (`ExchangePipelineChanges.provisional?/1`) stays out of the cache,
+  # so the next draw of the row (a redraw, a re-expand, a reload) builds the
+  # panel again; a collapse of it re-reads the base row instead.
+  defp cache_expanded(cache, exchange_id, exchange) do
+    if ExchangePipelineChanges.provisional?(exchange),
+      do: Map.delete(cache, exchange_id),
+      else: Map.put(cache, exchange_id, exchange)
   end
 
   # Re-insert exchange into stream from cache to trigger DOM update (used for
@@ -3273,16 +3330,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp get_proxy_user_name(%{proxy_user: %{name: name}}) when not is_nil(name), do: name
   defp get_proxy_user_name(_), do: nil
 
-  # Loads all rule executions recorded for a given HTTP exchange (typically 1-3),
-  # with the routing rule loaded for display in the rule-executions modal.
-  defp load_rule_executions_for_exchange(exchange_id, tenant_id, current_user) do
-    # `rule_executions` is partitioned: `exchange_id` alone cannot prune and is
+  # Loads all pipeline executions recorded for a given HTTP exchange (typically 1-3),
+  # with the pipeline loaded for display in the pipeline-executions modal.
+  defp load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
+    # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its
     # exchange, so the exchange's own id is the floor.
-    ReactiveProxy.RoutingRules.RuleExecution
+    ReactiveProxy.Pipelines.PipelineExecution
     |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
     |> Ash.Query.filter(exchange_id == ^exchange_id)
-    |> Ash.Query.load(:routing_rule)
+    |> Ash.Query.load(:pipeline)
     |> Ash.Query.sort(inserted_at: :asc)
     |> Ash.read(actor: current_user, tenant: tenant_id)
   end

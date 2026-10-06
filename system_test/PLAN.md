@@ -84,10 +84,10 @@ mix run system_test/setup_tenants.exs
 | multitenancy_test.exs | 7 | 0 | 0 | ✅ Passing |
 | passthrough_stats_test.exs | 8 | 0 | 1 | ✅ Passing |
 | proxy_auth_test.exs | 15 | 0 | 0 | ✅ Passing |
-| routing_rules_test.exs | 11 | 0 | 0 | ✅ Passing |
-| routing_transformations_test.exs | 21 | 0 | 0 | ✅ Passing |
-| routing_transformations_advanced_test.exs | 15 | 0 | 0 | ✅ Passing |
-| routing_engine_test.exs | 15 | 0 | 0 | ✅ Passing |
+| pipelines_test.exs | 11 | 0 | 0 | ✅ Passing |
+| pipeline_transformations_test.exs | 21 | 0 | 0 | ✅ Passing |
+| pipeline_transformations_advanced_test.exs | 15 | 0 | 0 | ✅ Passing |
+| pipeline_engine_test.exs | 15 | 0 | 0 | ✅ Passing |
 | ssl_certificate_test.exs | 17 | 0 | 0 | ✅ Passing |
 | ssl_mitm_test.exs | 21 | 0 | 0 | ✅ Passing |
 | ssl_certificates_advanced_test.exs | 24 | 0 | 0 | ✅ Passing |
@@ -107,8 +107,8 @@ mix run system_test/setup_tenants.exs
 | rate_limiting_test.exs | 10 | 0 | 2 | ✅ Passing |
 | settings_config_test.exs | 24 | 0 | 0 | ✅ Passing |
 | search_indexing_test.exs | 17 | 0 | 0 | ✅ Passing |
-| routing_conditions_test.exs | 12 | 0 | 0 | ✅ Passing |
-| routing_execution_test.exs | 16 | 0 | 0 | ✅ Passing |
+| pipeline_conditions_test.exs | 12 | 0 | 0 | ✅ Passing |
+| pipeline_execution_test.exs | 16 | 0 | 0 | ✅ Passing |
 | connection_handling_advanced_test.exs | 15 | 0 | 0 | ✅ Passing |
 
 **Summary:**
@@ -189,7 +189,7 @@ Implemented tests for:
 - ✅ Body storage strategies (inline text, binary)
 - ✅ Tenant association recording
 - ✅ Protocol field recording
-- ✅ Metadata field recording (rules_applied, test_executed)
+- ✅ Metadata field recording (pipelines_applied, test_executed)
 
 ### Step 6: Data Protection Tests ✅
 **File: `system_test/data_protection_test.exs`**
@@ -221,7 +221,7 @@ Implemented tests for:
 Implemented tests for:
 - ✅ HTTP exchange isolation between tenants
 - ✅ Proxy user association with correct tenant
-- ✅ Routing rules isolation (tenant 1 rules don't apply to tenant 2)
+- ✅ Pipeline isolation (tenant 1 pipelines don't apply to tenant 2)
 - ✅ Mock/test isolation (tenant 1 mocks don't apply to tenant 2)
 - ✅ Concurrent multi-tenant operations
 - ✅ Settings isolation (redaction settings per-tenant)
@@ -231,20 +231,20 @@ Implemented tests for:
 
 ## Phase 3: Feature Tests (Steps 9-14) ✅ COMPLETE
 
-### Step 9: Routing Rules Tests ✅
-**File: `system_test/routing_rules_test.exs`**
+### Step 9: Pipeline Tests ✅
+**File: `system_test/pipelines_test.exs`**
 
 Comprehensive tests implemented for:
-- ✅ Rule matching by host pattern
-- ✅ Rule matching by path condition
-- ✅ Rule matching by method condition
-- ✅ Rule matching by header condition
+- ✅ Pipeline matching by host pattern
+- ✅ Pipeline matching by path condition
+- ✅ Pipeline matching by method condition
+- ✅ Pipeline matching by header condition
 - ✅ Priority ordering
 - ✅ Continue flag behavior
 - ✅ Request transformations (add/remove headers)
 - ✅ Response transformations (add/remove headers)
-- ✅ Rule execution recording
-- ✅ Disabled rules
+- ✅ Pipeline execution recording
+- ✅ Disabled pipelines
 
 ### Step 10: Mock/Test System Tests ✅
 **File: `system_test/testing_test.exs`**
@@ -354,10 +354,10 @@ system_test/
 ├── multitenancy_test.exs             ✅ 7 tests, 0 failures
 ├── passthrough_stats_test.exs        ✅ 8 tests (1 skipped)
 ├── proxy_auth_test.exs               ✅ 15 tests, 0 failures
-├── routing_rules_test.exs            ✅ 11 tests, 0 failures
-├── routing_transformations_test.exs  ✅ 21 tests, 0 failures (header, query, path, body, response)
-├── routing_transformations_advanced_test.exs  ✅ 15 tests, 0 failures (compiled vs interpreted mode parity)
-├── routing_engine_test.exs           ✅ 11 tests, 0 failures (interpreted mode, priority, performance)
+├── pipelines_test.exs            ✅ 11 tests, 0 failures
+├── pipeline_transformations_test.exs  ✅ 21 tests, 0 failures (header, query, path, body, response)
+├── pipeline_transformations_advanced_test.exs  ✅ 15 tests, 0 failures (compiled vs interpreted mode parity)
+├── pipeline_engine_test.exs           ✅ 11 tests, 0 failures (interpreted mode, priority, performance)
 ├── ssl_certificate_test.exs          ✅ 17 tests, 0 failures
 ├── ssl_mitm_test.exs                 ✅ 21 tests, 0 failures (certificate naming, SNI, hostname matching)
 ├── ssl_certificates_advanced_test.exs ✅ 24 tests, 0 failures (validation, TLS config, per-tenant CA, serial handling)
@@ -544,28 +544,28 @@ WebSocket advanced tests (`websocket_advanced_test.exs`) now cover many features
 - [x] **WebSocket bytes tracking accuracy** - Sent/received byte counts ✅ Covered in `websocket_advanced_test.exs`
 - [x] **WebSocket scheme recording** - ws/wss URL scheme support ✅ Covered in `websocket_advanced_test.exs`
 
-#### Routing Rules Transformation Gaps
-**Files:** `routing_rule_transformer.ex`, `transformation.ex`, `transformer.ex`
+#### Transform Plugin Gaps
+**Files:** `plugins/transform/head.ex`, `plugins/transform/body.ex`, `plugins/transform/transformation.ex`
 
-Current tests cover many transformation types. See `routing_transformations_test.exs` and `routing_transformations_advanced_test.exs`.
+Current tests cover many transformation types. See `pipeline_transformations_test.exs` and `pipeline_transformations_advanced_test.exs`.
 
 - [ ] **Header regex_replace** - Pattern-based header modification (not implemented)
 - [ ] **Header append** - Append to existing header value (not implemented)
 - [ ] **Header prepend** - Prepend to existing header value (not implemented)
-- [x] **Query parameter add** - Add new query params ✅ Covered in `routing_transformations_test.exs`
-- [x] **Query parameter remove** - Remove query params ✅ Covered in `routing_transformations_test.exs`
-- [x] **Query parameter modify** - Replace query param values ✅ Covered in `routing_transformations_test.exs`
-- [x] **Path transformation** - Rewrite request paths ✅ Covered in `routing_transformations_test.exs` (prefix, strip, rewrite)
-- [x] **Host transformation** - Redirect to different host ✅ Covered in `routing_transformations_advanced_test.exs`
+- [x] **Query parameter add** - Add new query params ✅ Covered in `pipeline_transformations_test.exs`
+- [x] **Query parameter remove** - Remove query params ✅ Covered in `pipeline_transformations_test.exs`
+- [x] **Query parameter modify** - Replace query param values ✅ Covered in `pipeline_transformations_test.exs`
+- [x] **Path transformation** - Rewrite request paths ✅ Covered in `pipeline_transformations_test.exs` (prefix, strip, rewrite)
+- [x] **Host transformation** - Redirect to different host ✅ Covered in `pipeline_transformations_advanced_test.exs`
 - [ ] **Scheme transformation** - HTTP to HTTPS upgrade (not implemented)
 - [ ] **Port transformation** - Redirect to different port (not implemented)
 - [ ] **Method transformation** - Change HTTP method (not implemented)
-- [x] **Body transformation** - Request/response body modification ✅ Covered in `routing_transformations_test.exs` (replace, regex_replace)
-- [x] **Multiple transformations chaining** - Apply several transforms ✅ Covered in `routing_transformations_test.exs` and `routing_transformations_advanced_test.exs`
+- [x] **Body transformation** - Request/response body modification ✅ Covered in `pipeline_transformations_test.exs` (replace, regex_replace)
+- [x] **Multiple transformations chaining** - Apply several transforms ✅ Covered in `pipeline_transformations_test.exs` and `pipeline_transformations_advanced_test.exs`
 - [ ] **Transformation with variables** - Dynamic values (not implemented)
 
-#### Routing Rules Condition Gaps
-**Files:** `condition.ex`, `rule_evaluator.ex`, `routing_rule_matcher.ex`
+#### Pipeline Condition Gaps
+**Files:** `pipelines/condition.ex`, `pipelines/evaluator.ex`, `pipelines/matcher.ex`
 
 Current tests cover method, path, header. Missing conditions:
 
@@ -581,94 +581,36 @@ Current tests cover method, path, header. Missing conditions:
 - [ ] **NOT operator** - Negative matching
 - [ ] **AND/OR condition combinations** - Complex logic
 
-#### Routing Rules Execution Gaps
-**Files:** `routing_rule_engine.ex`, `rules_compiler.ex`, `runtime.ex`, `cache.ex`
+#### Pipeline Execution Gaps
+**Files:** `pipelines/engine.ex`, `pipelines/compiler.ex`, `pipelines/runtime.ex`, `pipelines/cache.ex`
 
-- [x] **Compiled rules basic functionality** - Compiled mode activates and evaluates rules ✅ Covered in `routing_engine_test.exs`
-- [ ] **Rule cache TTL expiry** - Cache refresh behavior
-- [ ] **Rule cache invalidation** - Rule update triggers cache clear
+- [x] **Compiled pipelines basic functionality** - Compiled mode activates and evaluates pipelines ✅ Covered in `pipeline_engine_test.exs`
+- [ ] **Pipeline cache TTL expiry** - Cache refresh behavior
+- [ ] **Pipeline cache invalidation** - Pipeline update triggers cache clear
 - [ ] **Fast path optimization** - No host match skips evaluation
-- [ ] **Multiple matching rules** - Continue flag chains
-- [x] **Rule execution timing** - Performance tracking ✅ Covered in `routing_engine_test.exs`
-- [ ] **Rule version tracking**
-- [ ] **Hot code reloading** - Rule updates without restart
+- [ ] **Multiple matching pipelines** - Continue flag chains
+- [x] **Pipeline execution timing** - Performance tracking ✅ Covered in `pipeline_engine_test.exs`
+- [ ] **Pipeline version tracking**
+- [ ] **Hot code reloading** - Pipeline updates without restart
 
 ---
 
-### ⚠️ COMPILED MODE FEATURE PARITY
+### Compiled mode
 
-**IMPORTANT:** Compiled rules mode is a performance optimization that does NOT have full feature parity with interpreted mode. When using compiled rules, the following limitations apply:
+Compiled pipelines (`ReactiveProxy.Pipelines.Compiler`) match with the same
+semantics as interpreted mode: clause heads encode only what is provably
+equivalent to `Pipelines.Matcher`, everything else is delegated back to it, and
+a matched pipeline's steps run through `Pipelines.Runner.run_request/2`, the
+same code the interpreted path uses. `continue: true` cascades in both modes.
 
-#### What Works in Compiled Mode ✅
-| Feature | Status |
-|---------|--------|
-| Host pattern regex matching | ✅ Full support |
-| Method matching | ✅ Full support |
-| Path conditions (equals, contains, starts_with, ends_with) | ✅ Full support |
-| Header exists/equals conditions | ✅ Full support |
-| Query exists condition | ✅ Full support |
-| Header transformations (add/remove/set) | ✅ Full support |
-| Rewrite host transformation | ✅ Full support |
-| Priority ordering | ✅ Full support |
-| AND logic for conditions | ✅ Full support |
-
-#### Missing in Compiled Mode ❌
-
-**Request Transformations:**
-| Transformation | Interpreted | Compiled |
-|----------------|-------------|----------|
-| Path prefix/strip/rewrite | ✅ | ❌ NOT IMPLEMENTED |
-| Query add/remove/modify | ✅ | ❌ NOT IMPLEMENTED |
-| Body replace/append/prepend | ✅ | ❌ NOT IMPLEMENTED |
-| Body regex_replace | ✅ | ❌ NOT IMPLEMENTED |
-| Body json_set/json_remove/json_merge | ✅ | ❌ NOT IMPLEMENTED |
-| Body xml_set/xml_remove/xml_add_element | ✅ | ❌ NOT IMPLEMENTED |
-| URL rewriting (beyond host) | ✅ | ❌ NOT IMPLEMENTED |
-
-**Response Transformations:**
-| Transformation | Interpreted | Compiled |
-|----------------|-------------|----------|
-| ALL response transformations | ✅ | ❌ COMPLETELY MISSING |
-
-**Conditions:**
-| Condition Type | Interpreted | Compiled |
-|----------------|-------------|----------|
-| Path regex matching | ✅ | ❌ NOT IMPLEMENTED |
-| Header wildcards (e.g., `X-Custom-*`) | ✅ | ❌ NOT IMPLEMENTED |
-| Header contains/starts_with/ends_with | ✅ | ❌ Only exists/equals |
-| Query value matching | ✅ | ❌ Only existence check |
-
-**Rule Behavior:**
-| Behavior | Interpreted | Compiled |
-|----------|-------------|----------|
-| Rule cascading (continue=true) | ✅ Multiple rules apply | ❌ Single rule only |
-
-#### Recommendation
-
-Use **interpreted mode** when you need:
-- Path, query, or body transformations
-- Response transformations
-- Complex condition operators (regex, wildcards)
-- Multiple rules with continue=true
-
-Use **compiled mode** only when:
-- You need maximum performance
-- You only use header transformations and host rewriting
-- You only need simple conditions (equals, exists)
-- Each request matches at most one rule
-
-#### Recording in Compiled Mode
-
-To record HTTP exchanges in compiled mode, you must enable `record_exchanges` in compiler options:
+Compiling needs the `compiled_pipelines` licence feature:
 
 ```elixir
-ReactiveProxy.RoutingRules.CompilationSupervisor.compile_tenant(
-  tenant_id,
-  [compiler_options: %{record_exchanges: true}]
-)
+ReactiveProxy.Pipelines.CompilationSupervisor.compile_tenant(tenant_id)
 ```
 
-Without this option, exchanges will NOT be recorded when using compiled rules.
+`compiler_options: %{record_execution: false}` compiles a version that does not
+record pipeline executions (the default is `true`).
 
 ---
 
@@ -801,7 +743,7 @@ Passthrough mode (for ignored/non-recorded hosts) has distinct code paths:
 - [x] **Recording mode: record_selected** - Only record specific hosts ✅ Covered in `passthrough_mode_test.exs`
 - [x] **Recording mode: record_all with ignored_hosts** - Record all except specific hosts ✅ Covered in `passthrough_mode_test.exs`
 - [x] **Passthrough stats recording** - Stats captured for passthrough requests ✅ Covered in `passthrough_mode_test.exs`
-- [ ] **Passthrough with routing rules** - Rules don't apply to passthrough hosts by design (skipped)
+- [ ] **Passthrough with pipelines** - Pipelines don't apply to passthrough hosts by design (skipped)
 - [ ] **Passthrough fallback on cert error** - Falls back when cert generation fails
 - [x] **Stats aggregation accuracy** - Counts, bytes, timing ✅ Covered in `passthrough_mode_test.exs`
 - [ ] **Hourly rollup** - Aggregation by hour
@@ -833,9 +775,9 @@ Based on the gaps above, these new test files should be created:
 | `error_handling_test.exs` | High | DNS, timeout, connection errors | ✅ Done (17 tests) |
 | `passthrough_mode_test.exs` | High | HTTP/HTTPS passthrough, recording modes | ✅ Done (14 tests) |
 | `websocket_advanced_test.exs` | Medium | Binary, ping/pong, close frames, concurrent, bytes tracking, reconnection, cleanup | ✅ Done (23 tests, 3 skipped) |
-| `routing_transformations_test.exs` | Medium | All transformation types | ✅ Done (21 tests) |
-| `routing_conditions_test.exs` | Medium | All condition types | 🔲 Not started |
-| `routing_engine_test.exs` | Medium | Interpreted mode, priority, caching, performance | ✅ Done (11 tests) |
+| `pipeline_transformations_test.exs` | Medium | All transformation types | ✅ Done (21 tests) |
+| `pipeline_conditions_test.exs` | Medium | All condition types | 🔲 Not started |
+| `pipeline_engine_test.exs` | Medium | Interpreted mode, priority, caching, performance | ✅ Done (11 tests) |
 | `testing_advanced_test.exs` | Medium | Delays, variables, assertions | ✅ Done (15 tests) |
 | `keepalive_test.exs` | Medium | HTTP/1.1 keep-alive, connection reuse | ✅ Done (11 tests) |
 | `rate_limiting_test.exs` | Low | All rate limit scenarios | ✅ Done (10 tests, 2 skipped) |
@@ -871,9 +813,9 @@ Some gaps require new test infrastructure:
 | Connection Pooling | 3 items remaining (10 covered) | Pool isolation, reuse, exhaustion, stale detection, slow upstream, multi-host, error recovery, HTTP/2 multiplexing tested |
 | Error Handling | 3 items remaining (15 covered) | DNS, connection, TLS, timeout, malformed response, reset, recovery patterns tested |
 | WebSocket | 0 items remaining (20 covered) | Binary, ping/pong, close frames, concurrent, bytes tracking, reconnection, session cleanup, active session queries, scheme recording |
-| Routing Transformations | 0 items remaining (32 covered) | Header, query, path, body transformations + response headers + chaining + compiled vs interpreted mode parity |
-| Routing Conditions | 0 items remaining (12 covered) | Path operators (equals, starts_with, contains, regex), method, combined conditions, compiled mode |
-| Routing Execution | 0 items remaining (16 covered) | Execution metadata recording, cache invalidation, fast path optimization, multiple rules with continue flag, compiled mode execution, version tracking, engine statistics |
+| Pipeline Transformations | 0 items remaining (32 covered) | Header, query, path, body transformations + response headers + chaining + compiled vs interpreted mode parity |
+| Pipeline Conditions | 0 items remaining (12 covered) | Path operators (equals, starts_with, contains, regex), method, combined conditions, compiled mode |
+| Pipeline Execution | 0 items remaining (16 covered) | Execution metadata recording, cache invalidation, fast path optimization, multiple pipelines with continue flag, compiled mode execution, version tracking, engine statistics |
 | Mock/Spy Testing | 6 items remaining (7 covered) | Assertions, delays, create from exchange |
 | Rate Limiting | 2 items remaining (8 covered) | Config persistence, mode switching, passthrough, HTTP/WS separate limits |
 | Body/Content | 3 items remaining (8 covered) | Gzip, deflate, chunked, binary, UTF-8, 100-Continue |
@@ -886,10 +828,17 @@ Some gaps require new test infrastructure:
 
 **Priority Distribution:**
 - 🔴 HIGH: ~10 gaps (HTTP/2, SSL, Pools) - HTTP/2 advanced, flow control, Passthrough, Error handling advanced, Connection pooling advanced, SSL MITM and SSL advanced now covered
-- 🟡 MEDIUM: ~57 gaps (WebSocket, Routing, Mocking) - WebSocket advanced and testing advanced now covered
+- 🟡 MEDIUM: ~57 gaps (WebSocket, Pipelines, Mocking) - WebSocket advanced and testing advanced now covered
 - 🟢 LOW: ~26 gaps (Rate limiting, Settings) - Body handling and Edge cases now fully covered
 
 ### Recently Completed (January 17, 2026 - Latest Session)
+
+> Routing rules have since become pipelines. The dated entries below keep the
+> vocabulary of their time (rules, `RuleEvaluator`, `rule_evaluation_mode`,
+> `rules_applied`, `applied_rule_ids`; now pipelines, `Pipelines.Evaluator`,
+> `pipeline_evaluation_mode`, `pipelines_applied`, `applied_pipeline_ids`);
+> test file names are the current ones.
+
 - ✅ **Connection handling advanced tests implemented:**
   - `connection_handling_advanced_test.exs` - 15 tests, 0 failures
   - Concurrent connection handling (10 concurrent, 25 burst, rapid sequential)
@@ -909,7 +858,7 @@ Some gaps require new test infrastructure:
   - Tests scheme recording in upstream_url field (ws/wss support)
   - WebSocket coverage now complete: binary, ping/pong, close frames, concurrent, bytes tracking, reconnection, cleanup
 - ✅ **Routing transformations advanced tests implemented (compiled vs interpreted mode parity):**
-  - `routing_transformations_advanced_test.exs` - 15 tests, 0 failures
+  - `pipeline_transformations_advanced_test.exs` - 15 tests, 0 failures
   - Tests header add/remove/modify transformations in both compiled and interpreted modes
   - Tests body replace/regex_replace transformations in both modes
   - Tests path prefix/strip_prefix transformations in both modes
@@ -1024,7 +973,7 @@ Some gaps require new test infrastructure:
   - Tests basic spy without assertions (pass-through monitoring)
   - Tests mock with complex conditions (URL + method matching)
 - ✅ **Routing engine tests implemented:**
-  - `routing_engine_test.exs` - 11 tests, 0 failures
+  - `pipeline_engine_test.exs` - 11 tests, 0 failures
   - Tests interpreted mode header/body/query/path/response transformations
   - Tests multiple rules with continue flag behavior
   - Tests disabled rules are skipped
@@ -1045,7 +994,7 @@ Some gaps require new test infrastructure:
   - Skipped tests: compression (permessage-deflate), large messages (>64KB), subprotocol negotiation (need infrastructure)
   - Note: TestServer's WebSocket handler has a bug where it crashes after the first message exchange - tests are designed to handle this gracefully
 - ✅ **Routing transformations tests implemented:**
-  - `routing_transformations_test.exs` - 21 tests, 0 failures
+  - `pipeline_transformations_test.exs` - 21 tests, 0 failures
   - Tests header add/remove/modify transformations
   - Tests query parameter add/remove/modify transformations
   - Tests path prefix/strip_prefix/rewrite transformations
@@ -1112,7 +1061,7 @@ Some gaps require new test infrastructure:
   - Uses TestServer for mock upstream
   - Helper: `update_tenant_recording_settings/2` added to SystemTestHelper
 - ✅ **Routing conditions tests implemented:**
-  - `routing_conditions_test.exs` - 12 tests, 0 failures
+  - `pipeline_conditions_test.exs` - 12 tests, 0 failures
   - Tests path condition operators (equals, starts_with, contains, regex)
   - Tests method condition (equals operator)
   - Tests combined conditions (AND logic - multiple conditions must all match)
@@ -1120,7 +1069,7 @@ Some gaps require new test infrastructure:
   - Tests cascade rules in compiled mode (continue flag)
   - Both interpreted and compiled modes verified working
 - ✅ **Routing execution tests implemented:**
-  - `routing_execution_test.exs` - 16 tests, 0 failures
+  - `pipeline_execution_test.exs` - 16 tests, 0 failures
   - Tests execution metadata recording (interpreted mode) - rule ID, method, URL, conditions matched
   - Tests cache invalidation - rules updated/deleted trigger cache clear
   - Tests fast path optimization - skips evaluation when no rules match host pattern
@@ -1223,9 +1172,9 @@ Some gaps require new test infrastructure:
 - ✅ Fixed `http_exchange_recording_test.exs` - `rules_applied` assertion was failing due to leftover rules
 - ✅ Added aggressive cleanup in `setup_all` to delete ALL rules/tests at start of test file
   - Prevents leftover resources from previous failed runs causing test failures
-  - `routing_rules_test.exs` - calls `cleanup_all_rules/2` in setup_all
+  - `pipelines_test.exs` - calls `cleanup_all_rules/2` in setup_all
   - `testing_test.exs` - calls `cleanup_all_tests_aggressive/2` in setup_all
-- ✅ `routing_rules_test.exs` - Fixed to use JSON API, all 11 tests passing
+- ✅ `pipelines_test.exs` - Fixed to use JSON API, all 11 tests passing
 - ✅ `testing_test.exs` - Fixed mock/spy tests, all 17 tests passing
   - Fixed automatic `response_storage_type` setting when `response_text_body` is provided
   - Fixed path extraction from `:uri` field for HTTP requests

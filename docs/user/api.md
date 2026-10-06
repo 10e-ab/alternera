@@ -89,7 +89,7 @@ For a CI job or another unattended client:
    dies with that account, so a job that must outlive a person's
    employment wants an account of its own, added to the tenant with the
    smallest role that does the job — **Log Viewer** to read traffic,
-   **Test Admin** to write tests and rules.
+   **Test Admin** to write tests.
 2. Signed in as that user, **Generate API Key** with the tenant, that
    role and an **Expires In** the job's owner will remember. Copy the
    key at once; it is shown only then.
@@ -121,8 +121,8 @@ UI at `/api/json/swaggerui`; neither needs a key. Requests and responses use the
 `application/vnd.api+json`.
 
 Tenant-scoped resources live under `/tenants/:tenant_id/...`: tests,
-test executions, test versions, routing
-rules, proxy users, variables, environments, auth profiles, the four
+test executions, test versions,
+pipelines, proxy users, variables, environments, auth profiles, the four
 certificate kinds, reverse sites, exchanges, connections, WebSocket
 sessions and messages, and more. The router reads the tenant id from the
 path and checks that the key may act in that tenant: a tenant-bound key
@@ -175,7 +175,10 @@ Writes follow the JSON:API shape, `{"data": {"type": "test",
 "attributes": {...}}}`, on `POST`, `PATCH` and `DELETE`. Resources with
 custom actions expose them as extra routes — for example `POST
 /tenants/:tenant_id/tests/from-exchange` builds a mock or spy from a
-recorded exchange exactly as the UI does, and
+recorded exchange exactly as the UI does, `POST
+/tenants/:tenant_id/pipelines/from-exchange` creates the pipeline
+**Create Pipeline** opens the editor on (`exchange_id`, and optionally
+`name`, `enabled`, `priority`), and
 `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns a
 generated access certificate's private key once in the response `meta`.
 Index routes that paginate take `page[limit]` and `page[offset]` (default

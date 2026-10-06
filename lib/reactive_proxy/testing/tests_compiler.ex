@@ -1524,7 +1524,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # recorded request body as its value, and the whole map is emitted into the
   # generated module source as a literal. A tenant with a few hundred mocks
   # recorded from large JSON payloads would otherwise generate megabytes of
-  # source per compile — the same buildup that compiled rule versions were bitten
+  # source per compile — the same buildup that compiled pipeline versions were bitten
   # by. Response bodies already spill to disk above this size
   # (`Test.@inline_threshold`); this is the request-side equivalent.
   @max_baked_assertions_bytes 64 * 1024

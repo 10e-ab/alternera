@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Accounts.Validations.TenantDeletable do
 
   Declared `before_action?: true` on the `:destroy` action, so it runs once,
   inside the transaction, immediately before `CascadeTenantDeletion` purges
-  anything — the placement that matters, since memberships and routing rules
+  anything — the placement that matters, since memberships and pipelines
   have no DB-level backstop.
   """
   use Ash.Resource.Validation

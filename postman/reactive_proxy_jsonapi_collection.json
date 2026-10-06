@@ -444,7 +444,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "List all routing rules for a tenant, sorted by priority"
@@ -474,7 +474,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules",
+                "pipelines",
                 "{{rule_id}}"
               ]
             },
@@ -509,7 +509,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a basic routing rule with just host pattern matching"
@@ -543,7 +543,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a rule with method and path conditions"
@@ -577,7 +577,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a rule that adds headers to requests"
@@ -611,7 +611,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a rule that rewrites URL paths using regex"
@@ -645,7 +645,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a rule that adds CORS headers to responses"
@@ -679,7 +679,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules"
+                "pipelines"
               ]
             },
             "description": "Create a rule that modifies query parameters"
@@ -713,7 +713,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules",
+                "pipelines",
                 "{{rule_id}}"
               ]
             },
@@ -748,7 +748,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules",
+                "pipelines",
                 "{{rule_id}}"
               ]
             },
@@ -783,7 +783,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules",
+                "pipelines",
                 "{{rule_id}}"
               ]
             },
@@ -814,7 +814,7 @@
                 "api",
                 "tenants",
                 "{{tenant_id}}",
-                "routing-rules",
+                "pipelines",
                 "{{rule_id}}"
               ]
             },

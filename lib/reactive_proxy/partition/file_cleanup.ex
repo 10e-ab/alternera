@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Partition.FileCleanup do
   Equivalent to `delete_period_files/3` with a weekly `Period`.
   The operation is idempotent - deleting a non-existent directory succeeds.
 
-  For table types without file storage (websocket_sessions, rule_executions),
+  For table types without file storage (websocket_sessions, pipeline_executions),
   this is a no-op and returns :ok.
 
   ## Examples

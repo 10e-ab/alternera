@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
               "Content-Type" => "application/json",
               "Content-Length" => "12",
               "Date" => "Mon, 01 Jan 2026 00:00:00 GMT",
-              "REACTIVE-PROXY-RULE-APPLIED" => "1",
+              "REACTIVE-PROXY-PIPELINE-APPLIED" => "1",
               "X-Trace-Id" => "abc"
             }
           }),
@@ -560,6 +560,97 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     test "default_priority/0 is the priority params/4 would have used" do
       assert TestFromExchange.default_priority() ==
                TestFromExchange.params(full_exchange(), :mock, "tenant-1").priority
+    end
+  end
+
+  # A mock's answer goes through the matched pipelines' response steps when
+  # it is served, so a mock is built from the response before them; a spy
+  # evaluates the response after them, as the client got it.
+  describe "an exchange a pipeline's response steps changed" do
+    @after_steps %{"content-type" => "application/json", "x-trace" => "a, b"}
+    @before_steps %{"content-type" => "application/json", "x-trace" => "a"}
+
+    test "a mock takes the headers before the steps" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: @after_steps,
+            original_response: %{"headers" => @before_steps}
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers == @before_steps
+    end
+
+    test "a mock reads the coding to re-apply from the headers before the steps" do
+      exchange =
+        full_exchange(%{
+          response_headers: %{"content-type" => "application/json"},
+          original_response: %{"headers" => %{"content-encoding" => "gzip"}},
+          response_body_decompressed: true
+        })
+
+      assert TestFromExchange.response_content_encoding(exchange, :mock) == "gzip"
+    end
+
+    test "a mock takes the recorded headers when no step changed them" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{response_headers: @after_steps, original_response: nil}),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_headers == @after_steps
+    end
+
+    test "a spy keeps the headers the client got" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_headers: @after_steps,
+            original_response: %{"headers" => @before_steps}
+          }),
+          :spy,
+          "tenant-1"
+        )
+
+      assert params.response_headers == @after_steps
+    end
+
+    test "the client's body is the rewritten one when there is one" do
+      exchange =
+        full_exchange(%{
+          response_text_body: ~s({"a":1}),
+          rewritten_bodies: %{
+            "response" => %{"storage_type" => "inline_text", "text" => ~s({"a":1,"b":2})}
+          }
+        })
+
+      assert TestFromExchange.client_response_text_body(exchange) == ~s({"a":1,"b":2})
+
+      assert TestFromExchange.client_response_text_body(
+               full_exchange(%{response_text_body: ~s({"a":1}), rewritten_bodies: nil})
+             ) == ~s({"a":1})
+    end
+
+    # The mock keeps the upstream's body; its own serving rewrites it again.
+    test "a mock keeps the body before the steps" do
+      params =
+        TestFromExchange.params(
+          full_exchange(%{
+            response_text_body: ~s({"a":1}),
+            rewritten_bodies: %{
+              "response" => %{"storage_type" => "inline_text", "text" => ~s({"a":1,"b":2})}
+            }
+          }),
+          :mock,
+          "tenant-1"
+        )
+
+      assert params.response_text_body == ~s({"a":1})
     end
   end
 end

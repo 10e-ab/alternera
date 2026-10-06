@@ -1,0 +1,319 @@
+defmodule ReactiveProxy.Pipelines.PreviewTest do
+  @moduledoc """
+  The editor's preview runs a pipeline, saved or not, against a recorded
+  exchange with the code live traffic uses: whether it matches and why,
+  the request and response before and after, the directives, every step's
+  outcome, and the bodies under the tenant's gate and cap. Nothing is sent
+  or written, and `mask/2` masks the result as the monitor would.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Preview
+
+  setup do
+    Licensing.put_test_override(:features, %{configuration_plugin: true})
+    on_exit(fn -> Licensing.delete_test_override(:features) end)
+    :ok
+  end
+
+  @tenant "00000000-0000-0000-0000-000000000000"
+
+  defp exchange(attrs \\ %{}) do
+    Map.merge(
+      %{
+        id: "019a0000-0000-7000-8000-000000000001",
+        tenant_id: @tenant,
+        method: "POST",
+        url: "https://api.example.com/orders?page=2",
+        request_headers: %{
+          "content-type" => "application/json",
+          "authorization" => "Bearer secret"
+        },
+        request_text_body: ~s({"qty":1}),
+        request_body_size: 9,
+        status_code: 200,
+        response_headers: %{"server" => "nginx", "content-type" => "application/json"},
+        response_text_body: ~s({"ok":true})
+      },
+      attrs
+    )
+  end
+
+  defp pipeline(steps, attrs \\ %{}) do
+    Map.merge(
+      %{
+        id: "p",
+        name: "orders",
+        tenant_id: @tenant,
+        host_pattern: "api.example.com",
+        conditions: [
+          %{"type" => "method", "value" => "POST"},
+          %{"type" => "path", "pattern" => "/orders", "operator" => "equals"}
+        ],
+        steps: List.flatten(steps)
+      },
+      attrs
+    )
+  end
+
+  # The Rewrite and Transform steps for the two lists, split by type the
+  # way the migration splits them; `pipeline/2` flattens them into its
+  # steps.
+  defp transform(request, response \\ []) do
+    PipelineFactory.side_steps("request", request) ++
+      PipelineFactory.side_steps("response", response)
+  end
+
+  defp run(pipeline, exchange, opts \\ []),
+    do:
+      Preview.run(
+        pipeline,
+        exchange,
+        Keyword.merge([body_transformations_enabled: true, body_cap: 1_000], opts)
+      )
+
+  test "a match reports each condition and the request before and after" do
+    result =
+      run(
+        pipeline([
+          transform(
+            [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}],
+            [%{"type" => "headers", "remove" => ["Server"]}]
+          )
+        ]),
+        exchange()
+      )
+
+    assert %{matched?: true, host?: true, conditions: [%{holds?: true}, %{holds?: true}]} =
+             result.match
+
+    assert result.request.before.url == "https://api.example.com/orders?page=2"
+    refute Map.has_key?(result.request.before.headers, "X-Env")
+    assert result.request.after.headers["X-Env"] == "staging"
+
+    # The response Rewrite step has no request phase, so it is not listed.
+    assert [%{step: 0, plugin: "rewrite", outcome: :applied}] = result.request_outcomes
+  end
+
+  test "a miss names the condition that fails, and the steps still show their effect" do
+    result =
+      run(
+        pipeline([transform([%{"type" => "headers", "set" => %{"X-A" => "1"}}])], %{
+          conditions: [
+            %{"type" => "method", "value" => "GET"},
+            %{"type" => "path", "pattern" => "/orders", "operator" => "equals"}
+          ]
+        }),
+        exchange()
+      )
+
+    assert %{matched?: false, host?: true, conditions: [%{holds?: false}, %{holds?: true}]} =
+             result.match
+
+    assert result.request.after.headers["X-A"] == "1"
+  end
+
+  test "a host the pattern does not name is a miss" do
+    result = run(pipeline([], %{host_pattern: "other.example.com"}), exchange())
+    assert %{matched?: false, host?: false} = result.match
+  end
+
+  test "a body condition sees the recorded request body" do
+    condition = %{"type" => "request_body", "operator" => "contains", "value" => "qty"}
+    result = run(pipeline([], %{conditions: [condition]}), exchange())
+    assert result.match.matched?
+  end
+
+  test "a rewritten path and query show in the URL after" do
+    rewrite = %{"type" => "path", "action" => "prefix", "value" => "/v2"}
+    result = run(pipeline([transform([rewrite])]), exchange())
+    assert result.request.after.url == "https://api.example.com/v2/orders?page=2"
+  end
+
+  test "Configuration steps report the directives they would set" do
+    configuration = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
+    result = run(pipeline([configuration]), exchange())
+    assert result.directives == %{timeout_ms: 30_000}
+  end
+
+  test "the response head before and after" do
+    result =
+      run(pipeline([transform([], [%{"type" => "headers", "remove" => ["server"]}])]), exchange())
+
+    assert result.response.before.headers["server"] == "nginx"
+    refute Map.has_key?(result.response.after.headers, "server")
+    assert result.response.before.status == 200
+    assert [%{outcome: :applied}] = result.response.outcomes
+  end
+
+  test "an exchange without a response has no response preview" do
+    assert run(pipeline([]), exchange(%{status_code: nil})).response == nil
+  end
+
+  test "body steps run on the recorded bodies" do
+    set = %{"type" => "body", "action" => "json_set", "field" => "qty", "value" => "2"}
+    append = %{"type" => "body", "action" => "append", "value" => "!"}
+    result = run(pipeline([transform([set], [append])]), exchange())
+
+    assert %{before: ~s({"qty":1}), after: ~s({"qty":2})} = result.bodies.request
+    assert %{before: ~s({"ok":true}), after: ~s({"ok":true}!)} = result.bodies.response
+  end
+
+  test "no body step, no body preview; the tenant's gate and cap apply" do
+    append = %{"type" => "body", "action" => "append", "value" => "!"}
+
+    assert run(pipeline([transform([])]), exchange()).bodies == %{request: nil, response: nil}
+
+    assert {:skipped, "body transformations are off" <> _} =
+             run(pipeline([transform([append])]), exchange(), body_transformations_enabled: false).bodies.request
+
+    assert {:skipped, reason} =
+             run(pipeline([transform([append])]), exchange(), body_cap: 4).bodies.request
+
+    assert reason =~ "cap"
+  end
+
+  test "a body stored compressed or not stored is reported, not guessed at" do
+    append = %{"type" => "body", "action" => "append", "value" => "!"}
+
+    compressed =
+      exchange(%{
+        response_headers: %{"content-encoding" => "gzip"},
+        response_text_body: nil,
+        response_body_decompressed: false
+      })
+
+    assert {:skipped, "the body is stored compressed"} =
+             run(pipeline([transform([], [append])]), compressed).bodies.response
+
+    assert {:skipped, "the exchange has no recorded body"} =
+             run(pipeline([transform([append])]), exchange(%{request_text_body: nil})).bodies.request
+  end
+
+  describe "the recorded body" do
+    @append %{"type" => "body", "action" => "append", "value" => "!"}
+
+    test "one recorded only in part is skipped, not previewed as if whole" do
+      truncated =
+        exchange(%{request_storage_type: :inline_text, request_is_truncated: true})
+
+      assert {:skipped, reason} =
+               run(pipeline([transform([@append])]), truncated).bodies.request
+
+      assert reason =~ "recorded only in part"
+    end
+
+    test "one stored as bytes is read from the binary column" do
+      binary =
+        exchange(%{
+          request_storage_type: :inline_binary,
+          request_text_body: nil,
+          request_binary_body: <<0, 1, 2>>
+        })
+
+      assert %{before: <<0, 1, 2>>, after: <<0, 1, 2, "!">>} =
+               run(pipeline([transform([@append])]), binary).bodies.request
+    end
+
+    test "a body file is read only inside the exchange's tenant storage" do
+      other = Ecto.UUID.generate()
+      dir = Path.join([ReactiveProxy.BodyStorage.storage_root(), "tenants", other])
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      path = Path.join(dir, "body.json")
+      File.write!(path, ~s({"qty":1}))
+
+      on_file = fn tenant_id ->
+        exchange(%{
+          tenant_id: tenant_id,
+          request_storage_type: :file,
+          request_text_body: nil,
+          request_body_file_path: path
+        })
+      end
+
+      assert %{before: ~s({"qty":1})} =
+               run(pipeline([transform([@append])], %{tenant_id: other}), on_file.(other)).bodies.request
+
+      # The same file, on an exchange of another tenant, is refused.
+      assert {:skipped, "the body could not be read"} =
+               run(pipeline([transform([@append])]), on_file.(@tenant)).bodies.request
+    end
+  end
+
+  test "a step whose plugin is not installed is unavailable, as on live traffic" do
+    bad = %{"plugin" => "nope", "settings" => %{}}
+    result = run(pipeline([bad]), exchange())
+    assert [%{outcome: :unavailable}] = result.request_outcomes
+  end
+
+  test "mask/2 masks headers, query values and bodies as the monitor does; :unmasked leaves them" do
+    result =
+      run(pipeline([transform([%{"type" => "headers", "set" => %{"X-A" => "1"}}])]), exchange())
+
+    masked = Preview.mask(result, @tenant)
+
+    assert masked.request.before.headers ==
+             DataMasker.mask_headers(result.request.before.headers, @tenant)
+
+    assert masked.request.after.headers ==
+             DataMasker.mask_headers(result.request.after.headers, @tenant)
+
+    assert Preview.mask(result, :unmasked) == result
+  end
+
+  test "an exchange a pipeline changed is previewed from the head as the client sent it" do
+    original = %{
+      "method" => "POST",
+      "url" => "https://api.example.com/orders?page=2",
+      "headers" => %{"content-type" => "application/json"}
+    }
+
+    forwarded =
+      exchange(%{
+        request_headers: %{"content-type" => "application/json", "x-env" => "staging"},
+        original_request: original
+      })
+
+    result =
+      run(
+        pipeline([transform([%{"type" => "headers", "set" => %{"X-Env" => "staging"}}])]),
+        forwarded
+      )
+
+    refute Map.has_key?(result.request.before.headers, "x-env")
+    assert result.request.after.headers["X-Env"] == "staging"
+  end
+
+  test "a response a step changed is previewed from the upstream's headers" do
+    returned =
+      exchange(%{
+        response_headers: %{"content-type" => "application/json", "x-env" => "staging"},
+        original_response: %{"headers" => %{"content-type" => "application/json"}}
+      })
+
+    result =
+      run(
+        pipeline(transform([], [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}])),
+        returned
+      )
+
+    refute Map.has_key?(result.response.before.headers, "x-env")
+    assert result.response.after.headers["X-Env"] == "staging"
+  end
+
+  test "a host rewrite with a port shows the port once in the URL after" do
+    rewrite = %{"type" => "rewrite_host", "target_host" => "localhost:8114"}
+
+    steps = [
+      %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => [rewrite]}}
+    ]
+
+    result = run(pipeline(steps), exchange())
+
+    assert result.request.after.url == "https://localhost:8114/orders?page=2"
+  end
+end

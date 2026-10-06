@@ -1,24 +1,22 @@
 defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
   @moduledoc """
-  An exchange's body before and after a routing rule's body transformation.
+  An exchange's body before and after a pipeline's body transformation.
 
   The exchange's own `request_*` / `response_*` body columns hold the body as
   the client or the upstream sent it; `ReactiveProxy.Proxy.RewrittenBodies`
-  reads what the rules turned it into. Both are shown through
-  `ReactiveDetailsView.body_display/1`, so the body after the rules gets the
+  reads what the pipelines turned it into. Both are shown through
+  `ReactiveDetailsView.body_display/1`, so the body after the pipelines gets the
   same formatting and the same masking as the one before them:
-  `after_rules_record/3` puts the rewritten body into the exchange's body
+  `after_pipelines_record/3` puts the rewritten body into the exchange's body
   fields for one side, and the copy goes through `DataMasker` like the
   original does.
 
-  Two surfaces use it: the monitor's exchange details
-  (`exchange_body_versions/1`, an "As sent" / "After rules" switch) and the
-  Executions tab of the Routing Rules page (`body_before_after/1`, the two
-  side by side).
+  The monitor's exchange details use it (`exchange_body_versions/1`, an
+  "After pipelines" / "Before pipelines" switch).
 
-  The pane after the rules carries no peek button and no Prettify / Raw
+  The pane after the pipelines carries no peek button and no Prettify / Raw
   buttons: both re-read the exchange's stored body by record id, which is the
-  body before the rules.
+  body before the pipelines.
   """
   use Phoenix.Component
 
@@ -34,17 +32,17 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
   @type side :: RewrittenBodies.side()
 
   @doc """
-  The exchange with the body after the rules in place of `side`'s own body,
-  ready for `body_display/1`: `{:ok, record, cut?}`, `:none` when the rules
+  The exchange with the body after the pipelines in place of `side`'s own body,
+  ready for `body_display/1`: `{:ok, record, cut?}`, `:none` when the pipelines
   left that side alone, or `{:error, reason}` when it cannot be read.
 
   A text body longer than the inline threshold is masked whole under `scope`
   and cut to the same 1 KB preview a file-stored original gets (`cut?` is
   then true); masking it again on display changes nothing.
   """
-  @spec after_rules_record(map(), side(), term()) ::
+  @spec after_pipelines_record(map(), side(), term()) ::
           {:ok, map(), boolean()} | :none | {:error, term()}
-  def after_rules_record(exchange, side, scope) do
+  def after_pipelines_record(exchange, side, scope) do
     case RewrittenBodies.read(exchange, side) do
       {:ok, body, content_type} ->
         {fields, cut?} = body_fields(side, body, content_type, scope)
@@ -55,7 +53,7 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
 
       {:error, reason} ->
         Logger.warning(
-          "Body after the rules (#{side}) of exchange #{Map.get(exchange, :id)} cannot be shown: #{inspect(reason)}"
+          "Body after the pipelines (#{side}) of exchange #{Map.get(exchange, :id)} cannot be shown: #{inspect(reason)}"
         )
 
         {:error, reason}
@@ -129,8 +127,8 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
   An exchange's body on one side in the monitor's details.
 
   Without a rewritten body this is the plain `body_display/1` it always was.
-  With one, an "As sent" / "After rules" switch sits above two panes; "As
-  sent" shows first. The switch is client-side (it moves the `hidden` class
+  With one, an "After pipelines" / "Before pipelines" switch sits above two
+  panes; "After pipelines" shows first. The switch is client-side (it moves the `hidden` class
   between the panes, as the page's menus do): the details
   render inside a LiveView stream row, which does not re-render on an assign
   change, and the search page renders the same details without the monitor's
@@ -143,7 +141,7 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
     required: true,
     doc: "whether the exchange has its own body on this side"
 
-  attr :id, :string, required: true, doc: "container id of the body as sent"
+  attr :id, :string, required: true, doc: "container id of the body before the pipelines"
   attr :tenant_id, :string, default: nil
   attr :peek, :map, default: nil
   attr :peek_ref, :string, default: nil
@@ -164,29 +162,37 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
           >
             <button
               type="button"
-              id={"#{@id}-show-as-sent"}
+              id={"#{@id}-show-after-pipelines"}
               aria-pressed="true"
-              phx-click={show_version(@id, "as-sent", "after-rules")}
+              phx-click={show_version(@id, "after-pipelines", "before-pipelines")}
               class={version_button_class()}
             >
-              As sent
+              After pipelines
             </button>
             <button
               type="button"
-              id={"#{@id}-show-after-rules"}
+              id={"#{@id}-show-before-pipelines"}
               aria-pressed="false"
-              phx-click={show_version(@id, "after-rules", "as-sent")}
+              phx-click={show_version(@id, "before-pipelines", "after-pipelines")}
               class={[version_button_class(), "border-l border-gray-300 dark:border-gray-600"]}
             >
-              After rules
+              Before pipelines
             </button>
           </div>
           <span class="text-xs text-gray-500 dark:text-gray-300">
-            A rule rewrote this body.
+            A pipeline rewrote this body.
           </span>
         </div>
 
-        <div id={"#{@id}-as-sent"}>
+        <div id={"#{@id}-after-pipelines"}>
+          <.after_pipelines_body
+            exchange={@exchange}
+            side={@side}
+            tenant_id={@tenant_id}
+            id={"#{@id}-after"}
+          />
+        </div>
+        <div id={"#{@id}-before-pipelines"} class="hidden">
           <.body_display
             :if={@has_body}
             record={@exchange}
@@ -200,15 +206,6 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
           <p :if={!@has_body} class="text-xs text-gray-500 dark:text-gray-300 italic">
             No body was sent.
           </p>
-        </div>
-
-        <div id={"#{@id}-after-rules"} class="hidden">
-          <.after_rules_body
-            exchange={@exchange}
-            side={@side}
-            tenant_id={@tenant_id}
-            id={"#{@id}-after"}
-          />
         </div>
       </div>
     <% else %>
@@ -240,22 +237,22 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
   end
 
   @doc """
-  The body after the rules on `side`, masked under `tenant_id` like the
-  original: the body, a note when the rules left it alone, or a line saying
+  The body after the pipelines on `side`, masked under `tenant_id` like the
+  original: the body, a note when the pipelines left it alone, or a line saying
   it cannot be read.
   """
   attr :exchange, :map, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :tenant_id, :string, default: nil
   attr :id, :string, required: true
-  attr :label, :string, default: "Body after the rules"
+  attr :label, :string, default: "Body after the pipelines"
 
-  def after_rules_body(assigns) do
+  def after_pipelines_body(assigns) do
     assigns =
       assign(
         assigns,
         :rewritten,
-        after_rules_record(assigns.exchange, assigns.side, assigns.tenant_id)
+        after_pipelines_record(assigns.exchange, assigns.side, assigns.tenant_id)
       )
 
     ~H"""
@@ -277,11 +274,11 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
         </div>
       <% :none -> %>
         <p id={@id} class="text-xs text-gray-500 dark:text-gray-300 italic">
-          The rules left this body as it was.
+          The pipelines left this body as it was.
         </p>
       <% {:error, reason} -> %>
         <p id={@id} class="text-xs text-red-600 dark:text-red-400">
-          The body after the rules could not be read ({error_text(reason)}).
+          The body after the pipelines could not be read ({error_text(reason)}).
         </p>
     <% end %>
     """
@@ -295,61 +292,4 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
     do: reason |> Atom.to_string() |> String.replace("_", " ")
 
   defp error_text(reason), do: inspect(reason)
-
-  @doc """
-  The body as sent and after the rules, side by side (stacked on narrow
-  screens), for the Executions tab. Neither pane has the Prettify / Raw
-  buttons or a peek: the page handles neither event.
-  """
-  attr :exchange, :map, required: true
-  attr :side, :atom, required: true, values: [:request, :response]
-  attr :tenant_id, :string, default: nil
-  attr :id, :string, required: true
-
-  def body_before_after(assigns) do
-    assigns = assign(assigns, :has_body, has_body?(assigns.exchange, assigns.side))
-
-    ~H"""
-    <div id={@id} class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <div id={"#{@id}-before"} class="min-w-0">
-        <.body_display
-          :if={@has_body}
-          record={@exchange}
-          tenant_id={@tenant_id}
-          body_type={body_type(@side)}
-          id={"#{@id}-before-body"}
-          body_id={"#{@id}-before-pane"}
-          label="Before"
-          format_controls={false}
-        />
-        <p :if={!@has_body} class="text-xs text-gray-500 dark:text-gray-300 italic">
-          Before: no body was sent.
-        </p>
-      </div>
-      <div id={"#{@id}-after"} class="min-w-0">
-        <.after_rules_body
-          exchange={@exchange}
-          side={@side}
-          tenant_id={@tenant_id}
-          id={"#{@id}-after-body"}
-          label="After rules"
-        />
-      </div>
-    </div>
-    """
-  end
-
-  # Mirrors HttpExchangeComponents' has_request_body?/has_response_body?:
-  # the storage metadata, which is loaded even when the body is not.
-  defp has_body?(exchange, side) do
-    names = field_names(side)
-    size = Map.get(exchange, Keyword.fetch!(names, :body_size)) || 0
-    path_key = Keyword.fetch!(names, :file_path)
-
-    case Map.get(exchange, Keyword.fetch!(names, :storage_type)) do
-      type when type in [:inline_text, :inline_binary, "inline_text", "inline_binary"] -> size > 0
-      type when type in [:file, "file"] -> is_binary(Map.get(exchange, path_key)) and size > 0
-      _ -> false
-    end
-  end
 end

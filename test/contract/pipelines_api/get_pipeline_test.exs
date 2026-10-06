@@ -1,0 +1,106 @@
+defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
+  @moduledoc """
+  `GET /api/tenants/:tenant_id/pipelines/:id` returns one pipeline as a
+  JSON:API `pipeline` resource, with its steps and labels as stored, and
+  404s for an unknown id or a pipeline of another tenant.
+  """
+  use ReactiveProxyWeb.ConnCase, async: true
+  import ReactiveProxy.PipelineFactory
+
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  @step %{
+    "plugin" => "rewrite",
+    "settings" => %{
+      "direction" => "request",
+      "rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]
+    }
+  }
+
+  describe "GET /api/tenants/:tenant_id/pipelines/:pipeline_id" do
+    setup %{conn: conn} do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+
+      admin_user =
+        ReactiveProxy.TestHelpers.create_user(%{
+          is_super_admin: true,
+          current_tenant_id: tenant.id
+        })
+
+      {:ok, api_key} =
+        ReactiveProxy.Accounts.ApiKey
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            user_id: admin_user.id,
+            name: "Test API Key",
+            role: :super_admin,
+            expires_at: DateTime.utc_now() |> DateTime.add(365, :day)
+          },
+          authorize?: false
+        )
+        |> Ash.create()
+
+      conn =
+        put_req_header(
+          conn,
+          "authorization",
+          "Bearer #{api_key.__metadata__[:plaintext_api_key]}"
+        )
+
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "Fetched Pipeline",
+          description: "Read back by id",
+          host_pattern: "fetched.example.com",
+          priority: 30,
+          enabled: true,
+          continue: true,
+          conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
+          steps: [@step],
+          labels: %{"team" => "payments"}
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      {:ok, tenant_id: tenant.id, pipeline: pipeline, conn: conn}
+    end
+
+    test "returns the pipeline with its steps and labels", %{
+      conn: conn,
+      tenant_id: tenant_id,
+      pipeline: pipeline
+    } do
+      conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}")
+
+      assert %{"data" => data} = json_response(conn, 200)
+      assert data["id"] == pipeline.id
+      assert data["type"] == "pipeline"
+
+      attributes = data["attributes"]
+      assert attributes["name"] == "Fetched Pipeline"
+      assert attributes["description"] == "Read back by id"
+      assert attributes["host_pattern"] == "fetched.example.com"
+      assert attributes["priority"] == 30
+      assert attributes["enabled"] == true
+      assert attributes["continue"] == true
+      assert [%{"type" => "path", "pattern" => "/api"}] = attributes["conditions"]
+      assert attributes["steps"] == [Map.put(@step, "id", "rewrite-1")]
+      assert attributes["labels"] == %{"team" => "payments"}
+    end
+
+    test "returns 404 for an unknown id", %{conn: conn, tenant_id: tenant_id} do
+      conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{Ecto.UUID.generate()}")
+      assert json_response(conn, 404)
+    end
+
+    test "returns 404 for a pipeline of another tenant", %{conn: conn, tenant_id: tenant_id} do
+      other_tenant_id = ReactiveProxy.TestHelpers.create_tenant().id
+      other = insert_pipeline(%{tenant_id: other_tenant_id, name: "Other Tenant Pipeline"})
+
+      conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{other.id}")
+      assert json_response(conn, 404)
+    end
+  end
+end

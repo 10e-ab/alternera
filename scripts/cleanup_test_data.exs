@@ -59,10 +59,10 @@ defmodule TestDataCleanup do
           # 4. Delete tenant users (admins)
           delete_tenant_users(conn, tenant_id)
 
-          # 5. Delete routing rules — routing_rules.tenant_id is a foreign key
-          #    with ON DELETE RESTRICT (rules are a tenant-deletion blocker),
-          #    so the tenant delete below fails while any rule survives.
-          delete_routing_rules(conn, tenant_id)
+          # 5. Delete pipelines — pipelines.tenant_id is a foreign key
+          #    with ON DELETE RESTRICT (pipelines are a tenant-deletion blocker),
+          #    so the tenant delete below fails while any pipeline survives.
+          delete_pipelines(conn, tenant_id)
 
           # 6. Delete tenant
           delete_tenant(conn, tenant_id)
@@ -184,16 +184,16 @@ defmodule TestDataCleanup do
     end
   end
   
-  defp delete_routing_rules(conn, tenant_id) do
-    IO.write("  Deleting routing rules... ")
+  defp delete_pipelines(conn, tenant_id) do
+    IO.write("  Deleting pipelines... ")
 
-    delete_query = "DELETE FROM routing_rules WHERE tenant_id = $1"
+    delete_query = "DELETE FROM pipelines WHERE tenant_id = $1"
 
     case Postgrex.query(conn, delete_query, [tenant_id]) do
       {:ok, %{num_rows: 0}} ->
-        IO.puts("✅ No routing rules to delete")
+        IO.puts("✅ No pipelines to delete")
       {:ok, %{num_rows: num}} ->
-        IO.puts("✅ Deleted #{num} routing rule(s)")
+        IO.puts("✅ Deleted #{num} pipeline(s)")
       {:error, error} ->
         IO.puts("❌ Failed: #{inspect(error)}")
     end

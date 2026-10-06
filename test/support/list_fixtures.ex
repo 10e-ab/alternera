@@ -93,8 +93,8 @@ defmodule ReactiveProxy.ListFixtures do
       termination: record.termination,
       termination_phase: record.termination_phase,
       termination_reason: record.termination_reason,
-      rules_applied: record.rules_applied,
-      applied_rule_ids: List.wrap(record.applied_rule_ids)
+      pipelines_applied: record.pipelines_applied,
+      applied_pipeline_ids: List.wrap(record.applied_pipeline_ids)
     }
   end
 

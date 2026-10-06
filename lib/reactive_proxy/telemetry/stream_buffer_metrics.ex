@@ -253,7 +253,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
       :http_exchanges,
       :websocket_messages,
       :certificate_errors,
-      :rule_executions,
+      :pipeline_executions,
       :passthrough_stats
     ]
 
@@ -296,7 +296,7 @@ defmodule ReactiveProxy.Telemetry.StreamBufferMetrics do
         HTTP: #{inspect(stream_metrics[:http_exchanges])}
         WebSocket: #{inspect(stream_metrics[:websocket_messages])}
         SSL Errors: #{inspect(stream_metrics[:certificate_errors])}
-        Rules: #{inspect(stream_metrics[:rule_executions])}
+        Rules: #{inspect(stream_metrics[:pipeline_executions])}
         Stats: #{inspect(stream_metrics[:passthrough_stats])}
       """)
     end

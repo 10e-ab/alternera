@@ -143,7 +143,7 @@ Exchange**).
 
 ### Compiled matching [pro]
 
-With the `compiled_rules` gate on — or, after a licence lapse, while a
+With the `compiled_tests` gate on — or, after a licence lapse, while a
 compiled version is still active, when they only
 [switch back](mocks.md#compiled-mocks-and-spies) — two rows above the
 [list](app:/tests?tests_tab=mocks_spies) compile the tenant's mocks and
@@ -198,7 +198,10 @@ The editor opens pre-filled:
   "Created from exchange <id>".
 - **Labels** — `host`, `method`, `test-seq` when the request carried
   `REACTIVE-PROXY-TEST-SEQ`, and `test-id` when the id was adopted.
-- **Response** — for a mock, the recorded status, headers and body. A
+- **Response** — for a mock, the recorded status, headers and body as
+  they were before the [pipelines'](pipelines.md) response steps, which
+  run again on the mock's answer
+  ([pipelines and a mock's answer](mocks.md#pipelines-and-a-mocks-answer)). A
   response the recorder decompressed is stored as plain text and the
   original coding is prefilled in **Serve compressed as** so the mock
   can be re-compressed when served
@@ -374,7 +377,7 @@ response without the header is left alone.
    `Reactive-Proxy-Test-Executed: true`.
 5. To refresh the recordings later, run once with
    `REACTIVE-PROXY-TEST-UPDATE: mock`.
-6. With `compiled_rules`, **Compile Mocks** and **Activate** the version
+6. With `compiled_tests`, **Compile Mocks** and **Activate** the version
    for a large suite ([compiling a version](mocks.md#compiling-a-version));
    remember to recompile after step 5.
 

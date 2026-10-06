@@ -21,11 +21,11 @@ baseline". Two of the handoff's assumptions did not survive verification
 |---|---|---|
 | 1 | Identity on `:8888` | **A source-bound loopback relay inside the runner's BEAM.** The driver container keeps talking to `host.docker.internal:<relay port>`; the relay dials `127.0.0.1:8888` **from `127.0.0.3`**, which `system_test/setup_tenants.exs` already binds to the System Test tenant's IP-authed proxy user **(verified)**. No new auth resource, no JSON:API on `ProxyUser`, no Python on the host, no compose port publishing. §2 |
 | 2 | Which tenant | **System Test** (`TEST_TENANT_ID`, exactly as the reverse suite). Attribution is proven by a real request in preflight, not assumed from config. §2.3 |
-| 3 | Reaching the echo | **Not a rule.** A transforming rule makes the forwarder **rebuild the header block from its parsed view** **(verified)**, which erases the five findings the suite exists to measure. Instead `a` resolves to loopback on the proxy host (`/etc/hosts`), the echo is published on **`127.0.0.1:80`**, and `a` is on the SSRF allowlist. Corpus bytes stay identical to the reverse suite. §3 |
+| 3 | Reaching the echo | **Not a pipeline.** A transforming pipeline makes the forwarder **rebuild the header block from its parsed view** **(verified)**, which erases the five findings the suite exists to measure. Instead `a` resolves to loopback on the proxy host (`/etc/hosts`), the echo is published on **`127.0.0.1:80`**, and `a` is on the SSRF allowlist. Corpus bytes stay identical to the reverse suite. §3 |
 | 4 | Why not a parameterised `Host` | The garden's own quirk probes hard-code `Host: a` **(verified)**; on the forward path they would all 502 and quirk normalisation would degrade to defaults. §3.2 |
 | 5 | Runner | **Shared `HttpGardenRunner` behind `listener: :reverse \| :forward`** (the Autobahn `:role` precedent). Per-listener: suite id, fixture stack, echo publish port, the port in `external-services.yml`, report target, and the §7 annotation. §5 |
 | 6 | Expected failing set | 11 reverse reds stay red; **5 new reds** (`trophy/14`, `trophy/20`, `trophy/06`, `ours/space-before-colon`, `ours/tab-first-header`); `ours/absolute-form-foreign` flips to red **and is correct**. Quirks lose the `X-Forwarded-*` trio. §6 |
-| 7 | Blast radius | One-request preflight cannot trip `AuthRateLimiter` (10 failures / 60 s); `SelfLoopGuard` clear (port 80); SSRF needs the allowlist entry; same pool code as the reverse run; ~170 recorded exchanges in System Test, zero rule executions. §8 |
+| 7 | Blast radius | One-request preflight cannot trip `AuthRateLimiter` (10 failures / 60 s); `SelfLoopGuard` clear (port 80); SSRF needs the allowlist entry; same pool code as the reverse run; ~170 recorded exchanges in System Test, zero pipeline executions. §8 |
 | 8 | `[differs-from-reverse]` | Read the **newest `conformance_http-garden-reverse_*.json`** in the reports dir (`Conformance.report_file_regex/1`, no database), annotate per case id in a pure `HttpGardenReport` function, degrade to "no reverse baseline" in `observations`. §7 |
 | 9 | New prerequisites | `/etc/hosts` line, port 80 free, SSRF allowlist entry, loopback alias `127.0.0.3` (macOS). Each is checked by preflight with a pointer, like `http_garden_prepare.sh`. §9 |
 
@@ -62,7 +62,7 @@ driver (container) ──► host.docker.internal:18888   LoopbackRelay (runner 
 | host-side driver (handoff #1) | `docker` SDK + `pyyaml` on the host (`targets.py` enumerates containers at import time, even for external services **(verified)**), compose port publishing, a `source_address` wrapper | three new host dependencies for one socket option |
 | JSON:API on `ProxyUser` (#2) | product auth surface for a test | policies to think through; wrong reason |
 | manual prerequisite (#3) | operator binds an alias | **this is what the relay reduces to** — and the alias is already a system-test prerequisite |
-| customer-tenant attribution (#4) | none | that tenant has 33 enabled rules **(verified via MCP)** — a naive run would measure *those* |
+| customer-tenant attribution (#4) | none | that tenant has 33 enabled pipelines **(verified via MCP)** — a naive run would measure *those* |
 
 ### 2.2 `ReactiveProxy.Conformance.LoopbackRelay`
 
@@ -106,9 +106,9 @@ the relay, and the answer decides:
 The `407` row is also the lockout guard (§8): the limiter blocks after ten
 failures, a preflight makes one.
 
-## 3. Reaching the echo — the rule is out
+## 3. Reaching the echo — the pipeline is out
 
-### 3.1 What a rule does to the bytes (the finding that changed the plan)
+### 3.1 What a pipeline does to the bytes (the finding that changed the plan)
 
 `H1PoolForwarder.run_rule_engine/2` → `{:transformed, parsed}` →
 `rule_request_to_h1_parsed/2` walks `parsed.headers` (the **parsed** pairs,
@@ -127,12 +127,12 @@ colon-less lines already dropped), re-emits them with original casing and
 That is the **canonicalising** behaviour CONFORMANCE_FINDINGS.md says would
 be safe — and measuring it instead of the bare path would make the forward
 suite report the parser as *stricter* than the reverse one. (A later
-`http-garden-forward-rules` variant that measures exactly this is a
+`http-garden-forward-pipelines` variant that measures exactly this is a
 reasonable idea; it is not this suite. Parked, §11.)
 
 ### 3.2 Why not change the corpus `Host`
 
-`Host: 127.0.0.1:56062` would route with no rule, no DNS and no allowlist
+`Host: 127.0.0.1:56062` would route with no pipeline, no DNS and no allowlist
 change — and every trophy is authored with a literal `Host: a` (the corpus
 interpolates `@host` in exactly one place, the canary **(verified)**), so
 the rewrite is ~50 string edits plus a snapshot test. That is survivable.
@@ -171,19 +171,19 @@ includes the tenant, so nothing is shared with the customer tenant's pooled conn
 ## 4. Tenant fixtures — almost none
 
 `Fixtures.with_protocols(api, log, [:http1], [:http1], …)` only. No reverse
-site, no `reverse_proxy_enabled` flip, no rule, no proxy user. The identity
+site, no `reverse_proxy_enabled` flip, no pipeline, no proxy user. The identity
 and the echo route are **prerequisites verified by preflight** (§2.3),
 which is the handoff's option 3 — chosen deliberately because the
 prerequisite already exists for the system tests, and a suite that creates
 auth fixtures in a real tenant is a worse trade than a suite that checks
 for them.
 
-What the System Test tenant must NOT have during a run: enabled rules
+What the System Test tenant must NOT have during a run: enabled pipelines
 matching `a` (they would re-serialise, §3.1) and mocks/tests for
 `http://a/…`. `system_test` bootstrap resets the tenant per file, so this
 is a transient hazard; the preflight's "200 but not the echo" row catches
-the mock case, and the runner lists enabled rules via
-`/tenants/:id/routing-rules` and **warns** (does not refuse) when any
+the mock case, and the runner lists enabled pipelines via
+`/tenants/:id/pipelines` and **warns** (does not refuse) when any
 exist.
 
 ## 5. Runner shape
@@ -274,7 +274,7 @@ first run.**
 | `SelfLoopGuard` | `a:80` | clear |
 | H1 pool (System Test tenant, pool size 4) | poisoned pooled upstream connections | identical code to the reverse run; the per-case canary reports `[poisoned]` |
 | recordings | ~53 cases + ~53 canaries + ~15×1 probes ≈ 170 exchanges attributed to "System Test User", failure rows for 400/502 | none needed — that is the tenant's purpose |
-| rule executions | none | no rule (§3) |
+| pipeline executions | none | no pipeline (§3) |
 | head limits | `431` on >100 header lines | no corpus case is a head bomb |
 
 ## 9. Prerequisites (operator, one-time)
@@ -344,10 +344,10 @@ tenant-scoped API key, so the first real run settles it.
 
 ## 11. Parked
 
-* **`http-garden-forward-rules`** — the same corpus through a tenant with
-  one transforming rule, to measure the re-serialising path §3.1
-  describes. Cheap once this suite exists (a rule fixture via
-  `/tenants/:id/routing-rules`); a different finding class.
+* **`http-garden-forward-pipelines`** — the same corpus through a tenant
+  with one transforming pipeline, to measure the re-serialising path §3.1
+  describes. Cheap once this suite exists (a pipeline fixture via
+  `/tenants/:id/pipelines`); a different finding class.
 * Forward **TLS leg** (`:8888` with a client cert) and **CONNECT-MITM**
   inner H1 — reach the same forwarder through `SecureIngress`; the
   identity is a cert, not an IP, so the relay would carry TLS. Not before
@@ -365,7 +365,7 @@ Built the same day, after the §10 spike. §0 survived; the deltas:
 | 2.2 | relay `start_link` | `LoopbackRelay.start/1` (unlinked) in the runner: a listen failure must come back as `{:error, …}`, not as an exit signal into the script. `exit_on_close: false` on BOTH sockets turned out to be the half-close contract — OTP's default closes the local socket on the peer's FIN, which would drop a response sent after a client half-close. A `:normal` stop does not travel over links, so connections also monitor the relay. |
 | 3.3 / 8 | "await the port" | **await the echo.** Docker's userland forwarder accepts on the published port ~1 s before the container process listens; the first real run's preflight dialed into that window and got a `502` from the proxy. The runner now sends the canary to the echo directly until a `200` comes back (both listeners). |
 | 7 | newest reverse report | newest **full** reverse report, falling back to the newest subset; the legacy `http-garden` id counts, because the only full baselines existed under it. The first run compared against a 3-case subset and annotated nothing. |
-| 4 | warn on enabled rules | as planned (`/tenants/:id/routing-rules?filter[enabled]=true`), warning only. |
+| 4 | warn on enabled pipelines | as planned (`/tenants/:id/pipelines?filter[enabled]=true`), warning only. |
 | 5 | `listener:` option | as planned; `suite_id/1`, `our_port/1`, `echo_host_port/1`, `classify_preflight/2`, `reverse_baseline/1` public for tests. Driver, corpus, image, prepare script untouched. Per-case `tags` now also written to the report JSON (older reports fall back to the `[tag]` detail prefix). |
 
 **Baseline:** 53 cases, 38 / 15 / 0, ~8 min, zero canary

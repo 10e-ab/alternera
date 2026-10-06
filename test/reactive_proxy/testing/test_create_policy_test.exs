@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Testing.TestCreatePolicyTest do
   Before this fix, `:create` was `authorize_if actor_present()` — any
   authenticated actor, including a bare `log_viewer`, could create a mock or
   spy. Creating a test now requires `tenant_admin` or `test_admin`, the same
-  floor `ReactiveProxy.RoutingRules.RoutingRule`'s create policy already
+  floor `ReactiveProxy.Pipelines.Pipeline`'s create policy already
   enforces, via the same `ReactiveProxy.Checks.ActorTenantMembership` +
   `ReactiveProxy.Checks.ApiKeyInsufficientRole` pair.
   """

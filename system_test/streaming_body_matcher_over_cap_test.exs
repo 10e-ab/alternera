@@ -16,7 +16,7 @@ defmodule ReactiveProxy.SystemTest.StreamingBodyMatcherOverCapTest do
     * the body is not read for matching
     * the body condition does not match (telemetry `:skipped`, `:over_cap`)
     * forwarding proceeds streaming
-    * URL/method/header-based mocks/rules still apply
+    * URL/method/header-based mocks/pipelines still apply
     * the exchange is recorded
   """
   use ExUnit.Case, async: false

@@ -15,7 +15,7 @@ defmodule ReactiveProxyWeb.TestWriteAccess do
 
   The role is read through `ReactiveProxy.Accounts.EffectiveRole`, which is
   where the super-admin gate and the enabled-membership rule live. The answer
-  has three outcomes, the same as `ReactiveProxyWeb.RuleWriteAccess`:
+  has three outcomes, the same as `ReactiveProxyWeb.PipelineWriteAccess`:
 
     * `:granted`
     * `:denied` — the user holds neither role

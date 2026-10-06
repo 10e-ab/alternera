@@ -1,5 +1,5 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
-  # The `has_request_body` condition on the H1 codec, for routing rules and
+  # The `has_request_body` condition on the H1 codec, for pipelines and
   # for mocks. Both are evaluated before the request body has arrived, so the
   # answer comes from what the request head declares: a Content-Length above
   # zero or a chunked transfer coding.
@@ -10,12 +10,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
   alias ReactiveProxy.Testing.{Test, TestMatcher}
 
   setup do
@@ -43,8 +42,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
     :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
   end
 
-  defp create_rule(tenant, conditions, header) do
-    insert_routing_rule(%{
+  defp create_pipeline(tenant, conditions, header) do
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "mark #{header}",
       host_pattern: "127.0.0.1",
@@ -55,9 +54,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
       request_transformations: [%{"type" => "headers", "add" => %{header => "yes"}}]
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
   defp start_upstream do
@@ -172,11 +171,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1HasRequestBodyTest do
                 "Connection: close\r\n\r\n"
   @get "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
 
-  describe "a routing rule" do
+  describe "a pipeline" do
     setup %{tenant: tenant} do
-      # A rule's condition value is stored as a string.
-      create_rule(tenant, [has_request_body("true")], "x-with-body")
-      create_rule(tenant, [has_request_body("false")], "x-without-body")
+      # A pipeline's condition value is stored as a string.
+      create_pipeline(tenant, [has_request_body("true")], "x-with-body")
+      create_pipeline(tenant, [has_request_body("false")], "x-without-body")
       :ok
     end
 

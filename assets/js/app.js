@@ -24,6 +24,8 @@ import { hooks as colocatedHooks } from "phoenix-colocated/reactive_proxy";
 import Sortable from "sortablejs";
 import TimelineChart from "./hooks/timeline_chart";
 import VariableInput from "./hooks/variable_input";
+import SuggestInput from "./hooks/suggest_input";
+import ResetPicker from "./hooks/reset_picker";
 import ResizableTable from "./hooks/resizable_table";
 import ObservatoryChart from "./hooks/observatory_chart";
 import { commandPaletteData, CommandPaletteHook } from "./hooks/command_palette";
@@ -2246,6 +2248,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     DocsHash: DocsHash,
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,
+    SuggestInput: SuggestInput,
+    ResetPicker: ResetPicker,
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,

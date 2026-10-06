@@ -598,10 +598,10 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
     end
   end
 
-  describe "error with routing rules" do
-    test "routing rules are still applied even when upstream fails", %{tenant: tenant} do
-      # This tests that rule evaluation happens before the upstream connection fails
-      test_id = "error-with-rules-#{System.unique_integer([:positive])}"
+  describe "error with pipelines" do
+    test "pipelines are still applied even when upstream fails", %{tenant: tenant} do
+      # This tests that pipeline evaluation happens before the upstream connection fails
+      test_id = "error-with-pipelines-#{System.unique_integer([:positive])}"
 
       {response, _} =
         SystemTestHelper.make_proxy_request(
@@ -614,9 +614,9 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
       exchange = wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 3000)
       assert exchange != nil
 
-      # The exchange should still track whether rules were evaluated
-      # (rules_applied might be false if no rules matched, but the field should exist)
-      Logger.info("Rules applied for error exchange: #{inspect(exchange.rules_applied)}")
+      # The exchange should still track whether pipelines were evaluated
+      # (pipelines_applied might be false if no pipelines matched, but the field should exist)
+      Logger.info("Pipelines applied for error exchange: #{inspect(exchange.pipelines_applied)}")
     end
   end
 end

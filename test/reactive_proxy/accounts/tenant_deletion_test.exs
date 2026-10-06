@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
   alias ReactiveProxy.Partition.Manager
   alias ReactiveProxy.Partition.Naming
 
-  @seedable ~w(environments variables tests routing_rules scenarios saved_searches auth_profiles
+  @seedable ~w(environments variables tests pipelines scenarios saved_searches auth_profiles
                tenant_certificates server_certificates upstream_ca_certificates
                upstream_client_certificates proxy_client_certificates reverse_sites)a
 
@@ -76,10 +76,10 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
       assert TenantDeletion.blockers(tenant) == [%{kind: :api_keys, count: 2}]
     end
 
-    test "routing rules block even though the table has no FK to tenants" do
+    test "pipelines block even though the table has no FK to tenants" do
       tenant = create_tenant() |> disable!()
-      seed_blocker!(:routing_rules, tenant.id)
-      assert [%{kind: :routing_rules, count: 1}] = TenantDeletion.blockers(tenant)
+      seed_blocker!(:pipelines, tenant.id)
+      assert [%{kind: :pipelines, count: 1}] = TenantDeletion.blockers(tenant)
     end
   end
 
@@ -161,7 +161,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
 
       seed_row!("cleanup_stats", tenant.id, %{"cleanup_date" => Date.utc_today()})
 
-      for table <- ~w(routing_rules_versions tests_versions) do
+      for table <- ~w(pipelines_versions tests_versions) do
         seed_row!(table, tenant.id, %{
           "version_action_type" => "create",
           "version_action_name" => "create",
@@ -192,13 +192,13 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
       assert purged["scenario_executions"] == 1
       assert purged["reverse_site_hostnames"] == 1
       assert purged["cleanup_stats"] == 1
-      assert purged["routing_rules_versions"] == 1
+      assert purged["pipelines_versions"] == 1
       assert purged["tests_versions"] == 1
       assert purged["tenants_versions"] >= 1
       assert purged[default] == 1
 
       for table <-
-            ~w(scenario_executions reverse_site_hostnames cleanup_stats routing_rules_versions tests_versions) do
+            ~w(scenario_executions reverse_site_hostnames cleanup_stats pipelines_versions tests_versions) do
         assert count(table, tenant.id) == 0, table
       end
 

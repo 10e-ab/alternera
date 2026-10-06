@@ -37,7 +37,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
         existed count as delivered)
       - All fields search (string, supports | for OR - case-insensitive substring match over
-        method, URL, request and response headers, and request and response text bodies)
+        method, URL, request and response headers, and request and response text bodies; the
+        URL match covers the URL a pipeline forwarded the request to as well)
+
+      Each result carries `forwarded_url` / `forwarded_host` when a pipeline sent the
+      request somewhere other than the URL / Host the client asked for (`url` keeps the
+      client's).
       """
 
       argument :methods, {:array, :string} do
@@ -66,7 +71,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       argument :all, :string do
-        description "Case-insensitive substring match over method, URL, request and response headers, and request and response text bodies (supports | for OR)"
+        description "Case-insensitive substring match over method, URL (and the URL a pipeline forwarded the request to), request and response headers, and request and response text bodies (supports | for OR)"
       end
 
       argument :request_id, :string do
@@ -372,6 +377,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       # feature), atoms rendered as strings.
       result = put_termination_fields(result, exchange)
 
+      # Where a pipeline sent the request, when not where the client asked
+      # (`Proxy.ForwardedTarget`); omitted when NULL. The query is masked as
+      # `url`'s is.
+      result = put_forwarded_target(result, exchange, scope)
+
       # Add request body info if present
       result =
         if exchange.request_body_size && exchange.request_body_size > 0 do
@@ -412,6 +422,25 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         Map.put(result, :response, response_data)
       else
         result
+      end
+    end)
+  end
+
+  defp put_forwarded_target(result, exchange, scope) do
+    result
+    |> then(fn acc ->
+      case Map.get(exchange, :forwarded_url) do
+        url when is_binary(url) ->
+          Map.put(acc, :forwarded_url, DataMasker.mask_url_query(url, scope))
+
+        _ ->
+          acc
+      end
+    end)
+    |> then(fn acc ->
+      case Map.get(exchange, :forwarded_host) do
+        host when is_binary(host) -> Map.put(acc, :forwarded_host, host)
+        _ -> acc
       end
     end)
   end

@@ -703,13 +703,17 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
     assertions = [status_assertion]
 
+    # The spy evaluates the response after the pipelines' response steps, so
+    # the body it is pinned to is the one the client got.
+    client_body = TestFromExchange.client_response_text_body(exchange)
+
     assertions =
-      if exchange.response_text_body && exchange.response_text_body != "" do
+      if client_body && client_body != "" do
         body_assertion = %{
           "id" => "auto-response-body",
           "type" => "response_body",
           "operator" => "equals",
-          "value" => exchange.response_text_body,
+          "value" => client_body,
           "normalize_json" => true,
           "enabled" => true,
           "description" => "Auto-generated: body matches observed response"
@@ -854,7 +858,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         Map.put(assertion, "value", to_string(exchange.status_code || 200))
 
       "response_body" ->
-        Map.put(assertion, "value", exchange.response_text_body || "")
+        Map.put(assertion, "value", TestFromExchange.client_response_text_body(exchange) || "")
 
       # An UPDATE re-baselines what CREATE recorded: a request that used to
       # carry a payload and no longer does (or the reverse) flips the

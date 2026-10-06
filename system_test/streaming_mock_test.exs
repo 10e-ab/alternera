@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.StreamingMockTest do
   the mock response and never opens an upstream connection (FR-005).
 
   Wired: byte_faithful_forward.ex `handle_request/2` now calls
-  `TestExecutor.execute/2` before invoking the rule engine. A mock match
+  `TestExecutor.execute/2` before invoking the pipeline engine. A mock match
   short-circuits with no upstream connection.
   """
   use ExUnit.Case, async: false

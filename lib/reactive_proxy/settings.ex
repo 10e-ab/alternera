@@ -268,13 +268,11 @@ defmodule ReactiveProxy.Settings do
   @spec body_matching_enabled?(binary() | nil) :: boolean()
   def body_matching_enabled?(nil), do: false
 
-  def body_matching_enabled?(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :body_matching_enabled, false) == true
-  end
+  def body_matching_enabled?(tenant_id),
+    do: ReactiveProxy.SettingsCache.body_matching_enabled?(tenant_id)
 
   @doc """
-  Whether `tenant_id` has enabled routing-rule body transformations.
+  Whether `tenant_id` has enabled pipeline body transformations.
 
   Operator setting (`body_transformations_enabled`): when true, a rule that
   rewrites a request or response body is applied — the body is buffered up

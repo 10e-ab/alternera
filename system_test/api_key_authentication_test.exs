@@ -53,8 +53,8 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      # Try to access the rules endpoint (a protected API endpoint)
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      # Try to access the pipelines endpoint (a protected API endpoint)
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
         Req.get!(url,
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
 
     test "invalid API key is rejected with 401" do
       tenant = SystemTestHelper.get_system_test_tenant()
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
         Req.get(url,
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
 
     test "missing API key is rejected" do
       tenant = SystemTestHelper.get_system_test_tenant()
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
         Req.get(url,
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
 
     test "malformed authorization header is rejected" do
       tenant = SystemTestHelper.get_system_test_tenant()
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       # Test with malformed Bearer token
       response =
@@ -142,7 +142,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
     test "wrong authorization scheme is rejected" do
       tenant = SystemTestHelper.get_system_test_tenant()
       api_key = SystemTestHelper.get_system_test_api_key()
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       # Try Basic auth instead of Bearer
       response =
@@ -170,11 +170,11 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
   # ============================================================================
 
   describe "API endpoint authorization" do
-    test "can list routing rules with valid API key" do
+    test "can list pipelines with valid API key" do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
         Req.get!(url,
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
 
       # Try to access a non-existent or different tenant's resources
       fake_tenant_id = "00000000-0000-0000-0000-000000000000"
-      url = "#{@base_url}/api/tenants/#{fake_tenant_id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{fake_tenant_id}/pipelines"
 
       response =
         Req.get(url,
@@ -240,20 +240,20 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
   # ============================================================================
 
   describe "CRUD operations require valid API key" do
-    test "can create and delete a test rule with valid API key" do
+    test "can create and delete a test pipeline with valid API key" do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      # Create a test rule
-      create_url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      # Create a test pipeline
+      create_url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       create_response =
         Req.post!(create_url,
           json: %{
             data: %{
-              type: "routing_rule",
+              type: "pipeline",
               attributes: %{
-                name: "API Auth Test Rule #{:rand.uniform(10000)}",
+                name: "API Auth Test Pipeline #{:rand.uniform(10000)}",
                 host_pattern: "^test-api-auth\\.example\\.com$",
                 enabled: false,
                 priority: 999,
@@ -269,13 +269,13 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
         )
 
       assert create_response.status in [200, 201],
-             "Failed to create rule: #{inspect(create_response.body)}"
+             "Failed to create pipeline: #{inspect(create_response.body)}"
 
-      rule_id = get_in(create_response.body, ["data", "id"])
-      assert rule_id != nil
+      pipeline_id = get_in(create_response.body, ["data", "id"])
+      assert pipeline_id != nil
 
-      # Clean up - delete the rule
-      delete_url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules/#{rule_id}"
+      # Clean up - delete the pipeline
+      delete_url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines/#{pipeline_id}"
 
       delete_response =
         Req.delete!(delete_url,
@@ -286,20 +286,20 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
         )
 
       assert delete_response.status in [200, 204],
-             "Failed to delete rule: #{inspect(delete_response.body)}"
+             "Failed to delete pipeline: #{inspect(delete_response.body)}"
     end
 
     test "cannot create resources without valid API key" do
       tenant = SystemTestHelper.get_system_test_tenant()
-      create_url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      create_url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       response =
         Req.post(create_url,
           json: %{
             data: %{
-              type: "routing_rule",
+              type: "pipeline",
               attributes: %{
-                name: "Unauthorized Rule",
+                name: "Unauthorized Pipeline",
                 host_pattern: "^unauthorized\\.example\\.com$",
                 enabled: false,
                 tenant_id: tenant.id
@@ -334,7 +334,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
       api_key = SystemTestHelper.get_system_test_api_key()
       tenant = SystemTestHelper.get_system_test_tenant()
 
-      url = "#{@base_url}/api/tenants/#{tenant.id}/routing-rules"
+      url = "#{@base_url}/api/tenants/#{tenant.id}/pipelines"
 
       # Make 10 rapid requests
       results =

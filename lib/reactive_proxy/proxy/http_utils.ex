@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.HttpUtils do
   @moduledoc """
   Shared HTTP utility functions for URL building, query parsing, and request handling.
-  Consolidates duplicate code patterns across the routing rules system.
+  Consolidates duplicate code patterns across the pipelines system.
   """
 
   @doc """
@@ -49,6 +49,23 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       {hostname, _port} when is_binary(hostname) -> hostname
       _ -> host_with_port
     end
+  end
+
+  @doc """
+  Whether `get_host_from_request/1` gives the same answer for `request` as
+  for `previous` because every input it reads is the same: the `:host`
+  field when it is set, otherwise also the headers (the Host header) and
+  the `:url`. A compiled pipelines module (`Pipelines.Compiler`) keeps the
+  host it derived for the previous cascade pass when this holds. Any input
+  `get_host_from_request/1` comes to read must be compared here too.
+  """
+  @spec host_inputs_equal?(map(), map()) :: boolean()
+  def host_inputs_equal?(request, previous) do
+    host = request[:host]
+
+    host === previous[:host] and
+      (host not in [nil, false] or
+         (request[:headers] === previous[:headers] and request[:url] === previous[:url]))
   end
 
   # Extract Host header from headers, handling both map and list formats
@@ -188,6 +205,22 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       default_port_for_scheme(request[:scheme])
   end
 
+  @doc """
+  Whether `request[:port] || extract_port_from_request(request)` gives the
+  same answer for `request` as for `previous`: the `:port` field when it is
+  set, otherwise also the headers, the `:url` and the `:scheme`. The
+  counterpart of `host_inputs_equal?/2` for the port.
+  """
+  @spec port_inputs_equal?(map(), map()) :: boolean()
+  def port_inputs_equal?(request, previous) do
+    port = request[:port]
+
+    port === previous[:port] and
+      (port not in [nil, false] or
+         (request[:headers] === previous[:headers] and request[:url] === previous[:url] and
+            request[:scheme] === previous[:scheme]))
+  end
+
   defp extract_port_from_headers(request) do
     host_header = request[:headers]["Host"] || request[:headers]["host"]
 
@@ -237,9 +270,22 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   end
 
   @doc """
-  Resolves variable placeholders in strings with request data.
+  Resolves variable placeholders in strings with request data:
+  `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
+  `${path}`. A value without `${` is returned as it came: most rewritten
+  header values are literals, and the five replacement passes cost more than
+  the rest of a header rewrite together.
   """
   def resolve_variables(value, data) when is_binary(value) do
+    case :binary.match(value, "${") do
+      :nomatch -> value
+      _found -> substitute_variables(value, data)
+    end
+  end
+
+  def resolve_variables(value, _data), do: value
+
+  defp substitute_variables(value, data) do
     value
     |> String.replace("${client_ip}", fn _ -> data[:client_ip] || "unknown" end)
     |> String.replace("${request_id}", fn _ -> data[:request_id] || generate_request_id() end)
@@ -247,6 +293,4 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${method}", fn _ -> data[:method] || "GET" end)
     |> String.replace("${path}", fn _ -> data[:path] || "/" end)
   end
-
-  def resolve_variables(value, _data), do: value
 end

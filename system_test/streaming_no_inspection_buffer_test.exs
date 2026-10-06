@@ -10,7 +10,7 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
   When the proxy reads a request body before matching a test, and when it
   streams from the first byte instead.
 
-  The tenant carries a header-mutating rule, a URL-only mock and a mock with
+  The tenant carries a header-mutating pipeline, a URL-only mock and a mock with
   a body condition on `/orders`. A request body is read before matching only
   when the tenant has `body_matching_enabled` on AND the request's head
   already satisfies the test with the body condition
@@ -39,9 +39,9 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
   @tenant_id BF.system_test_tenant_id()
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
 
-  # Header rule is scoped to its own path so it does NOT fire on the requests
+  # Header pipeline is scoped to its own path so it does NOT fire on the requests
   # below — that keeps the body byte-equality assertion exact.
-  @header_rule_path "/streaming-clean-header"
+  @header_pipeline_path "/streaming-clean-header"
 
   @body_mock_path "/orders"
   @needle "streaming-body-match-needle"
@@ -53,18 +53,18 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
     api_key = SystemTestHelper.get_system_test_api_key()
 
-    # Start from a clean slate: a header-mutating rule, a URL-based mock, and
+    # Start from a clean slate: a header-mutating pipeline, a URL-based mock, and
     # one mock with a body condition.
-    cleanup_all_rules(@tenant_id, api_key)
+    cleanup_all_pipelines(@tenant_id, api_key)
     cleanup_all_tests(@tenant_id, api_key)
 
-    {:ok, rule} =
-      create_routing_rule(
+    {:ok, pipeline} =
+      create_pipeline(
         @tenant_id,
         %{
-          name: "streaming-clean header rule",
+          name: "streaming-clean header pipeline",
           host_pattern: "*",
-          conditions: [%{type: "path", operator: "equals", pattern: @header_rule_path}],
+          conditions: [%{type: "path", operator: "equals", pattern: @header_pipeline_path}],
           enabled: true,
           priority: 1,
           request_transformations: [
@@ -110,7 +110,7 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     set_body_matching(false)
 
     on_exit(fn ->
-      delete_rule(@tenant_id, rule.id, api_key)
+      delete_pipeline(@tenant_id, pipeline.id, api_key)
       delete_test(@tenant_id, mock.id, api_key)
       delete_test(@tenant_id, body_mock.id, api_key)
       # The tenant is shared with every other system test file.
@@ -218,7 +218,7 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
     upstream_bytes = Task.await(server_task, 15_000)
 
-    # Body byte-equality: client bytes reach upstream verbatim (no rule fires
+    # Body byte-equality: client bytes reach upstream verbatim (no pipeline fires
     # on these paths, so the request is forwarded unchanged).
     assert upstream_bytes == request, """
     Body byte-equality violated.
@@ -243,24 +243,24 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
 
   ## Fixture helpers --------------------------------------------------------
 
-  defp create_routing_rule(tenant_id, attrs, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp create_pipeline(tenant_id, attrs, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     attrs_with_defaults =
-      Map.merge(%{tenant_id: tenant_id, enabled: true, priority: 1}, attrs)
+      Map.merge(%{tenant_id: tenant_id, enabled: true, priority: 1}, SystemTestHelper.with_steps(attrs))
 
-    body = Jason.encode!(%{data: %{type: "routing_rule", attributes: attrs_with_defaults}})
+    body = Jason.encode!(%{data: %{type: "pipeline", attributes: attrs_with_defaults}})
 
     case Req.post(url, body: body, headers: auth_headers(api_key)) do
       {:ok, %{status: status, body: response_body}} when status in [200, 201] ->
         {:ok, %{id: get_in(response_body, ["data", "id"])}}
 
       {:ok, %{status: status, body: resp}} ->
-        Logger.error("Failed to create routing rule: status=#{status}, body=#{inspect(resp)}")
+        Logger.error("Failed to create pipeline: status=#{status}, body=#{inspect(resp)}")
         {:error, resp}
 
       {:error, error} ->
-        Logger.error("Failed to create routing rule: #{inspect(error)}")
+        Logger.error("Failed to create pipeline: #{inspect(error)}")
         {:error, error}
     end
   end
@@ -290,8 +290,8 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     end
   end
 
-  defp delete_rule(tenant_id, rule_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules/#{rule_id}"
+  defp delete_pipeline(tenant_id, pipeline_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines/#{pipeline_id}"
     Req.delete(url, headers: auth_headers(api_key))
     :ok
   end
@@ -302,12 +302,12 @@ defmodule ReactiveProxy.SystemTest.StreamingNoInspectionBufferTest do
     :ok
   end
 
-  defp cleanup_all_rules(tenant_id, api_key) do
-    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/routing-rules"
+  defp cleanup_all_pipelines(tenant_id, api_key) do
+    url = "#{@phoenix_base_url}/tenants/#{tenant_id}/pipelines"
 
     case Req.get(url, headers: auth_headers(api_key)) do
-      {:ok, %{status: 200, body: %{"data" => rules}}} ->
-        Enum.each(rules, fn %{"id" => id} -> delete_rule(tenant_id, id, api_key) end)
+      {:ok, %{status: 200, body: %{"data" => pipelines}}} ->
+        Enum.each(pipelines, fn %{"id" => id} -> delete_pipeline(tenant_id, id, api_key) end)
 
       _ ->
         :ok

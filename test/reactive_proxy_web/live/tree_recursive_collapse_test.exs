@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
   event — the same payload the browser produces.
 
   The assertions are mostly about the URL, because that is where the bug lives:
-  the tests and rules trees do not prune their expansion param to what is
+  the tests and pipelines trees do not prune their expansion param to what is
   visible, so a descendant left behind stays in the link and springs back open
   the next time its parent is expanded.
   """
@@ -272,35 +272,35 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
     end
   end
 
-  # ── routing rules tree ────────────────────────────────────────────────
+  # ── pipelines tree ────────────────────────────────────────────────
 
-  describe "routing rules tree" do
+  describe "pipelines tree" do
     setup %{tenant: tenant} do
       for env <- ["prod", "staging"], n <- 1..2 do
-        create_labeled_rule(tenant, %{"api" => "billing", "env" => env}, "#{env}-#{n}", n)
+        create_labeled_pipeline(tenant, %{"api" => "billing", "env" => env}, "#{env}-#{n}", n)
       end
 
       :ok
     end
 
     test "alt-click on a group collapses its descendants out of the URL", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
-      expand(view, "#rules-tree-group-toggle-0")
-      expand(view, "#rules-tree-group-toggle-0-0")
-      path = expand(view, "#rules-tree-group-toggle-0-1")
+      expand(view, "#pipelines-tree-group-toggle-0")
+      expand(view, "#pipelines-tree-group-toggle-0-0")
+      path = expand(view, "#pipelines-tree-group-toggle-0-1")
 
-      assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+      assert param(path, "pipelines_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
 
-      assert param(alt_click(view, "#rules-tree-group-toggle-0"), "rules_expanded")
+      assert param(alt_click(view, "#pipelines-tree-group-toggle-0"), "pipelines_expanded")
              |> MapSet.equal?(MapSet.new(~w(0)))
     end
 
-    test "alt-click on a rule row closes it and its siblings", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+    test "alt-click on a pipeline row closes it and its siblings", %{conn: conn} do
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
-      expand(view, "#rules-tree-group-toggle-0")
-      expand(view, "#rules-tree-group-toggle-0-0")
+      expand(view, "#pipelines-tree-group-toggle-0")
+      expand(view, "#pipelines-tree-group-toggle-0-0")
 
       rows = leaf_paths(view)
       assert length(rows) == 2
@@ -308,22 +308,22 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
 
       path = alt_click(view, ~s([data-tree-node="leaf"][phx-value-path="#{hd(rows)}"]))
 
-      assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0)))
+      assert param(path, "pipelines_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0)))
     end
 
     test "alt-click on a collapsed group opens it and its direct children", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
-      path = alt_click(view, "#rules-tree-group-toggle-0")
+      path = alt_click(view, "#pipelines-tree-group-toggle-0")
 
-      assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+      assert param(path, "pipelines_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
     end
 
     test "the expand stops one level down, however deep the branch goes", %{
       conn: conn,
       tenant: tenant
     } do
-      create_labeled_rule(
+      create_labeled_pipeline(
         tenant,
         %{"api" => "billing", "env" => "prod", "method" => "GET"},
         "deep",
@@ -331,36 +331,36 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       )
 
       {:ok, view, _html} =
-        live(conn, "/routing-rules?rules_view=labels&rules_group_by=api,env,method")
+        live(conn, "/pipelines?pipelines_view=labels&pipelines_group_by=api,env,method")
 
-      path = alt_click(view, "#rules-tree-group-toggle-0")
+      path = alt_click(view, "#pipelines-tree-group-toggle-0")
 
-      assert param(path, "rules_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
+      assert param(path, "pipelines_expanded") |> MapSet.equal?(MapSet.new(~w(0 0.0 0.1)))
     end
 
     test "Collapse all clears the tree and drops the param", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
-      expand(view, "#rules-tree-group-toggle-0")
-      assert expand(view, "#rules-tree-group-toggle-0-0") =~ "rules_expanded"
+      expand(view, "#pipelines-tree-group-toggle-0")
+      assert expand(view, "#pipelines-tree-group-toggle-0-0") =~ "pipelines_expanded"
 
       view |> element(~s(button[phx-click="collapse_all_labels_nodes"])) |> render_click()
-      refute assert_patch(view) =~ "rules_expanded"
+      refute assert_patch(view) =~ "pipelines_expanded"
     end
 
     test "alt-click on a CLOSED row opens it, like a plain click", %{conn: conn} do
-      {:ok, view, _html} = live(conn, rules_tree_url())
+      {:ok, view, _html} = live(conn, pipelines_tree_url())
 
-      expand(view, "#rules-tree-group-toggle-0")
-      expand(view, "#rules-tree-group-toggle-0-0")
+      expand(view, "#pipelines-tree-group-toggle-0")
+      expand(view, "#pipelines-tree-group-toggle-0-0")
 
       row = hd(leaf_paths(view))
       path = alt_click(view, ~s([data-tree-node="leaf"][phx-value-path="#{row}"]))
 
-      assert param(path, "rules_expanded") |> Enum.member?(row)
+      assert param(path, "pipelines_expanded") |> Enum.member?(row)
     end
 
-    defp rules_tree_url, do: "/routing-rules?rules_view=labels&rules_group_by=api,env"
+    defp pipelines_tree_url, do: "/pipelines?pipelines_view=labels&pipelines_group_by=api,env"
 
     defp leaf_paths(view) do
       view
@@ -370,10 +370,10 @@ defmodule ReactiveProxyWeb.TreeRecursiveCollapseTest do
       |> Floki.attribute("phx-value-path")
     end
 
-    # `insert_routing_rule/1` builds a fixed attribute map and drops `:labels`,
-    # so the tree would put every rule in one "(no env)" group.
-    defp create_labeled_rule(tenant, labels, suffix, priority) do
-      ReactiveProxy.RoutingRules.RoutingRule
+    # `insert_pipeline/1` builds a fixed attribute map and drops `:labels`,
+    # so the tree would put every pipeline in one "(no env)" group.
+    defp create_labeled_pipeline(tenant, labels, suffix, priority) do
+      ReactiveProxy.Pipelines.Pipeline
       |> Ash.Changeset.for_create(
         :create,
         %{

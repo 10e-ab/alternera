@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.Live.Shared.TreePaths do
 
     * tests (`TestsListTab`) — positional group indices, leaves `"t<idx>"`
       (`"0.3.t12"`)
-    * routing rules (`RoutingRulesLive.Index`) — same, leaves `"r<idx>"`
+    * pipelines (`PipelinesLive.Index`) — same, leaves `"r<idx>"`
     * search (`SearchLive`) — hashed group segments `"g<base36>"`, leaves are
       exchange UUIDs
 

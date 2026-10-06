@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Testing.TestExecutorMatchContextTest do
   @moduledoc """
-  Test executions must record WHICH ENGINE matched, the way rule executions
+  Test executions must record WHICH ENGINE matched, the way pipeline executions
   do. `match_type` on the resource means something else (header vs
   conditions) and is constrained to those two values, so the engine mode
   rides in `matched_conditions` — a plain map attribute, no migration.

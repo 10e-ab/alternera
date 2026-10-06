@@ -144,8 +144,8 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert weeks == 4
     end
 
-    test "rule_executions_retention_default/0 returns integer (default 4)" do
-      weeks = Defaults.rule_executions_retention_default()
+    test "pipeline_executions_retention_default/0 returns integer (default 4)" do
+      weeks = Defaults.pipeline_executions_retention_default()
       assert is_integer(weeks)
       assert weeks == 4
     end
@@ -192,7 +192,7 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Map.has_key?(section, :websocket_sessions_retention)
       assert Map.has_key?(section, :certificate_errors_retention)
       assert Map.has_key?(section, :passthrough_stats_retention)
-      assert Map.has_key?(section, :rule_executions_retention)
+      assert Map.has_key?(section, :pipeline_executions_retention)
       assert Map.has_key?(section, :test_executions_retention)
       assert Map.has_key?(section, :performance_metrics_retention)
       assert Map.has_key?(section, :inbound_connections_retention)

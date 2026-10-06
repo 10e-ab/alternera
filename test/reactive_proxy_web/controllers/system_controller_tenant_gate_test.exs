@@ -45,7 +45,7 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
   # Every POST action the gate covers that reads the tenant as `tenant_id`.
   @tenant_id_routes [
     "/api/system/invalidate-settings-cache",
-    "/api/system/invalidate-routing-rules-cache",
+    "/api/system/invalidate-pipelines-cache",
     "/api/system/invalidate-tests-cache",
     "/api/system/invalidate-all-caches",
     "/api/system/reset-rate-limits",
@@ -151,11 +151,11 @@ defmodule ReactiveProxyWeb.SystemControllerTenantGateTest do
     } do
       # The gate casts before judging and `Ecto.UUID.cast/1` downcases, but the
       # action reads the parameter rather than the gate's verdict. A tenant id
-      # is an ETS key in there (`:routing_rules_cache`), written under the
+      # is an ETS key in there (`:pipelines_cache`), written under the
       # canonical form — so an upper-cased id used to authorize and then
       # invalidate nothing, and answer 200 about it.
       response =
-        post(conn, "/api/system/invalidate-routing-rules-cache", %{
+        post(conn, "/api/system/invalidate-pipelines-cache", %{
           "tenant_id" => String.upcase(mine.id)
         })
 

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   @moduledoc """
-  Request body transformations of routing rules on the H2 codec: with the
-  tenant's `body_transformations_enabled` on, a stream a rule with a `body`
+  Request body transformations of pipelines on the H2 codec: with the
+  tenant's `body_transformations_enabled` on, a stream a pipeline with a `body`
   transformation fired for is held until END_STREAM, and the rewritten body
   is sent upstream (`BodyRewrite`).
 
@@ -14,11 +14,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   @moduletag :use_traffic_repo
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.Pipelines
 
   defmodule EchoPlug do
     @behaviour Plug
@@ -80,8 +79,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   defp body_condition(needle),
     do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
 
-  defp create_rule(tenant, conditions, transformations) do
-    insert_routing_rule(%{
+  defp create_pipeline(tenant, conditions, transformations) do
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -92,9 +91,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       request_transformations: transformations
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
   defp allow_transformations(tenant, attrs \\ %{}),
@@ -117,14 +116,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   defp header(hit, name), do: Enum.find_value(hit.headers, fn {k, v} -> if k == name, do: v end)
 
   test "body transformations off: the body goes through untouched", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
 
     assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
     assert upstream_hit().body == "hello"
   end
 
   test "a text transformation reaches the upstream with its new length", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => " world"})
     ])
 
@@ -138,7 +139,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   end
 
   test "a compressed body is decoded, rewritten and compressed again", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("json_set", %{"field" => "kind", "value" => ~s("new")})
     ])
 
@@ -154,7 +155,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   end
 
   test "a body over the cap goes through untouched", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"})
+    ])
+
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
     body = String.duplicate("x", 32)
 
@@ -163,7 +167,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   end
 
   test "a request without a body is sent as it is", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders")], [body_op("replace", %{"value" => "x"})])
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("replace", %{"value" => "x"})
+    ])
+
     allow_transformations(ctx.tenant)
 
     conn = connect(ctx.tenant.id)
@@ -172,8 +179,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     assert upstream_hit().body == ""
   end
 
-  test "a body read to match a rule's body condition is rewritten too", ctx do
-    create_rule(ctx.tenant, [path_condition("/orders"), body_condition("needle")], [
+  test "a body read to match a pipeline's body condition is rewritten too", ctx do
+    create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], [
       body_op("replace", %{"value" => "replaced"})
     ])
 

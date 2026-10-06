@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
         :http_exchanges_deleted,
         :websocket_sessions_deleted,
         :websocket_messages_deleted,
-        :rule_executions_deleted,
+        :pipeline_executions_deleted,
         :passthrough_stats_deleted,
         :certificate_errors_deleted,
         :test_executions_deleted,
@@ -113,12 +113,12 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
       description "Number of WebSocket message records deleted"
     end
 
-    attribute :rule_executions_deleted, :integer do
+    attribute :pipeline_executions_deleted, :integer do
       allow_nil? false
       default 0
       public? true
       constraints min: 0
-      description "Number of rule execution records deleted"
+      description "Number of pipeline execution records deleted"
     end
 
     attribute :passthrough_stats_deleted, :integer do
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Monitoring.CleanupStats do
     end
 
     attribute :compiled_versions_deleted, :integer do
-      description "Compiled rule/mock/spy module versions pruned (CompiledVersionPruner)"
+      description "Compiled pipeline/mock/spy module versions pruned (CompiledVersionPruner)"
       default 0
       public? true
     end

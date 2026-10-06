@@ -93,7 +93,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   @doc """
   Sweeps every test in the tenant that currently advertises an update.
 
-  Used after a tenant-wide ignore rule changes, which can cover candidates of
+  Used after a tenant-wide ignore pipeline changes, which can cover candidates of
   any test at once.
   """
   @spec sweep_tenant(binary()) :: {:ok, non_neg_integer()}

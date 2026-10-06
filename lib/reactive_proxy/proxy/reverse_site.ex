@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
         constraints min_length: 1
       end
 
-      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
 
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}

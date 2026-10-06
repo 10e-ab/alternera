@@ -3,7 +3,7 @@
  *
  *   G L  → /monitor  (Live monitor)
  *   G S  → /search
- *   G R  → /routing-rules
+ *   G P  → /pipelines
  *   G T  → /tests
  *   G O  → /observatory
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
@@ -21,7 +21,7 @@ const LEADER_TIMEOUT_MS = 1000;
 const PAGE_SHORTCUTS = {
   l: "/monitor",
   s: "/search",
-  r: "/routing-rules",
+  p: "/pipelines",
   t: "/tests",
   o: "/observatory",
   a: "/admin",

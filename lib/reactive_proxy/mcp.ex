@@ -151,10 +151,10 @@ defmodule ReactiveProxy.Mcp do
       description "List scenario execution history."
     end
 
-    # Routing Rules tools
-    tool :list_rules, ReactiveProxy.Mcp.RulesTools, :list_rules do
+    # Pipelines tools
+    tool :list_pipelines, ReactiveProxy.Mcp.PipelinesTools, :list_pipelines do
       description """
-      List routing rules with optional filtering.
+      List pipelines with optional filtering.
 
       Supports filtering by:
       - enabled: true or false
@@ -162,49 +162,62 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
-    tool :get_rule, ReactiveProxy.Mcp.RulesTools, :get_rule do
+    tool :get_pipeline, ReactiveProxy.Mcp.PipelinesTools, :get_pipeline do
       description """
-      Get a specific routing rule by ID.
+      Get a specific pipeline by ID.
 
-      Returns the full rule details including conditions and transformations.
+      Returns the full pipeline details including conditions and steps.
       """
     end
 
-    tool :create_rule, ReactiveProxy.Mcp.RulesTools, :create_rule do
+    tool :create_pipeline, ReactiveProxy.Mcp.PipelinesTools, :create_pipeline do
       description """
-      Create a new routing rule.
+      Create a new pipeline.
 
       Host pattern: Use "^.*example\\.com.*$" (regex) or "*example.com*" (glob)
 
       Conditions: [{"type": "path", "operator": "equals", "pattern": "/test"}]
-      Transformations: [{"type": "headers", "add": {"X-Custom": "value"}}]
+      Steps: [{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Custom": "value"}}]}}]
+      A step's "id" (the step id, not the plugin id) is optional: a slug (lowercase letters, digits and "-"), at most
+      64 characters, unique in the pipeline; one left out becomes "<plugin>-<n>", e.g. "rewrite-1". A step may also carry
+      a "description" (free text, at most 500 characters).
 
-      See create_rule action for full format documentation.
+      See create_pipeline action for full format documentation.
       """
     end
 
-    tool :update_rule, ReactiveProxy.Mcp.RulesTools, :update_rule do
+    tool :create_pipeline_from_exchange,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :create_pipeline_from_exchange do
       description """
-      Update an existing routing rule.
-
-      Only provided fields will be updated.
+      Create a pipeline from a recorded HTTP exchange: it matches requests
+      like that one (host, method, path) and no steps; add them with
+      update_pipeline.
       """
     end
 
-    tool :delete_rule, ReactiveProxy.Mcp.RulesTools, :delete_rule do
+    tool :update_pipeline, ReactiveProxy.Mcp.PipelinesTools, :update_pipeline do
       description """
-      Delete a routing rule by ID.
+      Update an existing pipeline.
 
-      Returns confirmation of deletion. Associated rule executions will also be deleted.
+      Only provided fields will be updated. Steps keep their step ids when sent back with them.
       """
     end
 
-    tool :list_rule_executions, ReactiveProxy.Mcp.RulesTools, :list_rule_executions do
+    tool :delete_pipeline, ReactiveProxy.Mcp.PipelinesTools, :delete_pipeline do
       description """
-      List rule execution history with optional filtering.
+      Delete a pipeline by ID.
 
-      Shows when rules matched requests and their results.
-      Supports filtering by rule_id, success status, and limit.
+      Returns confirmation of deletion. Associated pipeline executions will also be deleted.
+      """
+    end
+
+    tool :list_pipeline_executions, ReactiveProxy.Mcp.PipelinesTools, :list_pipeline_executions do
+      description """
+      List pipeline execution history with optional filtering.
+
+      Shows when pipelines matched requests and their results.
+      Supports filtering by pipeline_id, success status, and limit.
       """
     end
 
@@ -233,8 +246,8 @@ defmodule ReactiveProxy.Mcp do
     tool :update_proxy_user, ReactiveProxy.Mcp.AdminTools, :update_proxy_user do
       description """
       Update a proxy user's display name, active status, or auth mode.
-      Also pins the compiled mock/spy/rule version served to this user
-      (mock_version/spy_version/rule_version; setting a non-nil value
+      Also pins the compiled mock/spy/pipeline version served to this user
+      (mock_version/spy_version/compiled_pipelines_version; setting a non-nil value
       requires the compiled_proxy_users license) or clears pins back to
       the tenant default via clear_version_pins, which is never gated.
       """
@@ -445,30 +458,36 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
-    # Rule compilation tools
-    tool :compile_rules, ReactiveProxy.Mcp.RulesTools, :compile_rules do
+    # Pipeline compilation tools
+    tool :compile_pipelines, ReactiveProxy.Mcp.PipelinesTools, :compile_pipelines do
       description """
-      Trigger compilation of routing rules for faster evaluation.
-      Use get_compilation_status to check progress.
+      Trigger compilation of pipelines for faster evaluation.
+      Use get_pipelines_compilation_status to check progress.
       """
     end
 
-    tool :get_compilation_status, ReactiveProxy.Mcp.RulesTools, :get_compilation_status do
+    tool :get_pipelines_compilation_status,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :get_pipelines_compilation_status do
       description """
-      Get the current rule compilation status.
+      Get the current pipeline compilation status.
       Returns: status, compiled_at, active_version, available_versions.
       """
     end
 
-    tool :set_active_rule_version, ReactiveProxy.Mcp.RulesTools, :set_active_rule_version do
+    tool :activate_compiled_pipelines,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :activate_compiled_pipelines do
       description """
-      Switch the active compiled rule version. Set to null for interpreted mode.
-      Use get_compilation_status to see available_versions.
+      Switch the active compiled pipeline version. Set to null for interpreted mode.
+      Use get_pipelines_compilation_status to see available_versions.
       """
     end
 
-    tool :deactivate_rules, ReactiveProxy.Mcp.RulesTools, :deactivate_rules do
-      description "Deactivate compiled rules, reverting to interpreted mode."
+    tool :deactivate_compiled_pipelines,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :deactivate_compiled_pipelines do
+      description "Deactivate compiled pipelines, reverting to interpreted mode."
     end
 
     # Certificate tools
@@ -690,10 +709,10 @@ defmodule ReactiveProxy.Mcp do
       description "Search WebSocket messages. Requires date range or message id. Supports payload, direction, message_type, size_min/size_max filters."
     end
 
-    tool :search_rule_executions,
+    tool :search_pipeline_executions,
          ReactiveProxy.Mcp.ObservabilityTools,
-         :search_rule_executions do
-      description "Search rule execution history. Requires date range, execution_id, or rule_id. Supports method, url filters."
+         :search_pipeline_executions do
+      description "Search pipeline execution history. Requires date range, execution_id, or pipeline_id. Supports method, url filters."
     end
 
     tool :search_certificate_errors,
@@ -854,8 +873,8 @@ defmodule ReactiveProxy.Mcp do
       description "List version history for a test. Shows what changed, when, and by whom."
     end
 
-    tool :list_rule_versions, ReactiveProxy.Mcp.VersionTools, :list_rule_versions do
-      description "List version history for a routing rule."
+    tool :list_pipeline_versions, ReactiveProxy.Mcp.VersionTools, :list_pipeline_versions do
+      description "List version history for a pipeline."
     end
 
     tool :list_settings_versions, ReactiveProxy.Mcp.VersionTools, :list_settings_versions do
@@ -863,15 +882,15 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :compare_versions, ReactiveProxy.Mcp.VersionTools, :compare_versions do
-      description "Compare two version records and return their diff. Use resource_type: test, rule, or settings."
+      description "Compare two version records and return their diff. Use resource_type: test, pipeline, or settings."
     end
 
     tool :export_test, ReactiveProxy.Mcp.VersionTools, :export_test do
       description "Export a single test as YAML."
     end
 
-    tool :export_rule, ReactiveProxy.Mcp.VersionTools, :export_rule do
-      description "Export a single routing rule as YAML."
+    tool :export_pipeline, ReactiveProxy.Mcp.VersionTools, :export_pipeline do
+      description "Export a single pipeline as YAML."
     end
 
     tool :export_settings, ReactiveProxy.Mcp.VersionTools, :export_settings do
@@ -879,7 +898,7 @@ defmodule ReactiveProxy.Mcp do
     end
 
     tool :export_all, ReactiveProxy.Mcp.VersionTools, :export_all do
-      description "Export all tests, rules, and settings as a ZIP archive."
+      description "Export all tests, pipelines, and settings as a ZIP archive."
     end
 
     tool :import_validate, ReactiveProxy.Mcp.VersionTools, :import_validate do
@@ -894,7 +913,7 @@ defmodule ReactiveProxy.Mcp do
   resources do
     resource ReactiveProxy.Mcp.ProxyTools
     resource ReactiveProxy.Mcp.TestingTools
-    resource ReactiveProxy.Mcp.RulesTools
+    resource ReactiveProxy.Mcp.PipelinesTools
     resource ReactiveProxy.Mcp.SessionTools
     resource ReactiveProxy.Mcp.SettingsTools
     resource ReactiveProxy.Mcp.AdminTools

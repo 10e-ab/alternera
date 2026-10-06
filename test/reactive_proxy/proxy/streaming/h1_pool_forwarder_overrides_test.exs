@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   @moduledoc """
-  Routing-rule configuration overrides on the HTTP/1.1 forwarder, end to
-  end: a rule's `timeout_ms`, `protocol_preference` and `retry_policy`
+  Pipeline configuration overrides on the HTTP/1.1 forwarder, end to
+  end: a pipeline's `timeout_ms`, `protocol_preference` and `retry_policy`
   change what the forwarder does with the request it matched, and none of
-  them does anything when the `rule_overrides` feature is not licensed.
+  them does anything when the `configuration_plugin` feature is not licensed.
 
   Async: the forwarder runs in a `Task`, which carries the test's `$callers`
   to the private sandbox, and the H1 pool and H2 holder it reaches take on
@@ -15,13 +15,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.H2TestClient
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.BridgePolicy
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.TelemetryHelpers
 
@@ -102,8 +102,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
     end
   end
 
-  defp catch_all_rule(tenant_id, metadata) do
-    insert_routing_rule(%{
+  defp catch_all_pipeline(tenant_id, metadata) do
+    insert_pipeline(%{
       tenant_id: tenant_id,
       name: "overrides",
       host_pattern: "*",
@@ -112,11 +112,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       metadata: metadata
     })
 
-    RoutingRuleEngine.clear_cache(tenant_id)
+    Pipelines.Engine.clear_cache(tenant_id)
   end
 
   defp with_feature(enabled?, fun) do
-    Licensing.put_test_override(:features, %{rule_overrides: enabled?})
+    Licensing.put_test_override(:features, %{configuration_plugin: enabled?})
 
     try do
       fun.()
@@ -132,9 +132,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
   # ── timeout_ms ──────────────────────────────────────────────────────────
 
   describe "timeout_ms" do
-    test "a matched rule's timeout bounds the upstream response head instead of the tenant's" do
+    test "a matched pipeline's timeout bounds the upstream response head instead of the tenant's" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"timeout_ms" => 1_000})
+      catch_all_pipeline(tenant.id, %{"timeout_ms" => 1_000})
 
       # Never answers; the tenant's read timeout (tens of seconds) would keep
       # the client waiting far past this test.
@@ -159,7 +159,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
     test "is not applied when the feature is not licensed" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"timeout_ms" => 1_000})
+      catch_all_pipeline(tenant.id, %{"timeout_ms" => 1_000})
 
       # Answers after the override would have fired: with the override inert
       # the tenant's timeout still applies and the client gets the 200.
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
     # An upstream that closes the first connection after reading the request
     # and answers on the next one: under the tenant default (`:safe`, and GET
     # is safe) the forwarder re-sends once on a fresh connection and the
-    # client sees the 200; under a rule's `disabled` it does not and the
+    # client sees the 200; under a pipeline's `disabled` it does not and the
     # client sees the 502.
     defp flaky_upstream do
       start_upstream(fn sock, index ->
@@ -214,9 +214,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       :gen_tcp.close(client)
     end
 
-    test "a matched rule's `disabled` policy stops the re-send" do
+    test "a matched pipeline's `disabled` policy stops the re-send" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"retry_policy" => "disabled"})
+      catch_all_pipeline(tenant.id, %{"retry_policy" => "disabled"})
       port = flaky_upstream()
 
       with_feature(true, fn ->
@@ -230,9 +230,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       end)
     end
 
-    test "the rule's policy is inert without the feature" do
+    test "the pipeline's policy is inert without the feature" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"retry_policy" => "disabled"})
+      catch_all_pipeline(tenant.id, %{"retry_policy" => "disabled"})
       port = flaky_upstream()
 
       with_feature(false, fn ->
@@ -269,9 +269,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
       H2TestClient.start_bandit(EchoPlug)
     end
 
-    test "a matched rule's `http2` engages the H1-to-H2 bridge for a tenant that prefers HTTP/1.1" do
+    test "a matched pipeline's `http2` engages the H1-to-H2 bridge for a tenant that prefers HTTP/1.1" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"protocol_preference" => "http2"})
+      catch_all_pipeline(tenant.id, %{"protocol_preference" => "http2"})
       port = start_h2_capable_upstream()
       ref = TelemetryHelpers.attach(@bridge_decided)
 
@@ -298,7 +298,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
     test "without the feature the tenant's HTTP/1.1 preference stands" do
       tenant = create_tenant()
-      catch_all_rule(tenant.id, %{"protocol_preference" => "http2"})
+      catch_all_pipeline(tenant.id, %{"protocol_preference" => "http2"})
       port = start_h2_capable_upstream()
       ref = TelemetryHelpers.attach(@bridge_decided)
 

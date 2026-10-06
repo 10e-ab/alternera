@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
   - Requests from tenant 1's IP are recorded to tenant 1 only
   - Requests from tenant 2's IP are recorded to tenant 2 only
   - Tenants cannot see each other's recorded exchanges
-  - Routing rules only apply to their own tenant's traffic
+  - Pipelines only apply to their own tenant's traffic
 
   Prerequisites:
   - Proxy server running on port 8888
@@ -238,22 +238,22 @@ defmodule ReactiveProxy.SystemTest.ProxyAuthorizationTest do
   end
 
   # ============================================================================
-  # Routing Rules Isolation
+  # Pipelines Isolation
   # ============================================================================
 
-  describe "routing rules isolation" do
-    test "tenant 1's routing rules only affect tenant 1's traffic", %{tenant1: tenant1} do
-      # This test verifies that routing rules are tenant-scoped
-      # We make a request through tenant 1's IP and verify it uses tenant 1's rules
+  describe "pipelines isolation" do
+    test "tenant 1's pipelines only affect tenant 1's traffic", %{tenant1: tenant1} do
+      # This test verifies that pipelines are tenant-scoped
+      # We make a request through tenant 1's IP and verify it uses tenant 1's pipelines
 
-      TestServer.add("/routing-rules-isolation",
+      TestServer.add("/pipelines-isolation",
         via: :get,
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "routing test") end
       )
 
       {response, test_id} =
         SystemTestHelper.make_proxy_request(
-          to: TestServer.url("/routing-rules-isolation"),
+          to: TestServer.url("/pipelines-isolation"),
           from_ip: {127, 0, 0, 3}
         )
 

@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
         |> Ash.Changeset.for_update(:update, %{
           http_exchanges_retention: 8,
           websocket_sessions_retention: 3,
-          rule_executions_retention: 4,
+          pipeline_executions_retention: 4,
           passthrough_stats_retention: 6,
           certificate_errors_retention: 2
         })
@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Contract.TenantRetentionTest do
 
       assert updated_tenant.http_exchanges_retention == 8
       assert updated_tenant.websocket_sessions_retention == 3
-      assert updated_tenant.rule_executions_retention == 4
+      assert updated_tenant.pipeline_executions_retention == 4
       assert updated_tenant.passthrough_stats_retention == 6
       assert updated_tenant.certificate_errors_retention == 2
     end

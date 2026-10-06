@@ -2,13 +2,13 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
   @moduledoc """
   Which engine matched an execution: compiled or interpreted.
 
-  Rule executions and test executions each had their own copy of this badge,
+  Pipeline executions and test executions each had their own copy of this badge,
   and the copies had already drifted — same icons and wording, different
   dark-mode shades. They render side by side in the monitor's exchange detail,
   so drift is visible. One component, one look; the only thing that varies is
-  whether the tooltip says "rule" or "test".
+  whether the tooltip says "pipeline" or "test".
 
-  Green = compiled, blue = interpreted, matching the monitor's Rules badge.
+  Green = compiled, blue = interpreted, matching the monitor's Pipelines badge.
   """
 
   use Phoenix.Component
@@ -24,8 +24,8 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
   attr :version, :integer, default: nil
 
   attr :subject, :string,
-    default: "rule",
-    doc: ~s(what was matched — "rule" or "test" — used in the tooltip)
+    default: "pipeline",
+    doc: ~s(what was matched — "pipeline" or "test" — used in the tooltip)
 
   def execution_mode_badge(assigns) do
     ~H"""

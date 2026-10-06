@@ -1,0 +1,162 @@
+defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
+  @moduledoc """
+  The `reference-plugins` page of the user guide: every plugin installed in
+  `ReactiveProxy.Plugins`, with its id, display name, description, licence
+  feature, the phases it implements and the settings it takes (its
+  `settings_schema/0`) — emitted as Markdown at compile time
+  and built by `ReactiveProxyWeb.UserDocs` like a written page.
+
+  It lists `ReactiveProxy.Plugins.all/0`, not `available/0`: the page is
+  compiled once for every installation, so a gated plugin gets a ` [pro]`
+  heading, which the Free edition leaves out and the licensable edition
+  shows with a badge. The settings table sits under an h3 below that
+  heading, so it is gated with it.
+  """
+
+  alias ReactiveProxyWeb.UserDocs.Generated.Markdown
+
+  # The order a step's phases run in for one exchange.
+  @phases [
+    {:request, 3, "request head"},
+    {:request_body, 3, "request body"},
+    {:response, 3, "response head"},
+    {:response_body, 3, "response body"}
+  ]
+
+  @doc "The complete page, front matter included."
+  @spec markdown() :: String.t()
+  def markdown do
+    Markdown.front_matter(
+      title: "Plugins",
+      section: "Reference",
+      order: 50,
+      summary:
+        "Every plugin a pipeline step can use: its id, what it changes and the settings it takes."
+    ) <>
+      """
+      A pipeline step names a plugin by its plugin id and holds that
+      plugin's settings; see [Pipelines](pipelines.md) for how steps run.
+      The plugin checks a step's settings on every write, from the editor,
+      the JSON:API, MCP or an import, and a step it refuses is not saved. A
+      step's `plugin` key, in an exported pipeline and in the `steps` field
+      of the APIs, carries the plugin id listed below.
+
+      Besides `plugin` and `settings`, a step has a step id, `id`: optional
+      on every write, lowercase letters, digits and `-` (at most 64
+      characters), unique within the pipeline. A step without one gets
+      `<plugin id>-<n>` (`rewrite-1`, `transform-2`), and keeps that step id
+      when steps are reordered. A step may also carry a free-text
+      `description`; see [Step ids](pipelines.md#step-ids).
+
+      A plugin runs in the phases listed for it, and a step only in those
+      its settings ask for: a Rewrite or Transform step runs on the side its
+      `direction` names. A body phase runs only on a body the proxy can hold
+      within the tenant's limits.
+
+      Each plugin's settings table lists the keys a step's `settings` object
+      takes; a key marked required must be there, and a step whose
+      `settings` hold a key the table does not list is refused. A list of objects tells its entries apart by
+      one key, and the tables below it give the fields of each kind.
+
+      """ <> Enum.map_join(ReactiveProxy.Plugins.all(), "\n", &section/1)
+  end
+
+  @doc "The phases `plugin` implements, in the order they run (e.g. `[\"request head\"]`)."
+  @spec phases(module()) :: [String.t()]
+  def phases(plugin) do
+    Code.ensure_compiled!(plugin)
+    for {fun, arity, label} <- @phases, function_exported?(plugin, fun, arity), do: label
+  end
+
+  defp section(plugin) do
+    meta = plugin.__plugin__()
+    marker = if meta.feature, do: " [pro]", else: ""
+    feature = if meta.feature, do: Markdown.code(meta.feature), else: "none"
+
+    "## #{meta.name}#{marker}\n\n" <>
+      meta.description <>
+      "\n\n" <>
+      Markdown.table(["Plugin id", "Licence feature", "Phases"], [
+        [Markdown.code(meta.id), feature, Enum.join(phases(plugin), ", ")]
+      ]) <> settings_section(meta.name, plugin.settings_schema())
+  end
+
+  @settings_headers ["Key", "Type", "Required", "Values", "Description"]
+
+  defp settings_section(_name, []), do: ""
+
+  defp settings_section(name, fields) do
+    "### #{name} settings\n\n" <>
+      fields_table(fields) <> Enum.map_join(fields, "", &variants_section/1)
+  end
+
+  defp fields_table(fields) do
+    Markdown.table(
+      @settings_headers,
+      for field <- fields do
+        [
+          Markdown.code(field.key),
+          type_label(field),
+          if(field.required, do: "yes", else: "no"),
+          values_cell(field),
+          field.description
+        ]
+      end
+    )
+  end
+
+  # The kinds of object a list holds: a paragraph naming each, then its
+  # fields besides the tag.
+  defp variants_section(%{key: key, item: %{tag: tag, variants: variants}}) do
+    "Each entry of #{Markdown.code(key)} names its #{Markdown.code(tag)}:\n\n" <>
+      Enum.map_join(variants, "", fn variant ->
+        "**#{Markdown.code(variant.value)}**#{only(variant)}: #{variant.description}\n\n" <>
+          fields_table(variant.fields)
+      end)
+  end
+
+  defp variants_section(_field), do: ""
+
+  defp only(%{only: only}) when map_size(only) > 0 do
+    conditions =
+      only
+      |> Enum.sort()
+      |> Enum.map_join(" and ", fn {key, values} ->
+        "#{Markdown.code(key)} #{Enum.map_join(values, " or ", &Markdown.code/1)}"
+      end)
+
+    " (only with #{conditions})"
+  end
+
+  defp only(_variant), do: ""
+
+  defp type_label(%{type: :enum}), do: "string"
+  defp type_label(%{type: :map}), do: "object"
+  defp type_label(%{type: :list, item: :string}), do: "list of strings"
+  defp type_label(%{type: :list, item: %{}}), do: "list of objects"
+  defp type_label(%{type: type}), do: Atom.to_string(type)
+
+  defp values_cell(%{type: :enum, values: values} = field) do
+    one_of = Enum.map_join(values, ", ", &Markdown.code/1)
+
+    case Map.get(field, :aliases, %{}) |> Enum.sort() do
+      [] ->
+        one_of
+
+      aliases ->
+        one_of <>
+          "; also read: " <>
+          Enum.map_join(aliases, ", ", fn {alias, value} ->
+            "#{Markdown.code(alias)} as #{Markdown.code(value)}"
+          end)
+    end
+  end
+
+  defp values_cell(%{type: :integer, range: {min, max}}), do: "#{min}–#{max}"
+  defp values_cell(%{type: :map}), do: "name to value"
+
+  defp values_cell(%{type: :list, item: %{tag: tag, variants: variants}}),
+    do: "by #{Markdown.code(tag)}: " <> Enum.map_join(variants, ", ", &Markdown.code(&1.value))
+
+  defp values_cell(_field), do: ""
+end

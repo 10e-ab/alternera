@@ -72,7 +72,7 @@ only the stored part can be replayed.
 
 **Through proxy** loops the request back through the local proxy,
 attributed to the exchange's tenant by a single-use internal token. It
-is authenticated, processed by [rules](writing-rules.md#order-and-versions),
+is authenticated, processed by [pipelines](pipelines.md#order-and-continue),
 [mocks and spies](mocks.md#mock-responses), and recorded if the box is
 ticked. The replay uses the original inbound protocol — HTTP/1.1 for an
 HTTP/1.1 exchange, HTTP/2 for HTTP/2 — keeps header names in their
@@ -82,7 +82,7 @@ the order may differ from the original request), and keeps the recorded `Host` a
 `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and the other
 hop-by-hop headers are dropped.
 
-**Direct to upstream** sends straight to the origin: no rules, mocks,
+**Direct to upstream** sends straight to the origin: no pipelines, mocks,
 spies or recording. The connection is verified with the tenant's
 [SSL verification](certificates.md#ssl-verification) settings and
 refused for private or loopback targets.

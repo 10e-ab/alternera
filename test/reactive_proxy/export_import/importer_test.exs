@@ -4,7 +4,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   setup do
@@ -306,10 +306,10 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert replaced.request_storage_type == :inline_binary
     end
 
-    test "overwrite replaces a rule, merge patches it", %{tenant: tenant, user: user} do
-      {:ok, rule} =
-        create_rule_resource(tenant, user, %{
-          name: "Replace Rule",
+    test "overwrite replaces a pipeline, merge patches it", %{tenant: tenant, user: user} do
+      {:ok, pipeline} =
+        create_pipeline_resource(tenant, user, %{
+          name: "Replace Pipeline",
           description: "old",
           continue: true,
           conditions: [%{"type" => "path", "value" => "/old"}],
@@ -319,26 +319,26 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
-          "id" => rule.id,
-          "name" => "Replace Rule",
+          "resource_type" => "pipeline",
+          "id" => pipeline.id,
+          "name" => "Replace Pipeline",
           "host_pattern" => "new\\.example\\.com"
         })
 
-      assert {:ok, %{rules: %{updated: 1}}} =
+      assert {:ok, %{pipelines: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :update_existing)
 
-      merged = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
+      merged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert merged.host_pattern == "new\\.example\\.com"
       assert merged.description == "old"
       assert merged.continue == true
       assert merged.conditions == [%{"type" => "path", "value" => "/old"}]
       assert merged.labels == %{"env" => "staging"}
 
-      assert {:ok, %{rules: %{updated: 1}}} =
+      assert {:ok, %{pipelines: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :overwrite_all)
 
-      replaced = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
+      replaced = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert replaced.description == nil
       assert replaced.continue == false
       assert replaced.conditions == []
@@ -488,69 +488,89 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     end
   end
 
-  describe "apply_import/4 - rules" do
-    test "creates a new rule from import", %{tenant: tenant} do
+  describe "apply_import/4 - pipelines" do
+    test "creates a new pipeline from import", %{tenant: tenant} do
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
-          "name" => "Imported Rule",
+          "resource_type" => "pipeline",
+          "name" => "Imported Pipeline",
           "host_pattern" => "api\\.example\\.com",
           "priority" => 50,
           "conditions" => [%{"type" => "path", "value" => "/api"}]
         })
 
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
-      assert results.rules.created == 1
+      assert results.pipelines.created == 1
 
-      rules = RoutingRule |> Ash.read!(authorize?: false, tenant: tenant.id)
-      assert Enum.any?(rules, &(&1.name == "Imported Rule"))
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
+      assert Enum.any?(pipelines, &(&1.name == "Imported Pipeline"))
     end
 
-    test "drops only the unreadable configuration override and keeps the rest of the metadata",
+    test "imports a pipeline's steps, a legacy value kept for its plugin to read",
          %{tenant: tenant} do
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
-          "name" => "Mixed Overrides Rule",
+          "resource_type" => "pipeline",
+          "name" => "Stepped Pipeline",
           "host_pattern" => "api\\.example\\.com",
-          "metadata" => %{
-            "retry_policy" => "safe_methods",
-            "protocol_preference" => "http3",
-            "custom_key" => "kept"
-          }
+          "steps" => [
+            %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe_methods"}}
+          ]
         })
 
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
-      assert results.rules.created == 1
+      assert results.pipelines.created == 1
 
-      rule =
-        RoutingRule
+      pipeline =
+        Pipeline
         |> Ash.read!(authorize?: false, tenant: tenant.id)
-        |> Enum.find(&(&1.name == "Mixed Overrides Rule"))
+        |> Enum.find(&(&1.name == "Stepped Pipeline"))
 
-      # The readable override survives in today's vocabulary, the unreadable
-      # one is gone, and a key that is no override is untouched.
-      assert rule.metadata == %{"retry_policy" => "safe", "custom_key" => "kept"}
+      assert pipeline.steps == [
+               %{
+                 "id" => "configuration-1",
+                 "plugin" => "configuration",
+                 "settings" => %{"retry_policy" => "safe_methods"}
+               }
+             ]
     end
 
-    test "skips existing rule in create_only mode", %{tenant: tenant, user: user} do
-      {:ok, _rule} = create_rule_resource(tenant, user, %{name: "Existing Rule"})
+    test "a step its plugin refuses fails that pipeline's import, not the file's",
+         %{tenant: tenant} do
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "pipeline",
+          "name" => "Unreadable Override",
+          "host_pattern" => "api\\.example\\.com",
+          "steps" => [
+            %{"plugin" => "configuration", "settings" => %{"protocol_preference" => "http3"}}
+          ]
+        })
+
+      assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
+      assert results.pipelines.created == 0
+      assert results.pipelines.failed == 1
+    end
+
+    test "skips existing pipeline in create_only mode", %{tenant: tenant, user: user} do
+      {:ok, _pipeline} = create_pipeline_resource(tenant, user, %{name: "Existing Pipeline"})
 
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
-          "name" => "Existing Rule",
+          "resource_type" => "pipeline",
+          "name" => "Existing Pipeline",
           "host_pattern" => "new\\.pattern"
         })
 
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
-      assert results.rules.skipped == 1
+      assert results.pipelines.skipped == 1
     end
 
-    test "refuses a new rule per-record when the importing actor lacks tenant_admin, without crashing",
+    test "refuses a new pipeline per-record when the importing actor lacks tenant_admin, without crashing",
          %{tenant: tenant} do
       log_viewer = create_user()
       create_membership(log_viewer, tenant, "log_viewer")
@@ -558,31 +578,31 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
-          "name" => "Refused Rule",
+          "resource_type" => "pipeline",
+          "name" => "Refused Pipeline",
           "host_pattern" => "api\\.example\\.com"
         })
 
       assert {:ok, results} =
                Importer.apply_import(yaml, tenant.id, :create_only, actor: log_viewer)
 
-      assert results.rules.created == 0
-      assert results.rules.failed == 1
+      assert results.pipelines.created == 0
+      assert results.pipelines.failed == 1
 
-      rules = RoutingRule |> Ash.read!(authorize?: false, tenant: tenant.id)
-      refute Enum.any?(rules, &(&1.name == "Refused Rule"))
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
+      refute Enum.any?(pipelines, &(&1.name == "Refused Pipeline"))
     end
 
-    test "refuses an update to an existing rule when the importing actor lacks tenant_admin, without crashing",
+    test "refuses an update to an existing pipeline when the importing actor lacks tenant_admin, without crashing",
          %{tenant: tenant, user: user} do
-      {:ok, rule} = create_rule_resource(tenant, user, %{name: "Update Target"})
+      {:ok, pipeline} = create_pipeline_resource(tenant, user, %{name: "Update Target"})
       log_viewer = create_user()
       create_membership(log_viewer, tenant, "log_viewer")
 
       yaml =
         Exporter.to_yaml(%{
           "format_version" => 1,
-          "resource_type" => "routing_rule",
+          "resource_type" => "pipeline",
           "name" => "Update Target",
           "host_pattern" => "changed\\.example\\.com"
         })
@@ -590,11 +610,11 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, results} =
                Importer.apply_import(yaml, tenant.id, :update_existing, actor: log_viewer)
 
-      assert results.rules.updated == 0
-      assert results.rules.failed == 1
+      assert results.pipelines.updated == 0
+      assert results.pipelines.failed == 1
 
-      unchanged = Ash.get!(RoutingRule, rule.id, authorize?: false, tenant: tenant.id)
-      assert unchanged.host_pattern == rule.host_pattern
+      unchanged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+      assert unchanged.host_pattern == pipeline.host_pattern
     end
   end
 
@@ -655,23 +675,25 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     }
 
     TestResource
-    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+    |> Ash.Changeset.for_create(
+      :create,
+      ReactiveProxy.PipelineFactory.with_steps(Map.merge(defaults, attrs)),
       tenant: tenant.id,
       actor: user
     )
     |> Ash.create(tenant: tenant.id)
   end
 
-  defp create_rule_resource(tenant, user, attrs) do
+  defp create_pipeline_resource(tenant, user, attrs) do
     defaults = %{
       tenant_id: tenant.id,
-      name: "Rule #{System.unique_integer([:positive])}",
+      name: "Pipeline #{System.unique_integer([:positive])}",
       host_pattern: "example\\.com",
       priority: 100,
       enabled: true
     }
 
-    RoutingRule
+    Pipeline
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
       tenant: tenant.id,
       actor: user

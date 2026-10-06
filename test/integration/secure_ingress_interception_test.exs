@@ -34,10 +34,10 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
   the proxy terminated the inner TLS with a minted leaf. This is exact, and
   unlike a CN comparison it cannot be satisfied by a coincidental name.
 
-  Rule/mock evaluation on the decrypted inner request is deliberately NOT
+  Pipeline/mock evaluation on the decrypted inner request is deliberately NOT
   re-tested here: once the inner `:sslsocket` exists, the TLS leg dispatches
   into the very same streaming codecs as the plain leg, and the recording
-  assertions below prove that dispatch happened. Rule and mock behavior on
+  assertions below prove that dispatch happened. Pipeline and mock behavior on
   intercepted CONNECT traffic is covered by the plain-leg CONNECT/MITM suites.
   """
 

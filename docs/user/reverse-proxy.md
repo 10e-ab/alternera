@@ -11,7 +11,7 @@ The forward proxy records what your clients send out. The reverse
 proxy records what comes in: a **site** claims a public hostname, the
 proxy answers for it on two shared listeners and forwards each request
 to the site's upstream. Everything the forward path does — recording,
-rules, mocks, WebSocket relay — applies, and the exchanges are marked
+pipelines, mocks, WebSocket relay — applies, and the exchanges are marked
 with direction `reverse`.
 
 The listeners are installation-wide and off by default. They open only
@@ -93,7 +93,7 @@ carries the client's original `Host`. The upstream gets exactly one of
 each: whatever the client sent under those names is replaced, an
 `X-Forwarded-For` chain included, and a client's `Forwarded` and
 `X-Real-IP` headers are removed, so the upstream can trust what it reads
-there. A rule cannot set these five headers on such a site. With
+there. A pipeline cannot set these five headers on such a site. With
 forwarding off the proxy adds nothing and removes nothing; use that for
 a site that sits behind another proxy whose `X-Forwarded-For` chain the
 upstream needs. Recording always attributes the exchange to the observed
@@ -189,15 +189,15 @@ ALPN on the TLS listener; the plain listener speaks HTTP/1.1 only, and
 serves a request that offers an `h2c` upgrade as an ordinary HTTP/1.1
 request.
 
-Rules and mocks see the request under the site's hostname, the identity
-the client used, while the dial goes to the site's fixed upstream. A
-rule that rewrites the host or URL wins over the site's upstream, over
-HTTP/1.1 and HTTP/2 alike, and the address it names is treated like a
-forward-proxy target: a loopback, private or link-local address is
-refused unless whoever runs the installation has allow-listed the host
-(`SSRF_CONNECT_ALLOWLIST`). The site's own upstream is held to the
-same rule. A WebSocket always goes to the site's upstream: a rule can
-change its handshake's headers and path, but never moves it. The
+Pipelines and mocks see the request under the site's hostname, the
+identity the client used, while the dial goes to the site's fixed
+upstream. A pipeline that rewrites the host or URL wins over the site's
+upstream, over HTTP/1.1 and HTTP/2 alike, and the address it names is
+treated like a forward-proxy target: a loopback, private or link-local
+address is refused unless whoever runs the installation has allow-listed
+the host (`SSRF_CONNECT_ALLOWLIST`). The site's own upstream is held to
+the same rule. A WebSocket always goes to the site's upstream: a pipeline
+can change its handshake's headers and path, but never moves it. The
 headers that [create tests from traffic](tests.md#creating-tests-with-headers)
 do nothing on a site: its clients are whoever can reach it.
 
@@ -312,7 +312,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
-| `502` with "request blocked by SSRF protection" | The upstream, or the target a rule rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
+| `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |
 | A saved change has no effect | A change applies to new connections; a connection that is already open keeps the upstream and the header settings it resolved. Taking a hostname off the site is the exception: the next request on an open connection under that name gets `421`. Disabling or deleting the site closes its open connections. On an installation with several nodes the other nodes follow within 30 seconds. |
 

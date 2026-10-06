@@ -125,11 +125,11 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Rules**     | Whether routing rules acted on the exchange, with the evaluation mode and time; the badge opens the exchange's rule executions |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed) |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
-then **Size**, **Rules** and **Test**, then **Method**. Column widths can
+then **Size**, **Pipelines** and **Test**, then **Method**. Column widths can
 be dragged and put back with **Reset column widths**.
 
 ### Live updates and pausing
@@ -280,14 +280,16 @@ download link.
 ## Exchange detail
 
 Clicking a row expands it into a **Request** and a **Response** column.
-The groups **Request Summary**, **Client**, **Transport**, **Request
-Content**, **Response Summary**, **Timing** and **Response Content** can
-be collapsed, and collapsed groups are remembered in the URL. A row
-expanded while still **Pending** spins until the response arrives.
+The groups **Request Summary**, **Client**, **Transport**, **Test
+Execution**, **Request Content**, **Response Summary**, **Timing**,
+**Pipelines** and **Response Content** can be collapsed, and collapsed
+groups are remembered in the URL. A row expanded while still **Pending**
+spins until the response arrives.
 
 - **Request Summary** — **Exchange ID** (with a copy button), **URL**
-  (without its query string, which is never shown raw), **Method**,
-  **Requested At** and **Body Size**.
+  (without its query string, which is never shown raw), **Forwarded To**
+  and **Forwarded Host** when a pipeline sent the request elsewhere (see
+  below), **Method**, **Requested At** and **Body Size**.
 - **Client** — **Client IP**, **User Agent**, the **Proxy User** the
   connection authenticated as, the **Auth Method** that admitted it and
   the **Auth IP** when an address-based method did.
@@ -299,15 +301,12 @@ expanded while still **Pending** spins until the response arrives.
   [termination](#terminated-exchanges), and the inbound and outbound
   connection ids with **Show →** buttons that switch to the
   [Connections](app:/monitor?monitor_tab=connections) tab.
-- **Applied Routing Rules** — the rules that matched, with the
-  evaluation mode (**COMPILED** or **INTERPRETED**), the total rule engine
-  time and the compiled rules version. **Show** opens every rule
-  execution for the exchange; **Edit** opens the rule. See
-  [writing rules](writing-rules.md#executions).
-- **Test Executed** — when a test matched: its name, type, priority and
-  result, the request assertions as "N passed, M failed" with expected
-  and actual values, the **Test ID** with **Edit**, and the **Execution
-  ID** with **Show**.
+- **Test Execution** — when a test matched: its name, type, priority and
+  result, the assertion results in a **Request assertions** and a
+  **Response assertions** group (a spy has both, a mock only the first),
+  each with its own "N passed, M failed" and the expected and actual
+  values, the **Test ID** with **Edit**, and the **Execution ID** with
+  **Show**.
 - **Request Content** — **Headers**, **Trailing Headers**, **Query
   Parameters** and the request body.
 - **Response Summary** — **Status**, **Responded At**, **Body Size**.
@@ -317,15 +316,48 @@ expanded while still **Pending** spins until the response arrives.
   request-body byte; absent for bodyless requests) and **Retries**
   (upstream attempts before this response; shown only when there were
   any).
+- **Pipelines** — when pipelines applied: **Applied Pipelines**, the
+  pipelines that matched, with the evaluation mode (**COMPILED** or
+  **INTERPRETED**), the total pipeline engine time and the compiled
+  pipelines version. **Show** opens every
+  pipeline execution for the exchange; **Edit** opens the pipeline. See
+  [executions](pipelines.md#executions). Under the list,
+  [**Changes**](#what-the-pipelines-changed) shows what they did to it.
+  On an exchange without a response the group sits at the foot of the
+  **Response** column.
 - **Response Content** — **Headers**, **Trailing Headers** and the
   response body.
 
-When a routing rule's [body transformation](writing-rules.md#body-transformations)
-rewrote a body, that body gets an **As sent** / **After rules** switch:
-**As sent** (shown first) is the body as the client or the upstream sent
-it, **After rules** the body the rules turned it into, masked the same
-way but without a peek button or **Raw**. A body after the rules that
-could not be stored says it could not be read.
+When a pipeline's [body transformation](pipelines.md#body-transformations)
+rewrote a body, that body gets an **After pipelines** / **Before
+pipelines** switch: **After pipelines** (shown first) is the body the
+pipelines turned it into, masked the same way as the recorded body but
+without a peek button or **Raw**; **Before pipelines** is the body as the
+client or the upstream sent it — for an exchange a mock answered, the
+mock's own body. A body after the pipelines
+that could not be stored says it could not be read.
+
+The request method and headers are the ones forwarded, after the
+pipelines; the URL and the `Host` header are the ones the client sent,
+because mocks and searches match on the address the client asked for.
+When a pipeline's request steps sent the request elsewhere (another host,
+port, scheme, path or query, or another `Host`), the exchange also
+records where it went: **Forwarded To** (`forwarded_url`) and, when the
+`Host` sent differs from the client's, **Forwarded Host**
+(`forwarded_host`). Both are empty on an exchange no pipeline moved, on a
+reverse-proxied one whose site sends it to its upstream as configured, and
+on a mocked one, which is never forwarded. When a pipeline changed the
+head, the exchange also keeps the
+request as the client sent it (`original_request`), with its headers
+redacted and masked like the recorded ones; the
+[pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
+starts from it. The response headers are the ones returned to the
+client; when a pipeline changed them, the exchange also keeps the headers
+as the upstream (or the mock that answered) sent them
+(`original_response`), redacted and masked the same way, and the preview
+starts its response from those. **Create Mock** builds the mock from
+those headers and the body before the pipelines, because a mock's answer
+goes through the response steps again when it is served.
 
 The **Actions** menu sits in the header of the **Response** column, so
 a row has to be expanded before it is reachable. It offers **Replay**
@@ -333,7 +365,54 @@ a row has to be expanded before it is reachable. It offers **Replay**
 the exchange has a status code, **Create Mock** and **Create Spy**, both
 pre-filled from the exchange. The two are offered to a Test Admin or an
 Administrator only
-([who may create a test](tests.md#who-may-create-a-test)).
+([who may create a test](tests.md#who-may-create-a-test)). **Create
+Pipeline** opens the pipeline editor on a pipeline that matches requests
+like this one ([starting from a recorded
+exchange](pipelines.md#starting-from-a-recorded-exchange)); it is
+offered to an Administrator only.
+
+### What the pipelines changed
+
+**Changes on this exchange** shows what the pipelines did to an exchange,
+in the **Pipelines** group of its expanded row (labelled **Changes**,
+under **Applied Pipelines**), and beside each pipeline's steps and
+execution details in the pipeline executions the **Pipelines** badge
+opens:
+
+- the request method, URL and headers before and after, from
+  `original_request`. The exchange's own URL and `Host` header are the
+  ones the client sent, so the URL and `Host` after the pipelines are the
+  ones it records it was forwarded to (**Forwarded To**, **Forwarded
+  Host**). An exchange recorded before those were kept takes the URL the
+  pipeline executions recorded, and as `Host` that URL's host when a
+  pipeline moved the request elsewhere. Without executions the address
+  comes from the upstream connection the request was sent on, and the
+  panel says that a changed path or query is not recorded; when neither
+  is available it says the forwarded URL is not recorded;
+- the response headers before and after, from `original_response`. On an
+  exchange recorded before those were kept, the headers the steps set or
+  removed are listed with the values as returned;
+- the request and response bodies as a line diff when a pipeline rewrote
+  them, with the full bodies behind **Show full bodies**. When the body
+  before the rewrite was stored only in part, the reason is shown instead
+  of a diff.
+
+With several pipelines on one exchange this is their net effect.
+
+The panel is read from what the exchange itself records, so it shows
+even when the pipelines do not record executions, and on a row expanded
+the moment the exchange completes. The executions, when they are
+recorded, add why a body was not rewritten (a step that was skipped or
+failed); on an exchange recorded before `original_request` was kept they
+also give the URL before and after. An exchange whose pipelines changed
+nothing it records shows **No changes**.
+
+Every value here is redacted and masked, for an Administrator too, and
+there is no **Show value** button: use the one in the exchange's own
+headers and bodies. A masked header, query parameter or body field that a
+pipeline changed still shows as changed: the mask token is struck through
+and shown again as the new value, and a body whose change lies only in
+masked text says so instead of showing a diff.
 
 ### Ignoring a host or domain
 
@@ -359,7 +438,7 @@ Retention is set per tenant under the tenant's
 [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab (tenant
 admins), in periods: one value for every table, or with
 `advanced_retention` separately for HTTP exchanges, WebSocket sessions
-and messages, rule executions, test executions, passthrough statistics,
+and messages, pipeline executions, test executions, passthrough statistics,
 certificate errors, performance metrics and inbound and outbound
 connections. The default is 4 weeks, `0` keeps data forever, and the
 installation bounds the range. A cleanup job runs every three hours and
@@ -452,4 +531,4 @@ kept out of recording by scope — ignore the host, or switch the tenant to
 it is stored, whatever its size; a binary message is stored as sent.
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
-[writing rules](writing-rules.md).
+[pipelines](pipelines.md).

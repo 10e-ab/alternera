@@ -29,8 +29,8 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Licensing do
     ) <>
       """
       This page lists the features a licence controls. Most of the proxy is
-      not on it and is never gated: recording and searching traffic, routing
-      rules, mocks and spies, tests, certificates and the APIs all work on
+      not on it and is never gated: recording and searching traffic,
+      pipelines, mocks and spies, tests, certificates and the APIs all work on
       any installation.
 
       Of the features that are listed, only the ones marked free are on

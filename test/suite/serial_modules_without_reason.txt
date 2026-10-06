@@ -18,8 +18,8 @@
        test/integration/reverse_proxy_gating_test.exs:ReactiveProxy.Integration.ReverseProxyGatingTest
        test/integration/reverse_proxy_h1_test.exs:ReactiveProxy.Integration.ReverseProxyH1Test
        test/integration/reverse_proxy_tls_test.exs:ReactiveProxy.Integration.ReverseProxyTlsTest
-       test/integration/routing_rules/port_routing_test.exs:ReactiveProxy.Integration.RoutingRules.PortRoutingTest
-       test/integration/rule_execution_partition_test.exs:ReactiveProxy.Integration.RuleExecutionPartitionTest
+       test/integration/pipelines/port_routing_test.exs:ReactiveProxy.Integration.Pipelines.PortRoutingTest
+       test/integration/pipeline_execution_partition_test.exs:ReactiveProxy.Integration.PipelineExecutionPartitionTest
        test/integration/secure_ingress_cert_auth_test.exs:ReactiveProxy.Integration.SecureIngressCertAuthTest
        test/integration/secure_ingress_connect_guards_test.exs:ReactiveProxy.Integration.SecureIngressConnectGuardsTest
        test/integration/secure_ingress_detection_test.exs:ReactiveProxy.Integration.SecureIngressDetectionTest
@@ -77,7 +77,7 @@
        test/reactive_proxy/proxy/streaming/h1_request_body_assertion_test.exs:ReactiveProxy.Proxy.Streaming.H1RequestBodyAssertionTest
        test/reactive_proxy/proxy/streaming/h2_acquire_test.exs:ReactiveProxy.Proxy.Streaming.H2AcquireTest
        test/reactive_proxy/proxy/streaming/h2_holder_codec_protocol_error_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecProtocolErrorTest
-       test/reactive_proxy/proxy/streaming/h2_holder_codec_rule_rewrite_mock_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecRuleRewriteMockTest
+       test/reactive_proxy/proxy/streaming/h2_holder_codec_pipeline_rewrite_mock_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest
        test/reactive_proxy/proxy/streaming/h2_holder_codec_termination_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecTerminationTest
        test/reactive_proxy/proxy/streaming/h2_holder_codec_test.exs:ReactiveProxy.Proxy.Streaming.H2HolderCodecTest
        test/reactive_proxy/proxy/streaming/h2_request_body_assertion_test.exs:ReactiveProxy.Proxy.Streaming.H2RequestBodyAssertionTest
@@ -86,7 +86,7 @@
        test/reactive_proxy/proxy/streaming/recording_telemetry_test.exs:ReactiveProxy.Proxy.Streaming.RecordingTelemetryTest
        test/reactive_proxy/proxy/websocket_recorder_untracked_session_test.exs:ReactiveProxy.Proxy.WebSocketRecorderUntrackedSessionTest
        test/reactive_proxy/reverse_proxy/reverse_proxy_telemetry_test.exs:ReactiveProxy.ReverseProxy.ReverseProxyTelemetryTest
-       test/reactive_proxy/routing_rules/engine_skips_rule_fetch_test.exs:ReactiveProxy.RoutingRules.EngineSkipsRuleFetchTest
+       test/reactive_proxy/pipelines/engine_skips_pipeline_fetch_test.exs:ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest
        test/reactive_proxy/seeds_test.exs:ReactiveProxy.SeedsTest
        test/reactive_proxy/ssl/tenant_ca_key_migration_test.exs:ReactiveProxy.SSL.TenantCaKeyMigrationTest
        test/reactive_proxy/stream_buffer_freshness_test.exs:ReactiveProxy.StreamBufferFreshnessTest

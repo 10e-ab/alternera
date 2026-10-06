@@ -61,7 +61,7 @@ defmodule ReactiveProxy.SystemTest.Bootstrap do
       {:error, reason} -> raise "Failed to start Repo: #{inspect(reason)}"
     end
 
-    # Start PubSub (needed for routing rule cache clearing)
+    # Start PubSub (needed for pipeline cache clearing)
     case Phoenix.PubSub.Supervisor.start_link(name: ReactiveProxy.PubSub) do
       {:ok, _pid} -> :ok
       {:error, {:already_started, _pid}} -> :ok

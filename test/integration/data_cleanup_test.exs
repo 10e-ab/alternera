@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
           name: "Test Tenant",
           http_exchanges_retention: 4,
           websocket_sessions_retention: 4,
-          rule_executions_retention: 4,
+          pipeline_executions_retention: 4,
           passthrough_stats_retention: 4,
           certificate_errors_retention: 4
         })

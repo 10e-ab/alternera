@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
   @moduledoc """
-  Nothing on the data plane checks the `:compiled_rules` licence, so compiled
+  Nothing on the data plane checks the `:compiled_tests` licence, so compiled
   mocks and spies that were active when the licence lapsed keep serving. The
   compile panel used to disappear with the licence, and `set_active_version`
   had no licence check at all: the page could not revert, while a crafted
@@ -34,7 +34,7 @@ defmodule ReactiveProxyWeb.TestsLiveCompiledLicenceLapseTest do
 
   # Scoped to this test process and the LiveView it starts (`$callers`), so
   # the module stays async.
-  defp lapse_licence, do: Licensing.put_test_override(:features, %{compiled_rules: false})
+  defp lapse_licence, do: Licensing.put_test_override(:features, %{compiled_tests: false})
 
   defp compile_version(tenant, type, version) do
     :ok =

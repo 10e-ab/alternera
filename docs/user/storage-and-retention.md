@@ -39,7 +39,7 @@ policies at once instead of at the next scheduled run — the one to press
 after lowering a retention. The job drops every partition the retention
 has expired, with its stored bodies, exactly as the partition cleanup
 worker below would; sweeps acknowledged and resolved notifications older
-than 30 days; and prunes compiled rule, mock and spy versions past the
+than 30 days; and prunes compiled pipeline, mock and spy versions past the
 **Compiled versions to keep** setting, keeping the active version and
 any a proxy user is pinned to. When it finishes, the page says what it
 removed and reloads the figures, or says what failed. A click while a
@@ -107,7 +107,7 @@ another cadence are [gated](#per-table-retention-partition-interval-and-cleanup-
 **Compiled versions to keep** (default 200, `0` keeps every version, no
 upper bound) is on the same card and is not gated; it also decides how
 many versions the version dropdowns on the
-[Rules](app:/routing-rules), [Tests](app:/tests) and
+[Pipelines](app:/pipelines), [Tests](app:/tests) and
 [proxy-user](app:/tenants/{tenant}?tenants_tab=proxy) pages offer.
 
 **Save Retention Policies** refuses an empty retention box and a value
@@ -123,7 +123,7 @@ empty for the default of 1), the **Partition Interval** select —
 **Daily (retention in days)**, **Weekly (retention in weeks)** or
 **Monthly (retention in months)** — and a field per table, labelled
 with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
-**Rule Executions**, **Passthrough Stats**, **Certificate Errors**,
+**Pipeline Executions**, **Passthrough Stats**, **Certificate Errors**,
 **Performance Metrics**, **Test Executions**, **Inbound Connections**,
 **Outbound Connections**. The read-only view lists the same values.
 
@@ -167,13 +167,13 @@ tenant that no longer exists.
 ## Partitions
 
 Ten tables are partitioned: HTTP exchanges, WebSocket sessions,
-WebSocket messages, rule executions, test executions, passthrough
+WebSocket messages, pipeline executions, test executions, passthrough
 stats, certificate errors, performance metrics, inbound connections and
 outbound connections. Each is partitioned first by tenant, then by time
 period. A partition's name carries both — for example
 `http_exchanges_tenant_1a2b3c4d_2026w36` for ISO week 36 of a tenant
 whose id starts with `1a2b3c4d` (other tables use their own prefix,
-such as `ws_messages` or `rule_exec`); a daily partition ends in
+such as `ws_messages` or `pipeline_exec`); a daily partition ends in
 `_d20260907` and a monthly one in `_m202609`. The
 [storage tab](app:/tenants/{tenant}?tenants_tab=storage) shows the
 period alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.

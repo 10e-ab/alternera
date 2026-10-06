@@ -1627,7 +1627,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                   </label>
 
                   <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
-                    Bypasses the proxy — no rules, mocks, or recording.
+                    Bypasses the proxy — no pipelines, mocks, or recording.
                   </span>
                 </div>
 

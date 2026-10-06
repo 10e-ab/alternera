@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :ssl, :client_handshake],
     [:reactive_proxy, :hot_path, :authentication],
     [:reactive_proxy, :hot_path, :test_matching],
-    [:reactive_proxy, :routing_rules, :apply, :stop],
+    [:reactive_proxy, :pipelines, :apply, :stop],
     [:reactive_proxy, :repo, :query],
     [:reactive_proxy, :traffic_repo, :query],
     [:reactive_proxy, :connection_admission, :rejected],
@@ -605,7 +605,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         "ssl_handshake" => summarize_timing(merged.ssl_handshake),
         "upstream_handshake" => summarize_timing(merged.upstream_handshake),
         "authentication" => summarize_timing(merged.overhead_auth),
-        "routing_rules" => summarize_timing(merged.overhead_routing),
+        "pipelines" => summarize_timing(merged.overhead_routing),
         "test_matching" => summarize_timing(merged.overhead_test_matching),
         "ws_upgrade" => summarize_timing(merged.ws_upgrade)
       },
@@ -3037,7 +3037,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp accumulate([:reactive_proxy, :hot_path, :test_matching], %{duration: d}, meta),
     do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_test_matching, d))
 
-  defp accumulate([:reactive_proxy, :routing_rules, :apply, :stop], %{duration: d}, meta),
+  defp accumulate([:reactive_proxy, :pipelines, :apply, :stop], %{duration: d}, meta),
     do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_routing, d))
 
   defp accumulate([:reactive_proxy, :streaming, :websocket, :message], m, meta) do
@@ -3260,7 +3260,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     report_timing_line("TLS handshake (MITM, inbound)", w.ssl_handshake)
     report_timing_line("TLS handshake (upstream)", w.upstream_handshake)
     report_timing_line("Authentication", w.overhead_auth)
-    report_timing_line("Routing rules", w.overhead_routing)
+    report_timing_line("Pipelines", w.overhead_routing)
     report_timing_line("Test matching", w.overhead_test_matching)
   end
 

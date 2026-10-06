@@ -359,7 +359,7 @@ user's, and a request from the address with no header is refused. Under
 always fails, because a certificate can only be presented on the TLS leg,
 where the certificate-leg dispatcher enforces the remaining methods itself
 and never consults this path. The authentication result carries the tenant,
-the display name, and the pinned rule, mock and spy versions the request
+the display name, and the pinned pipeline, mock and spy versions the request
 will be evaluated against.
 
 ==== From authenticated to dispatched
@@ -410,7 +410,7 @@ instruction to fall back to HTTP/1.1. Otherwise
 `Http2Handler.dispatch_streaming_or_handle/3` takes over with that tenant
 and with the identity the address resolved as the connection's
 `auth_info`, the map an HTTP/1.1 connection from the same address carries,
-so the codec applies that proxy user's pinned rule and test versions, its
+so the codec applies that proxy user's pinned pipeline and test versions, its
 recording opt-out and its opt-in to the test-control headers.
 
 When the address resolves no one, the handler passes
@@ -547,7 +547,7 @@ peer, as a pair:
 port is left `nil` when the preamble asserted none, because the asserted
 address beside the relay's own ephemeral port would describe a socket that
 existed on neither side. And it becomes the `:ip` of the connection's
-`auth_info`, which is the client address rules and recordings see. Without
+`auth_info`, which is the client address pipelines and recordings see. Without
 it every relayed connection would be attributed to the relay's address.
 
 Not every refusal feeds `AuthRateLimiter`. A malformed or oversized
@@ -663,7 +663,8 @@ blind tunnel. The rule is short and its order matters:
 . No tenant context means nothing to record against: never intercept.
 . Otherwise intercept every host the tenant has not listed in
   `ignored_hosts`. This is a documented change from the earlier behaviour
-  of intercepting only hosts with routing rules; tenants that want a
+  of intercepting only hosts with routing rules (since replaced by
+  pipelines); tenants that want a
   transparent tunnel add the host to the ignore list.
 
 The interception policy is a property of the tenant and host, never of the
@@ -762,7 +763,7 @@ names the certificate file itself, and closes the connection with the
 reason `handshake_error`. The plain leg used to relay blind from there:
 the client has already been told the tunnel is established, the tenant
 asked for the host to be intercepted, and a client that failed the
-handshake on purpose got an unrecorded tunnel past the rules. Both legs
+handshake on purpose got an unrecorded tunnel past the pipelines. Both legs
 now close, the TLS leg in `SecureIngress.mitm_inner_tls/7`. A protocol
 that is not TLS reaches a host through `CONNECT` only when the host is
 passed through (ignored, or not selected for recording), not when it is
@@ -774,7 +775,7 @@ intercepted.
 connect as one step, so that no blind relay can exist without the check.
 It is the one correct place for this guard on the passthrough path, because
 a passthrough dials exactly the authority the client named; on the
-intercepted path rules may rewrite the host, so the codecs validate the
+intercepted path a pipeline may rewrite the host, so the codecs validate the
 post-rewrite target instead. `SsrfProtection.resolve_connection/3` looks
 the host up once, refuses private, loopback, link-local and cloud-metadata
 ranges unless the host is allowlisted, and answers with the IPv4 addresses

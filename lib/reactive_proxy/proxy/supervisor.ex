@@ -52,12 +52,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           ReactiveProxy.Proxy.RecordingAndCleanupSupervisor,
           # Pool manager for graceful pool recreation when settings change
           ReactiveProxy.Proxy.PoolManager,
-          # Routing rule engine for processing request transformations
-          ReactiveProxy.Proxy.RoutingRuleEngine,
-          # Compiled rules runtime manager for hot-code reloading
-          ReactiveProxy.RoutingRules.Runtime,
+          # Pipeline engine for processing request transformations
+          ReactiveProxy.Pipelines.Engine,
+          # Compiled pipelines runtime manager for hot-code reloading
+          ReactiveProxy.Pipelines.Runtime,
           # Compilation supervisor for managing rule compilation
-          ReactiveProxy.RoutingRules.CompilationSupervisor,
+          ReactiveProxy.Pipelines.CompilationSupervisor,
           # Compiled tests runtime manager for hot-code reloading of mocks/spies
           ReactiveProxy.Testing.TestsRuntime,
           # Rate limit manager for tracking counters and mode state

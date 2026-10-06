@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.TenantShowLiveStorageAccessTest do
   defp retention_params(overrides) do
     base =
       Map.new(
-        ~w(http_exchanges websocket_sessions rule_executions passthrough_stats
+        ~w(http_exchanges websocket_sessions pipeline_executions passthrough_stats
            certificate_errors performance_metrics test_executions
            inbound_connections outbound_connections),
         &{"#{&1}_retention", "4"}

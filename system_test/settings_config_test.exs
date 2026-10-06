@@ -400,7 +400,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           http_exchanges_retention: 4,
           websocket_sessions_retention: 2,
-          rule_executions_retention: 1
+          pipeline_executions_retention: 1
         })
 
       Process.sleep(200)
@@ -408,7 +408,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       settings = get_all_settings(tenant.id)
       assert settings.http_exchanges_retention == 4
       assert settings.websocket_sessions_retention == 2
-      assert settings.rule_executions_retention == 1
+      assert settings.pipeline_executions_retention == 1
     end
   end
 
@@ -652,7 +652,7 @@ defmodule ReactiveProxy.SystemTest.SettingsConfigTest do
       read_timeout_ms: tenant.read_timeout_ms,
       http_exchanges_retention: tenant.http_exchanges_retention,
       websocket_sessions_retention: tenant.websocket_sessions_retention,
-      rule_executions_retention: tenant.rule_executions_retention,
+      pipeline_executions_retention: tenant.pipeline_executions_retention,
       streaming_h1_pool_size: tenant.streaming_h1_pool_size,
       http1_pool_timeout_ms: tenant.http1_pool_timeout_ms,
       http1_idle_timeout_ms: tenant.http1_idle_timeout_ms,

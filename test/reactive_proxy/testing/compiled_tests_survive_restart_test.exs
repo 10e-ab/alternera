@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
   callers: it passed while the bug was still live. That function has since
   been deleted.
 
-  The rules engine already self-heals this way (`RuleEvaluator`
+  The pipelines engine already self-heals this way (`Pipelines.Evaluator`
   lazily calls `Runtime.load_module/2`); tests now do too.
 
   A restart is simulated by clearing the runtime's in-memory state, which is

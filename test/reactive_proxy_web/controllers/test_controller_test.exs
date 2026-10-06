@@ -25,8 +25,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
     {"/api/test/tenants/:id/test-identities", %{}},
     {"/api/test/metrics/enable", %{}},
     {"/api/test/metrics/disable", %{}},
-    {"/api/test/routing-rules/compile-and-activate", %{"tenant_id" => "fake"}},
-    {"/api/test/routing-rules/deactivate-compiled", %{"tenant_id" => "fake"}},
+    {"/api/test/pipelines/compile-and-activate", %{"tenant_id" => "fake"}},
+    {"/api/test/pipelines/deactivate-compiled", %{"tenant_id" => "fake"}},
     {"/api/test/auth/clear-rate-limit", %{"ip" => "127.0.0.1"}},
     {"/api/test/auth/invalidate-proxy-user-cache", %{}},
     {"/api/test/auth/force-refresh-ip-cache", %{}},
@@ -39,11 +39,11 @@ defmodule ReactiveProxyWeb.TestControllerTest do
     "/api/test/metrics/report",
     "/api/test/exchanges",
     "/api/test/exchanges/00000000-0000-0000-0000-000000000000",
-    "/api/test/routing-rules/evaluation-mode?tenant_id=fake",
-    "/api/test/routing-rules/compilation-status?tenant_id=fake",
-    "/api/test/routing-rules/engine-stats",
+    "/api/test/pipelines/evaluation-mode?tenant_id=fake",
+    "/api/test/pipelines/compilation-status?tenant_id=fake",
+    "/api/test/pipelines/engine-stats",
     "/api/test/rate-limiting/stats?tenant_id=fake&traffic_type=http",
-    "/api/test/rule-executions?tenant_id=fake",
+    "/api/test/pipeline-executions?tenant_id=fake",
     "/api/test/tenants/00000000-0000-0000-0000-000000000000/ca"
   ]
 
@@ -219,7 +219,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
-        |> get("/api/test/routing-rules/engine-stats")
+        |> get("/api/test/pipelines/engine-stats")
 
       assert response.status == 200
       body = Jason.decode!(response.resp_body)
@@ -235,7 +235,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
-        |> get("/api/test/routing-rules/evaluation-mode?tenant_id=#{tenant.id}")
+        |> get("/api/test/pipelines/evaluation-mode?tenant_id=#{tenant.id}")
 
       assert response.status == 200
       body = Jason.decode!(response.resp_body)
@@ -272,7 +272,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
         |> put_req_header("content-type", "application/json")
-        |> post("/api/test/routing-rules/deactivate-compiled", %{"tenant_id" => tenant.id})
+        |> post("/api/test/pipelines/deactivate-compiled", %{"tenant_id" => tenant.id})
 
       assert response.status == 200
       body = Jason.decode!(response.resp_body)
@@ -280,11 +280,11 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert body["mode"] == "interpreted"
     end
 
-    test "GET rule-executions returns 200", %{conn: conn, raw_key: raw_key, tenant: tenant} do
+    test "GET pipeline-executions returns 200", %{conn: conn, raw_key: raw_key, tenant: tenant} do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
-        |> get("/api/test/rule-executions?tenant_id=#{tenant.id}")
+        |> get("/api/test/pipeline-executions?tenant_id=#{tenant.id}")
 
       assert response.status == 200
       body = Jason.decode!(response.resp_body)
@@ -326,7 +326,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
         |> put_req_header("content-type", "application/json")
-        |> post("/api/test/routing-rules/compile-and-activate", %{})
+        |> post("/api/test/pipelines/compile-and-activate", %{})
 
       assert response.status == 400
 
@@ -343,7 +343,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{raw_key}")
-        |> get("/api/test/routing-rules/evaluation-mode")
+        |> get("/api/test/pipelines/evaluation-mode")
 
       assert response.status == 400
     end
@@ -401,9 +401,9 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       gets =
         for path <- [
               "/api/test/exchanges?tenant_id=#{id}",
-              "/api/test/rule-executions?tenant_id=#{id}",
-              "/api/test/routing-rules/evaluation-mode?tenant_id=#{id}",
-              "/api/test/routing-rules/compilation-status?tenant_id=#{id}",
+              "/api/test/pipeline-executions?tenant_id=#{id}",
+              "/api/test/pipelines/evaluation-mode?tenant_id=#{id}",
+              "/api/test/pipelines/compilation-status?tenant_id=#{id}",
               "/api/test/rate-limiting/stats?tenant_id=#{id}&traffic_type=http",
               "/api/test/tenants/#{id}/ca"
             ],
@@ -413,8 +413,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
 
       posts =
         for path <- [
-              "/api/test/routing-rules/compile-and-activate",
-              "/api/test/routing-rules/deactivate-compiled",
+              "/api/test/pipelines/compile-and-activate",
+              "/api/test/pipelines/deactivate-compiled",
               "/api/test/rate-limiting/pause",
               "/api/test/rate-limiting/resume",
               "/api/test/auth/force-refresh-ip-cache",
@@ -538,7 +538,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert allowed.status == 200, allowed.resp_body
     end
 
-    test "a tenant_admin key whose user was demoted cannot compile rules", %{
+    test "a tenant_admin key whose user was demoted cannot deactivate compiled pipelines", %{
       conn: conn,
       tenant: tenant
     } do
@@ -550,7 +550,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       response =
         conn
         |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
-        |> post("/api/test/routing-rules/deactivate-compiled", %{"tenant_id" => tenant.id})
+        |> post("/api/test/pipelines/deactivate-compiled", %{"tenant_id" => tenant.id})
 
       assert response.status == 403
     end
@@ -774,7 +774,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
           auth_methods: [:ip],
           auth_match: :any,
           display_name: "Seeded IP User",
-          rule_version: 3
+          compiled_pipelines_version: 3
         })
 
       _ip = create_proxy_ip(proxy_user, tenant, "198.51.100.7")
@@ -793,7 +793,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert auth_info.method == "ip"
       assert auth_info.tenant_id == tenant.id
       assert auth_info.display_name == "Seeded IP User"
-      assert auth_info.rule_version == 3
+      assert auth_info.compiled_pipelines_version == 3
     end
 
     test "the reset drops cached entries so the next lookup reloads from the database",
@@ -896,7 +896,7 @@ defmodule ReactiveProxyWeb.TestControllerTest do
           auth_match: :any,
           mock_version: 4,
           spy_version: 5,
-          rule_version: 6
+          compiled_pipelines_version: 6
         })
 
       _ip = create_proxy_ip(proxy_user, tenant, "203.0.113.41", %{active: false})
@@ -927,12 +927,12 @@ defmodule ReactiveProxyWeb.TestControllerTest do
       assert info.tenant_id == tenant.id
       assert info.display_name == proxy_user.display_name
 
-      # The version pins decide which compiled mocks, spies and rules the
+      # The version pins decide which compiled mocks, spies and pipelines the
       # exchange is served against, so an entry that reloaded without them
       # authenticates and then behaves as a different proxy user.
       assert info.mock_version == 4
       assert info.spy_version == 5
-      assert info.rule_version == 6
+      assert info.compiled_pipelines_version == 6
     end
 
     test "a seeded reload writes to the isolated table, not the application-wide one",

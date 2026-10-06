@@ -1,0 +1,241 @@
+defmodule ReactiveProxy.Plugin do
+  @moduledoc """
+  The contract every plugin implements. A plugin is a capability a pipeline
+  step can use; the step carries the plugin's id and its settings.
+
+  Two ideas shape it. From Plug: settings are prepared once by `init/1` and
+  the prepared form is what every request sees. From Livebook Smart Cells: a
+  plugin owns its settings, brings the editor for them and registers itself
+  under a display name (`ReactiveProxy.Plugins`).
+
+  ## Declaring a plugin
+
+      defmodule ReactiveProxy.Plugins.Rewrite do
+        use ReactiveProxy.Plugin,
+          id: "rewrite",
+          name: "Rewrite",
+          description: "Changes the head of the request or of the response.",
+          feature: nil
+        ...
+      end
+
+  `id` is stored in every step that uses the plugin and never changes once
+  shipped. `feature` names the licence feature that gates the plugin, or is
+  `nil`.
+
+  ## Callbacks
+
+  `init/1` runs on every write (to validate) and refuses settings with any
+  entry or key it cannot use. It is pure: no database, no licence check, no
+  logging of values. Its result must be plain data — the compiler embeds
+  the prepared settings in the generated module as a literal, so no pids,
+  functions, references or compiled regexes.
+
+  `load/1` prepares settings as stored, when the interpreted pipeline cache
+  fills, in the compiler and in the preview. It is lenient where `init/1`
+  is strict: it skips the entries or keys it cannot use (one stored before
+  a check existed, a value from an older vocabulary) and returns
+  `{:ok, opts, skipped}`, `skipped` naming each with the reason, so the
+  step's other entries still apply. It refuses only settings with nothing
+  usable left. The runner logs every skipped entry and records it on the
+  step's outcome (`skipped_entries`). The default calls `init/1` and skips
+  nothing; a plugin whose settings hold separable entries overrides it.
+
+  The four phases are optional. `request/3` and `response/3` see the message
+  head and return it, changed or not, with optional `directives` (handling
+  instructions for the forwarder) and a `summary` for the execution record.
+  A phase runs for a step only when the plugin exports it and
+  `requirements/1` names it for the step's settings: a forwarder rebuilds a
+  response head or holds a body only when some step asks it to, and a
+  plugin that works on either side runs on the one its settings pick. The
+  default `requirements/1` names `:request` when the plugin exports
+  `request/3`, and nothing otherwise. Body phases get the decoded body, and
+  only when the forwarder could hold it within the tenant's caps.
+
+  `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
+  catches around each call, so a plugin may raise, throw or exit; the
+  failure is logged with the pipeline, the step and the exchange, the step
+  is recorded as failed and the exchange continues. A `load/1` that
+  raises, throws or exits makes its step unavailable: logged, never run,
+  and the pipeline's other steps still run and compile.
+
+  `settings_schema/0` describes the settings `init/1` takes, as plain data
+  (`t:schema_field/0`): the `reference-plugins` page of the user guide is
+  generated from it. Build it from the constants `init/1` checks against,
+  so the two cannot drift; a test per plugin holds them together. A plugin
+  that does not define it describes no settings (`[]`).
+
+  ## Reserved
+
+  `{:halt, response, extras}` (a plugin that answers the request itself), a
+  WebSocket-message phase and plugins not compiled into the release are not
+  part of the contract yet. The runner treats a halt as an invalid result.
+  """
+
+  @typedoc "A step's settings as stored: string keys, JSON-safe."
+  @type settings :: map()
+
+  @typedoc "Settings prepared by `init/1`. Plain data only."
+  @type opts :: term()
+
+  @type phase :: :request | :response | :request_body | :response_body
+
+  @type context :: %{
+          tenant_id: String.t() | nil,
+          pipeline_id: String.t() | nil,
+          pipeline_name: String.t() | nil,
+          step: non_neg_integer(),
+          phase: phase()
+        }
+
+  @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
+  @type directives :: %{
+          optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
+          optional(:timeout_ms) => pos_integer(),
+          optional(:protocol_preference) => :http1 | :http2
+        }
+
+  @type extras :: %{optional(:directives) => directives(), optional(:summary) => map()}
+
+  @type head_result :: {:cont, map()} | {:cont, map(), extras()}
+  @type body_result :: {:ok, binary(), map()} | {:skip, atom() | String.t()}
+
+  @type metadata :: %{
+          id: String.t(),
+          name: String.t(),
+          description: String.t(),
+          feature: atom() | nil
+        }
+
+  @typedoc """
+  One settings key a plugin takes, for the generated reference.
+
+    * `key` — the stored key.
+    * `type` — `:enum` (one of `values`), `:integer` (within `range`,
+      inclusive), `:string`, `:map` (an object of names to values) or
+      `:list` (of `item`).
+    * `required` — whether `init/1` refuses the settings without it.
+    * `values` — the values an `:enum` takes.
+    * `aliases` — other spellings an `:enum` accepts, each to the value it
+      is read as (an older vocabulary).
+    * `range` — `{min, max}` of an `:integer`.
+    * `item` — what a `:list` holds: `:string`, or objects told apart by
+      one key (`t:schema_variants/0`).
+  """
+  @type schema_field :: %{
+          required(:key) => String.t(),
+          required(:type) => :enum | :integer | :string | :map | :list,
+          required(:required) => boolean(),
+          required(:description) => String.t(),
+          optional(:values) => [String.t()],
+          optional(:aliases) => %{String.t() => String.t()},
+          optional(:range) => {integer(), integer()},
+          optional(:item) => :string | schema_variants()
+        }
+
+  @typedoc """
+  The objects of a list, told apart by the value of their `tag` key
+  (`"type"`, `"action"`). Each variant has its own fields besides the tag;
+  `only` limits it to settings whose other keys hold one of the listed
+  values (`%{"direction" => ["request"]}`), and is absent when the variant
+  is always taken.
+  """
+  @type schema_variants :: %{
+          tag: String.t(),
+          variants: [
+            %{
+              required(:value) => String.t(),
+              required(:description) => String.t(),
+              required(:fields) => [schema_field()],
+              optional(:only) => %{String.t() => [String.t()]}
+            }
+          ]
+        }
+
+  @callback __plugin__() :: metadata()
+  @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
+  @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
+  @callback requirements(opts()) :: [phase()]
+  @callback request(map(), opts(), context()) :: head_result()
+  @callback response(map(), opts(), context()) :: head_result()
+  @callback request_body(binary(), opts(), context()) :: body_result()
+  @callback response_body(binary(), opts(), context()) :: body_result()
+  @callback editor() :: module()
+  @callback describe(settings()) :: String.t()
+  @callback settings_schema() :: [schema_field()]
+
+  @optional_callbacks request: 3, response: 3, request_body: 3, response_body: 3
+
+  defmacro __using__(opts) do
+    id = Keyword.fetch!(opts, :id)
+    name = Keyword.fetch!(opts, :name)
+    description = Keyword.fetch!(opts, :description)
+    feature = Keyword.get(opts, :feature)
+
+    quote do
+      @behaviour ReactiveProxy.Plugin
+      @before_compile ReactiveProxy.Plugin
+
+      @impl ReactiveProxy.Plugin
+      def __plugin__ do
+        %{
+          id: unquote(id),
+          name: unquote(name),
+          description: unquote(description),
+          feature: unquote(feature)
+        }
+      end
+    end
+  end
+
+  @doc """
+  `load/1`'s default: the result of `init/1` with nothing skipped. The
+  injected default calls `init/1` through `apply/3`, so a plugin whose
+  `init/1` only ever succeeds (or only ever fails or raises) is not flagged
+  by the type checker for a clause that can never match.
+  """
+  @spec load_via_init({:ok, opts()} | {:error, [String.t()]}) ::
+          {:ok, opts(), [String.t()]} | {:error, [String.t()]}
+  def load_via_init({:ok, opts}), do: {:ok, opts, []}
+  def load_via_init({:error, messages}), do: {:error, messages}
+
+  # The defaults for a plugin that does not define its own: `requirements/1`
+  # names the request phase when the plugin has it, `settings_schema/0`
+  # describes no settings, and `load/1` is `init/1` skipping nothing.
+  defmacro __before_compile__(env) do
+    load =
+      unless Module.defines?(env.module, {:load, 1}) do
+        quote do
+          @impl ReactiveProxy.Plugin
+          # Called through `apply/3` so the type checker does not judge the
+          # match against what this plugin's `init/1` can return.
+          def load(settings),
+            do: ReactiveProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
+        end
+      end
+
+    requirements =
+      unless Module.defines?(env.module, {:requirements, 1}) do
+        phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
+
+        quote do
+          @impl ReactiveProxy.Plugin
+          def requirements(_opts), do: unquote(phases)
+        end
+      end
+
+    schema =
+      unless Module.defines?(env.module, {:settings_schema, 0}) do
+        quote do
+          @impl ReactiveProxy.Plugin
+          def settings_schema, do: []
+        end
+      end
+
+    quote do
+      unquote(requirements)
+      unquote(schema)
+      unquote(load)
+    end
+  end
+end

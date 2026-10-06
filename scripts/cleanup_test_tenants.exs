@@ -29,7 +29,7 @@ defmodule TestTenantCleanup do
     "http_exchanges_tenant_",
     "ws_sessions_tenant_",
     "ws_messages_tenant_",
-    "rule_exec_tenant_",
+    "pipeline_exec_tenant_",
     "test_exec_tenant_",
     "cert_errors_tenant_",
     "pass_stats_tenant_",

@@ -1,0 +1,168 @@
+defmodule ReactiveProxy.PluginContractTest do
+  @moduledoc """
+  Every installed plugin keeps the `ReactiveProxy.Plugin` contract: metadata
+  the registry and the picker read, settings that prepare once into plain
+  data the compiler can embed, and phases that return the declared shapes.
+  A new plugin is checked by being registered; nothing here names one.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Plugins
+
+  @context %{
+    tenant_id: "00000000-0000-0000-0000-000000000000",
+    pipeline_id: "00000000-0000-0000-0000-000000000001",
+    pipeline_name: "contract",
+    step: 0,
+    phase: :request
+  }
+
+  # Calls go through apply/3: the type checker would otherwise flag calls to
+  # optional phases a plugin does not export, which function_exported?/3
+  # already guards.
+  defp call(plugin, fun, args), do: apply(plugin, fun, args)
+
+  defp cont?({:cont, %{}}), do: true
+  defp cont?({:cont, %{}, %{} = extras}), do: Map.keys(extras) -- [:directives, :summary] == []
+  defp cont?(_other), do: false
+
+  # Settings without content: no keys, or only a direction. Every plugin
+  # must accept at least one of them; each one it accepts is checked.
+  @bare_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}]
+
+  defp bare_opts(plugin) do
+    for settings <- @bare_settings, {:ok, opts} <- [call(plugin, :init, [settings])], do: opts
+  end
+
+  test "the registry lists the built-in plugins" do
+    ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
+    assert "rewrite" in ids
+    assert "transform" in ids
+    assert "configuration" in ids
+    refute "request_transform" in ids
+    refute "response_transform" in ids
+  end
+
+  test "plugin ids are unique" do
+    ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
+    assert ids == Enum.uniq(ids)
+  end
+
+  test "fetch/1 finds each plugin by id and refuses an unknown one" do
+    for plugin <- Plugins.all() do
+      assert {:ok, ^plugin} = Plugins.fetch(plugin.__plugin__().id)
+    end
+
+    assert :error = Plugins.fetch("no-such-plugin")
+  end
+
+  for plugin <- ReactiveProxy.Plugins.all() do
+    @plugin plugin
+    describe inspect(plugin) do
+      test "declares an id, a name and a description" do
+        meta = call(@plugin, :__plugin__, [])
+        assert is_binary(meta.id) and meta.id != ""
+        assert is_binary(meta.name) and meta.name != ""
+        assert is_binary(meta.description) and meta.description != ""
+        assert is_nil(meta.feature) or is_atom(meta.feature)
+      end
+
+      test "bare settings prepare into plain data that survives a round trip through source" do
+        assert [_ | _] = all = bare_opts(@plugin)
+
+        for opts <- all do
+          source = inspect(opts, limit: :infinity, printable_limit: :infinity)
+          assert {^opts, _binding} = Code.eval_string(source)
+        end
+      end
+
+      test "garbage settings are refused with messages, never a raise" do
+        for garbage <- [%{"no-such-setting" => 1}, %{"request" => "x", "timeout_ms" => "x"}] do
+          assert {:error, [message | _]} = call(@plugin, :init, [garbage])
+          assert is_binary(message)
+        end
+      end
+
+      test "requirements name only phases the plugin exports" do
+        for opts <- bare_opts(@plugin), phase <- call(@plugin, :requirements, [opts]) do
+          assert phase in [:request, :response, :request_body, :response_body]
+          assert function_exported?(@plugin, phase, 3)
+        end
+      end
+
+      test "each exported phase returns the declared shape" do
+        for opts <- bare_opts(@plugin), do: phases_return_declared_shapes(@plugin, opts)
+      end
+
+      test "describes its settings as well-formed plain data, one entry per key" do
+        fields = call(@plugin, :settings_schema, [])
+        assert is_list(fields)
+        keys = Enum.map(fields, & &1.key)
+        assert keys == Enum.uniq(keys)
+        Enum.each(fields, &assert_schema_field/1)
+      end
+
+      test "names an editor module and describes a step" do
+        assert is_atom(call(@plugin, :editor, []))
+        assert is_binary(call(@plugin, :describe, [%{}]))
+      end
+    end
+  end
+
+  @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item]
+
+  defp assert_schema_field(field) do
+    assert Map.keys(field) -- @field_keys == [], inspect(field)
+    assert is_binary(field.key) and field.key != ""
+    assert is_boolean(field.required)
+    assert is_binary(field.description) and field.description != "", field.key
+
+    assert_field_type(field)
+  end
+
+  defp assert_field_type(%{type: :enum} = field) do
+    assert [_ | _] = field.values
+    assert Enum.all?(field.values, &is_binary/1)
+    assert Enum.all?(Map.get(field, :aliases, %{}), fn {_alias, v} -> v in field.values end)
+  end
+
+  defp assert_field_type(%{type: :integer, range: {min, max}}) do
+    assert is_integer(min) and is_integer(max) and min <= max
+  end
+
+  defp assert_field_type(%{type: :list, item: :string}), do: :ok
+
+  defp assert_field_type(%{type: :list, item: %{tag: tag, variants: [_ | _] = variants}}) do
+    assert is_binary(tag)
+    values = Enum.map(variants, & &1.value)
+    assert values == Enum.uniq(values)
+
+    for variant <- variants do
+      assert is_binary(variant.description) and variant.description != ""
+      Enum.each(variant.fields, &assert_schema_field/1)
+    end
+  end
+
+  defp assert_field_type(field), do: assert(field.type in [:string, :map], inspect(field))
+
+  # A phase is called whether or not the settings ask for it: each must
+  # keep the contract either way.
+  defp phases_return_declared_shapes(plugin, opts) do
+    request = %{method: "GET", host: "example.com", url: "http://example.com/", headers: %{}}
+
+    if function_exported?(plugin, :request, 3) do
+      assert cont?(call(plugin, :request, [request, opts, @context]))
+    end
+
+    if function_exported?(plugin, :response, 3) do
+      response = %{status: 200, headers: %{}, body: ""}
+      assert cont?(call(plugin, :response, [response, opts, %{@context | phase: :response}]))
+    end
+
+    for {phase, fun} <- [request_body: :request_body, response_body: :response_body],
+        function_exported?(plugin, fun, 3) do
+      result = apply(plugin, fun, ["body", opts, %{@context | phase: phase}])
+      assert match?({:ok, b, %{}} when is_binary(b), result) or match?({:skip, _}, result)
+    end
+  end
+end

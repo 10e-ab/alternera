@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
     # still checks the flag per row). And `user` becomes `:current_user`: a
     # membership list cached there would outlive the mount, while the
     # `handle_params` tenant switches in ProxyMonitorLive, SearchLive,
-    # TestsLive, SettingsLive, ImportLive and RoutingRules all re-call
+    # TestsLive, SettingsLive, ImportLive and Pipelines all re-call
     # `resolve_tenant_from_params/2` per switch precisely so a mid-session
     # revocation lands.
     memberships = load_enabled_memberships(user)

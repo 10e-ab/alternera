@@ -13,3 +13,9 @@ assets/node_modules/
 .system_test_api_key
 .download_test_api_key
 .load_test_api_key
+
+# spec-kit scaffolding and its slash commands (local workflow, not shipped)
+.specify/
+.claude/commands/specify.md
+.claude/commands/plan.md
+.claude/commands/tasks.md

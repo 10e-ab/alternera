@@ -2,13 +2,13 @@
 title: Using MCP
 section: Programmatic access
 order: 61
-summary: Let an AI assistant search traffic and manage tests, rules and settings through the Model Context Protocol server.
+summary: Let an AI assistant search traffic and manage tests, pipelines and settings through the Model Context Protocol server.
 verified: "0.1.0"
 ---
 
 The web application serves an MCP (Model Context Protocol) server at
 `/mcp`. An assistant connected to it can search recorded traffic, read
-bodies, create and update tests and rules, change tenant settings, manage
+bodies, create and update tests and pipelines, change tenant settings, manage
 certificates and members — the same operations
 the UI offers, as tools with typed arguments.
 
@@ -119,7 +119,7 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
-| Routing rules             | `list_rules`, `create_rule`, `compile_rules`, `set_active_rule_version`          | Reads any role; writes `tenant_admin`        |
+| Pipelines                 | `list_pipelines`, `create_pipeline`, `create_pipeline_from_exchange`, `compile_pipelines`, `activate_compiled_pipelines` | Reads any role; writes `tenant_admin`   |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
@@ -130,7 +130,7 @@ The full list, with every argument, is generated from the code on
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
 `log_viewer` reads; `test_admin` also writes tests and variables;
-`tenant_admin` also writes routing rules and changes the tenant's
+`tenant_admin` also writes pipelines and changes the tenant's
 configuration, its people and its certificates; `super_admin` passes
 every check. A key acts with the lower of its own role and the role its
 owner holds in the tenant now
@@ -144,26 +144,27 @@ The traffic and test tools return [masked](recording.md#masking) values
 masked unless the key acts as `tenant_admin`.
 
 A tool that belongs to a gated feature is refused without it, whatever
-the role: `compile_rules` and `set_active_rule_version` with a version
-(`compiled_rules`), the variable tools (`variables`), the auth-profile
-tools (`auth_profiles`), configuration overrides in a rule's
-`metadata` (`rule_overrides`), `add_tenant_member` and
+the role: `compile_pipelines` and `activate_compiled_pipelines` with a
+version (`compiled_pipelines`), the variable tools (`variables`), the
+auth-profile tools (`auth_profiles`), a new or changed Configuration
+step in `create_pipeline` or `update_pipeline` (`configuration_plugin`), `add_tenant_member` and
 `update_member_role` (`multi_tenant`), the version tools
 (`version_history`), the server-certificate tools with
 `create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
 `create_user` (`multi_user`), and `update_proxy_user` with a
-`mock_version`, `spy_version` or `rule_version` (`compiled_proxy_users`).
-What undoes a gated feature stays open: `deactivate_rules` and
-`set_active_rule_version` with a null version, so a tenant can always
+`mock_version`, `spy_version` or `compiled_pipelines_version`
+(`compiled_proxy_users`). What undoes a gated feature stays open:
+`deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
+null version, so a tenant can always
 return to interpreted matching; `update_proxy_user` with
 `clear_version_pins`, which unpins the named kinds (`mock`, `spy`,
-`rule`); and the delete tools — `delete_variable`,
+`pipeline`); and the delete tools — `delete_variable`,
 `delete_auth_profile`, `delete_reverse_site`,
 `delete_server_certificate` — since those rows block deleting the
 tenant.
 
 A refused or failed call comes back as a tool error carrying the reason
-(`Rule not found`, a policy refusal, a validation message) rather than a
+(`Pipeline not found`, a policy refusal, a validation message) rather than a
 generic failure, and every change is attributed to the key's user, so
 [version history](tests.md#history) reads the same whether a change came
 from the UI or from an assistant.

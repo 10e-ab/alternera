@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
+  alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -39,11 +40,11 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :response_is_truncated,
     :response_body_decompressed,
     :retry_count,
-    :rules_applied,
-    :applied_rule_ids,
-    :rule_evaluation_mode,
-    :rule_evaluation_time_us,
-    :compiled_rules_version,
+    :pipelines_applied,
+    :applied_pipeline_ids,
+    :pipeline_evaluation_mode,
+    :pipeline_evaluation_time_us,
+    :compiled_pipelines_version,
     :upstream_protocol,
     :client_protocol,
     :protocol_negotiated,
@@ -253,7 +254,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
         {:ok,
          loaded_exchange
          |> Map.put(:expanded, true)
-         |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))}
+         |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
+         |> ExchangePipelineChanges.put(actor, tenant_id)}
 
       {:error, error} ->
         {:error, error}
@@ -571,6 +573,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
   attr :can_create_test, :boolean, default: false
+  attr :can_create_pipeline, :boolean, default: false
   attr :sort_field, :atom, required: true
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
@@ -596,6 +599,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       tenant_id={@tenant_id}
       probes_enabled={@probes_enabled}
       can_create_test={@can_create_test}
+      can_create_pipeline={@can_create_pipeline}
       sort_field={@sort_field}
       sort_direction={@sort_direction}
       sort_event="sort"
@@ -643,6 +647,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :tenant_id, :string, default: nil
   attr :probes_enabled, :boolean, required: true
   attr :can_create_test, :boolean, default: false
+  attr :can_create_pipeline, :boolean, default: false
   attr :return_to, :string, default: nil
 
   @impl true
@@ -660,6 +665,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       recording_mode={@recording_mode}
       probes_enabled={@probes_enabled}
       can_create_test={@can_create_test}
+      can_create_pipeline={@can_create_pipeline}
       show_ignore_buttons={@recording_mode == :record_all}
       show_file_storage_buttons={true}
       show_filter_buttons={@search_mode == "advanced"}

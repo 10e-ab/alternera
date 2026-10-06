@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       :auth_match,
       :mock_version,
       :spy_version,
-      :rule_version,
+      :compiled_pipelines_version,
       :inserted_at,
       :updated_at
     ]
@@ -153,7 +153,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :relay_client_address,
         :mock_version,
         :spy_version,
-        :rule_version
+        :compiled_pipelines_version
       ]
 
       change fn changeset, _context ->
@@ -216,7 +216,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :relay_client_address,
         :mock_version,
         :spy_version,
-        :rule_version
+        :compiled_pipelines_version
       ]
 
       # Password lifecycle, kept symmetric so a password is only ever usable
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Compiled proxy-user version pinning (mock_version/spy_version/rule_version)
+    # Compiled proxy-user version pinning (mock_version/spy_version/compiled_pipelines_version)
     # is a licensed feature. `:create` and `:update` both accept these fields
     # alongside free-tier fields (display_name, active, auth_methods,
     # auth_match), so this only engages when a pinned-version field is
@@ -321,7 +321,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     policy [
       action_type([:create, :update]),
       {ReactiveProxy.Policies.ChangingAnyAttribute,
-       attributes: [:mock_version, :spy_version, :rule_version]}
+       attributes: [:mock_version, :spy_version, :compiled_pipelines_version]}
     ] do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :compiled_proxy_users}
       authorize_if always()
@@ -464,11 +464,11 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       description "Override compiled spy version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
-    attribute :rule_version, :integer do
+    attribute :compiled_pipelines_version, :integer do
       allow_nil? true
       public? true
 
-      description "Override compiled rule version: nil=tenant default, 0=interpreted, N=specific version"
+      description "Override compiled pipeline version: nil=tenant default, 0=interpreted, N=specific version"
     end
 
     create_timestamp :inserted_at, public?: true

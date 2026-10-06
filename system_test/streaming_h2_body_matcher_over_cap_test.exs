@@ -224,7 +224,7 @@ defmodule ReactiveProxy.SystemTest.StreamingH2BodyMatcherOverCapTest do
   test "h2c gzipped POST with URL-only mock match → mock fires at HEADERS; upstream sentinel sees no HEADERS/DATA",
        %{api_key: _api_key} = ctx do
     # This path satisfies no test with a body condition, so the head match
-    # in `H2HolderCodec.dispatch_after_rules/4` stands: the URL-only mock is
+    # in `H2HolderCodec.dispatch_after_pipelines/4` stands: the URL-only mock is
     # served at HEADERS, the stream is never held, the request body is never
     # read and the upstream is never contacted — even though the body would
     # have decoded past the cap.

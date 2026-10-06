@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Checks.PolicyContext do
   resource (`multitenancy strategy: :attribute`) Ash stamps the tenant given
   at the call site (`tenant: tenant_id`) onto that subject's `.tenant` field.
   A handful of actions take it as a `tenant_id` argument or attribute
-  instead (`RoutingRule.api_read`, `HttpExchange.search`, ...), so this
+  instead (`Pipeline.api_read`, `HttpExchange.search`, ...), so this
   falls back to that. `nil` when the action genuinely has no tenant
   (installation-wide MCP tools such as `list_tenants`) — callers hand `nil`
   straight to `ReactiveProxy.Accounts.EffectiveRole`, which already answers

@@ -80,9 +80,14 @@ timing fields, and the connection-level context, and
 `HttpExchangeRecorder.build_and_record_async/4` builds the row
 (`record_exchange_async/4` is the same commit for the WebSocket-upgrade
 exchange). Building includes redaction (below) and deciding where each
-body lives. The row's UUIDv7 primary key is not minted here: the codec
-generated it when it first saw the request head, which is what lets the
-pending broadcast and the completed row be the same row. The id is also
+body lives. The row's `url` and `Host` are the client's on every path;
+where a pipeline sent the request goes into `forwarded_url` and
+`forwarded_host`, nil unless a pipeline moved it (<<interception>>). The row's UUIDv7 primary key is not minted here: the codec
+generated it when it first saw the request head (the H1 forwarder when it
+reads the head, the holder codec when a stream's HEADERS arrive, before
+the pipelines run), which is what lets the pending broadcast and the
+completed row be the same row, and what a failing pipeline step and a
+mock's test execution name the exchange by. The id is also
 what makes retries idempotent: every insert runs with `on_conflict: :nothing`,
 so a row that landed before a crash or a partial flush is a no-op on
 replay.
@@ -256,7 +261,7 @@ on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
 1000]` ms, `config :reactive_proxy, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
 row for the length of an outage. `ConnectionRecorder`,
-`CertificateErrorRecorder`, rule executions and an exchange that falls
+`CertificateErrorRecorder`, pipeline executions and an exchange that falls
 back from the buffer run off a spawned writer and take the whole ladder.
 Two callers deliberately take none of it and attempt exactly once, because
 they run where sleeping costs someone else: an exchange carrying a
@@ -575,7 +580,11 @@ The surfaces and where each applies the scope:
   before every query a viewer starts, not on the live-stream path, so a
   demoted viewer's live rows are matched under the old scope until their
   next query. The button is a literal icon span, since it renders inside
-  streams;
+  streams. The pipelines' Changes panel (`Components.ExchangeChanges`)
+  is built masked under the tenant id for every viewer too, on the
+  expanded row, in the Pipeline Executions modal and on the Executions
+  tab, since its answer is kept with the row; it has no peek button, and
+  a value masked on both sides reads as unchanged;
 * the replay modal holds the recorded value of every masked header and
   query row server-side and sends it, and sends a body with masked
   content as recorded, without the viewer seeing either. That is only
@@ -656,7 +665,7 @@ and in each test's own entry. `Exporter.effective_body/3` passes a
 file-stored body through `BodyEgress`; one that cannot be decompressed
 while the tenant has body patterns is left out of the archive, its
 `body_ref` kept without a `bodies/` entry, which the importer already
-reads as a body that is absent. Rules and settings hold nothing masking
+reads as a body that is absent. Pipelines and settings hold nothing masking
 covers and are exported the same for everyone. A marked document does
 not hold the values, so on import the token means "keep the stored
 value" whoever imports: `Importer` sets the changeset context
@@ -1014,8 +1023,9 @@ belonged to instead of failing. `tls_session_resumed` is stamped on both
 the inbound and the outbound row, because resumption is a property of each
 leg separately.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
-* Rule executions are written after the exchange row, into their own
-  partitioned table.
+* Pipeline executions are written after the exchange row, one row per
+  applied pipeline, into the partitioned `pipeline_executions` table
+  (<<interception>>).
 * `PassthroughStatsCollector` aggregates tunnel statistics in ETS and
   flushes periodically; hourly and daily rollups run in an Oban worker so
   they happen once per cluster rather than once per node.

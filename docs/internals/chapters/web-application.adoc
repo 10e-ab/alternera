@@ -18,7 +18,7 @@ about the patterns the pages share, not a tour of each page.
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
 | Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`ReactiveProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
-| Routing rules (`/routing-rules`) | `RoutingRulesLive.Index`.
+| Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each named by its plugin's `editor/0`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
 | Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and, with the `multi_user` feature, the System tab (`Admin.SystemTab`: outbound email over `ReactiveProxy.SystemSettings`).
@@ -66,7 +66,7 @@ read off the exit: a `:shutdown` or `:normal` exit is the node stopping
 and must not be resubscribed to, while a crash is resubscribed,
 remonitored and announced to the user, with the first batch's
 dropped-message count ignored because it counts what was lost while
-nobody was listening. The tests and routing-rules pages subscribe without
+nobody was listening. The tests and pipelines pages subscribe without
 monitoring, so a buffer crash leaves them quiet until they remount.
 `terminate/2` unsubscribes on all of them.
 
@@ -148,7 +148,7 @@ tab's "does the window contain now" check all read the id clock.
 
 `RecordCache` is a shared TTL-bounded ETS cache for the short-lived
 memoisation that render paths need, such as resolving a proxy user's or
-rule's name for an expanded row. It replaced per-process dictionary caches
+pipeline's name for an expanded row. It replaced per-process dictionary caches
 that grew for the life of a LiveView and were never invalidated, so a
 renamed tenant kept its old name on screen.
 
@@ -185,7 +185,7 @@ characters are a millisecond timestamp shared by rows recorded together,
 the trailing ones are random, and over a thousand-row page the collision
 probability is
 around one in a billion. `Shared.TreePaths` writes down once the
-dot-joined path arithmetic that the tests, rules and search trees share,
+dot-joined path arithmetic that the tests, pipelines and search trees share,
 so "collapse everything beneath this node" is a prefix operation
 over a set. Search's tree mode groups in memory over the current page of
 up to a thousand rows.

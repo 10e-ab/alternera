@@ -391,7 +391,7 @@ defmodule ReactiveProxy.TestHelpers do
       write raises `DBConnection.OwnershipError` and the row is logged as lost.
 
     * `Repo` takes the reads the request path performs on its way through:
-      settings, routing-rule compilation status. These run in whatever process
+      settings, pipeline compilation status. These run in whatever process
       the forwarder occupies.
 
   Owning only TrafficRepo left those Repo reads depending on an ambient shared

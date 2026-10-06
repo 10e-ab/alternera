@@ -90,6 +90,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       proxy_user_id: Map.get(ex, "proxy_user_id"),
       method: ex["method"],
       url: ex["url"],
+      forwarded_url: ex["forwarded_url"],
+      forwarded_host: ex["forwarded_host"],
       # API uses 'status', DB uses 'status_code'
       status_code: ex["status"],
       request_headers: ex["request_headers"] || %{},
@@ -122,10 +124,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       first_byte_response_time_us: ex["first_byte_response_time_us"],
       request_body_received_us: ex["request_body_received_us"],
       retry_count: ex["retry_count"] || 0,
-      rules_applied: ex["rules_applied"] || false,
-      applied_rule_ids: ex["applied_rule_ids"] || [],
-      compiled_rules_version: ex["compiled_rules_version"],
-      rule_evaluation_time_us: ex["rule_evaluation_time_us"],
+      pipelines_applied: ex["pipelines_applied"] || false,
+      applied_pipeline_ids: ex["applied_pipeline_ids"] || [],
+      compiled_pipelines_version: ex["compiled_pipelines_version"],
+      pipeline_evaluation_time_us: ex["pipeline_evaluation_time_us"],
       test_executed: ex["test_executed"] || false,
       executed_test_id: ex["executed_test_id"],
       test_execution_id: ex["test_execution_id"],
@@ -138,7 +140,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       # only a fallback for servers that predate the field in the API JSON —
       # the derived params are raw, so redaction assertions need the real ones.
       query_params: ex["query_params"] || derive_query_params(ex["url"]),
-      rule_evaluation_mode: parse_atom(ex["rule_evaluation_mode"]),
+      pipeline_evaluation_mode: parse_atom(ex["pipeline_evaluation_mode"]),
       inserted_at: parse_datetime(ex["inserted_at"]),
       client_protocol: ex["client_protocol"],
       upstream_protocol: ex["upstream_protocol"],
@@ -171,7 +173,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   defp parse_atom("interpreted"), do: :interpreted
   defp parse_atom("compiled"), do: :compiled
   defp parse_atom("interpreted_cached"), do: :interpreted_cached
-  defp parse_atom("no_host_rules"), do: :no_host_rules
+  defp parse_atom("no_host_pipelines"), do: :no_host_pipelines
   # Storage types + direction need explicit clauses: to_existing_atom fails
   # when nothing in this VM has loaded the module that defines the atom yet
   # (struct/2's args are evaluated before struct/2 loads HttpExchange).
@@ -1494,19 +1496,19 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Invalidate the routing rules cache on the running proxy server via HTTP API.
-  Used by system tests to ensure newly created rules are picked up immediately.
+  Invalidate the pipelines cache on the running proxy server via HTTP API.
+  Used by system tests to ensure newly created pipelines are picked up immediately.
 
   ## Parameters
     - `tenant_id` - The tenant's UUID (string)
 
   Returns `:ok` on success or `:ok` on failure (failures are logged but don't cause test failures).
   """
-  def invalidate_routing_rules_cache(tenant_id) do
+  def invalidate_pipelines_cache(tenant_id) do
     api_key = get_system_test_api_key()
     body = Jason.encode!(%{tenant_id: tenant_id})
 
-    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-routing-rules-cache",
+    case Req.post("http://127.0.0.1:#{@phoenix_port}/api/system/invalidate-pipelines-cache",
            body: body,
            headers: [
              {"authorization", "Bearer #{api_key}"},
@@ -1514,20 +1516,18 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
            ]
          ) do
       {:ok, %{status: 200}} ->
-        Logger.debug("Invalidated routing rules cache for tenant #{tenant_id} via HTTP API")
+        Logger.debug("Invalidated pipelines cache for tenant #{tenant_id} via HTTP API")
         :ok
 
       {:ok, %{status: status, body: body}} ->
         Logger.warning(
-          "Failed to invalidate routing rules cache: status=#{status}, body=#{inspect(body)}"
+          "Failed to invalidate pipelines cache: status=#{status}, body=#{inspect(body)}"
         )
 
         :ok
 
       {:error, error} ->
-        Logger.warning(
-          "HTTP request failed for routing rules cache invalidation: #{inspect(error)}"
-        )
+        Logger.warning("HTTP request failed for pipelines cache invalidation: #{inspect(error)}")
 
         :ok
     end
@@ -1571,7 +1571,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  Invalidate all caches (routing rules, tests, settings) on the running proxy server.
+  Invalidate all caches (pipelines, tests, settings) on the running proxy server.
   Convenience function that calls all cache invalidation endpoints.
 
   ## Parameters
@@ -2188,10 +2188,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # so they never block the delete, and dropping the tenant's partitions
   # removes their rows wholesale — see purge_partitioned_rows/1 for the one
   # case that does not cover.
-  # Memberships and routing rules are here for a second reason: the Tenant
+  # Memberships and pipelines are here for a second reason: the Tenant
   # `:destroy` action refuses a tenant that still has EITHER
   # (`ReactiveProxy.Accounts.TenantDeletion` — see docs/TENANT_DELETION.md), so
-  # a DB-level cascade is no longer enough to get rid of them. Routing rules
+  # a DB-level cascade is no longer enough to get rid of them. Pipelines
   # additionally gained a real FK (ON DELETE RESTRICT) in 20260822112354.
   @tenant_child_resources [
     ReactiveProxy.Testing.Test,
@@ -2200,7 +2200,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     ReactiveProxy.Testing.AuthProfile,
     ReactiveProxy.Testing.Variable,
     ReactiveProxy.Testing.Environment,
-    ReactiveProxy.RoutingRules.RoutingRule,
+    ReactiveProxy.Pipelines.Pipeline,
     ReactiveProxy.SSL.ProxyClientCertificate,
     ReactiveProxy.Proxy.ReverseSite,
     ReactiveProxy.SSL.ServerCertificate,
@@ -2277,9 +2277,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         # returns an error, and deletes NOTHING — which is what the old
         # `return_errors?: false` version was hiding.
         strategy: [:atomic, :atomic_batches, :stream],
-        # A primary read without pagination (RoutingRule's) cannot be streamed
+        # A primary read without pagination (Pipeline's) cannot be streamed
         # by keyset, so without this the stream strategy is refused too and
-        # the tenant's rules are never deleted — the tenant delete then refuses
+        # the tenant's pipelines are never deleted — the tenant delete then refuses
         # on them. A test tenant's rows fit in memory.
         allow_stream_with: :full_read,
         return_errors?: true,
@@ -2640,14 +2640,88 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     end
   end
 
-  # --- Routing Rules Compilation ---
+  # --- Pipeline steps ---
+
+  @legacy_step_keys [:request_transformations, :response_transformations, :metadata]
+  @override_keys ["retry_policy", "timeout_ms", "protocol_preference"]
 
   @doc """
-  Compile and activate routing rules for a tenant via API.
+  Turns pipeline attributes written in the pre-pipelines shape into `steps`.
+
+  `request_transformations`, `response_transformations` and `metadata`
+  (atom or string keys) are replaced by the steps they become, with the
+  rule the database migrations use: per side, request then response, a
+  Rewrite step holding the head transformations as `rewrites` and a Transform step
+  holding the body ones as `actions`, without their `type` (each with that
+  `direction`, and only when it has some), then a Configuration step
+  holding the
+  non-null `retry_policy`, `timeout_ms` and `protocol_preference` metadata
+  keys; other metadata keys are dropped, and neither gives `[]`. Every
+  other key passes through. A map with none of the three keys is returned
+  unchanged. `steps` takes the key style of the keys it replaces.
+  """
+  def with_steps(attrs) when is_map(attrs) do
+    atom_keys = Enum.filter(@legacy_step_keys, &Map.has_key?(attrs, &1))
+    string_keys = Enum.filter(Enum.map(@legacy_step_keys, &to_string/1), &Map.has_key?(attrs, &1))
+
+    if atom_keys == [] and string_keys == [] do
+      attrs
+    else
+      steps =
+        transform_steps(
+          legacy_value(attrs, :request_transformations) || [],
+          legacy_value(attrs, :response_transformations) || []
+        ) ++ configuration_steps(legacy_value(attrs, :metadata) || %{})
+
+      steps_key = if atom_keys != [], do: :steps, else: "steps"
+
+      attrs
+      |> Map.drop(@legacy_step_keys ++ Enum.map(@legacy_step_keys, &to_string/1))
+      |> Map.put(steps_key, steps)
+    end
+  end
+
+  defp transform_steps(request, response),
+    do: side_steps("request", request) ++ side_steps("response", response)
+
+  defp side_steps(direction, transformations) do
+    {body, head} =
+      Enum.split_with(transformations, &(is_map(&1) and (&1["type"] || &1[:type]) == "body"))
+
+    actions = Enum.map(body, &Map.drop(&1, ["type", :type]))
+
+    side_step(direction, "rewrite", "rewrites", head) ++
+      side_step(direction, "transform", "actions", actions)
+  end
+
+  defp side_step(_direction, _plugin, _key, []), do: []
+
+  defp side_step(direction, plugin, key, entries),
+    do: [%{"plugin" => plugin, "settings" => %{"direction" => direction, key => entries}}]
+
+  defp configuration_steps(metadata) do
+    overrides =
+      for key <- @override_keys,
+          value = Map.get(metadata, key, Map.get(metadata, String.to_atom(key))),
+          not is_nil(value),
+          into: %{},
+          do: {key, value}
+
+    if overrides == %{},
+      do: [],
+      else: [%{"plugin" => "configuration", "settings" => overrides}]
+  end
+
+  defp legacy_value(attrs, key), do: Map.get(attrs, key, Map.get(attrs, to_string(key)))
+
+  # --- Pipelines Compilation ---
+
+  @doc """
+  Compile and activate pipelines for a tenant via API.
 
   Returns `{:ok, %{"version" => version, "mode" => mode_str}}` or `{:error, reason}`.
   """
-  def compile_and_activate_rules(tenant_id, opts \\ []) do
+  def compile_and_activate_pipelines(tenant_id, opts \\ []) do
     body = %{"tenant_id" => tenant_id}
 
     body =
@@ -2657,7 +2731,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         body
       end
 
-    test_api_post("/routing-rules/compile-and-activate", body)
+    test_api_post("/pipelines/compile-and-activate", body)
   end
 
   @doc """
@@ -2666,7 +2740,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns `:ok` or `{:error, reason}`.
   """
   def deactivate_compiled_mode(tenant_id) do
-    case test_api_post("/routing-rules/deactivate-compiled", %{"tenant_id" => tenant_id}) do
+    case test_api_post("/pipelines/deactivate-compiled", %{"tenant_id" => tenant_id}) do
       {:ok, _} -> :ok
       error -> error
     end
@@ -2678,7 +2752,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns `"interpreted"` or `"compiled_vN"` string, or `{:error, reason}`.
   """
   def get_evaluation_mode_via_api(tenant_id) do
-    case test_api_get("/routing-rules/evaluation-mode?tenant_id=#{tenant_id}") do
+    case test_api_get("/pipelines/evaluation-mode?tenant_id=#{tenant_id}") do
       {:ok, %{"mode" => mode}} -> {:ok, mode}
       error -> error
     end
@@ -2690,7 +2764,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns `{:ok, status_map}` or `{:error, reason}`.
   """
   def get_compilation_status_via_api(tenant_id) do
-    case test_api_get("/routing-rules/compilation-status?tenant_id=#{tenant_id}") do
+    case test_api_get("/pipelines/compilation-status?tenant_id=#{tenant_id}") do
       {:ok, %{"status" => status}} -> {:ok, status}
       error -> error
     end
@@ -2702,7 +2776,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   Returns `{:ok, stats_map}` or `{:error, reason}`.
   """
   def get_routing_engine_stats do
-    case test_api_get("/routing-rules/engine-stats") do
+    case test_api_get("/pipelines/engine-stats") do
       {:ok, %{"stats" => stats}} -> {:ok, stats}
       error -> error
     end
@@ -2825,20 +2899,20 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   end
 
   @doc """
-  List rule executions for a tenant via API.
+  List pipeline executions for a tenant via API.
 
   ## Options
-    - `:routing_rule_id` - Filter by routing rule (optional)
+    - `:pipeline_id` - Filter by pipeline (optional)
     - `:limit` - Max results (optional, default 100)
 
   Returns `{:ok, executions_list}` or `{:error, reason}`.
   """
-  def list_rule_executions(tenant_id, opts \\ []) do
+  def list_pipeline_executions(tenant_id, opts \\ []) do
     params = ["tenant_id=#{tenant_id}"]
 
     params =
-      if opts[:routing_rule_id],
-        do: params ++ ["routing_rule_id=#{opts[:routing_rule_id]}"],
+      if opts[:pipeline_id],
+        do: params ++ ["pipeline_id=#{opts[:pipeline_id]}"],
         else: params
 
     params = if opts[:limit], do: params ++ ["limit=#{opts[:limit]}"], else: params
@@ -2848,7 +2922,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
         do: params ++ ["since_seconds=#{opts[:since_seconds]}"],
         else: params
 
-    path = "/rule-executions?#{Enum.join(params, "&")}"
+    path = "/pipeline-executions?#{Enum.join(params, "&")}"
 
     case test_api_get(path) do
       {:ok, %{"executions" => executions}} -> {:ok, executions}

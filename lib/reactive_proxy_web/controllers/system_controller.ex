@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.SystemController do
   plug AuthorizeApiTenant,
        [role: :tenant_admin, param: "tenant_id", envelope: @envelope]
        when action in [
-              :invalidate_routing_rules_cache,
+              :invalidate_pipelines_cache,
               :invalidate_tests_cache,
               :invalidate_all_caches,
               :invalidate_settings_cache,
@@ -243,48 +243,47 @@ defmodule ReactiveProxyWeb.SystemController do
   end
 
   @doc """
-  Invalidate the routing rules cache for a tenant.
+  Invalidate the pipelines cache for a tenant.
 
-  POST /api/system/invalidate-routing-rules-cache
+  POST /api/system/invalidate-pipelines-cache
   Body: {"tenant_id": "uuid"}
 
   This endpoint is used by system tests to force cache invalidation
   across BEAM process boundaries.
   """
-  def invalidate_routing_rules_cache(conn, %{"tenant_id" => tenant_id}) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
-    alias ReactiveProxy.RoutingRules.RuleEvaluator
-    alias ReactiveProxy.RoutingRules.Runtime
+  def invalidate_pipelines_cache(conn, %{"tenant_id" => tenant_id}) do
+    alias ReactiveProxy.Pipelines
+    alias ReactiveProxy.Pipelines.Runtime
 
-    # Clear all routing rules caches for this tenant
-    RoutingRuleEngine.clear_cache(tenant_id)
+    # Clear all pipelines caches for this tenant
+    Pipelines.Engine.clear_cache(tenant_id)
 
-    # Also clear the host rules cache and eval mode cache
-    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    # Also clear the host pipelines cache and eval mode cache
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
 
-    # Unload compiled rules module to force use of interpreted rules
-    # This is critical for system tests that create rules dynamically
+    # Unload compiled pipelines module to force use of interpreted pipelines
+    # This is critical for system tests that create pipelines dynamically
     Runtime.unload_module(tenant_id)
 
     # Clear from ETS cache directly
     try do
-      :ets.delete(:routing_rules_cache, {tenant_id, :rules})
-      :ets.delete(:routing_rules_cache, tenant_id)
+      :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+      :ets.delete(:pipelines_cache, tenant_id)
 
-      # Clear host rules cache entries for this tenant
+      # Clear host pipelines cache entries for this tenant
       match_spec = [
-        {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+        {{{:"$1", :host_has_pipelines, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
       ]
 
-      :ets.select_delete(:routing_rules_cache, match_spec)
+      :ets.select_delete(:pipelines_cache, match_spec)
     rescue
       ArgumentError -> :ok
     end
 
-    Logger.info("[SystemController] Invalidated routing rules cache for tenant #{tenant_id}")
+    Logger.info("[SystemController] Invalidated pipelines cache for tenant #{tenant_id}")
 
-    json(conn, %{status: "ok", message: "Routing rules cache invalidated", tenant_id: tenant_id})
+    json(conn, %{status: "ok", message: "Pipelines cache invalidated", tenant_id: tenant_id})
   end
 
   @doc """
@@ -327,7 +326,7 @@ defmodule ReactiveProxyWeb.SystemController do
   POST /api/system/invalidate-all-caches
   Body: {"tenant_id": "uuid"}
 
-  Convenience endpoint to invalidate routing rules, tests, and settings caches.
+  Convenience endpoint to invalidate pipelines, tests, and settings caches.
 
   Every step names the tenant. This used to end in `SettingsCache.refresh/0`,
   which reloads *every* tenant's settings from the database — an
@@ -344,8 +343,8 @@ defmodule ReactiveProxyWeb.SystemController do
   ignored hosts, `:record_all`) until the periodic refresh.
   """
   def invalidate_all_caches(conn, %{"tenant_id" => tenant_id}) do
-    # Invalidate routing rules cache
-    invalidate_routing_rules_cache_internal(tenant_id)
+    # Invalidate pipelines cache
+    invalidate_pipelines_cache_internal(tenant_id)
 
     # Invalidate tests cache
     invalidate_tests_cache_internal(tenant_id)
@@ -455,29 +454,28 @@ defmodule ReactiveProxyWeb.SystemController do
     json(conn, %{status: "ok", stats: stats})
   end
 
-  # Internal helper for routing rules cache invalidation
-  defp invalidate_routing_rules_cache_internal(tenant_id) do
-    alias ReactiveProxy.Proxy.RoutingRuleEngine
-    alias ReactiveProxy.RoutingRules.RuleEvaluator
-    alias ReactiveProxy.RoutingRules.Runtime
+  # Internal helper for pipelines cache invalidation
+  defp invalidate_pipelines_cache_internal(tenant_id) do
+    alias ReactiveProxy.Pipelines
+    alias ReactiveProxy.Pipelines.Runtime
 
-    RoutingRuleEngine.clear_cache(tenant_id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant_id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant_id)
+    Pipelines.Engine.clear_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
 
-    # Unload compiled rules module to force use of interpreted rules
-    # This is critical for system tests that create rules dynamically
+    # Unload compiled pipelines module to force use of interpreted pipelines
+    # This is critical for system tests that create pipelines dynamically
     Runtime.unload_module(tenant_id)
 
     try do
-      :ets.delete(:routing_rules_cache, {tenant_id, :rules})
-      :ets.delete(:routing_rules_cache, tenant_id)
+      :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+      :ets.delete(:pipelines_cache, tenant_id)
 
       match_spec = [
-        {{{:"$1", :host_has_rules, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+        {{{:"$1", :host_has_pipelines, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
       ]
 
-      :ets.select_delete(:routing_rules_cache, match_spec)
+      :ets.select_delete(:pipelines_cache, match_spec)
     rescue
       ArgumentError -> :ok
     end
@@ -593,7 +591,7 @@ defmodule ReactiveProxyWeb.SystemController do
       "inbound_body_min_rate_bytes_per_sec",
       "http_exchanges_retention",
       "websocket_sessions_retention",
-      "rule_executions_retention",
+      "pipeline_executions_retention",
       "compiled_versions_to_keep",
       "http1_pool_timeout_ms",
       "http1_idle_timeout_ms",

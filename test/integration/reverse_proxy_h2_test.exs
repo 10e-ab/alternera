@@ -27,12 +27,12 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
   @moduletag timeout: 120_000
 
   import Bitwise
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.ConnectionTracker
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.H2FrameRouter
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
   alias ReactiveProxy.ReverseProxyTestHelpers, as: RP
@@ -279,7 +279,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       rule_target = start_h1_upstream("rule-target-body")
       on_exit(fn -> :gen_tcp.close(rule_target.listener) end)
 
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "h2 site -> another loopback port",
         host_pattern: ctx.host_a,
@@ -292,7 +292,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
         ]
       })
 
-      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
       %{rule_target: rule_target}
     end
 
@@ -333,7 +333,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
   # rule having moved the dial.
   describe "a rule that does not rewrite the target" do
     setup ctx do
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "h2 site, header only",
         host_pattern: ctx.host_a,
@@ -344,7 +344,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
         ]
       })
 
-      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
       :ok
     end
 

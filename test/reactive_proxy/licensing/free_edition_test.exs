@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Licensing.FreeEditionTest do
     free_edition()
     refute Licensing.pro?()
     assert %{state: :none, license: nil} = Licensing.status()
-    refute Licensing.feature_enabled?(:compiled_rules)
+    refute Licensing.feature_enabled?(:compiled_pipelines)
     refute Licensing.feature_enabled?(:multi_user)
   end
 
@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Licensing.FreeEditionTest do
     refute Licensing.pro?()
     assert Licensing.license() == nil
     assert %{state: :none, license: nil, days_left: nil} = Licensing.status()
-    refute Licensing.feature_enabled?(:compiled_rules)
+    refute Licensing.feature_enabled?(:compiled_pipelines)
 
     # A subset key grants nothing there either.
     capture_log(fn -> Licensing.activate(token(priv, %{features: ["variables"]})) end)

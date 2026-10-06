@@ -315,15 +315,108 @@ defmodule ReactiveProxy.DataMasker do
   def mask_url_query(url, :unmasked), do: url
 
   def mask_url_query(url, tenant_id) when is_binary(url) do
-    case Settings.get_mask_query_params(tenant_id) do
-      [] -> url
-      names -> mask_url_query_with(url, MapSet.new(names, &String.downcase/1))
-    end
+    replace_query_values(url, Settings.get_mask_query_params(tenant_id), @mask_value)
   end
 
   def mask_url_query(url, _tenant_id), do: url
 
-  defp mask_url_query_with(url, names) do
+  @doc """
+  `url` with the value of every query param in `names` replaced by
+  `replacement`, by the rule `mask_url_query/2` applies: names compared
+  percent-decoded and case-insensitively, order, the rest of the encoding
+  and any `#fragment` kept. `ReactiveProxy.DataRedactor.redact_url_query/2`
+  shares it.
+  """
+  @spec replace_query_values(term(), [String.t()], String.t()) :: term()
+  def replace_query_values(url, [_ | _] = names, replacement) when is_binary(url),
+    do: replace_url_query_with(url, MapSet.new(names, &String.downcase/1), replacement)
+
+  def replace_query_values(url, _names, _replacement), do: url
+
+  @doc """
+  What a viewer is shown of a header map that a recording stores: redacted
+  as the tenant's recording redacts it (`ReactiveProxy.DataRedactor`, by
+  `tenant_id`), then masked under `scope`.
+
+  For a value read from storage the redaction changes nothing (it was
+  redacted on the way in); it matters for a value the proxy computed and
+  did not store, such as the request after a pipeline in the editor's
+  preview, so that it is shown as the recording would have kept it. The
+  redaction applies whatever the scope: an `:unmasked` viewer never sees a
+  value the tenant redacts.
+  """
+  @spec shown_headers(term(), String.t() | nil, scope()) :: term()
+  def shown_headers(headers, tenant_id, scope) when is_map(headers) do
+    headers
+    |> ReactiveProxy.DataRedactor.redact_headers(tenant_id)
+    |> mask_headers(scope)
+  end
+
+  def shown_headers(headers, _tenant_id, _scope), do: headers
+
+  @doc "A query-param map as `shown_headers/3` shows headers."
+  @spec shown_query_params(term(), String.t() | nil, scope()) :: term()
+  def shown_query_params(params, tenant_id, scope) when is_map(params) do
+    params
+    |> ReactiveProxy.DataRedactor.redact_query_params(tenant_id)
+    |> mask_query_params(scope)
+  end
+
+  def shown_query_params(params, _tenant_id, _scope), do: params
+
+  @doc """
+  A URL as `shown_headers/3` shows headers: the values of the query params
+  the tenant redacts, then of those it masks, replaced in place.
+  """
+  @spec shown_url(term(), String.t() | nil, scope()) :: term()
+  def shown_url(url, tenant_id, scope) when is_binary(url) do
+    url
+    |> ReactiveProxy.DataRedactor.redact_url_query(tenant_id)
+    |> mask_url_query(scope)
+  end
+
+  def shown_url(url, _tenant_id, _scope), do: url
+
+  @doc """
+  A body as `shown_headers/3` shows headers, by the tenant's body patterns.
+  Bytes that are not UTF-8 are not text a pattern applies to and come back
+  as they are, as anything that is not a binary does.
+  """
+  @spec shown_body(term(), String.t() | nil, scope()) :: term()
+  def shown_body(body, tenant_id, scope) when is_binary(body) do
+    if String.valid?(body) do
+      body
+      |> ReactiveProxy.DataRedactor.redact_body(tenant_id)
+      |> mask_body(scope)
+    else
+      body
+    end
+  end
+
+  def shown_body(body, _tenant_id, _scope), do: body
+
+  @doc """
+  The keys present in both maps whose values differ, as given: what a
+  before/after view needs to keep a change visible once both sides are
+  shown masked (`shown_headers/3`), where a changed value and the one it
+  replaced both read as the mask token.
+
+  ## Examples
+
+      iex> ReactiveProxy.DataMasker.changed_keys(%{"a" => "1", "b" => "2", "c" => "3"}, %{"a" => "1", "b" => "x", "d" => "4"})
+      ["b"]
+  """
+  @spec changed_keys(term(), term()) :: [term()]
+  def changed_keys(before, after_map) when is_map(before) and is_map(after_map) do
+    for {key, value} <- before,
+        Map.has_key?(after_map, key),
+        Map.fetch!(after_map, key) != value,
+        do: key
+  end
+
+  def changed_keys(_before, _after_map), do: []
+
+  defp replace_url_query_with(url, names, replacement) do
     case :binary.split(url, "?") do
       [base, rest] ->
         {query, fragment} =
@@ -335,7 +428,7 @@ defmodule ReactiveProxy.DataMasker do
         masked =
           query
           |> String.split("&")
-          |> Enum.map_join("&", &mask_query_pair(&1, names))
+          |> Enum.map_join("&", &replace_query_pair(&1, names, replacement))
 
         base <> "?" <> masked <> fragment
 
@@ -344,10 +437,10 @@ defmodule ReactiveProxy.DataMasker do
     end
   end
 
-  defp mask_query_pair(pair, names) do
+  defp replace_query_pair(pair, names, replacement) do
     case :binary.split(pair, "=") do
       [name, _value] ->
-        if masked_param_name?(name, names), do: name <> "=" <> @mask_value, else: pair
+        if masked_param_name?(name, names), do: name <> "=" <> replacement, else: pair
 
       [_name_only] ->
         pair

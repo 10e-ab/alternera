@@ -20,9 +20,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H2HolderCodec
   alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
   alias ReactiveProxy.TrafficRepo
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
 
     # One rule per host, each leaving its mark on the request it matched.
     for {host, mark} <- [{@named, "x-rule-for-named"}, {"127.0.0.1", "x-rule-for-target"}] do
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: tenant.id,
         name: "marks #{host}",
         host_pattern: host,
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecEffectiveTargetTest do
       })
     end
 
-    RoutingRuleEngine.clear_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
 
     %{tenant: tenant, port: start_bandit(__MODULE__.MarksPlug)}
   end

@@ -1,0 +1,503 @@
+defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
+  @moduledoc """
+  The pipeline editor's preview of a pipeline against a recorded exchange:
+  the pipeline's linked exchange (`source_exchange_id`) or its last match,
+  as `selector/1` (the editor's "Preview against" control) names.
+
+  `load_exchange/3` reads the exchange raw, once per editor session;
+  Once the linked exchange is no longer stored, the editor runs the preview
+  against the pipeline's copy of it (`linked_exchange_snapshot`, made an
+  exchange-shaped map by `Testing.ExchangeSnapshot.as_exchange/2`) and
+  hands its time to `selector/1` and `panel/1` as `copy_at`: the selector
+  then reads "Linked exchange · copy from <time>" and the panel says so in
+  place of its View Exchange link, which would lead nowhere.
+  `run/4` runs `ReactiveProxy.Pipelines.Preview` on the pipeline as the
+  editor holds it (saved or not) against it and, once it has run on the
+  real values, prepares the result for display with the shared masking code
+  (`Preview.mask/2`): the URL's query, the headers and the bodies of both
+  sides, before and after, redacted as the tenant's recording stores them
+  and masked under the viewer's scope (`MaskingAccess.scope/2`: the
+  tenant's lists, or none for a viewer who may see unmasked values, as on
+  the tests pages). A masked value a step replaced still reads as changed.
+  Nothing is sent or written, which is why a member who may only read the
+  pipeline can run it too.
+
+  `panel/1` renders the header (exchange, View Exchange link, Refresh
+  button, which reads the exchange again) and, once run, the result: the match with each condition, the
+  request and response before and after with a per-header diff, the
+  directives Configuration steps would set, each step's outcome and each
+  body as the staleness review's line diff (`DiffComponents.colorized_diff/1`
+  over `ResponseDiffer.diff_bodies/3`), the full bodies behind a toggle,
+  formatted and coloured by `ReactiveDetailsView.body_display/1`. The
+  diffs and the body views are `Components.BeforeAfterComponents`, shared
+  with the Pipeline Executions modal's Changes view.
+  """
+  use Phoenix.Component
+
+  require Logger
+
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+
+  alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxyWeb.Components.BeforeAfterComponents
+  alias ReactiveProxyWeb.Components.PipelineExecutionComponents
+  alias ReactiveProxyWeb.PipelinesLive.LastMatch
+
+  @type state :: nil | {:ok, map()} | :gone | :error
+
+  @typedoc "The exchange a preview runs against, as `load_exchange/3` answers."
+  @type exchange_state :: {:ok, struct()} | :gone | :error
+
+  @doc """
+  Reads exchange `exchange_id` raw, as `user` in `tenant_id`. Answers
+  `{:ok, exchange}`, `:gone` when the exchange is no longer stored, or
+  `:error` when it could not be read. The editor reads it once per session
+  and hands it to every `run/4`; the values it holds are masked at run
+  time, never stored masked.
+  """
+  @spec load_exchange(String.t(), term(), String.t()) :: exchange_state()
+  def load_exchange(exchange_id, user, tenant_id) do
+    case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        if not_found?(error) do
+          Logger.info("Pipeline preview: exchange #{exchange_id} is no longer stored")
+          :gone
+        else
+          Logger.error(
+            "Pipeline preview: failed to read exchange #{exchange_id}: #{inspect(error)}"
+          )
+
+          :error
+        end
+    end
+  end
+
+  @doc """
+  Previews `pipeline` (the map `Preview.run/3` takes) against the exchange
+  `load_exchange/3` answered, masked for `user` in `tenant_id`. Answers
+  `{:ok, result}` with the masked result plus the `:host_pattern` it ran
+  with, `:error` when the preview failed, and passes `:gone` and `:error`
+  from the load through.
+  """
+  @spec run(map(), exchange_state(), term(), String.t()) :: state()
+  def run(pipeline, {:ok, exchange}, user, tenant_id),
+    do: preview(pipeline, exchange, user, tenant_id)
+
+  def run(_pipeline, state, _user, _tenant_id) when state in [:gone, :error], do: state
+
+  # A preview that raises must not take the editor, and its unsaved work,
+  # down with it.
+  defp preview(pipeline, exchange, user, tenant_id) do
+    result =
+      pipeline
+      |> Preview.run(exchange)
+      |> Preview.mask(MaskingAccess.scope(user, tenant_id))
+
+    {:ok, Map.put(result, :host_pattern, Map.get(pipeline, :host_pattern))}
+  rescue
+    error ->
+      Logger.error(
+        "Pipeline preview failed for exchange #{exchange.id}: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :error
+  end
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(_error), do: false
+
+  @doc """
+  "Preview against": one segment per exchange the preview can run against,
+  `%{kind: :source | :last, exchange_id: id, at: DateTime.t() | nil}`, the
+  linked exchange with its time in the viewer's timezone, the last match
+  with how long ago it ran (the full time as its tooltip). A click sends
+  `set_preview_source` with `source` ("source" or "last") to `target`.
+  """
+  attr :options, :list, required: true
+  attr :selected, :atom, default: nil
+
+  attr :copy_at, :any,
+    default: nil,
+    doc: "when the preview runs against the copy of the linked exchange, its time"
+
+  attr :current_user, :any, required: true
+  attr :target, :any, required: true
+
+  def selector(assigns) do
+    ~H"""
+    <div
+      :if={@options != []}
+      id="pipeline-preview-selector"
+      class="flex flex-wrap items-center gap-2 text-xs"
+    >
+      <span class="font-medium text-gray-700 dark:text-gray-300">Preview against:</span>
+      <div
+        role="group"
+        aria-label="Preview against"
+        class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden"
+      >
+        <button
+          :for={option <- @options}
+          type="button"
+          id={"pipeline-preview-option-#{option.kind}"}
+          phx-click="set_preview_source"
+          phx-value-source={option.kind}
+          phx-target={@target}
+          aria-pressed={to_string(option.kind == @selected)}
+          data-exchange-id={option.exchange_id}
+          title={option.at && LastMatch.absolute_time(option.at, @current_user)}
+          class={[
+            "px-2 py-1 font-medium transition-colors border-gray-300 dark:border-gray-600 [&:not(:first-child)]:border-l",
+            if(option.kind == @selected,
+              do: "bg-blue-600 text-white",
+              else:
+                "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+            )
+          ]}
+        >
+          {option_label(option, @copy_at, @current_user)}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp option_label(%{kind: :source}, %DateTime{} = copy_at, user),
+    do: "Linked exchange · copy from #{LastMatch.absolute_time(copy_at, user)}"
+
+  defp option_label(%{kind: :source, at: nil}, _copy_at, _user), do: "Linked exchange"
+
+  defp option_label(%{kind: :source, at: at}, _copy_at, user),
+    do: "Linked exchange · #{LastMatch.absolute_time(at, user)}"
+
+  defp option_label(%{kind: :last, at: at}, _copy_at, _user),
+    do: "Last match · #{LastMatch.relative_time(at)}"
+
+  @doc "The preview panel."
+  attr :exchange_id, :string, required: true
+  attr :preview, :any, required: true, doc: "`t:state/0`"
+
+  attr :copy_at, :any,
+    default: nil,
+    doc: "when the preview runs against the copy of the linked exchange, its time"
+
+  attr :current_user, :any, default: nil
+
+  attr :descriptions, :map,
+    default: %{},
+    doc: "step id => the step's description, shown under the step in the step lists"
+
+  attr :target, :any, required: true
+
+  def panel(assigns) do
+    ~H"""
+    <section
+      id="pipeline-preview"
+      class="p-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            Preview against the recorded exchange
+          </h4>
+          <p
+            :if={match?({:ok, _}, @preview)}
+            id="pipeline-preview-exchange"
+            class="mt-1 text-xs font-mono text-gray-600 dark:text-gray-300 break-all"
+          >
+            {elem(@preview, 1).request.before.method} {elem(@preview, 1).request.before.url}
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.link
+            :if={is_nil(@copy_at)}
+            id="pipeline-preview-view-exchange"
+            navigate={"/search?exchange_id=#{@exchange_id}"}
+            class="inline-flex items-center px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+          >
+            <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
+          </.link>
+          <button
+            type="button"
+            id="pipeline-preview-run"
+            phx-click="run_preview"
+            phx-target={@target}
+            title="Read the exchange again and re-run the preview"
+            class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+          >
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+          </button>
+        </div>
+      </div>
+
+      <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored.
+      </p>
+
+      <p
+        :if={@copy_at}
+        id="pipeline-preview-copy"
+        class="mt-2 text-xs text-gray-600 dark:text-gray-300"
+      >
+        The linked exchange is no longer stored; this runs against the copy the pipeline kept of it on {LastMatch.absolute_time(
+          @copy_at,
+          @current_user
+        )}.
+      </p>
+
+      <p
+        :if={@preview == :gone}
+        id="pipeline-preview-gone"
+        class="mt-3 text-sm text-gray-600 dark:text-gray-300"
+      >
+        This exchange is no longer stored.
+      </p>
+
+      <p
+        :if={@preview == :error}
+        id="pipeline-preview-error"
+        role="alert"
+        class="mt-3 text-sm text-red-600 dark:text-red-400"
+      >
+        Could not read the exchange.
+      </p>
+
+      <.result
+        :if={match?({:ok, _}, @preview)}
+        result={elem(@preview, 1)}
+        descriptions={@descriptions}
+      />
+    </section>
+    """
+  end
+
+  attr :result, :map, required: true
+  attr :descriptions, :map, default: %{}
+
+  defp result(assigns) do
+    ~H"""
+    <div id="pipeline-preview-result" class="mt-3 space-y-4">
+      <.match match={@result.match} host_pattern={@result.host_pattern} />
+
+      <div id="pipeline-preview-request" class="space-y-2">
+        <h5 class={heading_class()}>Request</h5>
+        <BeforeAfterComponents.line_diff
+          id="pipeline-preview-request-method"
+          label="Method"
+          old={@result.request.before.method}
+          new={@result.request.after.method}
+          changed={changed(@result.request, :method)}
+        />
+        <BeforeAfterComponents.line_diff
+          id="pipeline-preview-request-url"
+          label="URL"
+          old={@result.request.before.url}
+          new={@result.request.after.url}
+          changed={changed(@result.request, :url)}
+        />
+        <BeforeAfterComponents.header_diff
+          id="pipeline-preview-request-headers"
+          old={@result.request.before.headers}
+          new={@result.request.after.headers}
+          changed={changed(@result.request, :headers) || []}
+        />
+      </div>
+
+      <div
+        :if={map_size(@result.directives) > 0}
+        id="pipeline-preview-directives"
+        class="space-y-1"
+      >
+        <h5 class={heading_class()}>Directives</h5>
+        <ul class="text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
+          <li
+            :for={{key, value} <- Enum.sort_by(@result.directives, &to_string(elem(&1, 0)))}
+            data-directive={key}
+          >
+            {key} {format_value(value)}
+          </li>
+        </ul>
+      </div>
+
+      <div :if={@result.request_outcomes != []} class="space-y-1">
+        <h5 class={heading_class()}>Request steps</h5>
+        <PipelineExecutionComponents.step_outcomes
+          id="pipeline-preview-request-steps"
+          steps={@result.request_outcomes}
+          descriptions={@descriptions}
+        />
+      </div>
+
+      <div id="pipeline-preview-response" class="space-y-2">
+        <h5 class={heading_class()}>Response</h5>
+        <%= if @result.response do %>
+          <BeforeAfterComponents.line_diff
+            id="pipeline-preview-response-status"
+            label="Status"
+            old={@result.response.before.status}
+            new={@result.response.after.status}
+            changed={changed(@result.response, :status)}
+          />
+          <BeforeAfterComponents.header_diff
+            id="pipeline-preview-response-headers"
+            old={@result.response.before.headers}
+            new={@result.response.after.headers}
+            changed={changed(@result.response, :headers) || []}
+          />
+          <PipelineExecutionComponents.step_outcomes
+            :if={@result.response.outcomes != []}
+            id="pipeline-preview-response-steps"
+            steps={@result.response.outcomes}
+            descriptions={@descriptions}
+          />
+        <% else %>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            The exchange has no recorded response.
+          </p>
+        <% end %>
+      </div>
+
+      <.body_preview
+        id="pipeline-preview-body-request"
+        side={:request}
+        label="Request body"
+        body={@result.bodies.request}
+        descriptions={@descriptions}
+      />
+      <.body_preview
+        id="pipeline-preview-body-response"
+        side={:response}
+        label="Response body"
+        body={@result.bodies.response}
+        descriptions={@descriptions}
+      />
+    </div>
+    """
+  end
+
+  attr :match, :map, required: true
+  attr :host_pattern, :string, default: nil
+
+  defp match(assigns) do
+    ~H"""
+    <div
+      id="pipeline-preview-match"
+      data-matched={to_string(@match.matched?)}
+      class="space-y-1"
+    >
+      <div class="flex items-center gap-2">
+        <h5 class={heading_class()}>Match</h5>
+        <span class={[
+          "px-1.5 py-0.5 rounded text-xs font-medium",
+          if(@match.matched?,
+            do: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
+            else: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+          )
+        ]}>
+          {if @match.matched?, do: "matched", else: "not matched"}
+        </span>
+      </div>
+      <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-0.5">
+        <li id="pipeline-preview-host" data-holds={to_string(@match.host?)} class="flex gap-1">
+          <.holds holds?={@match.host?} />
+          <span>host pattern <code class="font-mono">{@host_pattern}</code></span>
+        </li>
+        <li
+          :for={{entry, index} <- Enum.with_index(@match.conditions)}
+          id={"pipeline-preview-condition-#{index}"}
+          data-holds={to_string(entry.holds?)}
+          class="flex gap-1"
+        >
+          <.holds holds?={entry.holds?} />
+          <span class="font-mono break-all">{condition_label(entry.condition)}</span>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  attr :holds?, :boolean, required: true
+
+  defp holds(assigns) do
+    ~H"""
+    <.icon
+      :if={@holds?}
+      name="hero-check-circle"
+      class="w-4 h-4 flex-shrink-0 text-green-600 dark:text-green-400"
+    />
+    <.icon
+      :if={not @holds?}
+      name="hero-x-circle"
+      class="w-4 h-4 flex-shrink-0 text-red-600 dark:text-red-400"
+    />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :side, :atom, required: true, values: [:request, :response]
+  attr :label, :string, required: true
+  attr :body, :any, required: true
+  attr :descriptions, :map, default: %{}
+
+  defp body_preview(%{body: nil} = assigns), do: ~H""
+
+  defp body_preview(%{body: {:skipped, _reason}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-1 text-xs">
+      <h5 class={heading_class()}>{@label}</h5>
+      <p class="text-amber-700 dark:text-amber-400">Not previewed: {elem(@body, 1)}.</p>
+    </div>
+    """
+  end
+
+  defp body_preview(%{body: %{before: _, after: _}} = assigns) do
+    ~H"""
+    <BeforeAfterComponents.body_change id={@id} side={@side} label={@label} body={@body}>
+      <PipelineExecutionComponents.step_outcomes
+        :if={Map.get(@body, :outcomes, []) != []}
+        id={"#{@id}-steps"}
+        steps={@body.outcomes}
+        descriptions={@descriptions}
+      />
+    </BeforeAfterComponents.body_change>
+    """
+  end
+
+  defp body_preview(assigns), do: ~H""
+
+  @doc false
+  # Every header of either side, with what the steps did to it.
+  defdelegate header_rows(before, after_headers), to: BeforeAfterComponents
+
+  defp heading_class, do: BeforeAfterComponents.heading_class()
+
+  # What `Preview.run/3` judged changed on the raw values, before masking;
+  # nil (the components then compare what they show) for a result without it.
+  defp changed(%{changed: %{} = changed}, key), do: Map.get(changed, key)
+  defp changed(_side, _key), do: nil
+
+  # One condition as a line: its type, operator and what it compares.
+  defp condition_label(condition) when is_map(condition) do
+    [
+      condition["type"],
+      condition["operator"],
+      condition["json_path"] || condition["xpath"],
+      condition["pattern"],
+      condition["value"],
+      condition["expected_value"]
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.map_join(" ", &format_value/1)
+  end
+
+  defp condition_label(condition), do: format_value(condition)
+
+  defp format_value(value), do: BeforeAfterComponents.format_value(value)
+end

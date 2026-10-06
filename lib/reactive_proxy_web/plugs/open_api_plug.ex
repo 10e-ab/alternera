@@ -10,7 +10,7 @@ defmodule ReactiveProxyWeb.OpenApiPlug do
   @cache_key {__MODULE__, :spec}
 
   @domains [
-    ReactiveProxy.RoutingRules,
+    ReactiveProxy.Pipelines,
     ReactiveProxy.Proxy,
     ReactiveProxy.Testing,
     ReactiveProxy.Accounts,

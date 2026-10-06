@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -67,22 +68,24 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   @impl true
-  # The Applied Rules tab moved to the Routing Rules page (Executions tab) -
+  # The Applied Rules tab moved to the Pipelines page (Executions tab) -
   # redirect old deep links there, carrying over the rules_* filter params
-  def handle_params(%{"monitor_tab" => "applied_rules"} = params, _uri, socket) do
+  def handle_params(%{"monitor_tab" => "applied_pipelines"} = params, _uri, socket) do
     exec_params =
       params
-      |> Map.take(~w(rules_rule_name rules_host rules_exchange_id rules_status rules_path
-           time_range tenant_id))
+      |> Map.take(
+        ~w(pipelines_pipeline_name pipelines_host pipelines_exchange_id pipelines_status pipelines_path
+           time_range tenant_id)
+      )
       |> Map.merge(%{
-        "rules_tab" => "executions",
-        "rules_date_from" => params["date_from"],
-        "rules_date_to" => params["date_to"]
+        "pipelines_tab" => "executions",
+        "pipelines_date_from" => params["date_from"],
+        "pipelines_date_to" => params["date_to"]
       })
       |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
       |> Map.new()
 
-    {:noreply, push_navigate(socket, to: "/routing-rules?" <> URI.encode_query(exec_params))}
+    {:noreply, push_navigate(socket, to: "/pipelines?" <> URI.encode_query(exec_params))}
   end
 
   def handle_params(params, _uri, socket) do
@@ -1305,8 +1308,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket
   end
 
-  defp process_stream_batch_by_type(socket, :rule_executions, _batch) do
-    # Rule executions are shown on the Routing Rules page (Executions tab).
+  defp process_stream_batch_by_type(socket, :pipeline_executions, _batch) do
+    # Pipeline executions are shown on the Pipelines page (Executions tab).
     # The monitor still subscribes to the shared tenant stream list but never
     # activates this stream, so any stray batch is ignored.
     socket
@@ -1554,6 +1557,12 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       :can_create_test,
       TestWriteAccess.granted?(TestWriteAccess.check(current_user, tenant_settings.tenant_id))
     )
+    |> assign(
+      :can_create_pipeline,
+      PipelineWriteAccess.granted?(
+        PipelineWriteAccess.check(current_user, tenant_settings.tenant_id)
+      )
+    )
     |> assign(:mask_headers, tenant_settings.mask_headers)
     |> assign(:mask_query_params, tenant_settings.mask_query_params)
   end
@@ -1756,7 +1765,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Note: apply_error_filters_update removed - SSLErrorsTab now handles its own filters
   # Note: apply_rules_filters_update removed - Applied Rules moved to the
-  # Routing Rules page (Executions tab)
+  # Pipelines page (Executions tab)
 
   defp apply_ws_session_filters_update(socket, params) do
     ws_session_filters = %{
@@ -1867,6 +1876,10 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
               |> assign(
                 :can_create_test,
                 TestWriteAccess.granted?(TestWriteAccess.check(user, tenant.id))
+              )
+              |> assign(
+                :can_create_pipeline,
+                PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant.id))
               )
 
             # Subscribe to new tenant's streams if connected

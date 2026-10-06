@@ -155,7 +155,7 @@ installation, and a disabled sole admin must not be a permanent lockout.
 
 ## Tenants [pro]
 
-A tenant owns its own traffic, rules, tests, members and settings; traffic
+A tenant owns its own traffic, pipelines, tests, members and settings; traffic
 recorded in one tenant is invisible from another. The seeds create one
 tenant, **Default Organization**, with the bootstrap admin as its tenant
 admin. Working in more than one tenant needs the `multi_tenant` feature:
@@ -233,10 +233,10 @@ apply in the UI, the MCP `delete_tenant` tool and the JSON:API. The
 tenant must be disabled, must have no other members, and must hold none
 of the content and credentials people authored — the error names each
 kind still present, with a count, as "Tenant cannot be deleted: it is
-still enabled (disable it first); 3 environments, 1 routing rule remain
+still enabled (disable it first); 3 environments, 1 pipeline remain
 — remove them first":
 
-- environments, variables, tests, rules, saved searches,
+- environments, variables, tests, pipelines, saved searches,
   auth profiles, API keys (including keys whose default tenant is this
   one)
 - every certificate kind: tenant CA, server, upstream CA, upstream client,
@@ -252,7 +252,7 @@ for the role it always needed. Their
 licence. What goes with the tenant when it is deleted:
 its proxy users and their IP addresses, memberships, all recorded traffic
 (its partitions are dropped), version history, notifications, rate-limit
-state, compiled rule modules, stored body files and
+state, compiled pipeline modules, stored body files and
 leftover SSL files on disk, and pending background jobs. User accounts are
 never touched.
 

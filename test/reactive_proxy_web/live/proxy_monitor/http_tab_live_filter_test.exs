@@ -63,8 +63,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
           requested_at: DateTime.utc_now(),
           responded_at: DateTime.utc_now(),
           direction: :forward,
-          rules_applied: false,
-          applied_rule_ids: []
+          pipelines_applied: false,
+          applied_pipeline_ids: []
         },
         overrides
       )
@@ -221,8 +221,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabLiveFilterTest do
         query_params: %{},
         client_ip: "127.0.0.1",
         client_protocol: "HTTP/1.1",
-        rules_applied: false,
-        applied_rule_ids: [],
+        pipelines_applied: false,
+        applied_pipeline_ids: [],
         direction: :forward
       }
 

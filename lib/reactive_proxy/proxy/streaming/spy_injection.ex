@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   @spec evaluate(map(), [{String.t(), String.t()}], non_neg_integer(), binary()) ::
           {:success | :failure, map()}
   def evaluate(spy_info, resp_headers_list, response_time_us, body_bin) do
-    request = Map.get(spy_info, :rule_request) || %{}
+    request = Map.get(spy_info, :pipeline_request) || %{}
     tenant_id = Map.get(spy_info, :tenant_id)
     body_bin = decode_body_for_eval(body_bin, resp_headers_list, tenant_id)
     response = build_response_for_spy(resp_headers_list, response_time_us, body_bin)
@@ -165,6 +165,23 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
             <<>>
         end
     end
+  end
+
+  @doc """
+  The response headers a spy evaluates when a pipeline rewrote the body:
+  the upstream's framing (`Content-Length`, `Transfer-Encoding`) replaced by
+  the `content-length` of the rewritten body, which is how every codec
+  frames a rewritten body to the client. Pipelines' response steps run
+  before the spy, so the spy sees the response the client receives.
+  """
+  @spec with_content_length([{String.t(), String.t()}], non_neg_integer()) ::
+          [{String.t(), String.t()}]
+  def with_content_length(headers, length) do
+    headers
+    |> Enum.reject(fn {k, _} ->
+      String.downcase(to_string(k)) in ["content-length", "transfer-encoding"]
+    end)
+    |> Kernel.++([{"content-length", Integer.to_string(length)}])
   end
 
   @doc """
@@ -507,7 +524,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SpyInjection do
   # very thing that was malformed: anything that is not a map carries no mark.
   defp carries_credentials?(%{} = spy_info) do
     Map.get(spy_info, :redact_credentials) == true or
-      ExecutionRedaction.carries_credentials?(Map.get(spy_info, :rule_request))
+      ExecutionRedaction.carries_credentials?(Map.get(spy_info, :pipeline_request))
   end
 
   defp carries_credentials?(_spy_info), do: false

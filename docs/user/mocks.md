@@ -52,7 +52,7 @@ Normal 51–150, Low above 150) and **Type** (Mocks or Spies). The table
 shows **Name / Description**, **Type**, **Priority**, **Executions** (how
 often the test matched) and **Status**, which toggles the test when
 clicked. The **Tree** view groups tests by label keys, as the
-[rules list](writing-rules.md#the-rules-list) does.
+[pipelines list](pipelines.md#the-pipelines-list) does.
 
 Expanding a row shows the test's **ID**, labels and **Match
 Conditions**, plus any pending update from the
@@ -80,8 +80,11 @@ request: see [Body conditions](tests.md#body-conditions).
 
 Enabled tests are tried in **Priority** order (lowest number first,
 then creation order) and the first match wins. Matching runs after
-[routing rules](writing-rules.md#order-and-versions), so a rule that
-rewrites the host changes what the mock sees. When the tenant has
+[pipelines](pipelines.md#order-and-continue) but against the address the
+client asked for: a pipeline that rewrites the host, path, query or URL
+does not change what the mock sees, so a mock made from a recorded
+exchange still matches. Headers a pipeline adds or changes, other than
+`Host`, are seen. When the tenant has
 compiled tests active, the same conditions are matched by a generated
 module — see [Compiled mocks and spies](#compiled-mocks-and-spies).
 
@@ -117,6 +120,29 @@ fields shape the answer:
 - **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
   answering.
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
+
+### Pipelines and a mock's answer
+
+A mock answers in the upstream's place, and its answer goes through the
+[pipelines'](pipelines.md) response steps as the upstream's would: the
+pipelines that matched the request rewrite, add or remove its response
+headers, and a body step rewrites its body under the same conditions as
+an upstream body —
+[**Allow body transformations**](pipelines.md#body-transformations) on,
+a body within the **Body inspection cap**, not a `206`, an event stream
+or the answer to a `HEAD`. A compressed answer is decompressed, rewritten and
+compressed again, and the client is told the new length. The status and
+the response delay are the mock's.
+
+The exchange shows the mock's own body as the response body and the
+rewritten one beside it, and the headers before the steps, as for an
+upstream answer ([recording](recording.md)); the pipeline execution
+lists what each response step did.
+
+A mock created from an exchange keeps the response as it was before the
+pipelines: the headers before the response steps and the body as the
+upstream sent it. Serving it runs the steps again, so a header a step
+adds is not added twice.
 
 ### Simulating a slow or failing upstream
 
@@ -203,6 +229,13 @@ headers, query and body checks with AND/OR groups, edited in their own
 panel. Assertion values may use `{{NAME}}` variables, which are substituted
 from the test's environment. Creating and editing variables is gated by
 `variables`; a placeholder with no variable behind it is left as written.
+A spy checks the response after the [pipelines'](pipelines.md) response
+steps, as the client receives it: a header or body a pipeline rewrote is
+seen rewritten. For the same reason a response assertion a spy is given
+from its exchange — the **Response Body** value the editor fills in, or
+the body assertion of a spy created with `REACTIVE-PROXY-TEST-CREATE` —
+starts from the body the client got, the rewritten one when a pipeline
+rewrote it.
 
 Use a spy when you want to verify what a client sends to a real upstream
 — that a header is present, that a JSON field has the expected value —
@@ -236,8 +269,8 @@ which of the two a `mock,spy` request creates.
 Matching a request against a tenant's tests normally means walking them and
 evaluating conditions one at a time. Compiling turns them into a generated
 Elixir module instead, so the BEAM's own pattern matcher does the work and a
-hundred tests cost about what one does. It is gated by the `compiled_rules`
-licensing feature, the same one that covers compiled routing rules; without
+hundred tests cost about what one does. It is gated by the `compiled_tests`
+licensing feature (compiled pipelines have their own, `compiled_pipelines`); without
 it the compile controls are not shown and a tenant runs interpreted, which
 is the default and needs no setup. A version that was active when a licence lapsed
 keeps serving. While a mock or spy version is active its row stays, with

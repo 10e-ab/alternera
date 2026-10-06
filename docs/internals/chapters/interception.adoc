@@ -1,27 +1,37 @@
 [[interception]]
-== Interception: rules, mocks, spies and tests
+== Interception: pipelines, mocks, spies and tests
 
 Interception is everything the proxy does to a request other than forward
-it and record it. There are two families. *Routing rules* rewrite requests
-and responses. *Tests* are mocks that answer
-without an upstream, spies that assert on real traffic, and probes that
-generate traffic on a schedule. Both families are evaluated inside the
-codecs, per request, and both can be compiled to BEAM modules for
+it and record it. There are two families. *Pipelines* match a request and
+run an ordered list of plugin steps over it, which rewrite requests and
+responses or change how the request is forwarded. *Tests* are mocks that
+answer without an upstream, spies that assert on real traffic, and probes
+that generate traffic on a schedule. Both families are evaluated inside
+the codecs, per request, and both can be compiled to BEAM modules for
 pattern-matched dispatch instead of a loop over the tenant's definitions.
 
 [cols="1,2"]
 |===
 | Module | Role
 
-| `RoutingRules.RoutingRule`, `RoutingRules.Transformation`
-| The rule resource and its embedded transformations.
+| `Pipelines.Pipeline`, `Pipelines.Step`, `Pipelines.Changes.ValidateSteps`
+| The pipeline resource, the stored form of a step, and step validation on
+  write.
 
-| `Proxy.RoutingRuleEngine`, `RoutingRules.RuleEvaluator`, `Proxy.RoutingRuleMatcher`, `Proxy.RoutingRuleTransformer`
-| Evaluate rules: fast host pre-check, compiled or interpreted matching,
-  transformations.
+| `Plugin`, `Plugins`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`
+| The plugin behaviour, the registry of installed plugins, the three
+  built-in plugins, and the settings Rewrite and Transform share.
 
-| `RoutingRules.RulesCompiler`, `RoutingRules.Runtime`, `RoutingRules.Storage`, `RoutingRules.CompilationSupervisor`
-| Compile rules to a module, store the bytecode, load it, pick a version.
+| `Pipelines.Runner`
+| Runs a matched pipeline's steps; the only caller of plugin phases.
+
+| `Pipelines.Engine`, `Pipelines.Evaluator`, `Pipelines.Matcher`
+| Evaluate pipelines: fast host pre-check, compiled or interpreted
+  matching, execution rows.
+
+| `Pipelines.Compiler`, `Pipelines.Runtime`, `Pipelines.Storage`, `Pipelines.CompilationSupervisor`
+| Compile pipelines to a module, store the bytecode, load it, pick a
+  version.
 
 | `Testing.Test`, `Testing.TestMatcher`, `Testing.ConditionEvaluator`, `Testing.TestExecutor`
 | The test resource, matching, and execution.
@@ -40,44 +50,47 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 === Order of evaluation
 
 The HTTP/1.1 codec fixes the order below and the HTTP/2 codec runs the
-same three stages per stream, rules, then mock and spy matching, then the
+same three stages per stream, pipelines, then mock and spy matching, then the
 response side. Both send an auto-mock CREATE/UPDATE/DELETE request to the
 upstream before matching anything, so the hook sees the real response
 rather than re-recording an existing mock's own answer; the predicate is
 shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
 client's original headers, the same identity the hook keys on. Both match
 on the request head first and read the body before matching only when it
-decides which rules fire or which test matches (<<body-matching>>); H1
+decides which pipelines fire or which test matches (<<body-matching>>); H1
 reads it off the socket before dialling, H2 holds the stream until
-END_STREAM. A body read for the rules is the one the tests are matched
+END_STREAM. A body read for the pipelines is the one the tests are matched
 on, so it is never read twice.
 
 A WebSocket handshake goes through the same stages up to the forward. Any
 client can add the four handshake headers to a plain `GET`, and an
 upstream that does not speak WebSocket answers it as the request it also
 is, so the handshake is a request like any other until an upstream says
-`101`: the rules transform it, a mock that matches answers it and no
+`101`: the pipelines transform it, a mock that matches answers it and no
 upgrade happens, and only a request that no mock answered leaves for
 `WebSocketUpgrade`, at the point where the diagram says "forward"
-(`forward_after_mock_check/2`). On the forward door a rule that rewrites
-the host or the scheme moves the WebSocket dial, through the client-SSRF
-guard like any dial; on a reverse site `WebSocketUpgrade` pins the dial to
-the site's fixed upstream whatever a rule rewrote. The handshake's
-exchange row carries what the rules did, the fields `Recording` copies
-from `rule_meta` on any request, so the rule executions are written when
-the rules ask for them; and a spy the handshake matched is evaluated
-against the answer the client got, the `101` or a declined upgrade's
-status, headers and relayed body, and leaves its test execution
-(`WebSocketUpgrade.put_rule_fields/2`, `put_spy_test_info/6`). What does
-not apply to a WebSocket: response transformations do not run, the spy's
-result headers are not added to the response (a `101` head goes to the
-client as the upstream wrote it), the handoff claims no `StreamBudget`
-slot (the session holds a tenant connection slot for its whole life, and
-the budget is sized for HTTP/2 streams), and `WebSocketRelay` copies
-frames without consulting either family (<<streaming-path>>). The
-upgrade's exchange row records the request as it was dialed, and when the
-upstream declines the upgrade the bytes of its answer that were relayed
-are recorded as the response body (`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
+(`forward_after_mock_check/2`). On the forward door a pipeline that
+rewrites the host or the scheme moves the WebSocket dial, through the
+client-SSRF guard like any dial; on a reverse site `WebSocketUpgrade` pins
+the dial to the site's fixed upstream whatever a pipeline rewrote. The
+handshake's exchange row carries what the pipelines did, the fields
+`Recording` copies from `pipeline_meta` on any request, so the pipeline
+executions are written when the pipelines ask for them; and a spy the
+handshake matched is evaluated against the answer the client got, the
+`101` or a declined upgrade's status, headers and relayed body, and leaves
+its test execution (`WebSocketUpgrade.put_pipeline_fields/2`,
+`put_spy_test_info/6`). What does not apply to a WebSocket: the response
+phase of the pipelines does not run on the upstream's answer (a mock's
+answer to a handshake is an ordinary response and goes through it), the
+spy's result headers are not
+added to the response (a `101` head goes to the client as the upstream
+wrote it), the handoff claims no `StreamBudget` slot (the session holds a
+tenant connection slot for its whole life, and the budget is sized for
+HTTP/2 streams), and `WebSocketRelay` copies frames without consulting
+either family (<<streaming-path>>). The upgrade's exchange row records the
+request as it was dialed, and when the upstream declines the upgrade the
+bytes of its answer that were relayed are recorded as the response body
+(`declined_body/2`). Reading `H1PoolForwarder` top to bottom after the
 request head is parsed and the h2c upgrade check has passed:
 
 ifdef::env-github[]
@@ -87,8 +100,8 @@ ifndef::env-github[]
 [mermaid, target=interception-order, format=svg]
 ....
 flowchart TD
-    REQ["parsed request"] --> RE["run_rule_engine: RoutingRules.BodyMatch.decide<br/>(host fast path, then compiled or interpreted)"]
-    RE -->|"a rule's body condition decides"| RB["read the body (cap: body_match_max_bytes),<br/>apply the rules again with it"]
+    REQ["parsed request"] --> RE["run_pipeline_engine: Pipelines.BodyMatch.decide<br/>(host fast path, then compiled or interpreted)"]
+    RE -->|"a pipeline's body condition decides"| RB["read the body (cap: body_match_max_bytes),<br/>apply the pipelines again with it"]
     RB --> AM
     RE -->|"transformed / unchanged"| AM{"auto-mock<br/>headers?"}
     AM -->|yes| AMF["forward normally, then<br/>create/update the mock<br/>from the real response"]
@@ -99,85 +112,90 @@ flowchart TD
     BI -->|no| OUTC{"mock / spy / none"}
     BUF --> OUTC
     UHM --> OUTC
-    OUTC -->|"mock matched"| SERVE2["serve mock, record execution"]
+    OUTC -->|"mock matched"| MRT["response phase (pipelines)<br/>on the mock's answer"]
+    MRT --> SERVE2["serve mock, record execution"]
     OUTC -->|"spy matched"| SPY["forward with spy_info"]
     OUTC -->|none| FWD["forward normally"]
-    SPY --> RT1["request body transformations (rules)"]
+    SPY --> RT1["request body phase (pipelines)"]
     FWD --> RT1
     RT1 --> RESP["upstream response"]
     AMF --> RESP
-    RESP --> RT["response transformations (rules),<br/>body ones held and rewritten"]
+    RESP --> RT["response phase (pipelines),<br/>body phase held and rewritten"]
     RT --> SI["SpyInjection: evaluate assertions,<br/>inject reactive-proxy-test-* headers"]
     SI --> OUT["forward response head verbatim, then body"]
 ....
 endif::[]
 
-Rules run first because a rule may retarget the request, and the SSRF
+Pipelines run first because a step may retarget the request, and the SSRF
 check at dial time must see the rewritten target. Mock and spy matching
 sees the opposite: both codecs capture the client-facing identity at parse
 time and `with_original_identity/2` puts scheme, host, port, path, query
 and the `Host` header back before `TestExecutor` runs. A `rewrite_host`
-rule would otherwise make the matcher evaluate `localhost:8112` while
-every test authored from a recorded exchange carries `erp.local:443`, and
-the two could never agree. Rule-added or modified headers other than
-`Host` do survive, so header conditions still see the post-rule request,
+transformation would otherwise make the matcher evaluate `localhost:8112`
+while every test authored from a recorded exchange carries
+`erp.local:443`, and the two could never agree. Headers a step added or
+changed other than `Host` do survive, so header conditions still see the
+post-pipeline request,
 and auto-mock creation keys on the same reverted identity as recording.
 Spies are matched at the same point as mocks but act on
 the *response*: the codec forwards the request with the spy attached and
-evaluates the assertions once the upstream head is in.
+evaluates the assertions on the response after the pipelines' response
+steps, so a spy sees what the client receives. A mock answers in the
+upstream's place and its answer goes through the same response steps
+(<<mock-response-steps>>): request steps, matching, the upstream or the
+mock, the response steps, the spy if one matched, the client.
 
 [[body-matching]]
 === Matching on the request body
 
 A condition of type `request_body`, `request_body_json` or
-`request_body_xml`, on a test or on a routing rule, needs the request
+`request_body_xml`, on a test or on a pipeline, needs the request
 body, and a codec has the head long before the body. Reading the body
 first costs memory and holds the request back from the upstream until the
 client has finished sending, so it happens only for a tenant whose
 `body_matching_enabled` setting is on (default `false`) and only for a
-request whose body can change the outcome. Rules and tests decide that
-separately, rules first, because rules run first.
+request whose body can change the outcome. Pipelines and tests decide that
+separately, pipelines first, because pipelines run first.
 
-==== Rules
+==== Pipelines
 
-`RoutingRules.BodyMatch.decide/4` applies the rules once, through
-`RoutingRuleEngine.apply_with_decision/3`, with `body_match: :assumed` on
-the request. `RoutingRuleMatcher` answers a body condition under a marker
+`Pipelines.BodyMatch.decide/4` applies the pipelines once, through
+`Pipelines.Engine.apply_with_decision/3`, with `body_match: :assumed` on
+the request. `Pipelines.Matcher` answers a body condition under a marker
 before negation is applied: `:assumed` holds it, `:unavailable` fails it,
-negated or not, so a rule with a plain and a negated body condition can
-still be found to need its body. If no rule that fired carries a body
-condition, every rule with one failed on its head and fails whatever the
-body holds; the rules around it saw the same request either way, so the
-result stands, and the request goes on to the tests with `:unavailable`.
-A compiled rule says whether it carries a body condition in its matched
-payload (`body_conditions`); an interpreted one carries its conditions. A
-module compiled before the payload carried the flag cannot say, and for
-it the rules are applied a second time with `:unavailable` and the fired
-ids compared.
+negated or not, so a pipeline with a plain and a negated body condition can
+still be found to need its body. If no pipeline that fired carries a body
+condition, every pipeline with one failed on its head and fails whatever
+the body holds; the pipelines around it saw the same request either way,
+so the result stands, and the request goes on to the tests with
+`:unavailable`. A compiled pipeline says whether it carries a body
+condition in its matched payload (`body_conditions`); an interpreted one
+carries its conditions.
 
-If a rule that fired carries a body condition, `decide/4` answers
+If a pipeline that fired carries a body condition, `decide/4` answers
 `:read_body`. H1 reads the body there, before dialling, up to
-`body_match_max_bytes`; H2 holds the stream (`body_match: :rules` on the
-deferred entry) and applies nothing until END_STREAM. Then the rules are
-applied again with the decoded body (`RoutingRules.BodyMatch.with_body/4`)
+`body_match_max_bytes`; H2 holds the stream (`body_match: :pipelines` on the
+deferred entry) and applies nothing until END_STREAM. Then the pipelines
+are applied again with the decoded body (`Pipelines.BodyMatch.with_body/4`)
 and the tests are matched once, through `TestExecutor`, on the same body.
 A body that is not read (a declared length over the cap; on H2 no
 `content-length` or a coding the buffer cannot decode) fails the body
-conditions of rules and tests alike, and the request carries on as one
+conditions of pipelines and tests alike, and the request carries on as one
 whose body nobody wanted. On H2 a held body whose decoded size passes the
-cap mid-stream has its rules applied with body conditions failing and goes
-to the upstream without a test match, as for a test-held stream below.
+cap mid-stream has its pipelines applied with body conditions failing and
+goes to the upstream without a test match, as for a test-held stream
+below.
 
-`RoutingRules.Changes.ValidateConditions` refuses a rule whose conditions
+`Pipelines.Changes.ValidateConditions` refuses a pipeline whose conditions
 are body conditions only unless its host pattern names one host (no `*`,
-no `^` regex): such a rule could match every request, and every request
-with a body would be read. Body conditions are always residual in a
-compiled rule module and delegated to `RoutingRuleMatcher`, which answers
-them through `ConditionEvaluator`, the tests' implementation.
+no `^` regex): such a pipeline could match every request, and every
+request with a body would be read. Body conditions are always residual in
+a compiled pipeline module and delegated to `Pipelines.Matcher`, which
+answers them through `ConditionEvaluator`, the tests' implementation.
 
 ==== Tests
 
-For a request whose body the rules did not read,
+For a request whose body the pipelines did not read,
 `Testing.BodyMatch.decide/3` answers the question from the head. It
 matches the request through the ordinary matcher, so compiled modules,
 version pinning and the runtime enabled state apply as they do for the
@@ -215,12 +233,12 @@ condition, matches that. A request known to have no body carries no
 marker when the setting is on: its body is the empty string and is
 matched as such.
 
-The `boolean` condition on `has_request_body`, which rules and tests
+The `boolean` condition on `has_request_body`, which pipelines and tests
 share, does not need the body either. Both codecs put what the head
 declares under `:has_body` in the request they match on: `body_mode` other
 than `:none` on H1, which is a `Content-Length` above zero or a chunked
 transfer coding, and on H2 a HEADERS frame without END_STREAM whose
-`content-length` is not `0`. `RoutingRuleMatcher` and `ConditionEvaluator`
+`content-length` is not `0`. `Pipelines.Matcher` and `ConditionEvaluator`
 read that key, and fall back to the bytes under `:body` for a request that
 carries none, such as one built from a recorded exchange.
 
@@ -262,59 +280,75 @@ stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream
 stalls before the buffer can fill. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
-=== Routing rules
+=== Pipelines
 
-A rule belongs to a tenant and has a `host_pattern`, a `priority`, an
-`enabled` flag, a `continue` flag, a list of `conditions`, and two lists of
-transformations, one applied to the request and one to the response.
-`continue` decides whether a matched rule ends the scan or lets lower
-priority rules also apply. Transformations act on headers, query
-parameters, path, host, scheme, port and method, and, through the codecs,
-on bodies (<<body-transformations>>). A transformation of a type the
-transformer does not know is skipped.
+A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
+`enabled` flag, a `continue` flag, a list of `conditions`, `labels`, a
+`description`, and an ordered list of `steps` (a jsonb column of
+`pipelines`). `continue` decides whether a matched pipeline ends the scan
+or lets lower priority pipelines also apply. A step is
+`%{"id" => step_id, "description" => text, "plugin" => plugin_id,
+"settings" => map}`: a step id unique in the pipeline, an optional
+description, the plugin id of an installed plugin and settings that
+belong to that plugin. A step id is a slug (`^[a-z0-9][a-z0-9-]*$`) of at
+most 64 characters (`Pipelines.Step.id_error/1`), unique in the
+pipeline; a step written without one gets `<plugin>-<n>`, `n` the
+smallest number no step of the pipeline uses with that plugin yet
+(`Step.default_id/2`). Migration `20261006120000` gave every stored step
+an id that way, in step order; pipeline versions keep the steps as
+recorded, and readers stand `<plugin>-<position>` in for a missing step
+id (`Step.display_id/2`). A description is free text, trimmed (a blank
+one is left out), at most 500 characters, without control characters but
+the line feed (`Step.description_error/1`); it is not unique, not part
+of the step's identity and not prepared, run or recorded. A pipeline never answers a request
+itself; no plugin produces a response, and answering without an upstream
+is what mocks are for.
 
-What a rule writes ends up in the head of a request on a pooled upstream
-connection, so three things are held to the grammar of that head. On
-HTTP/1.1 `H1PoolForwarder.rule_request_to_h1_parsed/2` rebuilds the head
-and applies them. Framing is not a rule's to change: `content-length` and
-`transfer-encoding` are pinned to what the client sent, because the body
-pump streams by the original parse. The rule engine keys the client's
-headers in lower case while a transformation writes its header under the
-name the author typed, so a framing header written in any other case is
-dropped first (`drop_recased_framing_headers/1`) and the lower-case key is
-then restored or removed. A header the rule adds is sent only if its name
-is a token (`H1Grammar.token?/1`). A rewritten method must be a token and
-a rewritten target must be free of space and control octets; one that is
-not is not used, and the request keeps the client's. Each refusal is
-logged as a warning and the request is still forwarded. On HTTP/2
-`H2HolderCodec` lower-cases the rule's header names and the rewritten
-request then goes through `HeaderTranslator.validate_request/1`, on the
-direct path and before the bridge builds an HTTP/1.1 head from it. That
-refuses a method that is not a token, a path with CR, LF, NUL or a space,
+What a pipeline step writes ends up in the head of a request on a pooled
+upstream connection, so three things are held to the grammar of that head.
+On HTTP/1.1 `H1PoolForwarder.pipeline_request_to_h1_parsed/2` rebuilds the
+head and applies them. Framing is not a step's to change:
+`content-length` and `transfer-encoding` are pinned to what the client
+sent, because the body pump streams by the original parse. The pipeline
+engine keys the client's headers in lower case while a transformation
+writes its header under the name the author typed, so a framing header
+written in any other case is dropped first
+(`drop_recased_framing_headers/1`) and the lower-case key is then restored
+or removed. A header a step adds is sent only if its name is a token
+(`H1Grammar.token?/1`). A rewritten method must be a token and a rewritten
+target must be free of space and control octets; one that is not is not
+used, and the request keeps the client's. Each refusal is logged as a
+warning and the request is still forwarded. On HTTP/2 `H2HolderCodec`
+lower-cases the step's header names and the rewritten request then goes
+through `HeaderTranslator.validate_request/1`, on the direct path and
+before the bridge builds an HTTP/1.1 head from it. That refuses a method
+that is not a token, a path with CR, LF, NUL or a space,
 `transfer-encoding`, a header name or value with CR, LF or NUL, and a
 header name that is not a lower-case token, and it resets the stream
-rather than dropping the change.
-`RoutingRules.Changes.ValidateTransformations` checks header names and
-paths when a rule is saved, so all of this is for rules stored before it
-did.
+rather than dropping the change. `Plugins.Rewrite.init/1` checks header
+names and paths, so a step that fails them is refused when it is saved. A
+step stored before the check existed is loaded leniently when its pipeline
+is prepared (`load/1`, below): the rewrite that fails is skipped and the
+step's others run. The forwarder's checks hold the head to the grammar
+whatever produced it.
 
 The response side holds the same line on framing.
-`ResponseRuleTransforms.apply/2`, which every streaming path uses for a
-rule's response-header transformations, keeps `content-length` and
-`transfer-encoding` at the upstream's value, or absent, whatever a rule
+`ResponsePipelineTransforms.apply/2`, which every streaming path uses for
+a step's response-header transformations, keeps `content-length` and
+`transfer-encoding` at the upstream's value, or absent, whatever a step
 sets, changes or removes (`pin_framing_headers/2`): the body is relayed
 with the framing the upstream's head announced, and a head that said
 otherwise would disagree with it. The attempt is logged as a warning and
-the rest of the rule's changes apply.
+the rest of the step's changes apply.
 
-A pattern in a rule, a test condition, an assertion or an ignore rule is
-the tenant's, and the value it is matched against is the client's or the
-upstream's. All of them are matched through `ReactiveProxy.RegexCache`
+A pattern in a pipeline, a test condition, an assertion or an ignore rule
+is the tenant's, and the value it is matched against is the client's or
+the upstream's. All of them are matched through `ReactiveProxy.RegexCache`
 (`match?/2`, `match_compiled?/2`, `replace/3`), which runs `:re` with a
 match limit of 100,000 steps and logs a match that ran past it: such a
 match counts as no match, and a `regex_replace` transformation leaves its
 value unchanged. That holds for the wildcard patterns too, which are
-compiled to regexes, and for a compiled rule module, whose regex host
+compiled to regexes, and for a compiled pipelines module, whose regex host
 check calls `RegexCache.match_case_insensitive?/2` (a module compiled
 before that keeps calling `Regex.match?/2` until the tenant compiles
 again). The functions of `Regex` are not used for these: they run under
@@ -325,57 +359,336 @@ on a `Regex` call in `lib/` whose pattern is neither a literal nor a
 module attribute. Body masking is stricter and is described in
 <<recording>>.
 
-`RoutingRuleEngine.apply_rules/3` is called on the request's own process.
-Its fast path asks an ETS cache whether *any* rule's host pattern matches
-this host; most requests to most hosts end here without evaluating a
-single condition. Otherwise `RuleEvaluator` evaluates the tenant's rules
-through the compiled module when one is active for the version the request
-is pinned to, or through the interpreter, and returns one of two
-decisions: unchanged, or transformed with the list of rules that fired.
-A rule never answers a request itself; no transformation type produces a
-response, and answering without an upstream is what mocks are for. The
-request carries bookkeeping either way, the evaluation mode and
-time, and the compiled version, so the recorder can state which engine
-ran even when nothing matched. Which rules fired is written to the
-partitioned `rule_executions` table after the exchange is recorded, but
-only when the request's `record_execution` flag says so. Interpreted
+==== Plugins
+
+`ReactiveProxy.Plugin` is the behaviour every plugin implements. Its shape
+borrows from Plug, settings prepared once and the prepared form used on
+every request, and from Livebook Smart Cells, a plugin that owns its
+settings, brings the editor for them and registers under a display name.
+`use ReactiveProxy.Plugin` takes an `id` (stored in every step, so it
+never changes once shipped), a `name`, a `description` and a `feature`,
+the licence feature that gates the plugin, or `nil`, and defines
+`__plugin__/0` and, for a plugin that does not define its own, a default
+`requirements/1` that returns `[:request]` when the plugin exports
+`request/3` and `[]` otherwise.
+
+* `init/1` turns settings into prepared options, or refuses them with
+  `{:error, messages}` at the first entry or key it cannot use. It runs on
+  every write, to validate. It is pure: no database, no licence check.
+* `load/1` prepares stored settings, when the interpreted cache fills, in
+  the compiler and in the editor's preview. It is lenient where `init/1`
+  is strict: an entry or key the plugin cannot use (a Rewrite of a type
+  it no longer takes, a Configuration value from no vocabulary it reads)
+  is skipped and named, and it returns `{:ok, opts, skipped}`. It refuses
+  only settings with nothing usable left: no valid direction, a list
+  whose every entry is skipped, a Configuration step with no readable
+  override but something skipped. The default, injected by `use
+  ReactiveProxy.Plugin` for a plugin that does not define it, is `init/1`
+  skipping nothing. Rewrite and Transform share theirs
+  (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
+  overrides. The options of either must be plain data, because the
+  compiler embeds them in the generated module as a literal.
+* `request/3` and `response/3` take the message head, the prepared
+  options and a context (tenant, pipeline id and name, step index, phase),
+  and return `{:cont, message}` or `{:cont, message, extras}`, where
+  `extras` may carry `directives`, handling instructions for the
+  forwarder, and a `summary` for the execution row.
+* `request_body/3` and `response_body/3` take the decoded body and return
+  `{:ok, body, summary}` or `{:skip, reason}`.
+* `requirements/1` names, from the prepared options, the phases the step
+  runs in. A phase runs for a step only when the plugin exports it and
+  `requirements/1` names it: a forwarder rebuilds a response head or
+  holds a body only when some step asks it to, and a plugin that exports
+  phases on both sides (Rewrite, Transform) runs on the one its settings
+  pick.
+* `editor/0` and `describe/1` serve the pipelines page: the step's
+  LiveComponent and a one-line summary of its settings.
+* `settings_schema/0` describes the settings `init/1` takes as plain
+  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
+  `:map` or `:list`), `required`, `description`, and by type `values` and
+  `aliases` (older spellings an enum still reads, each to today's value),
+  `range` (`{min, max}`, inclusive) or `item`, which is `:string` or the
+  objects of a list told apart by one key: `%{tag: "type", variants:
+  [...]}`, each variant with its `value`, `description`, `fields` and an
+  optional `only` (`%{"direction" => ["request"]}`) limiting it to
+  settings whose other keys hold those values. The `reference-plugins`
+  page of the user guide is generated from it
+  (`ReactiveProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
+  build it from the constants their `init/1` checks against
+  (`Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
+  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
+  `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
+  listed type, action and value to `init/1` and checks that a value
+  outside the schema and a missing required field are refused. `use
+  ReactiveProxy.Plugin` defines it as `[]` for a plugin that does not.
+
+A `{:halt, response, extras}` result, a WebSocket-message phase and
+plugins outside the release are reserved; the runner treats a halt as an
+invalid result.
+
+`ReactiveProxy.Plugins` is the registry: a compiled-in list holding
+`Plugins.Rewrite`, `Plugins.Transform` and `Plugins.Configuration`.
+`all/0` returns it in display order, `fetch/1` finds a plugin by id, `licensed?/1` answers
+`true` for a plugin without a feature and otherwise asks
+`Licensing.feature_enabled?/1`, and `available/0` is the licensed subset
+the Add Step picker offers.
+
+* *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
+  split by what they change: Rewrite the message head, Transform the
+  body. Both take a required `direction` (`request` or `response`), which
+  picks the side and so the one phase the step runs in, and one optional
+  list: Rewrite `{"direction": …, "rewrites": [...]}`, entries
+  naming their `type`; Transform `{"direction": …, "actions": [...]}`,
+  body actions without a type. `Plugins.Transform.Settings.init/3` reads
+  the shape and hands each entry to the plugin's check; a message names
+  the direction, the entry's noun and its 1-based position
+  (`request rewrite 2: …`, `response action 1: …`). A request
+  Rewrite step takes the types `Plugins.Transform.Head` applies
+  (`protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`,
+  `rewrite`, `query`), a response one `headers` only; the type is checked
+  first, then the entry by `Plugins.Transform.Transformation.changeset/2`,
+  then the head grammar above; a `rewrite_url` target must also be an
+  absolute `http` or `https` URL with a host and no space or control
+  character, a `protocol` rewrite's `target_protocol` one of
+  `Transform.Head.protocols/0` and a `path` rewrite's `action` one of
+  `Transform.Head.path_actions/0`, since any other would do nothing. A Transform action is refused when it
+  carries a `type` and checked by `Plugins.Transform.Body.validate/1`.
+  Rewrite exports `request/3` and `response/3`, which run
+  `Plugins.Transform.Head`, and its `requirements/1` names `:request` for
+  a request step and `:response` for a response step with a
+  transformation. Its `init/1` keeps the stored `rewrites`, which the
+  step's summary records, and adds them prepared by `Head.prepare/1`
+  under `:prepared`: a `headers` rewrite split into its `add`, `set`,
+  `remove` and `modify` values, any other type with its stored map, so a
+  request looks no key up twice. Options prepared before `:prepared`
+  existed, embedded in a module compiled then, are prepared per request
+  until the tenant recompiles. A header value goes through
+  `HttpUtils.resolve_variables/2` (`${client_ip}`, `${request_id}`,
+  `${timestamp}`, `${method}`, `${path}`), which returns a value without
+  `${` as it is. Transform exports `request_body/3` and
+  `response_body/3`, which run `Plugins.Transform.Body`
+  (<<body-transformations>>), and names its side's body phase only when
+  it has an action. `describe/1` reads `Rewrite (request): 1
+  rewrite`, `Transform (response): 2 actions`. The ids
+  `request_transform` and `response_transform` of the two direction-split
+  plugins Rewrite and Transform replaced are not registered: a stored or
+  imported step naming one is an unknown plugin. Migration
+  `20261005180000` replaced each stored step of those in place by a
+  Rewrite step holding its head transformations as `rewrites` followed
+  by a Transform step holding its body ones as `actions`, without their `"type":
+  "body"`, both with the old step's direction, leaving out a side with
+  none (a step with no transformations became one empty Rewrite step),
+  and deleted compiled versions, which embed the plugin modules. The
+  migration before it, `20261005150000`, had split the single two-sided
+  Transform plugin of the time (`transform`, settings `request` and
+  `response`) into those two, one step per side.
+* *Configuration* (`configuration`, feature `configuration_plugin`) holds
+  up to three keys parsed by `Plugins.Configuration.Overrides`:
+  `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
+  `timeout_ms` (1000 to 600000) and `protocol_preference` (`http1` or
+  `http2`), each standing in for the tenant's `retry_policy`,
+  `read_timeout_ms` and `outbound_protocol_preference` on the requests the
+  pipeline matches. The 2025-10 vocabulary (`none`, `safe_methods`,
+  `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
+  mapped onto today's values; an unknown key or a value the parser cannot
+  read makes `init/1` refuse the settings rather than guess, and `load/1`
+  skip that key and keep the rest. Its request
+  phase never changes the message: it returns the parsed values as
+  directives and as `summary.overrides`.
+
+`Pipelines.Changes.ValidateSteps` runs on create and update when `steps`
+changes. Each step must normalise (`Pipelines.Step.normalize/1`: string
+keys, `settings` defaulting to `%{}`), name an installed plugin, and pass
+that plugin's `init/1`; an error names the step's 1-based position and
+carries the plugin's message, and the steps are stored in normalised form.
+A step whose plugin is licence-gated is refused while the feature is off
+unless an identical step is already stored on the pipeline, so after a
+lapse a stored gated step can stay or be removed but not be added or
+changed. A step naming a plugin that is not installed has the same
+exemption: an identical stored step can stay, move or be removed, while a
+new or changed one is refused. An import writes with
+`ValidateSteps.import_context/0` in the changeset context, which keeps
+such a step as it came (logged at warning) so the pipeline lands whole;
+the import preview warns about each one, as it does about a dropped
+unlicensed step. A stored step whose settings its plugin's `init/1` now
+refuses (an entry stored before a check existed) has the same exemption,
+logged at warning: left as it was it does not block another change to the
+pipeline, and traffic loads it leniently; a changed one is checked in
+full. A write that does not touch `steps` is not checked, so a pipeline
+holding a step its plugin no longer accepts can still be disabled.
+
+The exemptions compare a step's plugin and settings only
+(`Step.definition/1`), so a stored step with another step id or
+description is still the stored step. A given step id that is not valid,
+or that an earlier step of the list has, is refused at that step ("step
+2: id …"), and so is a description that is not valid ("step 2:
+description …"), next to the plugin's errors. Once the list is accepted,
+`Step.assign_ids/2` gives every step written without a step id one, in
+list order: the id of an identical stored step (same plugin and
+settings) that no step of the list has, else its default. A step id is
+therefore given when its step is created and kept after, through a
+reorder and through a client (an MCP tool, an old export) that sends the
+steps back without ids.
+
+==== The runner
+
+`Pipelines.Runner` is the only caller of plugin phases. `prepare/2` turns
+stored steps into prepared ones once, given the pipeline's identity
+(tenant, pipeline id and name), through each plugin's `load/1` (a module
+without one through `init/1`). A prepared step holds `plugin` (the
+plugin id), `id` (the stored step id, nil for a step without one), `module`,
+`feature` (the plugin's licence feature), `opts`, `error`, `skipped`,
+`contexts` (the context each phase in `needs` is called with) and `needs`
+(the phases its `requirements/1` name that the plugin exports): `module`
+is `nil` for a plugin that is not installed; `skipped` names the entries
+`load/1` skipped, each logged at warning with the pipeline and the step;
+and `error` holds why a step cannot run: not installed or settings with
+nothing usable left, each logged at warning, or a `load/1` or
+`requirements/1` that raised, threw or exited, logged at error. Preparing never re-raises, so one plugin cannot stop a cache fill
+or a compile; the step is unavailable and the pipeline's other steps run.
+The interpreted cache and the compiler both prepare, so the request path
+neither reads stored settings nor builds a context; a step with no
+licence feature costs no licence lookup.
+
+Every outcome carries the step's `id` when it has one; a step prepared
+before step ids existed (embedded by an older compile) has no `id` key and
+its outcomes none. Every log line about a step names it as `<index>
+"<step id>" (<plugin>)`, such as `0 "transform-1" (transform)`,
+`<plugin>-<position>` standing in for a missing step id, and the
+telemetry event carries `step_id`.
+
+Every outcome of a step with `skipped` entries carries them as
+`skipped_entries`, and `Pipelines.Engine` copies them into the step's entry
+of the execution summary, so the record says what of a step was not
+applied; the pipeline editor shows them under a stored step that is
+unchanged.
+
+In every phase steps run in list order. A step with an `error` is skipped
+as `:unavailable`; a step whose plugin `licensed?/1` refuses is skipped
+as `:unlicensed`; in the request phase, a step that does not run there (a
+response Rewrite step, a Transform step) is `:skipped`, and the later
+phases visit only the steps that run in them. Otherwise the phase is called inside a `catch` of every
+kind. A raise, a throw, an exit, or a result outside the contract, is
+logged at error with the pipeline, the step, the phase and the exchange,
+emitted as the telemetry event `[:reactive_proxy, :pipelines, :step,
+:error]` (no handler in the application attaches to it), recorded as
+`:failed`, and the message continues as it was before that step. The
+exchange is the request's `id` in the request phase and the
+`exchange_id` the engine put in the execution data in later phases. Both
+are the id the exchange row is recorded under: the H1 pool forwarder
+mints it when it reads the request head (`exchange_record_id`, kept
+across a pool retry), the holder codec when a stream's HEADERS arrive
+(the stream's `record_id` in `pending_pipeline_meta`), and each puts it
+in the pipeline request as `id`. The codec hands the same id to mock and
+spy matching and records the stream under it on every path, mock,
+forwarded, bridged or refused, so the log line, the telemetry, a mock's
+`test_executions.http_exchange_id` and the row agree. A pipeline request
+without an `id` (a preview, a test) logs `exchange unknown` unless Logger
+metadata holds an `exch_id`. A step that ran is `:applied`. The
+licence check costs nothing for Rewrite and Transform, which have no
+feature; for a
+Configuration step it is a `Licensing.feature_enabled?/1` call per matched
+step per request.
+
+* `run_request/2` runs one pipeline's request phase and returns
+  `{request, directives, outcomes}`, one outcome per step. Directives merge
+  earliest first: a later step's value for a key already set is dropped.
+* `merge_directives/1` merges the directives of several pipelines the same
+  way, so across a `continue` cascade the first matched pipeline's first
+  step to set a key wins, key by key.
+* `run_response/2` runs the response phase of the applied pipelines, in
+  order, over the steps whose `requirements/1` name `:response`.
+* `needs_phase?/2` answers whether any step of the applied pipelines asks
+  for `:response`, `:request_body` or `:response_body`; it is how a codec
+  decides to rebuild the response head or hold a body at all.
+* `run_body/3` runs one body phase over the steps that ask for it, pipeline
+  then step order, on the decoded body.
+
+Every outcome carries its step's position. The response phase runs after
+the engine built the execution data, in the H1 pool forwarder's, the
+bridge translator's or the holder codec's process
+(`Streaming.ResponsePipelineTransforms.apply_recorded/2`, shared by all
+three); `Pipelines.StepOutcomes.record/3` folds its outcomes into the
+pipeline meta the recorder reads: the step's `summary.steps` entry gains
+a `response` record, and a `:failed` step makes the row `success: false`
+with `step <step id> (<plugin>, response): <error>` (`step <plugin>
+(response): …` for a step without a step id) unless the request phase
+already failed. The phase runs on the final head only: an interim (1xx) head,
+such as a `103 Early Hints`, goes to the client as the upstream sent it on
+every path (the H1 forwarder skips interim heads before it reads the
+final one, the holder codec emits them verbatim, the bridge translator
+returns before the steps for a 1xx status), so neither its headers nor a
+step's outcomes on it reach the recording. The bridge translator sends its
+outcomes home on the exchange summary (`response_step_outcomes`); its 502
+for a spy-buffered response that aborts before any byte reached the client
+clears them with the upstream's original headers, since the summary
+describes what the client saw. The body phases are folded in the
+same way by `BodyRewrite.record_outcome/3`, under `request_body` and
+`response_body` (<<body-rewrite-outcomes>>).
+
+==== Evaluation
+
+`Pipelines.Engine.apply_pipelines/3` is called on the request's own
+process. Its fast path asks an ETS cache whether *any* pipeline's host
+pattern matches this host; most requests to most hosts end here without
+evaluating a single condition, and carry the evaluation mode
+`:no_host_pipelines` (exchange rows recorded earlier hold
+`:no_host_rules`, which the monitor reads as the same). Otherwise `Pipelines.Evaluator` evaluates the tenant's pipelines
+through the compiled module when one is active for the version the
+request is pinned to, or through the interpreter, and
+`apply_with_decision/3` returns one of two decisions: unchanged, or
+transformed, each with the list of pipelines that fired. The interpreter
+sorts by priority, tests each pipeline with `Pipelines.Matcher.matches?/2`
+and runs a matched one's request phase through `Runner.run_request/2`
+before testing the next against the changed request. The engine's
+interpreted cache lives in the `:pipelines_cache` ETS table owned by
+`Pipelines.Cache`, one entry per tenant holding each pipeline with its
+host pattern compiled and its steps already prepared; it is read only
+when the tenant's mode is interpreted, so a compiled tenant skips the
+fetch. The engine resolves the mode once per request and hands it to
+`Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
+fetch and the evaluation agree on it.
+
+The request carries bookkeeping either way, the evaluation mode and
+time, the compiled version, `record_execution` and `directives`, the
+merged directives of the pipelines that fired. The codecs copy them into
+`pipeline_meta`, the directives as `pipeline_meta.overrides`, which is
+what the forwarders read (<<streaming-path>>); it is `%{}` unless a
+Configuration step matched on a licensed installation.
+
+Which pipelines fired is written after the exchange is recorded, as one
+row per applied pipeline in the partitioned `pipeline_executions` table,
+and only when the request's `record_execution` flag says so. Interpreted
 evaluation always sets it; a compiled version carries the compiler option
 baked in as `record_execution?/0`, so a tenant that compiled with
-execution recording off gets rule evaluation without the per-exchange
-rows. The compiler reads that option as a boolean
-(`RulesCompiler.record_execution_option/1`): `false` or `"false"` under
-the atom or the string key switches recording off, and any other value,
-which the test API's compile endpoint passes through from its JSON body,
-is the default `true`. Only the resulting literal is written into the
-generated source.
+execution recording off gets evaluation without the per-exchange rows.
+The compiler reads that option as a boolean
+(`Pipelines.Compiler.record_execution_option/1`): `false` or `"false"`
+under the atom or the string key switches recording off, and any other
+value, which the test API's compile endpoint passes through from its JSON
+body, is the default `true`. Only the resulting literal is written into
+the generated source.
+The engine's `with_execution_data/5` builds each row: `pipeline_id`,
+original and transformed URL, `execution_time_us` (the whole engine
+window, repeated on every row of a cascade), and a `summary` holding
+`steps`, one entry per step with its `id` (the step id, when the prepared
+step has one), `plugin`, `outcome` and the plugin's own `summary` (and `error` for
+a failure), next to `cascaded`, `pipeline_order`, the evaluation time and
+mode and the compiled version. Interpreted and compiled evaluation fill
+it the same way, since the compiler embeds the steps as
+`Runner.prepare/2` returns them, step ids included. A failed step makes the
+row `success: false` and puts the first failure in `error_message` as
+`step <step id> (<plugin>): <error>` (`step <plugin>: …` without a step
+id). Everything but the pipeline's own fields is the same
+for every row of a request, both URLs included, so it is built once per
+request, and not at all when no pipeline fired. `save_pipeline_executions/3` writes the rows of one
+exchange in an unlinked task as one raw `TrafficRepo` insert through
+`RecordingRetry.insert_with_retry/3`, salvaging row by row when the batch
+is poison, and broadcasts each durable row on the tenant's
+`:pipeline_executions` stream. The table has no foreign keys, which a
+partitioned table cannot carry (<<recording>>).
 
-A rule can also carry *configuration overrides* in its free-form
-`metadata` map, read by `RoutingRules.Overrides`: `retry_policy`
-(`disabled`, `safe`, `idempotent`, `all_methods`), `timeout_ms` (1000 to
-600000) and `protocol_preference` (`http1` or `http2`), each standing in
-for the tenant's `retry_policy`, `read_timeout_ms` and
-`outbound_protocol_preference` on the requests the rule matches. Both
-evaluators attach the same `rule_overrides` map to the request: the
-compiled module carries each rule's overrides parsed at compile time in
-its matched-rule payload, so a tenant running a version compiled before
-the field existed gets none until it recompiles; the interpreter parses
-them once when the engine fills its rule cache. When several rules of a
-`continue` cascade set the same key, the first matched rule's value wins,
-key by key. The map is empty unless the `rule_overrides` licence feature
-is enabled, and that check runs only when a matched rule actually carries
-an override, so it costs nothing on the common path. A stored value the
-parser cannot read (the 2025 vocabulary, `safe_methods`, `none`,
-`http2_only`, `http2_preferred` and `http1_only`, is still read and
-mapped; anything else is not) is logged at cache fill or compile time and
-treated as absent, never guessed at; the resource refuses such a value on
-write, and rewrites the old vocabulary into today's on every save. What
-the forwarders do with the map is in <<streaming-path>>. The
-rule-execution row records, per rule, the part of its overrides the
-request took from it as `overrides` (per key the first matched rule; a
-value a later rule repeats is not credited to it), or the whole set as
-`overrides_unlicensed` while the feature is off.
-
-Compiled rule evaluation degrades rather than fails. A version whose
+Compiled pipeline evaluation degrades rather than fails. A version whose
 bytecode the VM refuses to load resolves to interpreted, and that answer
 is cached; a version whose bytecode could not be *read* (a database blip)
 is never cached as a mode, so the tenant is not pinned to interpreted for
@@ -399,7 +712,7 @@ a slot that becomes stealable after thirty seconds so a killed task
 cannot wedge the tenant, and the refresh writes only if the entry it set
 out to replace is still the one in the table, so an activation that
 landed meanwhile is never overwritten by an older read. A mode that
-actually changed also drops the per-host "any rule matches" verdicts,
+actually changed also drops the per-host "any pipeline matches" verdicts,
 which were computed under the old mode. Invalidation is node-local, so on
 a multi-instance deployment this expiry is what notices another node's
 activation (<<multi-instance>>); `Storage.set_active_version/2` and the
@@ -407,56 +720,62 @@ compilation-status writes re-prime the entry on the node that made the
 change, so the first request there does not pay for it.
 
 The GenServer behind the engine only owns the cache and statistics and
-reacts to change notifications; evaluation never queues behind it. Rules
-are cached per tenant in ETS by `RoutingRules.Cache`, and a write hook on
-the rule resource broadcasts on `routing_rules:changes` after the
-transaction commits, which drops that cache, the compiled host patterns
-and the per-host "any rule matches" verdicts. The same hook repeats the
-event on the tenant's own `routing_rules:<tenant_id>` topic, which the rules
-page subscribes to, so a write in one tenant reaches only that tenant's open
-pages. The page uses it to raise its "Rules changed" badge: a write that
-just committed is newer than any compile, so the page needs no query to know
-the answer, and a deletion — which leaves no `updated_at` to compare — shows
-up too. The badge is raised only while a compiled version is active; an
-interpreted tenant serves every rule as it is saved, so nothing is stale.
-The broadcast does *not* touch the
+reacts to change notifications; evaluation never queues behind it. A
+write hook on the pipeline resource
+(`Pipelines.Changes.ClearCacheAfterChange`) broadcasts on
+`pipelines:changes` after the transaction commits, which drops the
+tenant's entry in `:pipelines_cache`, the compiled host patterns and the
+per-host "any pipeline matches" verdicts. The same hook repeats the event
+on the tenant's own `pipelines:<tenant_id>` topic, which the pipelines
+page subscribes to, so a write in one tenant reaches only that tenant's
+open pages. The page uses it to raise its "Pipelines changed" badge: a
+write that just committed is newer than any compile, so the page needs no
+query to know the answer, and a deletion — which leaves no `updated_at` to
+compare — shows up too. The badge is raised only while a compiled version
+is active; an interpreted tenant serves every pipeline as it is saved, so
+nothing is stale. The broadcast does *not* touch the
 compiled module or the cached evaluation mode: a tenant running a compiled
-version keeps serving that version's rules until it recompiles and
+version keeps serving that version's pipelines until it recompiles and
 activates the new one. Only a compilation-status write or
 `Storage.set_active_version/2` re-primes the mode.
 
 [[body-transformations]]
 === Body transformations
 
-A transformation of type `body` rewrites the request body (in
-`request_transformations`) or the response body (in
-`response_transformations`): `replace`, `append`, `prepend`,
+An action of a Transform step rewrites the request body or the response
+body, by the step's direction: `replace`, `append`, `prepend`,
 `regex_replace`, and on a JSON object `json_set`, `json_remove` and
-`json_merge`. `RoutingRules.BodyTransform` holds the operations as pure
-functions on the decoded body; `Transformation.changeset/2` refuses one
-that would always be skipped (an unknown action, a pattern that does not
-compile, a JSON operation without a field, a merge value that is not an
-object). `RoutingRuleTransformer`, which rewrites the head, skips them.
-JSON is decoded with ordered objects, so keys keep their order and only
-what the rule names changes.
+`json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
+without a `type`. `Plugins.Transform.Body` holds the operations as pure
+functions on the decoded body; `Plugins.Transform.Body.validate/1`
+refuses one that would always be skipped (an unknown action, a pattern
+that does not compile, a JSON operation without a field, a merge value
+that is not an object). A Rewrite step, which rewrites the head, refuses
+a `body` transformation. JSON is
+decoded with ordered objects, so keys keep their order and only what the
+transformation names changes.
 
+The body phases are plugin phases like the others, so the codecs do not
+know about transformations: they hold a body when
+`BodyRewrite.pipelines_for/2` finds an applied pipeline with a step whose
+`requirements/1` names that side's body phase (`Runner.needs_phase?/2`).
 Rewriting a body means holding it, which a streaming proxy otherwise never
 does, so nothing happens unless the tenant's
-`body_transformations_enabled` is on (default `false`). With it off a body
-transformation is skipped and the body streams. With it on, the codec
-holds the body of a request or response a rule with a body transformation
-fired for, up to `body_inspect_max_bytes` (default 1 MiB), and
-`Streaming.BodyRewrite` decodes its `Content-Encoding` (identity, gzip,
-deflate, br, zstd), applies the transformations in rule order, and encodes
-the result again with the same coding (brotli at quality 5). The codec
-sends it with a new `Content-Length` in place of the original framing.
+`body_transformations_enabled` is on (default `false`). With it off the
+body phase is skipped and the body streams. With it on, the codec holds
+the body up to `body_inspect_max_bytes` (default 1 MiB), and
+`Streaming.BodyRewrite.rewrite/5` decodes its `Content-Encoding`
+(identity, gzip, x-gzip, deflate, br, zstd), runs the body phase through
+`Runner.run_body/3`, pipeline then step order, and encodes the result
+again with the same coding (brotli at quality 5). The codec sends it with
+a new `Content-Length` in place of the original framing.
 
 * Request, H1: `transform_request_body/2` runs after the mock check, on a
   request no mock answered. It reads the body off the socket unless
   matching already read it (`:prebuffered_body`), and rewrites the head:
   `Transfer-Encoding` goes, `Content-Length` is set, keeping the client's
   name case. The H1→H2 bridge then forwards the rewritten body as is.
-* Request, H2: a matched stream with request body transformations is held
+* Request, H2: a matched stream with a step asking for the request body is held
   until END_STREAM (`body_match: :transform`), bounded by an identity
   `InspectionBuffer` with no time limit of its own (the body rate floor
   guards a slow upload); `flush_deferred_to_upstream/5` rewrites it and
@@ -464,19 +783,36 @@ sends it with a new `Content-Length` in place of the original framing.
   END_STREAM alone stays that way.
 * Response: the hold-back spies with body assertions use
   (`recv_spy_buffered_body/6` on H1, `begin_spy_buffering/4` on H2, the
-  `spy_buffer` of `H1ToH2Translator`) also holds a body a rule rewrites.
-  The spy still evaluates the upstream's own body. Under the cap the client
-  gets the rewritten body framed by its length; over it the hold-back
-  turns into the pass-through it already was, and the body goes untouched.
+  `spy_buffer` of `H1ToH2Translator`) also holds a body a pipeline rewrites.
+  The rewrite runs first and the spy evaluates its result: the rewritten
+  body, and the head with the steps' header changes and the new
+  `content-length` (`SpyInjection.with_content_length/2` on H1 and the
+  bridge, `put_content_length/2` on H2). Under the cap the client gets the
+  rewritten body framed by its length; over it the hold-back turns into
+  the pass-through it already was, the body goes untouched, and the spy
+  evaluates against an empty body as it does for any body over the cap. A
+  rewrite that does not apply (an unknown coding, a decoded body over the
+  cap, no transformation that changes it) leaves the spy the body as
+  forwarded, which is the upstream's.
+  On H2 an empty upstream body that does not end on the head (HEADERS,
+  then an empty END_STREAM DATA frame, or the trailers) is rewritten like
+  any other, and `flush_spy_buffer/7` sends the rewritten bytes the head
+  declares. A HEAD, 204 or 304 response is never rewritten, whichever
+  way the upstream frames it (`response_without_content?/2`).
   The translator reports the outcome on its `:exchange_done` summary
   (`response_body_rewrite`) because it runs in a process of its own.
+* Mock: a mock's answer is whole in memory, so nothing is held back;
+  `Streaming.MockResponseSteps.apply/4` runs the header phase and then the
+  body phase on it under the same gates (<<mock-response-steps>>).
 
 Tests are matched, and the exchange is recorded, on the body the client or
 the upstream sent: the request side keeps it as `:original_request_body`
 (H1) or records the held bytes (H2), and the response side records what
-arrived. The rewritten body is recorded too, decoded, so the monitor and a
-rule execution can show the body before and after the rules: the codec
-puts it in the rule meta with `BodyRewrite.put_rewritten/4` (the H1→H2
+arrived. A spy's assertions are the exception on the response side: they
+run after the rewrite, so its test execution holds the result of
+evaluating the rewritten body. The rewritten body is recorded too, decoded, so the monitor and a
+pipeline execution can show the body before and after the pipelines: the
+codec puts it in `pipeline_meta` with `BodyRewrite.put_rewritten/4` (the H1→H2
 translator returns it on its summary as `response_rewritten_body`),
 `Streaming.Recording` passes it on, and
 `HttpExchangeRecorder.store_rewritten_bodies/3` writes it, body-redacted
@@ -485,28 +821,246 @@ for a text body within the inline threshold, otherwise as a file in the
 exchange's own date directory, which `Partition.FileCleanup` deletes with
 the partition. None is kept for an exchange recorded with credential
 redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
-inside the tenant's storage. A body is forwarded untouched when it is over the cap or the
+inside the tenant's storage. The body before the pipelines is the
+exchange's own body, which the Changes panel (`Components.ExchangeChanges`)
+reads with `Proxy.RecordedBody`, the reader the pipeline preview uses; a
+side whose `body_size` is 0 is compared against an empty body. When
+`RecordedBody` cannot read it (recorded in part, stored compressed, lost
+to a capture failure, not recorded, its file unreadable or outside the
+tenant's storage), the panel shows the rewritten body alone, with the
+reason.
+
+The request head is recorded as forwarded, after the pipelines, except
+for its URL and `Host`: the H1 pool forwarder (`start_recording/2`,
+`recorded_request_headers/1`) and the holder codec
+(`recorded_request_url/5`, `restore_original_pseudos/2`) record the
+client's scheme, authority and path, the same identity mock and spy
+matching use (`with_original_identity/2`). Where the request went is
+recorded apart, in `http_exchanges.forwarded_url` and `forwarded_host`
+(`Proxy.ForwardedTarget`), for a request whose target or `Host` a
+pipeline changed: the codec sets `pipeline_meta.target_rewritten?` when
+the engine's output names another URL than its input
+(`HttpUtils.build_url/1`, as `transformed_url` is read) or another `Host`
+(`ForwardedTarget.moved?/2`), and passes the dialed address to
+`Recording.start_stream/1` as `:forwarded_url` / `:forwarded_host`. The
+H1 pool forwarder computes it in `put_forwarded_target/3` at the top of
+`do_forward/2` and `do_forward_via_bridge/3`, after
+`apply_reverse_baseline/2`: the upstream scheme (`upstream_scheme_for/2`),
+`parsed.host`, `parsed.port` and the target's path and query, and as
+`Host` the pipeline's, or on the pool leg of a reverse site with the
+`:rewrite` policy the site's upstream authority (the H1-to-H2 bridge does
+not apply that policy). The holder codec computes it in
+`forwarded_target_opts/5` from the dial target `upstream_target/3`
+resolved and the `:path` and `:authority` of the list it sends, on the
+holder and the H2-to-H1 bridge paths. A mocked request never reaches
+those, so it records neither. `Streaming.Recording` keeps each value only
+when it differs from the recorded URL (same scheme, host, port with the
+default filled in, path and query) or the recorded `Host` (an HTTP/2
+request's `:authority`), redacting a `Host` as the `host` header would
+be; every row carries both keys, nil otherwise. A reverse-proxied request
+no pipeline moved records neither: its upstream is the site's
+configuration. `MaskApiResults` masks `forwarded_url`'s query on API
+reads, and search matches it (the `forwarded_url` and `forwarded_host`
+fields, and the `all` text match).
+
+The Changes panel (`Components.ExchangeChanges`) takes the forwarded URL
+from `forwarded_url`, and the forwarded `Host` from `forwarded_host`, the
+recorded one when that is nil. An exchange recorded before those columns
+falls back to the last execution's `transformed_url` in cascade order
+and, when that URL's authority differs from the client's and the recorded
+`Host` is still the client's, shows that authority as the forwarded
+`Host`. With no execution it reads the outbound connection's scheme, host
+and port (not for a reverse-proxied exchange, whose connection dials the
+site's upstream), keeping the recorded path and query, and without either
+it says the forwarded URL is not recorded.
+
+For a
+request the pipelines changed (a `:transformed` decision), the codec
+also puts the engine's input, the head as the client sent it, into
+`pipeline_meta.original_request` (`Proxy.OriginalRequest`): the H1 pool
+forwarder in `handle_pipeline_decision/3`, the holder codec in
+`pipeline_outcome/3`. `Streaming.Recording` redacts its headers as it
+redacts the forwarded ones (`DataRedactor.redact_headers/2`, credential
+redaction) and `HttpExchangeRecorder` stores it in
+`http_exchanges.original_request` as `"method"`, `"url"`, `"headers"`;
+every row carries the key, nil when no pipeline changed the head.
+`MaskApiResults` masks its headers and URL query on API reads.
+
+The response headers are recorded as returned, after the response steps.
+The steps run on the final response head only, never on the upstream's
+trailers, which reach the client as the upstream sent them. The holder
+delivers the trailers as an end-of-stream HEADERS block, so the holder
+codec's `maybe_apply_response_transformations/3` passes a block without
+`:status` through untouched; the H1 pool forwarder and the H1-to-H2
+translator receive trailers apart from the head and never hand them to
+the steps.
+When the steps changed them, the codec puts the headers it handed to the
+steps into `pipeline_meta.original_response` (`Proxy.OriginalResponse`):
+the H1 pool forwarder in `maybe_apply_response_transformations/4`, the
+holder codec in `maybe_apply_response_transformations/3`, the H1-to-H2
+translator on its summary (`response_original_h1_headers`), which
+`emit_bridge_recording/4` moves into the pipeline meta, and
+`MockResponseSteps.apply/4` for a mock's answer, with the mock's headers.
+`Streaming.Recording` drops pseudo-headers and redacts them as it redacts
+the returned ones, and the recorder stores them in
+`http_exchanges.original_response` as `"headers"`; nil when no step
+changed the response head. The status is not kept, because no step
+changes it. `MaskApiResults` masks its headers on API reads.
+
+[[body-rewrite-outcomes]]
+A body is forwarded untouched when it is over the cap or the
 transformations would make it so, when its
 coding cannot be decoded (an unknown coding or several), when it is not a
 complete encoded stream, for a request without a body, and for a 206, a
 HEAD, 204 or 304 response or a `text/event-stream` response. A JSON
 operation on a body that is not a JSON object is skipped on its own and
-the others still run. What became of a rule's body transformations is
-written into its rule execution under
-`transformations_applied.body.request` / `.response`: `applied` (with any
-operation that was skipped and why), `unchanged`, or `skipped` with the
-reason; `BodyRewrite.record_outcome/3` writes it into the rule meta the
-recorder reads. A skip for any reason other than the setting being off or
-the request having no body is also logged at info.
+the others still run. What became of a side's body is written, for each
+pipeline with a step that asked for it, into that pipeline's execution
+under `summary.body.request` / `.response`: a `status` of `applied`,
+`unchanged` or `failed` (a body step that failed, with its `error`) with
+the operations that were `skipped` and why, or `skipped` with the reason
+the body was not rewritten at all; `BodyRewrite.record_outcome/3` writes
+it into the execution data the recorder reads. A skip for any reason
+other than the setting being off or the request having no body is also
+logged at info. When the steps ran but the result is over the cap,
+`rewrite/5` returns `{:unchanged, outcomes}` with each step that changed
+the body re-marked `:skipped` and the reason `rewritten body over the
+cap`, and the side's status is `skipped` with that reason. In every case
+where steps ran, each one's outcome also goes into its `summary.steps`
+entry under the body phase, through `Pipelines.StepOutcomes.record/3`, so
+a failed body step makes the row `success: false` with
+`step <plugin> (request_body): <error>` unless an earlier phase already
+failed.
 
-=== Compiling rules and tests
+=== Pipelines from recorded exchanges
+
+`Pipelines.PipelineFromExchange.seed/2` turns a recorded exchange into the
+pipeline that matches requests like it: the URL's host, lower-cased, as
+the host pattern (a plain host is an exact, case-insensitive match), a
+`method` and a `path` (`equals`) condition, the method and host and path
+as the name, and no steps. The URL and method are the client's: the
+original head (`Proxy.OriginalRequest.of_exchange/1`) when a pipeline
+changed the head and its URL has a host, the recorded `url` and `method`
+otherwise, since the exchange records the head as forwarded and a pipeline
+matches the head before the pipelines. Only the URL is needed, so an
+exchange without a response is a source too. The editor opens on it from **Create Pipeline**
+(`/pipelines/new?from_exchange=<id>`), and the `Pipeline`
+`:create_from_exchange` action (`POST .../pipelines/from-exchange`, MCP
+`create_pipeline_from_exchange`) creates it at once through
+`Pipelines.Changes.SeedFromExchange`, which reads the exchange as
+`SystemActor` in the changeset's tenant only.
+
+Every path stores the exchange id in `pipelines.source_exchange_id`, which
+the UI calls the linked exchange. The editor's Linked Exchange box changes
+it through the `:update` action, whose
+`Pipelines.Changes.ValidateSourceExchange` refuses a new id that is not an
+exchange of the pipeline's tenant (read as `SystemActor`); clearing it or
+keeping the current one is not checked. It is
+not a foreign key: exchanges live in the partitioned traffic store, so
+retention deletes them under the pipeline, and every reader treats a
+missing exchange as "no longer stored". The exporter's explicit field
+list leaves it out.
+
+The pipeline keeps a copy of that exchange in
+`pipelines.linked_exchange_snapshot`, with the time it was taken in
+`linked_exchange_snapshot_at`. `Pipelines.Changes.SnapshotLinkedExchange`
+runs on `:create`, `:create_from_exchange` and `:update`: when
+`source_exchange_id` changes to an id it stores
+`Testing.ExchangeSnapshot.build_for_pipeline/1` of the exchange (the one
+`SeedFromExchange` or `ValidateSourceExchange` already read, handed over in
+the changeset context as `:linked_exchange`, else read as `SystemActor` in
+the pipeline's tenant), and when it changes to nil it clears both. An id
+`:create` names but the tenant did not record leaves no copy, logged. The
+copy is `build_snapshot/1`'s map (the one a test keeps of its exchange)
+plus the exchange id, per side the content type, body size,
+`body_decompressed` and `is_truncated`, `original_request`,
+`original_response` and `rewritten_bodies`. Text bodies, and inline text
+rewritten bodies, are cut at 64 KB on a UTF-8 character boundary, without
+the `[truncated]` marker a test's copy gets; a cut sets the side's
+`is_truncated` (a rewritten entry's `truncated`). The side's
+`storage_type` is `inline_text` for a text body the copy holds,
+`capture_failed` as recorded, and `not_copied` for a binary or file body,
+which `Proxy.RecordedBody` reports as `:not_copied`; a rewritten body on
+file becomes a `not_copied` entry without its path. Values are as recorded,
+redacted at recording and unmasked. The attribute is private (no JSON:API
+or MCP field), not selected by default (`select_by_default? false`, so the
+proxy's pipeline reads never load it), and both columns are in the paper
+trail's `ignore_attributes`. Migration
+`20261006093219_add_pipeline_linked_exchange_snapshot` backfilled the copy
+for pipelines whose exchange was still stored, building the same map in SQL
+(`snapshot_select_sql/0`); `linked_exchange_snapshot_test.exs` compares the
+SQL and the Elixir builder on one exchange.
+
+`Pipelines.Preview.run/3` is the editor's preview against that exchange
+or the pipeline's last match. It takes the pipeline as the editor holds it, unsaved, prepares its steps
+with `Runner.prepare/2` and runs them with the code live traffic uses,
+without sending or recording anything:
+
+* the starting request: the exchange's `original_request` when a pipeline
+  changed the recorded head, otherwise its recorded method, URL and
+  headers;
+* the match: `Matcher.host_matches?/2` for the host pattern and
+  `Matcher.conditions_match?/2` per condition, on the request rebuilt
+  from the exchange the way `H1PoolForwarder.build_pipeline_request/2`
+  builds it, with the recorded request body available to body
+  conditions;
+* the request phase (`Runner.run_request/2`) whether or not the pipeline
+  matches, its directives and outcomes, and the URL rebuilt from the
+  changed host, port, path, scheme and query;
+* the response phase (`Runner.run_response/2`) on the recorded status and
+  the exchange's `original_response` headers when a response step changed
+  them, otherwise its recorded headers, when the exchange has a response;
+* each body phase a step asks for (`Runner.run_body/3`) on the recorded
+  body, under `body_transformations_enabled` and `body_inspect_max_bytes`
+  as the codecs apply them. A body the exchange did not store, stored
+  still content-encoded, or over the cap is reported with the reason
+  instead.
+
+The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
+the preview against the linked exchange or the last match, whichever the
+selector names (the `preview=source|last` URL parameter, which
+`PipelinesLive.Index` hands the editor as `preview_choice`), defaulting to
+the linked exchange. The last match is `PipelinesLive.LastMatch.fetch/3`:
+the newest `pipeline_executions` row of the pipeline whose UUIDv7 `id` is
+at most an hour old, read as the viewer in the tenant. The editor reads it
+once, when it connects, and keeps it until Refresh with the last match
+selected, so the preview does not move during an edit. Starting from
+`original_request` matters most there: the pipeline being edited already
+changed that exchange. The editor reads the chosen exchange once and
+re-runs the preview on open and after every form, condition and step
+change; Refresh reads the exchange again. When the linked exchange (as
+saved, not a link changed in the editor) is no longer stored, the editor
+selects the pipeline's `linked_exchange_snapshot` and runs against
+`ExchangeSnapshot.as_exchange/2` of it, an atom-keyed map with the fields
+`Preview`, `JsonPaths`, `NameHints` and the Transform step's default side
+read; `PreviewPanel` then labels the option "Linked exchange · copy from
+<time>" and replaces View Exchange with a note, and `ActivityLinks`
+(given `linked_exchange_snapshot_at`) adds "preview uses the copy from
+<time>" to "Linked exchange no longer stored". The exchange is read raw and the pipeline runs on the raw values;
+`Preview.run/3` judges what changed on them (`:changed` on the request
+and response, `:changed?` on a body). `Preview.mask/2` then prepares the
+result for display with the shared display path the Changes panel and
+`NameHints` use too: `DataMasker.shown_headers/3`, `shown_url/3`,
+`shown_query_params/3` and `shown_body/3` redact by the tenant's
+redaction lists (`DataRedactor`, for every viewer: a value the recording
+would not store is not shown) and mask under the scope
+`MaskingAccess.scope/2` gives the viewer (`:unmasked` for one who may see
+recorded values, as on the tests pages). Both sides, the URL's query, the
+headers, the bodies and the header and query values in a Rewrite step's
+summary go through it, so a value a step writes under a masked name is
+masked too. The `BeforeAfterComponents` take the raw-judged flags
+(`changed` on `line_diff/1` and `header_diff/1`, `:changed?` in a body)
+because a masked value a step replaced reads as the mask token on both
+sides.
+
+=== Compiling pipelines and tests
 
 Compilation exists for speed, and the design constraint is *parity by
 construction*: a compiled tenant and an interpreted tenant must make the
 same decisions, or a tenant that turns compilation on would see traffic
 change behaviour.
 
-`RulesCompiler` generates one module per tenant with a multi-clause
+`Pipelines.Compiler` generates one module per tenant with a multi-clause
 `do_match` function whose clauses follow priority order. The BEAM's
 pattern-match compiler turns those heads into a decision tree. A clause
 head only encodes facts that are provably equivalent to what the
@@ -520,29 +1074,63 @@ lacks one), and a header or query condition whose expected value is blank
 — which the editor writes for a name-only condition and the interpreted
 matcher reads as "the field is present at all", not "the field equals the
 empty string" — stays in the clause body and is delegated to the same
-`RoutingRuleMatcher` the interpreter uses. Fallthrough and the
+`Pipelines.Matcher` the interpreter uses. Fallthrough and the
 `continue` cascade, which a single Elixir clause head cannot express, are
 generated as code rather than folded away. A clause whose delegated body
-check fails drops into a `resume/N` linear walk over the remaining rules,
-entered at an index computed at compile time. A matched `continue` rule's
-request transformations are applied, the match slots are *re-derived*
-from the transformed request (a `rewrite_host` changes what later rules
-match on), and the scan resumes after that rule, which is exactly what
-the interpreted cascade does. The gain was measured on a tenant with 33 real
-rules, exact hosts and path prefixes: a request matching the last rule
-went from 47 µs interpreted to 1.7 µs compiled, and a request matching no
-rule from 44 µs to 0.36 µs. The interpreter is linear in the rule count,
-about 1.3 µs per rule; the compiled module is not.
+check fails drops into a `resume/N` linear walk over the remaining
+pipelines, entered at an index computed at compile time.
+
+Each clause carries its pipeline's matched payload as a literal: id,
+name, tenant, priority, `continue`, `body_conditions`, empty
+`directives` and `step_outcomes`, and the steps already prepared by
+`Runner.prepare/2` at compile time, plugin module, prepared options and
+step contexts included, so the request path reads no stored settings and
+builds no context. That is the shape interpreted evaluation produces, and
+`Pipelines.Evaluator` passes it through; a module compiled before the
+payload took it returns `pipeline_id` and `pipeline_name`, and the
+evaluator rebuilds that payload per request until the tenant recompiles.
+`evaluate_cascade/1` runs a matched pipeline's request phase through
+`Pipelines.Runner.run_request/2`, the same call the interpreter makes, and
+attaches its `directives` and `step_outcomes`; the evaluator must not run
+the steps again. For a matched `continue` pipeline the match slots are
+then *re-derived* from the changed request (a `rewrite_host` changes what
+later pipelines match on), and the scan resumes after it, which is exactly
+what the interpreted cascade does. `rederive_slots/3` recomputes only a
+slot whose inputs the steps changed and keeps the others: the method
+slot reads `:method`, the path slot `:path`, the header and query slots
+`:headers` and `:query_string`; the host slot reads `:host`, and when it
+is unset also the headers (the Host header) and `:url`
+(`HttpUtils.host_inputs_equal?/2`), the port slot likewise `:port`, then
+the headers, `:url` and `:scheme` (`HttpUtils.port_inputs_equal?/2`).
+A header rewrite leaves host and path derived once per request. Licensing is not baked in: the runner
+checks a gated step's feature per request, so a compiled Configuration
+step follows the installation's current licence. A step loaded with
+skipped entries is embedded with the usable rest and its `skipped` list,
+so compiled and interpreted evaluation apply and record the same; a step
+with nothing usable at compile time is embedded with its error and runs
+as `:unavailable`.
+
+The gain was measured, when pipelines were still called rules and
+matched the same way, on a tenant with 33 real ones, exact hosts and path
+prefixes: a request matching the last went from 47 µs interpreted to 1.7
+µs compiled, and a request matching none from 44 µs to 0.36 µs. The
+interpreter is linear in the pipeline count, about 1.3 µs per pipeline;
+the compiled module is not.
+
+A generated pipeline module is named
+`ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
+dashes removed, and exports `pipelines_metadata/0`, `record_execution?/0`,
+`has_pipelines_for_host?/1` and `evaluate_cascade/1`.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
 type, and delegates every unproven condition to `ConditionEvaluator`, the
 single implementation of test conditions shared with `TestMatcher`. That
 module's public functions are an API frozen across releases, because
 compiled test modules are stored as bytecode and loaded by later versions
-of the proxy. Two differences from rules follow from the split. Enabling
+of the proxy. Two differences from pipelines follow from the split. Enabling
 or disabling a test does not need a recompile: the generated module checks
 `TestsRuntime.test_enabled?/3` against an ETS overlay and reports a
-disabled match as a miss, where a disabled *rule* is filtered at compile
+disabled match as a miss, where a disabled *pipeline* is filtered at compile
 time and a toggle costs a recompile. That holds for the default
 `runtime_toggling` compile; a version compiled without it is static, only
 enabled tests are baked in, no check is emitted, and `TestsRuntime`
@@ -644,13 +1232,15 @@ not recognised as the same.
 
 The pipeline around both compilers is the same shape:
 
-. Rules go through `CompilationSupervisor`: it fetches the tenant's rules,
-  compiles them in a task with a 60-second timeout, refuses a second
-  concurrent compilation for the same tenant unless forced, and is the
-  single place the `compiled_rules` licence is checked. Tests have no
-  equivalent: `TestsCompiler.compile_and_store/3` is called directly from
-  the editor and the MCP tool, on the caller's process, with no timeout
-  and no concurrency guard.
+. Pipelines go through `CompilationSupervisor`: it fetches the tenant's
+  pipelines, compiles them in a task with a 60-second timeout, refuses a
+  second concurrent compilation for the same tenant unless forced, and is
+  the choke point where compiling is gated on the `compiled_pipelines`
+  licence; activating a version is gated separately, in the pipelines page
+  and the MCP tools. Tests have no equivalent:
+  `TestsCompiler.compile_and_store/3` is called directly from the tests
+  page, on the caller's process, with no timeout and no concurrency guard,
+  and the page gates it on `compiled_tests`.
 . `Storage` (or `TestsStorage`) writes the bytecode and source to the
   database as a versioned `CompiledModule`, as the system actor: the
   bytecode is loaded and run by the node, so `:create` on `CompiledModule`
@@ -672,12 +1262,12 @@ The pipeline around both compilers is the same shape:
   one would silently reroute that user. Afterwards the status row's
   available-version lists are re-derived so the pickers stop offering dead
   versions. It had no caller for a long time, and the accumulated versions
-  eventually froze the rules page.
+  eventually froze the page that listed them.
 
-A proxy user can be pinned to a rule, mock and spy version, and those
+A proxy user can be pinned to a pipeline, mock and spy version, and those
 versions travel in the authentication result of every request
-(`rule_version`, `mock_version`, `spy_version`), which is how two clients
-of one tenant can run against different rule sets at once. Compilation
+(`compiled_pipelines_version`, `mock_version`, `spy_version`), which is how
+two clients of one tenant can run against different pipeline sets at once. Compilation
 itself, and per-user pinning, are license-gated controls; interpreted
 evaluation runs everywhere.
 
@@ -732,7 +1322,9 @@ assertion does not apply to; a body that cannot be read answers 400 or
 413 and closes the connection.
 
 A matched spy rides the real exchange: `SpyInjection.evaluate/4` runs the
-assertions against the upstream response and its result is serialised
+assertions against the response as the client receives it, after the
+pipelines' response steps (headers and, when held, body; see
+<<body-transformations>>), and its result is serialised
 into `reactive-proxy-test-*` header lines spliced into the response head
 before it is forwarded. The same evaluation is shared by the H1 codec, the
 H1-to-H2 translator and the H2 codec, so a spy means the same thing on
@@ -748,6 +1340,43 @@ coding, corrupt stream, over cap) evaluates against an empty body rather
 than against compressed bytes. A crashed evaluation reports `failure`
 with the crash reason, never a false `success`.
 
+[[mock-response-steps]]
+==== Response steps on a mock's answer
+
+A mock answers in the upstream's place, and its answer goes through the
+matched pipelines' response steps as the upstream's does. Both doors that
+serve a mock call `Streaming.MockResponseSteps.apply/4` with the
+pipeline meta, the mock's header list and its whole body, after
+`TestExecutor` built the response and re-compressed it for the client
+(<<serving-a-compressed-mock>>): the H1 pool forwarder in
+`mock_response_after_steps/3`, which `serve_url_header_mock/3` (after the
+request body is drained) and `serve_body_matcher_mock/4` call, and the
+holder codec in `serve_mock_stream/6`. No other path serves a mock with
+pipelines in play: the H1-to-H2 bridge and the reverse ingress hand a
+request to these two before a mock is matched, and the fully mocked
+CONNECT island (`Proxy.Connect`) runs no pipelines.
+
+The header phase runs first, through
+`ResponsePipelineTransforms.apply_recorded/2`, as on an upstream head. The
+body phase follows, for a pipeline with a step that asks for the response
+body, under the gates an upstream body passes: the tenant's
+`body_transformations_enabled`, a body at all (not `HEAD`, not `204` or
+`304`, not empty), not a `206`, not `text/event-stream`. `BodyRewrite.rewrite/5`
+then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
+runs the steps and encodes the result with the same coding, so a mock
+served gzip-compressed is rewritten and compressed again. The H1 door
+frames the result from its own length (`build_mock_response_bytes/4`);
+the H2 door sends DATA frames and no `content-length`. The status and
+the response delay are the mock's.
+
+The returned pipeline meta carries what an upstream exchange records: the
+steps' outcomes on each execution (`StepOutcomes.record/3`,
+`BodyRewrite.record_outcome/3`), the mock's headers in `original_response`
+when a step changed them, and the rewritten body in `rewritten_bodies`.
+The exchange records the headers the client got and the mock's own body
+as the response body, the mock being that exchange's upstream.
+
+[[serving-a-compressed-mock]]
 ==== Serving a compressed mock
 
 A mock built from a response the recorder decompressed stores plaintext
@@ -868,6 +1497,24 @@ writes those itself. Replay strips the prefix outright so a replayed
 exchange cannot re-trigger creation. Any `REACTIVE-PROXY-*` header that is
 not one of the control headers below also becomes a label on the created
 test.
+
+A mock is built from the response before the pipelines, because serving it
+runs the response steps again (<<mock-response-steps>>): a mock made from
+the headers the client got would carry a header a step appends twice.
+`TestFromExchange.pre_pipeline_response_headers/1` gives the exchange's
+`original_response` headers when a step changed them and the recorded
+headers otherwise; `response_headers/3` filters those for a mock, and
+`response_content_encoding/2` reads the coding to re-apply from them. The
+body needs nothing: the response body columns already hold the body
+before the pipelines. Every surface that builds a test from an exchange
+goes through these, `AutoMockCreator` included. A spy goes the other way:
+it evaluates the response after the steps, so its stored headers stay as
+recorded, and a response-body assertion generated from the exchange is
+written against `TestFromExchange.client_response_text_body/1`, the
+rewritten body when `rewritten_bodies` has one: the
+`auto-response-body` assertion `AutoMockCreator` writes and refreshes on
+an UPDATE, and the value the test editor fills in when a response
+assertion is added to a spy.
 
 [cols="2,3"]
 |===

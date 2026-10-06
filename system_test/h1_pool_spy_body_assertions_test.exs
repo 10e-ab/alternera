@@ -28,7 +28,7 @@ defmodule ReactiveProxy.SystemTest.H1PoolSpyBodyAssertionsTest do
        the proxy re-frames the response as chunked).
 
   Post-T107 `H1PoolForwarder` is the sole H1 forward path (ByteFaithfulForward
-  retired) and runs rules/mocks/spies/body-matchers inline; a spy request
+  retired) and runs pipelines/mocks/spies/body-matchers inline; a spy request
   always takes the pool path with no opt-out flag needed.
   """
 

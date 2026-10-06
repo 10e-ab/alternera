@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
   @moduledoc """
-  The two Executions lists (Tests page and Rules page) round-trip their expanded
+  The two Executions lists (Tests page and Pipelines page) round-trip their expanded
   rows through the URL, like every other list in the app.
 
-  The Rules one additionally needed its table switched to server-driven
+  The Pipelines one additionally needed its table switched to server-driven
   expansion: rendered without `expanded_ids`, the client-side RowExpander hook
   owns the row and the server's restored state can never reach the markup, so
   expansion dies on every re-render.
@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
@@ -29,26 +29,26 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
   end
 
-  describe "Rules → Executions" do
+  describe "Pipelines → Executions" do
     test "expanding a row patches the URL and a reload restores it", %{
       conn: conn,
       tenant: tenant,
       user: user
     } do
-      execution = rule_execution(tenant, user)
+      execution = pipeline_execution(tenant, user)
 
-      {:ok, view, _html} = live(conn, "/routing-rules?rules_tab=executions&time_range=60")
+      {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions&time_range=60")
       assert_row_rendered(view, execution.id)
 
       view
-      |> element("#rule-executions-tab [data-row-id='#{execution.id}'] .main-row-content")
+      |> element("#pipeline-executions-tab [data-row-id='#{execution.id}'] .main-row-content")
       |> render_click()
 
       assert has_element?(view, "[data-row-id='#{execution.id}'][data-expanded]"),
              "row did not expand server-side — is `expanded_ids` passed to the table?"
 
       path = assert_patch(view)
-      assert path =~ "rules_exec_expanded=#{short_id(execution.id)}"
+      assert path =~ "pipelines_exec_expanded=#{short_id(execution.id)}"
 
       {:ok, view2, _html} = live(conn, path)
       assert_row_rendered(view2, execution.id)
@@ -62,18 +62,18 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
       tenant: tenant,
       user: user
     } do
-      execution = rule_execution(tenant, user)
+      execution = pipeline_execution(tenant, user)
 
-      {:ok, view, _html} = live(conn, "/routing-rules?rules_tab=executions&time_range=60")
+      {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions&time_range=60")
       assert_row_rendered(view, execution.id)
 
-      row = "#rule-executions-tab [data-row-id='#{execution.id}'] .main-row-content"
+      row = "#pipeline-executions-tab [data-row-id='#{execution.id}'] .main-row-content"
 
       view |> element(row) |> render_click()
-      assert assert_patch(view) =~ "rules_exec_expanded="
+      assert assert_patch(view) =~ "pipelines_exec_expanded="
 
       view |> element(row) |> render_click()
-      refute assert_patch(view) =~ "rules_exec_expanded"
+      refute assert_patch(view) =~ "pipelines_exec_expanded"
       refute has_element?(view, "[data-row-id='#{execution.id}'][data-expanded]")
     end
   end
@@ -83,21 +83,21 @@ defmodule ReactiveProxyWeb.ExecutionsRowExpansionTest do
   # ExpansionIds so the assertion checks the rule instead of mirroring it.
   defp short_id(id), do: id |> to_string() |> String.slice(-12, 12)
 
-  defp rule_execution(tenant, user) do
-    rule =
-      insert_routing_rule(%{
+  defp pipeline_execution(tenant, user) do
+    pipeline =
+      insert_pipeline(%{
         tenant_id: tenant.id,
-        name: "Exec Rule",
+        name: "Exec Pipeline",
         host_pattern: "exec.example.com",
         priority: 10
       })
 
-    ReactiveProxy.RoutingRules.RuleExecution
+    ReactiveProxy.Pipelines.PipelineExecution
     |> Ash.Changeset.for_create(
       :create,
       %{
         tenant_id: tenant.id,
-        routing_rule_id: rule.id,
+        pipeline_id: pipeline.id,
         method: "GET",
         original_url: "https://exec.example.com/api",
         conditions_matched: true,

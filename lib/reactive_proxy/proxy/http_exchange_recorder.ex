@@ -23,13 +23,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.ContentTypeDetector
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpProxyServer
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.Response
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -152,14 +152,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Spy test info (if this request matched an spy test)
       spy_test_info: Map.get(request_data, :spy_test_info),
-      # Routing rules tracking
-      routing_rules_applied: Map.get(request_data, :routing_rules_applied, false),
-      matching_rules: Map.get(request_data, :matching_rules, []),
-      # Compiled rules tracking (passed from RuleEvaluator)
-      compiled_rules_version: Map.get(request_data, :compiled_rules_version),
-      rule_evaluation_time_us: Map.get(request_data, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(request_data, :rule_evaluation_mode),
-      # Flag to control whether to save rule execution records
+      # Pipelines tracking
+      pipelines_applied: Map.get(request_data, :pipelines_applied, false),
+      matching_pipelines: Map.get(request_data, :matching_pipelines, []),
+      # Compiled pipelines tracking (passed from Pipelines.Evaluator)
+      compiled_pipelines_version: Map.get(request_data, :compiled_pipelines_version),
+      pipeline_evaluation_time_us: Map.get(request_data, :pipeline_evaluation_time_us),
+      pipeline_evaluation_mode: Map.get(request_data, :pipeline_evaluation_mode),
+      # Flag to control whether to save pipeline execution records
       record_execution: Map.get(request_data, :record_execution, false),
       # Original body size (for streaming uploads where body is a placeholder)
       original_body_size: original_body_size,
@@ -278,6 +278,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
               :rewritten_bodies,
               store_rewritten_bodies(prepared_request, record_id, tenant_id)
             )
+            # Redacted by the caller (`Streaming.Recording`) like the
+            # forwarded headers; nil unless a pipeline changed the head.
+            |> Map.put(:original_request, Map.get(prepared_request, :original_request))
+            |> Map.put(:original_response, Map.get(prepared_request, :original_response))
+            # Where a pipeline sent the request, nil unless that is not the
+            # client's URL / Host (`Proxy.ForwardedTarget`).
+            |> Map.put(:forwarded_url, Map.get(prepared_request, :forwarded_url))
+            |> Map.put(:forwarded_host, Map.get(prepared_request, :forwarded_host))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -565,7 +573,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
 
-    # Build exchange map for downstream use (broadcasts, rule executions, etc.)
+    # Build exchange map for downstream use (broadcasts, pipeline executions, etc.)
     exchange = build_exchange_from_attrs(attrs, record_id, now)
 
     route_exchange(db_record, exchange, prepared_request, attrs, inline?: inline?)
@@ -664,7 +672,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # Post-insert side effects for a successful direct exchange insert: spy-test
-  # execution, rule-execution persistence, and the body-stripped broadcast.
+  # execution, pipeline-execution persistence, and the body-stripped broadcast.
   defp handle_direct_insert_success(exchange, broadcast_exchange, prepared_request, tenant_id) do
     # Create test execution with exchange ID if this was a spy test
     if spy_test_info = prepared_request[:spy_test_info] do
@@ -676,27 +684,27 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       )
     end
 
-    # Save rule executions now that we have the exchange ID
+    # Save pipeline executions now that we have the exchange ID
     Logger.debug(
-      "Checking matching_rules for RuleExecution creation: #{inspect(prepared_request[:matching_rules])}"
+      "Checking matching_pipelines for PipelineExecution creation: #{inspect(prepared_request[:matching_pipelines])}"
     )
 
-    # Only save rule executions if record_execution flag is set
+    # Only save pipeline executions if record_execution flag is set
     should_record = Map.get(prepared_request, :record_execution, false)
 
-    if should_record && prepared_request[:matching_rules] &&
-         prepared_request.matching_rules != [] do
+    if should_record && prepared_request[:matching_pipelines] &&
+         prepared_request.matching_pipelines != [] do
       Logger.debug(
-        "Creating RuleExecution records for #{length(prepared_request.matching_rules)} rules"
+        "Creating PipelineExecution records for #{length(prepared_request.matching_pipelines)} rules"
       )
 
-      RoutingRuleEngine.save_rule_executions(
-        prepared_request.matching_rules,
+      Pipelines.Engine.save_pipeline_executions(
+        prepared_request.matching_pipelines,
         exchange.id,
         tenant_id
       )
     else
-      # Skip RuleExecution creation when no rules matched or recording disabled
+      # Skip PipelineExecution creation when no rules matched or recording disabled
       :ok
     end
 
@@ -727,9 +735,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     should_record = Map.get(prepared_request, :record_execution, false)
 
     opts =
-      if should_record && prepared_request[:matching_rules] &&
-           prepared_request.matching_rules != [] do
-        Keyword.put(opts, :matching_rules, prepared_request.matching_rules)
+      if should_record && prepared_request[:matching_pipelines] &&
+           prepared_request.matching_pipelines != [] do
+        Keyword.put(opts, :matching_pipelines, prepared_request.matching_pipelines)
       else
         opts
       end
@@ -1343,13 +1351,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Common
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
-      # Routing rules tracking
-      rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
-      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, [])),
-      # Compiled rules tracking
-      compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
-      rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
+      # Pipelines tracking
+      pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
+      applied_pipeline_ids:
+        extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
+      # Compiled pipelines tracking
+      compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
+      pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
+      pipeline_evaluation_mode: Map.get(prepared_request, :pipeline_evaluation_mode),
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -1413,13 +1422,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # Common
       proxy_user_id: prepared_request.proxy_user_id,
       tenant_id: prepared_request.tenant_id,
-      # Routing rules tracking
-      rules_applied: Map.get(prepared_request, :routing_rules_applied, false),
-      applied_rule_ids: extract_rule_ids(Map.get(prepared_request, :matching_rules, [])),
-      # Compiled rules tracking
-      compiled_rules_version: Map.get(prepared_request, :compiled_rules_version),
-      rule_evaluation_time_us: Map.get(prepared_request, :rule_evaluation_time_us),
-      rule_evaluation_mode: Map.get(prepared_request, :rule_evaluation_mode),
+      # Pipelines tracking
+      pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
+      applied_pipeline_ids:
+        extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
+      # Compiled pipelines tracking
+      compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
+      pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
+      pipeline_evaluation_mode: Map.get(prepared_request, :pipeline_evaluation_mode),
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -1707,26 +1717,22 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     Map.get(tenant, :enable_response_decompression, true)
   end
 
-  # Extract rule IDs from the matching rules list
-  defp extract_rule_ids(matching_rules) when is_list(matching_rules) do
-    rule_ids =
-      matching_rules
-      |> Enum.map(fn rule ->
-        # Log the rule structure for debugging
-        rule_id = Map.get(rule, :id) || Map.get(rule, "id")
+  # Extract pipeline IDs from the matching pipelines list
+  defp extract_pipeline_ids(matching_pipelines) when is_list(matching_pipelines) do
+    matching_pipelines
+    |> Enum.map(fn pipeline ->
+      pipeline_id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
 
-        if is_nil(rule_id) do
-          Logger.warning("Rule without ID found: #{inspect(Map.keys(rule))}")
-        end
+      if is_nil(pipeline_id) do
+        Logger.warning("Pipeline without ID found: #{inspect(Map.keys(pipeline))}")
+      end
 
-        rule_id
-      end)
-      |> Enum.reject(&is_nil/1)
-
-    rule_ids
+      pipeline_id
+    end)
+    |> Enum.reject(&is_nil/1)
   end
 
-  defp extract_rule_ids(_other) do
+  defp extract_pipeline_ids(_other) do
     []
   end
 
@@ -1941,8 +1947,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:test_execution_id, nil, &dump_uuid/1)
     |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:outbound_connection_id, nil, &dump_uuid/1)
-    |> Map.update(:applied_rule_ids, [], &dump_uuid_list/1)
-    |> Map.update(:rule_evaluation_mode, nil, &atom_to_string/1)
+    |> Map.update(:applied_pipeline_ids, [], &dump_uuid_list/1)
+    |> Map.update(:pipeline_evaluation_mode, nil, &atom_to_string/1)
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
     # Traffic direction (feature 026). Normalized HERE, on every
@@ -1964,9 +1970,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # Nullable jsonb, set only on an exchange a rule's body transformation
     # rewrote; every builder's row carries the key (insert_all homogeneity).
     |> Map.put_new(:rewritten_bodies, nil)
+    |> Map.put_new(:original_request, nil)
+    |> Map.put_new(:original_response, nil)
+    |> Map.put_new(:forwarded_url, nil)
+    |> Map.put_new(:forwarded_host, nil)
   end
 
-  # The bodies a routing rule rewrote (`prepared_request.rewritten_bodies`,
+  # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,
   # decoded), stored next to the originals so the exchange can show the body
   # before and after the rules: `%{"request" | "response" => entry}`. A
   # small text body is kept inline; anything else is written to a file in the

@@ -281,8 +281,8 @@ A client's `X-Forwarded-For` chain is therefore not kept. Appended to, its
 leftmost entries, the ones an origin reads as the client, were whatever the
 client wrote. `Forwarded` and `X-Real-IP` are dropped for the same reason:
 the proxy writes neither, so a copy that arrives is the client's. These
-run after the rules, so a rule cannot set any of the five names on such a
-site. The proxy has no notion of a trusted hop in front of the reverse
+run after the pipelines, so a pipeline cannot set any of the five names
+on such a site. The proxy has no notion of a trusted hop in front of the reverse
 door: a site that sits behind another proxy and needs that proxy's chain
 turns `forward_headers` off, which leaves every one of these headers as it
 arrived and adds none. Client-supplied values are never used for
@@ -322,7 +322,7 @@ Both protocols hold every request to the pinned site. On HTTP/1.1 the
 ingress resolves the site from the first request head, and that is the
 only request it sees: the later requests of a keep-alive connection are
 read by `H1PoolForwarder`. The dial target is the site's fixed upstream
-and never the client's `Host`, but the `Host` is what rules and mocks
+and never the client's `Host`, but the `Host` is what pipelines and mocks
 match on, what the `:preserve` policy forwards and what
 `X-Forwarded-Host` repeats, so the forwarder runs
 `route_check/2` on each request before anything else looks at
@@ -530,21 +530,22 @@ forward traffic with `direction: :reverse` (a partial index covers it) and
 because `http_exchanges` is partitioned by tenant: deleting a site leaves
 the id on the exchanges it recorded, where it no longer resolves, so
 recordings outlive the site. Inbound connection rows reuse the existing fields.
-The monitor's HTTP tab has a direction filter. Rules, mocks and spies run
-on reverse traffic exactly as on forward traffic. A rule that rewrites the
-target moves the dial on both protocols. `H1PoolForwarder` applies the fixed
-upstream after the rules ran and leaves a rewritten target alone
-(`apply_reverse_baseline/2`); `H2HolderCodec.upstream_target/3` dials the
-rule's `:authority` and `:scheme` when that `:authority` names another host
-or port than the client's, captured before the rules ran, and the fixed
-upstream otherwise. Both compare host and port, not text: a rule that
-changes anything has the `:authority` rebuilt without a default port, so
-`site.test:443` comes back as `site.test` and is still the client's target.
-A WebSocket handshake runs through the rules as well, but
+The monitor's HTTP tab has a direction filter. Pipelines, mocks and spies
+run on reverse traffic exactly as on forward traffic. A pipeline that
+rewrites the target moves the dial on both protocols. `H1PoolForwarder`
+applies the fixed upstream after the pipelines ran and leaves a rewritten
+target alone (`apply_reverse_baseline/2`); `H2HolderCodec.upstream_target/3`
+dials the pipeline's `:authority` and `:scheme` when that `:authority`
+names another host or port than the client's, captured before the
+pipelines ran, and the fixed upstream otherwise. Both compare host and
+port, not text: a pipeline that changes anything has the `:authority`
+rebuilt without a default port, so `site.test:443` comes back as
+`site.test` and is still the client's target. A WebSocket handshake runs
+through the pipelines as well, but
 `WebSocketUpgrade.reverse_dial_override/1` pins its dial to the site's
-fixed upstream, so a rule never moves it. A rewritten target is not the
-site's configuration, so its dial is not reverse-trusted:
-`reverse_trusted?/2` in the forwarder and `reverse_trusted?/3` in the codec
-hold only when the target being dialed is the site's fixed upstream host
-and port, and anything else goes through the client-SSRF guard and into the
-pool under an untrusted key, exactly as a forward request would.
+fixed upstream, so a pipeline never moves it. A rewritten target is not
+the site's configuration, so its dial is not reverse-trusted:
+`reverse_trusted?/2` in the forwarder and `reverse_trusted?/3` in the
+codec hold only when the target being dialed is the site's fixed upstream
+host and port, and anything else goes through the client-SSRF guard and
+into the pool under an untrusted key, exactly as a forward request would.

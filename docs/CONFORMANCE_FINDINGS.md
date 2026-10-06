@@ -200,7 +200,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [F33](#f33) | **Harness, `h2spec-forward`:** the reverse baseline is ranked by filename, and the pre-rename `conformance_h2spec_*` name always sorts above `conformance_h2spec-reverse_*` — the forward suite diffs against a stale pre-fix report forever — **FIXED 2026-08-25** (rank on the stamp the filename carries, not the filename) | 46 phantom `differing` | Low–Medium (harness) |
 | [F34](#f34) | **Both TLS listeners:** OTP keeps RFC 8446's SHA-1 legacy schemes in the supported list it uses for TLS 1.2 too, so a client whose `signature_algorithms` offer has nothing better is answered with an `RSA+SHA1` ServerKeyExchange — real, measured on the wire, and not the fixture's fault — **FIXED 2026-08-27** (`signature_algs` pinned to OTP's TLS 1.3 defaults minus the two SHA-1 schemes, at both front doors) | 1 (`FS_TLS12_sig_algs`) | was Low |
 | [F35](#f35) | **Forward door, HTTP/2:** a PRIORITY error (self-dependency, bad length) arriving BEFORE the first HEADERS fell through the peek loop's catch-all and was never answered — both sides waited, h2spec timed out; a regression from the `56fc1d3d` per-stream downgrade, which the reverse door handles because it dispatches straight into the codec — **FIXED 2026-08-29** (the peek halts on `{:priority_error, _, reason}` with the codec's own codes) | 1 (`http2/5.3.1/2`) | was Medium |
-| [F36](#f36) | **Harness, `http-garden-reverse`:** with our own backend dead for the whole run (the shared tenant had been left at `outbound_protocol_preference: :http2`, so every well-formed request bridged to h2c at an HTTP/1.1-only echo), the run was diffed into 51 phantom `[poisoned]` findings instead of being refused — the F29 gate checked the references' canaries and deliberately not ours — **FIXED 2026-08-29** (`validity_problems/2` applies the same rule to `us`; `Fixtures.steer_warnings/1` warns on an H2 outbound preference, and both doors now warn about enabled rules, mocks and spies) | 51 (all bogus) | Medium (harness) |
+| [F36](#f36) | **Harness, `http-garden-reverse`:** with our own backend dead for the whole run (the shared tenant had been left at `outbound_protocol_preference: :http2`, so every well-formed request bridged to h2c at an HTTP/1.1-only echo), the run was diffed into 51 phantom `[poisoned]` findings instead of being refused — the F29 gate checked the references' canaries and deliberately not ours — **FIXED 2026-08-29** (`validity_problems/2` applies the same rule to `us`; `Fixtures.steer_warnings/1` warns on an H2 outbound preference, and both doors now warn about enabled pipelines, mocks and spies) | 51 (all bogus) | Medium (harness) |
 | [F37](#f37) | **H2 codec, response direction:** an upstream response whose `DATA` does not add up to its `content-length` was forwarded whole and recorded as completed, where RFC 9113 §8.1.1 says an intermediary MUST NOT forward it — **FIXED 2026-09-29** (the codec counts response `DATA` and resets the stream with `PROTOCOL_ERROR`), and the same-protocol **request** direction was uncounted too — **FIXED 2026-09-29** | 0 — no suite reaches either | was Medium (spec) |
 
 ### Fix candidates, ranked
@@ -495,7 +495,7 @@ rather than by cluster.
 
 **Where:** there is no guard on the verbatim H1→H1 path. `reject_forbidden_octets/1`
 ([h1_pool_forwarder.ex:1606](../lib/reactive_proxy/proxy/streaming/h1_pool_forwarder.ex#L1606))
-only runs over header lists that the **rule engine rebuilt** — its own
+only runs over header lists that the **rule engine rebuilt** (now the pipeline engine) — its own
 comment says "verbatim client headers never pass through here, so there is
 no fidelity cost", which is precisely the gap. The H1→H2 bridge *is*
 protected: [`HeaderTranslator.validate_regular_fields/1`](../lib/reactive_proxy/proxy/streaming/bridge/header_translator.ex#L141)
@@ -1386,7 +1386,7 @@ returns `HPAX`'s list as-is. The encode side of the same module already
 coerces non-binary values because `HPAX.encode/3` raises on them — the
 decode side has the mirror-image gap.
 
-**The fix.** Normalise in `decode/2`, so every consumer (rules, recording, the
+**The fix.** Normalise in `decode/2`, so every consumer (pipelines, recording, the
 holder's re-encode, the bridge) sees what the wire meant. The encode side
 already coerced non-binary values for the mirror-image reason.
 
@@ -3056,7 +3056,7 @@ to `:http1`.
 
 As a related guard, `Fixtures.warn_interfering_state/2` now warns before
 every garden run — both doors, where only the forward one warned before —
-about enabled routing rules **and** enabled mocks/spies, either of which
+about enabled pipelines (routing rules when this was written) **and** enabled mocks/spies, either of which
 silently changes what the suite measures. `:probe` tests are deliberately
 excluded and `Fixtures.interfering_tests/1` pins that: `TestMatcher` rejects
 probes before matching, so a leftover probe cannot intercept anything —

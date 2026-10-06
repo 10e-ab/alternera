@@ -1,23 +1,23 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   @moduledoc """
-  Routing-rule configuration overrides on the HTTP/2 codec: a matched
-  rule's `timeout_ms` bounds the idle window of the request-body floor the
+  Pipeline configuration overrides on the HTTP/2 codec: a matched
+  pipeline's `timeout_ms` bounds the idle window of the request-body floor the
   codec arms for the streams it reads itself, instead of the tenant's read
   timeout.
 
   `async: false` so the DataCase sandbox runs in SHARED mode — the codec
-  runs in another process and reads the tenant's rules through Repo.
+  runs in another process and reads the tenant's pipelines through Repo.
   """
   use ReactiveProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.H2TestClient
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
 
   defmodule EchoPlug do
@@ -34,7 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   end
 
   defp with_feature(enabled?, fun) do
-    Licensing.put_test_override(:features, %{rule_overrides: enabled?})
+    Licensing.put_test_override(:features, %{configuration_plugin: enabled?})
 
     try do
       fun.()
@@ -59,10 +59,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
   end
 
   @tag timeout: 15_000
-  test "a matched rule's timeout_ms bounds the request-body idle window" do
+  test "a matched pipeline's timeout_ms bounds the request-body idle window" do
     tenant = create_tenant()
 
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "short body window",
       host_pattern: "*",
@@ -70,7 +70,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOverridesTest do
       metadata: %{"timeout_ms" => 1_000}
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
 
     upstream_port = H2TestClient.start_bandit(EchoPlug)
 

@@ -849,7 +849,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      rule_version: entry.rule_version,
+      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version
     }
@@ -1243,7 +1243,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
       tenant_id: entry.tenant_id,
       display_name: entry.display_name,
       proxy_user_id: entry.proxy_user_id,
-      rule_version: entry.rule_version,
+      compiled_pipelines_version: entry.compiled_pipelines_version,
       mock_version: entry.mock_version,
       spy_version: entry.spy_version,
       inbound_connection_id: inbound_id
@@ -2015,10 +2015,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             :display_name,
             :proxy_user_id,
             # Per-proxy-user dispatch overrides. Without these the BFF
-            # rule engine never sees the user's pinned rule_version
+            # rule engine never sees the user's pinned compiled_pipelines_version
             # (ProxyUserRuleVersionTest), and the mock/spy version
             # selection collapses to whatever the tenant has active.
-            :rule_version,
+            :compiled_pipelines_version,
             :mock_version,
             :spy_version,
             # Internal-token replays may opt out of being recorded; the flag

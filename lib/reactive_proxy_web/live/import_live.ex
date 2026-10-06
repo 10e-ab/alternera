@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   alias ReactiveProxy.ExportImport.Importer
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.LiveUserAuth
-  alias ReactiveProxyWeb.RuleWriteAccess
+  alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.TestWriteAccess
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
@@ -26,8 +26,8 @@ defmodule ReactiveProxyWeb.ImportLive do
       |> assign(:import_mode, "create_only")
       |> assign(:include_tests, true)
       |> assign(:can_import_tests, true)
-      |> assign(:include_rules, true)
-      |> assign(:can_import_rules, true)
+      |> assign(:include_pipelines, true)
+      |> assign(:can_import_pipelines, true)
       |> assign(:include_settings, true)
       |> assign(:results, nil)
       |> assign(:error, nil)
@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.ImportLive do
          socket
          |> assign(:import_tenant_id, tenant.id)
          |> assign(:import_tenant_name, tenant.name)
-         |> assign_rule_import_access(user, tenant.id)
+         |> assign_pipeline_import_access(user, tenant.id)
          |> assign_test_import_access(user, tenant.id)}
 
       {:error, reason} ->
@@ -72,32 +72,33 @@ defmodule ReactiveProxyWeb.ImportLive do
     end
   end
 
-  # Importing a rule is a rule write, which needs the tenant admin role. For
-  # anyone else the rules in a file are left out: the Include row shows them
+  # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
+  # anyone else the pipelines in a file are left out: the Include row shows them
   # unticked and disabled, and Apply never hands them to the importer. The
   # file's tests are gated the same way (`assign_test_import_access/3`); its
   # settings are governed by their own policies.
-  defp assign_rule_import_access(socket, user, tenant_id) do
-    can_import_rules = RuleWriteAccess.granted?(RuleWriteAccess.check(user, tenant_id))
+  defp assign_pipeline_import_access(socket, user, tenant_id) do
+    can_import_pipelines =
+      PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
 
     socket
-    |> assign(:can_import_rules, can_import_rules)
-    |> assign(:include_rules, can_import_rules and socket.assigns.include_rules)
+    |> assign(:can_import_pipelines, can_import_pipelines)
+    |> assign(:include_pipelines, can_import_pipelines and socket.assigns.include_pipelines)
   end
 
-  defp refuse_rule_import(socket, event, access) do
+  defp refuse_pipeline_import(socket, event, access) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
-    RuleWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
+    PipelineWriteAccess.log_refusal("ImportLive #{event}", user, tenant_id, access)
 
     socket
-    |> assign(:can_import_rules, false)
-    |> assign(:include_rules, false)
-    |> assign(:error, RuleWriteAccess.refusal_message(access, "import rules"))
+    |> assign(:can_import_pipelines, false)
+    |> assign(:include_pipelines, false)
+    |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
   # Importing a test is a test write, which needs the tenant admin or test
   # admin role. For anyone else the tests in a file are left out, as its
-  # rules are for anyone but a tenant admin.
+  # pipelines are for anyone but a tenant admin.
   defp assign_test_import_access(socket, user, tenant_id) do
     can_import_tests = TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id))
 
@@ -257,12 +258,13 @@ defmodule ReactiveProxyWeb.ImportLive do
             <%!-- Summary --%>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
-                Map.get(@preview.summary.rules, :create, 0) %>
+                Map.get(@preview.summary.pipelines, :create, 0) %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
-                Map.get(@preview.summary.rules, :update, 0) %>
+                Map.get(@preview.summary.pipelines, :update, 0) %>
             <% total_unchanged =
-              Map.get(@preview.summary.tests, :skip, 0) + Map.get(@preview.summary.rules, :skip, 0) %>
+              Map.get(@preview.summary.tests, :skip, 0) +
+                Map.get(@preview.summary.pipelines, :skip, 0) %>
             <%!-- A settings block is applied whole, never diffed, so it is its
                   own tile rather than a line in Changed. --%>
             <% total_settings = Map.get(@preview.summary[:settings] || %{}, :update, 0) %>
@@ -336,12 +338,12 @@ defmodule ReactiveProxyWeb.ImportLive do
               Enum.any?(@preview.changes, &(&1.resource_type == "test")) or
                 Map.get(@preview.summary.tests, :skip, 0) > 0 or
                 Map.get(@preview.summary.tests, :create, 0) > 0 %>
-            <% has_rules =
-              Enum.any?(@preview.changes, &(&1.resource_type == "routing_rule")) or
-                Map.get(@preview.summary.rules, :skip, 0) > 0 or
-                Map.get(@preview.summary.rules, :create, 0) > 0 %>
+            <% has_pipelines =
+              Enum.any?(@preview.changes, &(&1.resource_type == "pipeline")) or
+                Map.get(@preview.summary.pipelines, :skip, 0) > 0 or
+                Map.get(@preview.summary.pipelines, :create, 0) > 0 %>
             <% has_settings = total_settings > 0 %>
-            <%= if Enum.any?([has_tests, has_rules, has_settings]) do %>
+            <%= if Enum.any?([has_tests, has_pipelines, has_settings]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label
@@ -376,31 +378,34 @@ defmodule ReactiveProxyWeb.ImportLive do
                   </span>
                 </label>
                 <label
-                  :if={has_rules}
+                  :if={has_pipelines}
                   class={[
                     "inline-flex items-center gap-1.5",
-                    if(@can_import_rules, do: "cursor-pointer", else: "cursor-not-allowed opacity-60")
+                    if(@can_import_pipelines,
+                      do: "cursor-pointer",
+                      else: "cursor-not-allowed opacity-60"
+                    )
                   ]}
                   title={
-                    if(@can_import_rules,
+                    if(@can_import_pipelines,
                       do: nil,
-                      else: "Importing rules needs the tenant admin role"
+                      else: "Importing pipelines needs the tenant admin role"
                     )
                   }
                 >
                   <input
-                    id="import-include-rules"
+                    id="import-include-pipelines"
                     type="checkbox"
-                    checked={@include_rules}
-                    disabled={not @can_import_rules}
+                    checked={@include_pipelines}
+                    disabled={not @can_import_pipelines}
                     phx-click="toggle_include"
-                    phx-value-group="rules"
+                    phx-value-group="pipelines"
                     class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-800"
                   />
-                  <span class="text-sm text-gray-700 dark:text-gray-300">Rules</span>
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Pipelines</span>
                   <span
-                    :if={not @can_import_rules}
-                    id="import-rules-read-only-note"
+                    :if={not @can_import_pipelines}
+                    id="import-pipelines-read-only-note"
                     class="text-xs text-gray-600 dark:text-gray-300"
                   >
                     (needs the tenant admin role)
@@ -424,7 +429,7 @@ defmodule ReactiveProxyWeb.ImportLive do
               Enum.filter(@preview.changes, fn change ->
                 case change.resource_type do
                   "test" -> @include_tests
-                  "routing_rule" -> @include_rules
+                  "pipeline" -> @include_pipelines
                   "tenant_settings" -> @include_settings
                   _ -> true
                 end
@@ -518,12 +523,14 @@ defmodule ReactiveProxyWeb.ImportLive do
                 </div>
               </div>
               <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
-                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">Rules</h3>
+                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">
+                  Pipelines
+                </h3>
                 <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
-                  <p>Created: {Map.get(@results.rules, :created, 0)}</p>
-                  <p>Updated: {Map.get(@results.rules, :updated, 0)}</p>
-                  <p>Skipped: {Map.get(@results.rules, :skipped, 0)}</p>
-                  <p>Failed: {Map.get(@results.rules, :failed, 0)}</p>
+                  <p>Created: {Map.get(@results.pipelines, :created, 0)}</p>
+                  <p>Updated: {Map.get(@results.pipelines, :updated, 0)}</p>
+                  <p>Skipped: {Map.get(@results.pipelines, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(@results.pipelines, :failed, 0)}</p>
                 </div>
               </div>
               <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
@@ -635,15 +642,15 @@ defmodule ReactiveProxyWeb.ImportLive do
   end
 
   @impl true
-  def handle_event("toggle_include", %{"group" => "rules"}, socket) do
+  def handle_event("toggle_include", %{"group" => "pipelines"}, socket) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
-    case RuleWriteAccess.check(user, tenant_id) do
+    case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        {:noreply, assign(socket, :include_rules, !socket.assigns.include_rules)}
+        {:noreply, assign(socket, :include_pipelines, !socket.assigns.include_pipelines)}
 
       access ->
-        {:noreply, refuse_rule_import(socket, "toggle_include", access)}
+        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
     end
   end
 
@@ -688,24 +695,26 @@ defmodule ReactiveProxyWeb.ImportLive do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
     # Read again: the roles can have changed since the page resolved them. A
-    # refusal unticks Rules or Tests, so applying once more imports the rest.
-    rule_access = if socket.assigns.include_rules, do: RuleWriteAccess.check(user, tenant_id)
+    # refusal unticks Pipelines or Tests, so applying once more imports the rest.
+    pipeline_access =
+      if socket.assigns.include_pipelines, do: PipelineWriteAccess.check(user, tenant_id)
+
     test_access = if socket.assigns.include_tests, do: TestWriteAccess.check(user, tenant_id)
 
-    rules_refused? = rule_access in [:denied, :unknown]
+    pipelines_refused? = pipeline_access in [:denied, :unknown]
     tests_refused? = test_access in [:denied, :unknown]
 
     cond do
-      rules_refused? and tests_refused? ->
+      pipelines_refused? and tests_refused? ->
         # Both are unticked in one pass, and both refusals are shown.
-        socket = refuse_rule_import(socket, "apply_import", rule_access)
-        rules_message = socket.assigns.error
+        socket = refuse_pipeline_import(socket, "apply_import", pipeline_access)
+        pipelines_message = socket.assigns.error
         socket = refuse_test_import(socket, "apply_import", test_access)
-        messages = Enum.uniq([rules_message, socket.assigns.error])
+        messages = Enum.uniq([pipelines_message, socket.assigns.error])
         {:noreply, assign(socket, :error, Enum.join(messages, ". "))}
 
-      rules_refused? ->
-        {:noreply, refuse_rule_import(socket, "apply_import", rule_access)}
+      pipelines_refused? ->
+        {:noreply, refuse_pipeline_import(socket, "apply_import", pipeline_access)}
 
       tests_refused? ->
         {:noreply, refuse_test_import(socket, "apply_import", test_access)}
@@ -722,7 +731,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
     opts = [
       include_tests: socket.assigns.include_tests,
-      include_rules: socket.assigns.include_rules,
+      include_pipelines: socket.assigns.include_pipelines,
       include_settings: socket.assigns.include_settings
     ]
 
@@ -766,20 +775,20 @@ defmodule ReactiveProxyWeb.ImportLive do
     end
   end
 
-  # The three modes differ only for a test or rule the file matches (by id,
+  # The three modes differ only for a test or pipeline the file matches (by id,
   # then by name); a record the tenant does not have yet is created in all
   # of them. Keep this wording in step with `Importer` and the API docs.
   defp import_mode_help("create_only"),
-    do: "Adds tests and rules the tenant does not have yet. Matching ones are left untouched."
+    do: "Adds tests and pipelines the tenant does not have yet. Matching ones are left untouched."
 
   defp import_mode_help("update_existing"),
     do:
-      "Adds new tests and rules and merges the file into matching ones: " <>
+      "Adds new tests and pipelines and merges the file into matching ones: " <>
         "only the fields the file states are written, everything else keeps its current value."
 
   defp import_mode_help("overwrite_all"),
     do:
-      "Adds new tests and rules and replaces matching ones with the file's version: " <>
+      "Adds new tests and pipelines and replaces matching ones with the file's version: " <>
         "a field the file does not state is reset to its default or cleared, bodies included."
 
   defp import_mode_help(_mode), do: ""

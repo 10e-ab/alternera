@@ -127,7 +127,7 @@ ifndef::env-github[]
 flowchart TD
     RH["read_request_head<br/>(bounded, grammar-checked)"] --> UPG{"Upgrade?"}
     UPG -->|h2c| H2C["H2cUpgrade"]
-    UPG -->|"no, or websocket"| INT["interception:<br/>rules · body inspection · mocks"]
+    UPG -->|"no, or websocket"| INT["interception:<br/>pipelines · body inspection · mocks"]
     INT -->|"mock answered"| REC1["record the mock exchange"]
     INT -->|"websocket,<br/>no mock answered"| WS["WebSocketUpgrade"]
     REC1 -->|"next request"| RH
@@ -138,7 +138,7 @@ flowchart TD
     SB -->|exhausted| R503["503"]
     SB --> TX["H1ConnectionPool.transaction"]
     TX --> S1["send request head verbatim"] --> S2["stream request body<br/>Content-Length / chunked / none"]
-    S2 --> S3["recv response head"] --> S4["response rules, spies, forward head verbatim"]
+    S2 --> S3["recv response head"] --> S4["response pipeline phase, spies,<br/>forward head verbatim"]
     S4 --> S5["recv body to inbound"] --> S6["confirm_drain → keep or discard"]
     S6 --> REC2["record exchange, release budget"]
     REC2 -->|"keep-alive"| RH
@@ -155,9 +155,9 @@ has just taken the authority out of the request line, so a relayed `Host`
 would be the only authority the origin sees and would name a host the
 proxy never dialled. On the H1→H2 bridge the same value becomes
 `:authority`, which in HTTP/2 is the routing authority itself. The
-replacement uses the target actually dialled, so a `rewrite_host` rule
-still wins. Only the two schemes the forwarder reads an authority from
-count as absolute-form, spelled `http://` and `https://`: `route_check/2`
+replacement uses the target actually dialled, so a `rewrite_host`
+transformation still wins. Only the two schemes the forwarder reads an
+authority from count as absolute-form, spelled `http://` and `https://`: `route_check/2`
 answers 400 to a request whose target is neither that, origin-form nor `*`
 (`H1Grammar.served_request_target?/1`), on the forward door as on the
 reverse one. A target such as `HTTP://a/x`, `ws://a/x` or `a:80` would
@@ -189,8 +189,10 @@ The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets
 `streaming_bridge_h1_to_h2` to `:force_on`, when its
 `outbound_protocol_preference` names HTTP/2, or when it is required
-because the tenant's outbound set has no HTTP/1.1 variant. A matched
-routing rule's `protocol_preference` override replaces the tenant
+because the tenant's outbound set has no HTTP/1.1 variant. A
+`protocol_preference` override, set by a Configuration step of a matched
+pipeline and read from `pipeline_meta.overrides` (<<interception>>),
+replaces the tenant
 preference in that decision for its one request, and nothing more: the
 outbound set, the bridge control and the policy check below still apply,
 so an `http2` override on a tenant whose outbound set has no HTTP/2
@@ -448,14 +450,14 @@ answering, so the monitor and the wire agree.
   the body, plus a `certificate_errors` row carrying host, port and error
   type (<<tls>>).
 * An upstream that produces no response head within the tenant's
-  `read_timeout_ms`, or within a matched rule's `timeout_ms` override:
+  `read_timeout_ms`, or within a matched pipeline's `timeout_ms` override:
   504, not 502, so "upstream slow" and "upstream broken" stay
   distinguishable in the monitor. A reused pooled connection that times
   out on a bodyless request the retry policy allows is retried once on a
   fresh one first, since a keep-alive flow reaped inside the idle window
   looks identical to a slow origin. The same policy decides whether a
   transport error on the response head is retried. `Streaming.RetryPolicy`
-  reads the tenant's `retry_policy`, or a matched rule's override:
+  reads the tenant's `retry_policy`, or a matched pipeline's override:
   `disabled` re-sends nothing, `safe` (the tenant default) the RFC 9110
   safe methods GET, HEAD, OPTIONS and TRACE, `idempotent` those plus PUT
   and DELETE, `all_methods` anything; a request whose body already went
@@ -485,19 +487,19 @@ chunked stream, trailers included. A framing field carried in a trailer
 lets a hop that merges trailers into the header set re-derive the message
 length and desync from the hop that did not — a smuggling and
 response-splitting primitive — and an `authorization` trailer bypasses
-rule, mock and spy evaluation entirely, since all of those run at head
+pipeline, mock and spy evaluation entirely, since all of those run at head
 time, long before a trailer arrives. There is nothing to drop a field
 into when the bytes are being replayed verbatim, so the only faithful
 answer is refusal. `H1ChunkedDecoder` also parses upstream response
 bodies, so the same rule answers 502 in that direction.
 
 The request-body deadline is one value that bounds two things. The idle
-bound is the tenant's `read_timeout_ms` (a matched rule's `timeout_ms`
+bound is the tenant's `read_timeout_ms` (a matched pipeline's `timeout_ms`
 override replaces it for that request, as it does for every bound scoped
 to one exchange: the response reads, the body floor, the bridge
 translator's idle guard and its completion backstop; the read of the next
 request head on a keep-alive connection keeps the tenant value, since no
-rule has run for it yet), the gap allowed between two
+pipeline has run for it yet), the gap allowed between two
 chunks; on its own it does not stop a slow drip, since one real byte
 inside every idle window holds an upstream pool worker forever at a cost
 of a few bytes a minute. `Streaming.BodyRateFloor` adds a throughput
@@ -550,10 +552,10 @@ when the stream names nothing of its own: no usable `host`, and an
 Otherwise `:authority` stands, so two streams of one connection that name
 two hosts are served, matched and recorded as two hosts. A `host` field
 that disagrees with the result is set to it, as the HTTP/2 to HTTP/1.1
-bridge does when it builds `Host` from `:authority`. Rules, test matching,
-the recorded URL and the dial all read the `:authority` this leaves, so a
-stream cannot run one host's rules and be dialed to another, and a
-`rewrite_host` rule moves the dial on a connection with an override as on
+bridge does when it builds `Host` from `:authority`. Pipelines, test
+matching, the recorded URL and the dial all read the `:authority` this
+leaves, so a stream cannot run one host's pipelines and be dialed to
+another, and a `rewrite_host` transformation moves the dial on a connection with an override as on
 any other. A
 reverse connection has none of these conventions; its target is the site's
 upstream (<<reverse-ingress>>). Only the `host` field is treated the same
@@ -753,10 +755,10 @@ The connection idle timeout is 30 seconds, or the tenant's
 `read_timeout_ms` when that is larger, since a tenant configured for
 long-poll or sparse-SSE upstreams must not have its connection reaped at
 30 seconds mid-exchange. A holder stream has no per-stream response
-deadline of its own, so a matched rule's `timeout_ms` override reaches
+deadline of its own, so a matched pipeline's `timeout_ms` override reaches
 HTTP/2 traffic in two places only: the idle window of the request-body
 floor the codec arms for the streams it reads itself, and the bridge
-translator's idle guard when the stream bridges to HTTP/1.1. A rule's
+translator's idle guard when the stream bridges to HTTP/1.1. A pipeline's
 `protocol_preference` override decides the bridge-or-holder question
 ahead of the auto-engage conditions in <<Bridging>>: `http1` bridges
 (the policy check inside the bridge still refuses an HTTP/1.1 atom the
@@ -787,7 +789,7 @@ burn a `StreamBudget` claim.
 
 ==== Client resets
 
-A stream the client opens and resets at once costs a rule evaluation, a
+A stream the client opens and resets at once costs a pipeline evaluation, a
 `StreamBudget` claim, an upstream request and a recorded row, and it never
 raises concurrency, so neither the budget nor the advertised stream limit
 reacts to a client doing it as fast as it can write. The codec therefore
@@ -891,14 +893,14 @@ seconds that the HTTP/1.1 codec's own checkout uses. Cross-protocol exchanges
 are recorded like any other, and both directions keep auto-mock and spy
 injection, so a bridged exchange behaves exactly like a same-protocol one.
 Where the work sits differs: the H1-to-H2 translator runs the spy
-evaluation and response-rule transforms itself, while on the H2-to-H1
+evaluation and the pipelines' response phase itself, while on the H2-to-H1
 side the codec does it on the shared response-headers path that holder
 and bridge streams both pass through.
 
 === WebSocket
 
 A request with `Connection: upgrade`, `Upgrade: websocket` and the two
-`Sec-WebSocket-*` handshake headers goes through the rules and the mock
+`Sec-WebSocket-*` handshake headers goes through the pipelines and the mock
 match like any request (<<interception>>) and, if no mock answered it,
 leaves the pool path. `WebSocketUpgrade` re-validates the four RFC 6455
 preconditions
@@ -1025,7 +1027,7 @@ Two guards run at dial time in both codecs. `SelfLoopGuard` refuses an
 upstream that is one of this node's own listeners (the forward port on port
 alone; the reverse ports only on loopback, since 8080 and 8443 are common
 upstream ports). The SSRF check runs against the *post-rewrite* target on
-intercepted and forward traffic, because a rule may retarget the request
+intercepted and forward traffic, because a pipeline may retarget the request
 after the door saw it; the passthrough tunnel's check lives at its dial
 instead (<<inbound-lifecycle>>). The check and the dial share one lookup:
 `SsrfProtection.resolve_connection/3` answers with the addresses it
@@ -1043,5 +1045,5 @@ key-isolated in both the H1 pool and the H2 holder, skips the client-SSRF
 check, since the target is configuration rather than a client-chosen
 host; `SelfLoopGuard` still runs, and is the reason its loopback rule
 matters most on that door (<<reverse-ingress>>). The trust is the
-target's, not the connection's: a reverse HTTP/1.1 request that a rule
+target's, not the connection's: a reverse HTTP/1.1 request that a pipeline
 retargeted is dialed under the SSRF check like a forward one.

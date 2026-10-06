@@ -16,8 +16,8 @@ defmodule ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition do
   disabling a stored body-only test (one planted before this validation
   existed, or grandfathered by the accompanying data migration) still
   works. Mirrors the "validate only what this changeset touches" pattern in
-  `ReactiveProxy.RoutingRules.Changes.ValidateConditions` (see
-  `test/reactive_proxy/routing_rules/legacy_conditions_update_test.exs`).
+  `ReactiveProxy.Pipelines.Changes.ValidateConditions` (see
+  `test/reactive_proxy/pipelines/legacy_conditions_update_test.exs`).
   """
 
   use Ash.Resource.Validation

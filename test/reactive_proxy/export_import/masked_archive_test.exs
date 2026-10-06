@@ -2,7 +2,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
   @moduledoc """
   `Archive.create_archive/4`'s `scope` option: a masked archive marks
   `meta.yaml`, masks every test (headers, query params, bodies — including
-  the `bodies/` sidecar), and leaves routing rules and tenant settings
+  the `bodies/` sidecar), and leaves pipelines and tenant settings
   unchanged, since neither holds recorded values. An unmasked archive
   (`scope: :unmasked`, the default) is unaffected.
   """
@@ -15,7 +15,7 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.Archive
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -51,16 +51,16 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
-  defp create_rule_resource(tenant, user, attrs) do
+  defp create_pipeline_resource(tenant, user, attrs) do
     defaults = %{
       tenant_id: tenant.id,
-      name: "Rule #{System.unique_integer([:positive])}",
+      name: "Pipeline #{System.unique_integer([:positive])}",
       host_pattern: "example\\.com",
       priority: 100,
       enabled: true
     }
 
-    RoutingRule
+    Pipeline
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
       tenant: tenant.id,
       actor: user
@@ -128,17 +128,17 @@ defmodule ReactiveProxy.ExportImport.MaskedArchiveTest do
     assert exported["response"]["body"] =~ @mask
   end
 
-  test "a masked archive leaves rules and settings alone", %{tenant: tenant, user: user} do
-    rule =
-      create_rule_resource(tenant, user, %{conditions: [%{"type" => "path", "value" => "/x"}]})
+  test "a masked archive leaves pipelines and settings alone", %{tenant: tenant, user: user} do
+    pipeline =
+      create_pipeline_resource(tenant, user, %{conditions: [%{"type" => "path", "value" => "/x"}]})
 
-    {:ok, unmasked_zip} = Archive.create_archive([], [rule], tenant)
-    {:ok, masked_zip} = Archive.create_archive([], [rule], tenant, scope: tenant.id)
+    {:ok, unmasked_zip} = Archive.create_archive([], [pipeline], tenant)
+    {:ok, masked_zip} = Archive.create_archive([], [pipeline], tenant, scope: tenant.id)
 
     {:ok, unmasked_contents} = Archive.extract_archive(unmasked_zip)
     {:ok, masked_contents} = Archive.extract_archive(masked_zip)
 
-    assert unmasked_contents.rules == masked_contents.rules
+    assert unmasked_contents.pipelines == masked_contents.pipelines
     assert unmasked_contents.settings == masked_contents.settings
   end
 

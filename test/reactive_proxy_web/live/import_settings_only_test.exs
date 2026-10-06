@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.ImportSettingsOnlyTest do
   @moduledoc """
   A settings-only file previewed as "Everything is up to date" with no
   Settings checkbox, was applied on Apply anyway, and the Results view had no
-  card for it: the preview totals counted tests and rules only.
+  card for it: the preview totals counted tests and pipelines only.
   """
   use ReactiveProxyWeb.ConnCase, async: true
 

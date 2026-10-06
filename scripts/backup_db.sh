@@ -29,7 +29,7 @@ TRAFFIC_TABLES=(
   http_exchanges
   websocket_sessions
   websocket_messages
-  rule_executions
+  pipeline_executions
   test_executions
   passthrough_stats
   certificate_errors

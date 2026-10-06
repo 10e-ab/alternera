@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       end
 
       # Extract tenant_id from route params for API requests
-      change ReactiveProxy.RoutingRules.Changes.SetTenantFromRoute
+      change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
 
       # Set tenant_id from context if not provided
       change fn changeset, context ->

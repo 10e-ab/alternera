@@ -20,7 +20,7 @@ defmodule ReactiveProxy.PaperTrail.VersionJsonApi do
       end
 
   Intended for **multitenant** version resources (`Test.Version`,
-  `RoutingRule.Version`) whose inherited tenancy scopes reads to the request
+  `Pipeline.Version`) whose inherited tenancy scopes reads to the request
   tenant automatically. The global `Tenant.Version` would need an additional
   per-tenant filter to avoid cross-tenant reads and is intentionally not wired
   through here.

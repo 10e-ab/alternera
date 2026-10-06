@@ -26,9 +26,9 @@ with the first baseline". The testssl plan (since folded into
 >
 > **Phase 2 is done:** `http-garden-forward` was built and baselined on
 > 2026-08-22 — [HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md).
-> ⚠️ The forward mechanics sketched in §4 below (a `rewrite_host` rule)
-> were **proven wrong** while building it; that paragraph carries the
-> correction.
+> ⚠️ The forward mechanics sketched in §4 below (a `rewrite_host`
+> pipeline step) were **proven wrong** while building it; that paragraph
+> carries the correction.
 
 | # | Question | Decision |
 |---|---|---|
@@ -221,7 +221,7 @@ forwarded **verbatim** on the forward path while the proxy's own view
 drops or re-reads them — the "proxy believes X, backend sees Y" shape that
 every High-risk transducer trophy has. ⚠️ **The mechanics sketched here were wrong, and the
 build says so** ([HTTP_GARDEN_FORWARD_PLAN.md](HTTP_GARDEN_FORWARD_PLAN.md)
-§2–§3): a `rewrite_host` rule makes the forwarder rebuild the request head
+§2–§3): a `rewrite_host` pipeline step makes the forwarder rebuild the request head
 from its parsed view, erasing exactly these five findings, so the echo is
 reached by resolving `a` to loopback instead; and the driver's connection
 arrives as `127.0.0.1` (a real tenant's IP identity), so the identity comes
@@ -403,7 +403,7 @@ agree with haproxy → **pass**. Note for the record: a bare-LF head is
 |---|---|---|---|
 | `trophy/09` `Transfer-Encoding: ,chunked` | `chunked_final_te?` takes the last token → body read as chunked, header forwarded **verbatim** | #9 High: a backend that does not read `,chunked` as chunked sees an unframed body | **`[alone]` or `REQUEST_DISCREPANCY` vs haproxy** |
 | `trophy/25` two `Transfer-Encoding: chunked` | both forwarded verbatim, body chunked | #25 Medium | red vs haproxy (predicted to 400) |
-| `trophy/10` `\r` in a header value | forwarded verbatim (`reject_forbidden_octets` guards only rule-rebuilt blocks) | #10 Medium; the garden's `is_valid` rejects CR in values | **`[invalid]`** regardless of refs |
+| `trophy/10` `\r` in a header value | forwarded verbatim (`reject_forbidden_octets` guards only pipeline-rebuilt blocks) | #10 Medium; the garden's `is_valid` rejects CR in values | **`[invalid]`** regardless of refs |
 | `trophy/03` `2\r\r;a` chunk-size line | decoder `String.trim`s the size → accepts, forwards the raw line | #3 High | **`[invalid]`/`[alone]`** |
 | `trophy/19`-family `-0`, `+5` chunk sizes | `Integer.parse/2` accepts a sign → accepted, forwarded verbatim (`-0x0` itself is refused, `0x5` refused) | #19 High | red; add `ours/signed-chunk-size` so the exact hole is a case |
 | `trophy/24` `           0` chunk size, `\t5`, `5 ` | trimmed, accepted, forwarded verbatim | #24 "None" | red, low value — attribute as policy or fix |
@@ -463,7 +463,7 @@ confirm the forward-port claim before phase 2 is planned.
 ## 10. Parked
 
 - **`http-garden-forward`** — §4. Needs an IP-authed proxy user fixture
-  and a `rewrite_host` rule fixture in `Conformance.Fixtures`.
+  and a `rewrite_host` pipeline fixture in `Conformance.Fixtures`.
 - **Fuzzing** (`mutations.py`) as a manual, non-baseline mode: the driver
   gains `--fuzz N` and writes discrepancies as observations, never cases.
 - **More references** (`squid`, `lighttpd_proxy`, `h2o_proxy`) once the

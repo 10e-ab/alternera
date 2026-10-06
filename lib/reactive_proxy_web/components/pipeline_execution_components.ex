@@ -1,0 +1,1505 @@
+defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
+  @moduledoc """
+  Components for displaying pipeline executions.
+  Used by the Executions tab on the Pipelines page.
+  """
+  use Phoenix.Component
+  use Gettext, backend: ReactiveProxyWeb.Gettext
+
+  import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
+  import ReactiveProxyWeb.ReactiveButton
+  import ReactiveProxyWeb.Components.ExecutionModeBadge
+  import ReactiveProxyWeb.Components.ReactiveDetailsView
+  import ReactiveProxyWeb.Components.ReactiveExpandableTable
+  import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
+  import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
+  import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
+  import ReactiveProxyWeb.Filters.ReactiveFilterSelect
+
+  alias ReactiveProxyWeb.Components.ExchangeChanges
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
+  # Helper to check if an Ash relationship is loaded
+  defp loaded?(%Ash.NotLoaded{}), do: false
+  defp loaded?(nil), do: false
+  defp loaded?(_), do: true
+
+  @doc """
+  Renders a table of pipeline executions with filters and pagination.
+  """
+  attr :stream, :any, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :time_range, :any, default: 60
+  attr :date_from, :string, default: ""
+  attr :date_to, :string, default: ""
+  attr :page, :integer, default: 1
+  attr :per_page, :integer, default: 20
+  attr :has_next_page, :boolean, default: false
+  attr :new_executions_count, :integer, default: 0
+  attr :paused, :boolean, default: false
+  attr :pending_updates, :integer, default: 0
+  attr :pipelines_filters, :map, default: %{}
+  attr :pipelines_active_filter_count, :integer, default: 0
+  attr :return_to, :string, default: nil
+  attr :filters_collapsed, :boolean, default: false
+  attr :filter_errors, :map, default: %{}
+  attr :target, :any, default: nil
+  attr :loading, :boolean, default: false
+  attr :scan_capped_from, :any, default: nil
+  attr :scan_cap_limit, :any, default: nil
+
+  attr :changes, :map,
+    default: %{},
+    doc:
+      "Per expanded execution id, what the pipelines changed on its exchange (`ExchangeChanges.t()`). Read when the row expands; a row without an entry shows its steps and details alone."
+
+  attr :expanded_rows, :any,
+    default: nil,
+    doc:
+      "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
+
+  def pipeline_executions_table(assigns) do
+    ~H"""
+    <div class="space-y-6">
+      <%!-- Filter Panel --%>
+      <div class={[
+        "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg transition-all",
+        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+      ]}>
+        <%!-- Persistent chevron+label button (chevron rotates smoothly) --%>
+        <div class={[
+          "flex items-center gap-2",
+          !@filters_collapsed && "mb-4"
+        ]}>
+          <button
+            type="button"
+            phx-click="toggle_filters"
+            phx-target={@target}
+            data-palette-section="Actions"
+            class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+            aria-label={if @filters_collapsed, do: "Expand filters", else: "Collapse filters"}
+            aria-expanded={to_string(!@filters_collapsed)}
+          >
+            <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
+              <.icon
+                name="hero-chevron-right"
+                class={
+                  "delayed-spin w-4 h-4 transition-transform duration-150 " <>
+                    if(@filters_collapsed, do: "", else: "rotate-90")
+                }
+              />
+            </div>
+            <h3
+              :if={@filters_collapsed}
+              class="text-sm font-semibold text-gray-900 dark:text-white"
+            >
+              Filters
+            </h3>
+            <span
+              :if={@filters_collapsed && @pipelines_active_filter_count > 0}
+              class="px-2 py-0.5 text-xs bg-blue-600 text-white rounded-full"
+            >
+              {@pipelines_active_filter_count}
+            </span>
+            <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-300">
+              <%= if @loading do %>
+                Loading...
+              <% else %>
+                Pipeline executions
+              <% end %>
+            </span>
+            <p
+              :if={!@filters_collapsed}
+              class="flex-1 text-sm text-gray-600 dark:text-gray-300"
+            >
+              Filter applied pipelines
+            </p>
+          </button>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="clear_executions_filters"
+            phx-target={@target}
+            disabled={@pipelines_active_filter_count == 0}
+            class={[
+              "p-1.5 rounded transition-colors",
+              if(@pipelines_active_filter_count > 0,
+                do:
+                  "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700",
+                else: "text-gray-300 dark:text-gray-600 cursor-not-allowed"
+              )
+            ]}
+            title="Clear all filters"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="toggle_pause"
+            phx-target={@target}
+            class={"p-1.5 rounded transition-colors " <> if(@paused, do: "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/30", else: "text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")}
+            title={if @paused, do: "Resume", else: "Pause"}
+          >
+            <%= if @paused do %>
+              <.icon name="hero-play" class="w-4 h-4" />
+            <% else %>
+              <.icon name="hero-pause" class="w-4 h-4" />
+            <% end %>
+          </button>
+          <button
+            :if={@filters_collapsed}
+            type="button"
+            phx-click="refresh"
+            phx-target={@target}
+            disabled={map_size(@filter_errors) > 0}
+            title={
+              if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: "Refresh")
+            }
+            class={[
+              "p-1.5 rounded transition-colors",
+              if(map_size(@filter_errors) > 0,
+                do: "text-gray-300 dark:text-gray-600 cursor-not-allowed",
+                else:
+                  "text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+              )
+            ]}
+          >
+            <.icon name="hero-arrow-path" class={["w-4 h-4", @loading && "animate-spin"]} />
+          </button>
+        </div>
+
+        <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
+             its attributes, fused into one dynamic that is re-sent whenever
+             anything inside the form changes. --%>
+        <form
+          :if={!@filters_collapsed}
+          phx-change="update_executions_filters"
+          phx-debounce="300"
+          phx-target={@target}
+          id="pipeline-executions-filter-form"
+        >
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+            <%!-- Pipeline Name Search --%>
+            <.reactive_filter_text_input
+              label="Pipeline Name"
+              name="pipelines_filters[pipeline_name]"
+              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("pipeline_name", "")}
+              placeholder="pipeline1|pipeline2"
+            />
+
+            <%!-- Host Filter --%>
+            <.reactive_filter_text_input
+              label="Host"
+              name="pipelines_filters[host]"
+              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("host", "")}
+              placeholder="google|api"
+            />
+
+            <%!-- Path Search --%>
+            <.reactive_filter_text_input
+              label="Path"
+              name="pipelines_filters[path]"
+              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("path", "")}
+              placeholder="/api|/users"
+            />
+
+            <%!-- Exchange ID Filter --%>
+            <.reactive_filter_text_input
+              label="Exchange ID"
+              name="pipelines_filters[exchange_id]"
+              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("exchange_id", "")}
+              placeholder="UUID..."
+            />
+
+            <%!-- Status Filter --%>
+            <.reactive_filter_select
+              label="Status"
+              name="pipelines_filters[status]"
+              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("status", "all")}
+              default="all"
+              options={[
+                {"All", "all"},
+                {"Success", "success"},
+                {"Error", "error"}
+              ]}
+            />
+
+            <%!-- Time Range --%>
+            <.reactive_filter_select
+              label="Time Range"
+              name="time_range"
+              value={
+                if @time_range == :custom or @time_range == "custom",
+                  do: "custom",
+                  else: to_string(@time_range)
+              }
+              default="60"
+              options={FilterHelpers.time_range_options()}
+              phx-change="change_executions_time_range"
+              phx-target={@target}
+            />
+            <%!-- Custom Date Range Inputs --%>
+            <div :if={@time_range == :custom or @time_range == "custom"}>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                From
+              </label>
+              <input
+                aria-label="From"
+                type="datetime-local"
+                name="pipelines_date_from"
+                value={@date_from}
+                phx-change="change_executions_date_range"
+                phx-target={@target}
+                class={[
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
+                  if(Map.get(@filter_errors, :date_from),
+                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
+                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                  )
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :date_from)}
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {Map.get(@filter_errors, :date_from)}
+              </p>
+            </div>
+            <div :if={@time_range == :custom or @time_range == "custom"}>
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                To
+              </label>
+              <input
+                aria-label="To"
+                type="datetime-local"
+                name="pipelines_date_to"
+                value={@date_to}
+                phx-change="change_executions_date_range"
+                phx-target={@target}
+                class={[
+                  "w-full px-3 py-2 text-sm border rounded-md focus:outline-none focus:ring-2 dark:bg-gray-700 dark:text-white",
+                  if(Map.get(@filter_errors, :date_to),
+                    do: "border-red-500 focus:ring-red-500 dark:border-red-500",
+                    else: "border-gray-300 focus:ring-blue-500 dark:border-gray-600"
+                  )
+                ]}
+              />
+              <p
+                :if={Map.get(@filter_errors, :date_to)}
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {Map.get(@filter_errors, :date_to)}
+              </p>
+            </div>
+          </div>
+
+          <%!-- Filter Actions --%>
+          <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
+            <div class="text-sm text-gray-600 dark:text-gray-300">
+              <%= if @loading do %>
+                Loading...
+              <% else %>
+                Pipeline executions
+              <% end %>
+            </div>
+            <div class="flex items-center gap-2">
+              <span
+                :if={Map.get(assigns, :pipelines_active_filter_count, 0) > 0}
+                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
+              >
+                {Map.get(assigns, :pipelines_active_filter_count, 0)} active {if Map.get(
+                                                                                   assigns,
+                                                                                   :pipelines_active_filter_count,
+                                                                                   0
+                                                                                 ) == 1,
+                                                                                 do: "filter",
+                                                                                 else: "filters"}
+              </span>
+              <button
+                type="button"
+                phx-click="clear_executions_filters"
+                phx-target={@target}
+                disabled={Map.get(assigns, :pipelines_active_filter_count, 0) == 0}
+                aria-label="Clear Filters"
+                class={[
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-gray-500 whitespace-nowrap",
+                  if(Map.get(assigns, :pipelines_active_filter_count, 0) > 0,
+                    do: "bg-gray-600 text-white hover:bg-gray-700",
+                    else:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed"
+                  )
+                ]}
+              >
+                <.icon name="hero-x-mark" class="w-4 h-4 sm:mr-1" />
+                <span class="hidden sm:inline">
+                  Clear
+                </span>
+              </button>
+              <span
+                :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
+                class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
+              >
+                {Map.get(assigns, :pending_updates, 0)} pending
+              </span>
+              <button
+                type="button"
+                phx-click="toggle_pause"
+                phx-target={@target}
+                phx-disable-with="Processing..."
+                class={"inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm text-white rounded-md whitespace-nowrap focus:outline-none focus:ring-2 " <> if(Map.get(assigns, :paused, false), do: "bg-amber-700 hover:bg-amber-800 focus:ring-amber-500", else: "bg-gray-600 hover:bg-gray-700 focus:ring-gray-500")}
+              >
+                <%= if Map.get(assigns, :paused, false) do %>
+                  <.icon name="hero-play" class="w-4 h-4 sm:mr-1" />
+                  <span class="hidden sm:inline">
+                    Resume
+                  </span>
+                <% else %>
+                  <.icon name="hero-pause" class="w-4 h-4 sm:mr-1" />
+                  <span class="hidden sm:inline">
+                    Pause
+                  </span>
+                <% end %>
+              </button>
+              <button
+                type="button"
+                id="pipeline-executions-refresh"
+                phx-click="refresh"
+                phx-target={@target}
+                disabled={map_size(@filter_errors) > 0}
+                title={
+                  if(map_size(@filter_errors) > 0,
+                    do: "Fix validation errors first",
+                    else: "Refresh"
+                  )
+                }
+                class={[
+                  "inline-flex items-center justify-center min-w-[90px] px-3 py-2 text-sm rounded-md focus:outline-none focus:ring-2 whitespace-nowrap phx-click-loading:opacity-75",
+                  if(map_size(@filter_errors) > 0,
+                    do:
+                      "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",
+                    else: "bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500"
+                  )
+                ]}
+              >
+                <.icon
+                  name="hero-arrow-path"
+                  class={["w-4 h-4 sm:mr-1", @loading && "animate-spin"]}
+                />
+                <span class="hidden sm:inline">Refresh</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <%!-- Scan cap indicator --%>
+      <div
+        :if={@scan_capped_from}
+        class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+      >
+        <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
+        <span>
+          Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows
+          (from {ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap.format_scan_cap_time(
+            @scan_capped_from,
+            @timezone
+          )}).
+          Use
+          <.link
+            navigate="/search"
+            class="underline hover:text-amber-700 dark:hover:text-amber-300"
+          >
+            Search
+          </.link>
+          for full history.
+        </span>
+      </div>
+
+      <%!-- Executions Table --%>
+      <.reactive_expandable_table
+        id="pipeline-executions-stream"
+        expanded_ids={@expanded_rows}
+        expand_event="toggle_expand"
+        expand_target={@target}
+        rows={@stream}
+        row_id={fn execution -> execution.id end}
+        empty_message="No pipeline executions to display"
+        timezone={@timezone}
+      >
+        <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:inserted_at}>
+        </:col>
+        <:col :let={execution} label="Pipeline">
+          <div class="truncate">
+            <span class="font-medium" title={get_pipeline_name(execution)}>
+              {get_pipeline_name(execution)}
+            </span>
+          </div>
+        </:col>
+        <:col :let={execution} label="Host" class="hidden lg:block w-48">
+          <div class="truncate font-mono">
+            {get_host_from_url(execution.original_url)}
+          </div>
+        </:col>
+        <:col :let={execution} label="Method" class="hidden sm:block w-24">
+          <.method_badge method={execution.method || "GET"} />
+        </:col>
+        <:col :let={execution} label="Path" class="hidden lg:block">
+          <div class="truncate font-mono" title={get_path_from_url(execution.original_url)}>
+            {get_path_from_url(execution.original_url)}
+          </div>
+        </:col>
+        <:col :let={execution} label="Status" class="w-32">
+          <span
+            :if={execution.success}
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+          >
+            <.icon name="hero-check-circle" class="w-3 h-3 mr-1" /> Success
+          </span>
+          <span
+            :if={!execution.success}
+            class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+            title={execution.error_message}
+          >
+            <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
+          </span>
+        </:col>
+        <:col :let={execution} label="Mode" class="hidden lg:block w-40">
+          <.execution_mode_badge
+            mode={execution_evaluation_mode(execution)}
+            version={execution_compiled_version(execution)}
+            subject="pipeline"
+          />
+        </:col>
+        <%!-- "Engine time", not "Duration": this is the whole cascade's engine
+             window, written identically to every row of a multi-pipeline cascade,
+             so an unqualified label reads as a per-pipeline cost repeated three
+             times. The detail view calls it "Total Pipeline Engine Time". --%>
+        <:col :let={execution} label="Engine time" class="hidden md:block w-32">
+          <span :if={execution.execution_time_us}>
+            {FormatHelpers.format_duration_us(execution.execution_time_us)}
+          </span>
+          <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
+        </:col>
+        <:expanded :let={execution}>
+          <.pipeline_execution_row_details
+            execution={execution}
+            changes={Map.get(@changes, to_string(execution.id))}
+            timezone={@timezone}
+            return_to={@return_to}
+          />
+        </:expanded>
+      </.reactive_expandable_table>
+
+      <%!-- New Executions Notification --%>
+      <div
+        :if={@page != 1 && Map.get(assigns, :new_executions_count, 0) > 0}
+        class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+      >
+        <div class="flex items-center gap-3">
+          <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          <div>
+            <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+              {Map.get(assigns, :new_executions_count, 0)} new {if Map.get(
+                                                                     assigns,
+                                                                     :new_executions_count,
+                                                                     0
+                                                                   ) ==
+                                                                     1,
+                                                                   do: "pipeline execution",
+                                                                   else: "pipeline executions"}
+            </p>
+            <p class="text-xs text-blue-700 dark:text-blue-300">
+              New pipeline executions are only shown on page 1
+            </p>
+          </div>
+        </div>
+        <.reactive_button
+          variant="outline"
+          size="sm"
+          phx-click="pipelines_page_change"
+          phx-target={@target}
+          phx-value-page="1"
+        >
+          Go to Page 1
+        </.reactive_button>
+      </div>
+
+      <%!-- Pagination Controls --%>
+      <.reactive_pagination
+        current_page={@page}
+        has_next_page={@has_next_page}
+        per_page={@per_page}
+        page_event="pipelines_page_change"
+        target={@target}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the expanded detail view for a single pipeline execution.
+
+  Shared by the Executions tab on the Pipelines page (expanded table rows,
+  through `pipeline_execution_row_details/1`) and the pipeline-executions
+  modal opened from an HTTP exchange's details.
+  """
+  attr :execution, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+
+  attr :show_action_buttons, :boolean,
+    default: true,
+    doc:
+      "View Exchange / Edit Pipeline action row. Hidden in the pipeline-executions modal, which is opened FROM the exchange and whose footer carries its own Edit Pipeline action, and in the Executions tab's expanded row, which puts the row under both of its columns"
+
+  attr :url_transformation, :boolean,
+    default: true,
+    doc:
+      "The URL Transformation column with the steps under it. The pipeline-executions modal and the Executions tab's expanded row turn it off: their Changes view shows the URL with everything else, and the steps get a section of their own"
+
+  attr :stacked, :boolean,
+    default: false,
+    doc: "One column (the modal's), instead of two from `lg`"
+
+  attr :show_steps, :boolean,
+    default: true,
+    doc:
+      "The steps section (with `url_transformation={false}`). The modal and the Executions tab's expanded row turn it off and draw `steps_section/1` in their right column, above the changes"
+
+  def pipeline_execution_details(assigns) do
+    assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
+
+    ~H"""
+    <div id={"pipeline-execution-#{@execution.id}"}>
+      <.details_grid cols={if @stacked, do: 1, else: 2}>
+        <%!-- The steps, when the caller does not draw them elsewhere
+              (`steps_section/1`) --%>
+        <.steps_section :if={not @url_transformation and @show_steps} execution={@execution} />
+
+        <%!-- Left Column: URL Transformation --%>
+        <.details_section :if={@url_transformation} title="URL Transformation">
+          <.details_field
+            label="Original URL"
+            value={@execution.original_url}
+            id={"copy-original-url-#{@execution.id}"}
+            monospace
+            break_all
+            copy
+          />
+
+          <.details_field
+            label="Transformed URL"
+            id={"copy-transformed-url-#{@execution.id}"}
+            monospace
+            break_all
+            copy
+            copy_value={@execution.transformed_url}
+          >
+            <code class={[
+              "text-sm break-all",
+              if(@execution.transformed_url != @execution.original_url,
+                do: "text-blue-600 dark:text-blue-400",
+                else: "text-gray-500 dark:text-gray-300 italic"
+              )
+            ]}>
+              {if @execution.transformed_url != @execution.original_url,
+                do: @execution.transformed_url,
+                else: "No URL transformation"}
+            </code>
+          </.details_field>
+
+          <.details_collapsible
+            :if={@steps != [] or execution_body(@execution) != nil}
+            title={"Steps (#{length(@steps)})"}
+            id={"steps-#{@execution.id}"}
+          >
+            <div class="divide-y divide-gray-200 dark:divide-gray-700">
+              <.step_outcomes
+                id={"steps-#{@execution.id}-list"}
+                steps={@steps}
+              />
+              <div :if={execution_body(@execution)} class="pt-2">
+                <.body_transformation
+                  execution={@execution}
+                  details={execution_body(@execution)}
+                />
+              </div>
+            </div>
+          </.details_collapsible>
+        </.details_section>
+
+        <%!-- Right Column: Execution Info & Pipeline --%>
+        <.details_section title="Execution Details">
+          <.details_field label="Status">
+            <span
+              :if={@execution.conditions_matched}
+              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+            >
+              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
+            </span>
+            <span
+              :if={!@execution.conditions_matched}
+              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+            >
+              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
+            </span>
+          </.details_field>
+
+          <.details_field :if={is_boolean(@execution.success)} label="Result">
+            <span
+              :if={@execution.success}
+              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+            >
+              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
+            </span>
+            <span
+              :if={@execution.success == false}
+              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+            >
+              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
+            </span>
+          </.details_field>
+
+          <.details_field
+            label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+            value={FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
+            monospace
+          />
+
+          <.details_field :if={@execution.method} label="Method">
+            <.method_badge method={@execution.method} />
+          </.details_field>
+
+          <%!-- The two timings get their own fields: the total is the whole
+                engine window (and matches the monitor's Pipelines badge for this
+                exchange); the evaluation time is the matching+transformation
+                slice of it. Executions recorded before the breakdown existed
+                only have the total. --%>
+          <.details_field :if={execution_evaluation_mode(@execution)} label="Evaluation Mode">
+            <div class="flex items-center gap-2">
+              <.execution_mode_badge
+                mode={execution_evaluation_mode(@execution)}
+                version={execution_compiled_version(@execution)}
+                subject="pipeline"
+              />
+            </div>
+          </.details_field>
+
+          <.details_field
+            label="Total Pipeline Engine Time"
+            value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
+          />
+
+          <.details_field
+            :if={execution_evaluation_time_us(@execution)}
+            label="Pipeline Evaluation Time"
+            value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
+          />
+
+          <.details_field
+            label="Execution ID"
+            value={@execution.id}
+            id={"copy-execution-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={@execution.exchange_id}
+            label="Exchange ID"
+            value={@execution.exchange_id}
+            id={"copy-exchange-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={@execution.request_id}
+            label="Request ID"
+            value={@execution.request_id}
+            id={"copy-request-id-#{@execution.id}"}
+            monospace
+            copy
+          />
+
+          <.details_field
+            :if={loaded?(@execution.pipeline)}
+            label="Priority"
+            value={to_string(@execution.pipeline.priority)}
+          />
+
+          <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
+            <.link
+              navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
+              data-return-to-current
+              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+              data-no-expand
+            >
+              {@execution.pipeline.name}
+            </.link>
+          </.details_field>
+
+          <.details_field
+            :if={loaded?(@execution.pipeline) && @execution.pipeline.description}
+            label="Pipeline Description"
+            value={@execution.pipeline.description}
+          />
+
+          <%!-- Error Message --%>
+          <div
+            :if={@execution.error_message}
+            class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+          >
+            <div class="flex">
+              <.icon
+                name="hero-exclamation-triangle"
+                class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
+              />
+              <div class="ml-3">
+                <h3 class="text-sm font-medium text-red-800 dark:text-red-200">
+                  Execution Error
+                </h3>
+                <div class="mt-1 text-sm text-red-700 dark:text-red-300">
+                  {@execution.error_message}
+                </div>
+              </div>
+            </div>
+          </div>
+        </.details_section>
+      </.details_grid>
+
+      <.execution_actions
+        :if={@show_action_buttons}
+        execution={@execution}
+        return_to={@return_to}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  An execution's steps as a section of their own: each step with its
+  outcome in every phase (`step_outcomes/1`), then what the body
+  transformations did. The modal and the Executions tab's expanded row
+  draw it in their right column, above what changed.
+  """
+  attr :execution, :map, required: true
+
+  def steps_section(assigns) do
+    assigns = assign(assigns, :steps, steps_with_body_outcomes(assigns.execution))
+
+    ~H"""
+    <.details_section title={steps_title(@execution, @steps)} id={"steps-#{@execution.id}"}>
+      <p
+        :if={@steps == [] and execution_body(@execution) == nil}
+        class="text-sm text-gray-500 dark:text-gray-300"
+      >
+        No steps recorded.
+      </p>
+      <div class="divide-y divide-gray-200 dark:divide-gray-700">
+        <.step_outcomes id={"steps-#{@execution.id}-list"} steps={@steps} />
+        <div :if={execution_body(@execution)} class="pt-2">
+          <.body_transformation
+            execution={@execution}
+            details={execution_body(@execution)}
+          />
+        </div>
+      </div>
+    </.details_section>
+    """
+  end
+
+  @doc """
+  An expanded row of the Executions tab, laid out like the Pipeline
+  Executions modal (`pipeline_executions_modal_body/1`): the execution's
+  details on the left, the pipeline's steps and what the pipelines changed
+  on the exchange (`ExchangeChanges.changes/1`) on the right, stacked below
+  `xl`; the View Exchange / Edit Pipeline actions under both.
+  """
+  attr :execution, :map, required: true
+  attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+
+  def pipeline_execution_row_details(assigns) do
+    ~H"""
+    <div id={"pipeline-execution-row-#{@execution.id}"}>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div class="min-w-0">
+          <.pipeline_execution_details
+            execution={@execution}
+            timezone={@timezone}
+            return_to={@return_to}
+            show_action_buttons={false}
+            url_transformation={false}
+            show_steps={false}
+            stacked
+          />
+        </div>
+        <div class="min-w-0 space-y-6">
+          <.steps_section execution={@execution} />
+          <ExchangeChanges.changes
+            :if={@changes}
+            id={"pipeline-changes-#{@execution.id}"}
+            changes={@changes}
+          />
+        </div>
+      </div>
+      <.execution_actions execution={@execution} return_to={@return_to} />
+    </div>
+    """
+  end
+
+  # View Exchange / Edit Pipeline. Rendered inside the Executions tab's
+  # stream rows, so the icons are literal spans rather than <.icon> (see
+  # CLAUDE.md's stream carve-out).
+  attr :execution, :map, required: true
+  attr :return_to, :string, default: nil
+
+  defp execution_actions(assigns) do
+    ~H"""
+    <div
+      :if={loaded?(@execution.pipeline) || @execution.exchange_id}
+      id={"pipeline-execution-actions-#{@execution.id}"}
+      class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
+    >
+      <.link
+        :if={@execution.exchange_id}
+        navigate={"/search?exchange_id=#{@execution.exchange_id}"}
+        data-no-expand
+        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+      >
+        <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
+      </.link>
+      <.link
+        :if={loaded?(@execution.pipeline)}
+        navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
+        data-return-to-current
+        data-no-expand
+        class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
+      >
+        <span class="hero-pencil w-4 h-4 mr-2" /> Edit Pipeline
+      </.link>
+    </div>
+    """
+  end
+
+  @doc """
+  The body of the Pipeline Executions modal, opened from an exchange (the
+  monitor and the Search page): what the pipelines changed on the exchange
+  (`ExchangeChanges.changes/1`) beside each pipeline's steps and execution
+  details. Two columns from `xl`, stacked below.
+  """
+  attr :executions, :list, required: true
+  attr :changes, :map, default: nil, doc: "`ExchangeChanges.load/4`'s answer"
+  attr :timezone, :string, default: "UTC"
+  attr :return_to, :string, default: nil
+
+  def pipeline_executions_modal_body(assigns) do
+    ~H"""
+    <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
+      No pipeline executions found for this exchange.
+    </p>
+    <div
+      :if={@executions != []}
+      id="pipeline-executions-modal-content"
+      class="grid grid-cols-1 xl:grid-cols-2 gap-6"
+    >
+      <%!-- Each pipeline's execution details on the left; its steps and
+           what changed on the right, as in the pipeline editor's preview;
+           stacked below xl. --%>
+      <div class="min-w-0 space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
+        <div :for={execution <- @executions} class="pt-6 first:pt-0">
+          <.pipeline_execution_details
+            execution={execution}
+            timezone={@timezone}
+            return_to={@return_to}
+            show_action_buttons={false}
+            url_transformation={false}
+            show_steps={false}
+            stacked
+          />
+        </div>
+      </div>
+      <div class="min-w-0 space-y-6">
+        <div class="space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
+          <div :for={execution <- @executions} class="pt-6 first:pt-0">
+            <.steps_section execution={execution} />
+          </div>
+        </div>
+        <ExchangeChanges.changes :if={@changes} id="pipeline-changes" changes={@changes} />
+      </div>
+    </div>
+    """
+  end
+
+  # Helper functions
+
+  defp get_pipeline_name(execution) do
+    cond do
+      loaded?(Map.get(execution, :pipeline)) &&
+        is_binary(execution.pipeline.name) &&
+          execution.pipeline.name != "" ->
+        execution.pipeline.name
+
+      is_binary(Map.get(execution, :pipeline_id)) ->
+        "Pipeline #{String.slice(execution.pipeline_id, 0, 8)}..."
+
+      true ->
+        "Unknown Pipeline"
+    end
+  end
+
+  defp get_host_from_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) -> host
+      _ -> "unknown"
+    end
+  end
+
+  defp get_host_from_url(_), do: "unknown"
+
+  defp get_path_from_url(url) when is_binary(url) do
+    %URI{path: path, query: query} = URI.parse(url)
+    full_path = path || "/"
+    if query, do: "#{full_path}?#{query}", else: full_path
+  end
+
+  defp get_path_from_url(_), do: "/"
+
+  # What a pipeline's body transformations did on each side
+  # (`Streaming.BodyRewrite.record_outcome/3`): applied, unchanged or skipped,
+  # why, and the actions that were skipped. The side and detail keys are
+  # strings after the JSONB round trip and atoms on a live broadcast. The
+  # bodies themselves, before and after, are in the Changes view beside it.
+  attr :execution, :map, required: true
+  attr :details, :map, required: true
+
+  defp body_transformation(assigns) do
+    sides =
+      for side <- [:request, :response],
+          outcome = side_outcome(assigns.details, side),
+          outcome != nil,
+          do: {side, outcome}
+
+    assigns =
+      assigns
+      |> assign(:sides, sides)
+      |> assign(:dom_id, "body-transformation-#{assigns.execution.id}")
+
+    ~H"""
+    <div id={@dom_id}>
+      <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">body</span>
+      <div class="mt-1 space-y-2">
+        <div :for={{side, outcome} <- @sides} id={"#{@dom_id}-#{side}"} class="space-y-1">
+          <div class="text-sm">
+            <span class="text-gray-700 dark:text-gray-300 capitalize">{side}:</span>
+            <span class={["ml-1 font-medium", body_status_class(outcome.status)]}>
+              {outcome.status}
+            </span>
+            <span :if={outcome.reason} class="ml-1 text-xs text-gray-500 dark:text-gray-300">
+              ({outcome.reason})
+            </span>
+          </div>
+          <ul :if={outcome.skipped != []} class="ml-4 text-xs text-gray-600 dark:text-gray-300">
+            <li :for={skip <- outcome.skipped} class="font-mono">
+              skipped {skip.action}: {skip.reason}
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp side_outcome(details, side) do
+    case Map.get(details, side) || Map.get(details, Atom.to_string(side)) do
+      %{} = outcome ->
+        %{
+          status: to_string(detail(outcome, :status) || "unknown"),
+          reason: detail(outcome, :reason),
+          skipped:
+            outcome
+            |> detail(:skipped)
+            |> List.wrap()
+            |> Enum.filter(&is_map/1)
+            |> Enum.map(&%{action: detail(&1, :action), reason: detail(&1, :reason)})
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  defp detail(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+  defp body_status_class("applied"), do: "text-green-700 dark:text-green-400"
+  defp body_status_class("skipped"), do: "text-amber-700 dark:text-amber-400"
+  defp body_status_class(_unchanged), do: "text-gray-600 dark:text-gray-300"
+
+  defp render_transformation(type, details) when is_map(details) do
+    case type do
+      "headers" ->
+        assigns = %{type: type, details: details}
+
+        ~H"""
+        <div>
+          <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@type}</span>
+          <div class="mt-1 space-y-1 text-sm">
+            <div :if={@details["add"] && map_size(@details["add"]) > 0}>
+              <span class="text-green-600 dark:text-green-400">+ Add:</span>
+              <%= for {key, value} <- @details["add"] do %>
+                <div class="ml-4 font-mono text-xs">
+                  {key}: {value}
+                </div>
+              <% end %>
+            </div>
+            <div :if={@details["modify"] && map_size(@details["modify"]) > 0}>
+              <span class="text-blue-600 dark:text-blue-400">~ Modify:</span>
+              <%= for {key, value} <- @details["modify"] do %>
+                <div class="ml-4 font-mono text-xs">
+                  {key}: {value}
+                </div>
+              <% end %>
+            </div>
+            <div :if={@details["remove"] && length(@details["remove"]) > 0}>
+              <span class="text-red-600 dark:text-red-400">- Remove:</span>
+              <%= for key <- @details["remove"] do %>
+                <div class="ml-4 font-mono text-xs">
+                  {key}
+                </div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+        """
+
+      _ ->
+        assigns = %{type: type, details: details}
+
+        ~H"""
+        <div>
+          <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">{@type}</span>
+          <div class="mt-1 font-mono text-xs text-gray-700 dark:text-gray-300">
+            {format_transformation_details(@details)}
+          </div>
+        </div>
+        """
+    end
+  end
+
+  defp render_transformation_list(details) when is_list(details) do
+    assigns = %{details: details}
+
+    ~H"""
+    <div class="space-y-2">
+      <%= for item <- @details do %>
+        <div class="pl-2 border-l-2 border-gray-300 dark:border-gray-600">
+          {render_single_transformation(item)}
+        </div>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp render_single_transformation(%{"type" => type} = item) do
+    render_transformation(type, Map.delete(item, "type"))
+  end
+
+  defp render_single_transformation(item) do
+    assigns = %{item: item}
+
+    ~H"""
+    <div class="font-mono text-xs text-gray-700 dark:text-gray-300">
+      {inspect(@item)}
+    </div>
+    """
+  end
+
+  defp format_transformation_details(details) when is_map(details) do
+    Enum.map_join(details, ", ", fn {k, v} -> "#{k}: #{inspect(v)}" end)
+  end
+
+  @doc """
+  One row per pipeline step: its position, its step id and its plugin's
+  name (`1. rewrite-1 · Rewrite`; a step recorded before steps had ids
+  shows its plugin's name alone), the step's description when `descriptions`
+  has one for its step id (a muted line under the label), its outcome
+  (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`), what the
+  plugin recorded (a Rewrite step's rewrites, a Configuration
+  step's overrides, anything else as key and value) and, for a failed or
+  unavailable step, its error. A step that also ran on the response head
+  shows that outcome on a line of its own (`response` in the entry,
+  `Pipelines.StepOutcomes`). Entries of the stored step its plugin could
+  not use (`skipped_entries`, `ReactiveProxy.Plugin.load/1`) are listed
+  under it with their reasons: the step's badge says how its other entries
+  went, so a skipped one is otherwise invisible.
+
+  `steps` are the `summary.steps` entries of a pipeline execution, or a
+  tester's step outcomes. Keys and the outcome are atoms on a live record and
+  strings after the JSONB round trip; both render. Used inside stream rows,
+  so it carries no icon.
+  """
+  attr :id, :string, required: true
+  attr :steps, :list, required: true
+
+  attr :descriptions, :map,
+    default: %{},
+    doc:
+      "step id => description, from the pipeline's steps: an execution does not record descriptions"
+
+  def step_outcomes(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :rows,
+        assigns.steps
+        |> Enum.filter(&is_map/1)
+        |> Enum.with_index(1)
+        |> Enum.map(fn {step, position} ->
+          plugin = detail(step, :plugin)
+          outcome = to_string(detail(step, :outcome) || "unknown")
+          response = phase_outcome(detail(step, :response))
+
+          bodies =
+            for side <- [:request, :response],
+                body = phase_outcome(ExchangeChanges.step_body_outcome(step, side)),
+                body != nil,
+                do: Map.put(body, :side, side)
+
+          %{
+            position: position,
+            name: step_plugin_name(plugin),
+            step_id: step_id(detail(step, :id)),
+            description: step_description(assigns.descriptions, detail(step, :id)),
+            outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
+            summary: shown_summary(detail(step, :summary)),
+            error: detail(step, :error),
+            skipped: List.wrap(detail(step, :skipped_entries)),
+            response: response,
+            bodies: bodies
+          }
+        end)
+      )
+
+    ~H"""
+    <div id={@id} class="space-y-2">
+      <div
+        :for={row <- @rows}
+        id={"#{@id}-#{row.position}"}
+        data-step-outcome={row.outcome}
+        class="py-2 first:pt-0"
+      >
+        <div class="flex items-center gap-2 text-sm">
+          <span class="font-medium text-gray-800 dark:text-gray-200">
+            {row.position}. <span :if={row.step_id} data-step-id>{row.step_id} · </span>{row.name}
+          </span>
+          <span class={[
+            "px-1.5 py-0.5 rounded text-xs font-medium",
+            outcome_class(row.outcome)
+          ]}>
+            {row.outcome}
+          </span>
+        </div>
+        <p
+          :if={row.description}
+          id={"#{@id}-#{row.position}-description"}
+          class="mt-0.5 text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line break-words"
+        >
+          {row.description}
+        </p>
+        <p :if={row.error} class="mt-1 text-xs text-red-700 dark:text-red-400 break-all">
+          {row.error}
+        </p>
+        <div
+          :if={row.skipped != []}
+          id={"#{@id}-#{row.position}-skipped"}
+          class="mt-1 ml-4 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <p>
+            {length(row.skipped)} {if length(row.skipped) == 1,
+              do: "entry was not applied",
+              else: "entries were not applied"}:
+          </p>
+          <ul class="ml-4 list-disc">
+            <li :for={entry <- row.skipped} class="break-all">{entry}</li>
+          </ul>
+        </div>
+        <div :if={is_map(row.summary) and map_size(row.summary) > 0} class="mt-1 ml-4 space-y-1">
+          <div :for={{key, value} <- Enum.sort_by(row.summary, &to_string(elem(&1, 0)))}>
+            {render_step_summary(to_string(key), value)}
+          </div>
+        </div>
+        <div
+          :if={row.response}
+          id={"#{@id}-#{row.position}-response"}
+          data-response-outcome={row.response.outcome}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">Response</span>
+          <span class={["ml-1 px-1.5 py-0.5 rounded font-medium", outcome_class(row.response.outcome)]}>
+            {row.response.outcome}
+          </span>
+          <p :if={row.response.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
+            {row.response.error}
+          </p>
+        </div>
+        <div
+          :for={body <- row.bodies}
+          id={"#{@id}-#{row.position}-#{body.side}-body"}
+          data-body-outcome={body.outcome}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">{body_label(body.side)}</span>
+          <span class={["ml-1 px-1.5 py-0.5 rounded font-medium", outcome_class(body.outcome)]}>
+            {body.outcome}
+          </span>
+          <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
+            ({body.reason})
+          </span>
+          <p :if={body.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
+            {body.error}
+          </p>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # What a plugin recorded, without empty entries: a body step that skipped
+  # nothing records `skipped: []`, which says nothing worth a line.
+  defp shown_summary(%{} = summary),
+    do: Map.reject(summary, fn {_key, value} -> value in [[], %{}, nil] end)
+
+  defp shown_summary(_summary), do: %{}
+
+  # A phase's outcome: a step's response head (`outcome`) or a body phase
+  # (`outcome`, or `status` as `summary.body` words it).
+  defp phase_outcome(%{} = outcome),
+    do: %{
+      outcome: to_string(detail(outcome, :outcome) || detail(outcome, :status) || "unknown"),
+      error: detail(outcome, :error),
+      reason: detail(outcome, :reason)
+    }
+
+  defp phase_outcome(_outcome), do: nil
+
+  defp body_label(:request), do: "Request body"
+  defp body_label(:response), do: "Response body"
+
+  # A step's badge covers every phase it ran in: failed when any phase
+  # failed, applied when any applied, otherwise its request-phase outcome. A
+  # response Rewrite step or a Transform step has no request phase (`skipped`
+  # there), so its badge comes from the head or body it changed.
+  defp step_badge(outcome, phases) do
+    outcomes = [outcome | Enum.map(phases, & &1.outcome)]
+
+    cond do
+      "failed" in outcomes -> "failed"
+      "applied" in outcomes -> "applied"
+      true -> outcome
+    end
+  end
+
+  defp step_id(step_id) when is_binary(step_id) and step_id != "", do: step_id
+  defp step_id(_step_id), do: nil
+
+  defp step_description(descriptions, step_id) when is_binary(step_id),
+    do: Map.get(descriptions, step_id)
+
+  defp step_description(_descriptions, _step_id), do: nil
+
+  defp step_plugin_name(nil), do: "Unknown plugin"
+
+  defp step_plugin_name(id) do
+    case ReactiveProxy.Plugins.fetch(to_string(id)) do
+      {:ok, plugin} -> plugin.__plugin__().name
+      :error -> to_string(id)
+    end
+  end
+
+  defp outcome_class("applied"),
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+  defp outcome_class("failed"), do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+
+  defp outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+
+  defp outcome_class(_outcome),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+
+  # What one step's plugin recorded. A Rewrite step records its rewrites
+  # (`transformations` on executions recorded before the Rewrite plugin), a
+  # Configuration step its overrides.
+  defp render_step_summary(key, details)
+       when key in ["rewrites", "transformations"] and is_list(details) do
+    assigns = %{details: details, key: key}
+
+    ~H"""
+    <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">
+      {@key}
+    </span>
+    <p :if={@details == []} class="text-xs text-gray-500 dark:text-gray-300">none</p>
+    {render_transformation_list(@details)}
+    """
+  end
+
+  defp render_step_summary("overrides", details) when is_map(details) do
+    assigns = %{details: Enum.sort_by(details, fn {key, _value} -> to_string(key) end)}
+
+    ~H"""
+    <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">overrides</span>
+    <div :for={{key, value} <- @details} class="ml-4 font-mono text-xs">
+      {key}: {value}
+    </div>
+    """
+  end
+
+  defp render_step_summary(key, value) do
+    assigns = %{key: key, value: if(is_binary(value), do: value, else: inspect(value))}
+
+    ~H"""
+    <div class="font-mono text-xs text-gray-700 dark:text-gray-300">{@key}: {@value}</div>
+    """
+  end
+
+  # The steps of an execution's summary; an execution written before steps
+  # existed has none.
+  defp execution_steps(execution) do
+    case execution_context(execution, :steps) do
+      steps when is_list(steps) -> steps
+      _ -> []
+    end
+  end
+
+  # What the body phases did (`summary.body`), or nil.
+  defp execution_body(execution) do
+    case execution_context(execution, :body) do
+      %{} = body when map_size(body) > 0 -> body
+      _ -> nil
+    end
+  end
+
+  defp steps_title(execution, steps) do
+    count = "Steps (#{length(steps)})"
+
+    if loaded?(Map.get(execution, :pipeline)) and is_binary(execution.pipeline.name),
+      do: "#{count}: #{execution.pipeline.name}",
+      else: count
+  end
+
+  # The steps with a body outcome on each step that asked for a body. The
+  # recording keeps the body phases' outcome per pipeline
+  # (`summary.body.<side>`); a step that records its own
+  # (`ExchangeChanges.step_body_outcome/2`) is left as it is. Otherwise the
+  # pipeline's outcome goes to its Transform steps, narrowed to those of the
+  # side with an action when the pipeline's current steps still
+  # line up with the recorded ones (the recorded step does not name its
+  # direction).
+  defp steps_with_body_outcomes(execution) do
+    steps = execution_steps(execution)
+    body = execution_body(execution) || %{}
+    definitions = step_definitions(execution, length(steps))
+
+    Enum.reduce([:request, :response], steps, fn side, steps ->
+      outcome = Map.get(body, side) || Map.get(body, Atom.to_string(side))
+
+      cond do
+        not is_map(outcome) ->
+          steps
+
+        Enum.any?(steps, &ExchangeChanges.step_body_outcome(&1, side)) ->
+          steps
+
+        true ->
+          steps
+          |> Enum.with_index()
+          |> Enum.map(fn {step, index} ->
+            if body_step?(step, side, definitions && Enum.at(definitions, index)),
+              do: Map.put(step, :"#{side}_body", outcome),
+              else: step
+          end)
+      end
+    end)
+  end
+
+  defp step_definitions(execution, count) do
+    with true <- loaded?(Map.get(execution, :pipeline)),
+         steps when is_list(steps) <- Map.get(execution.pipeline, :steps),
+         ^count <- length(steps) do
+      steps
+    else
+      _ -> nil
+    end
+  end
+
+  defp body_step?(step, side, definition) when is_map(step) do
+    to_string(detail(step, :plugin)) == "transform" and
+      (definition == nil or body_definition?(definition, side))
+  end
+
+  defp body_step?(_step, _side, _definition), do: false
+
+  defp body_definition?(definition, side) when is_map(definition) do
+    settings = detail(definition, :settings)
+
+    case is_map(settings) && {detail(settings, :direction), detail(settings, :actions)} do
+      {direction, list} when is_list(list) ->
+        to_string(direction) == to_string(side) and list != []
+
+      _ ->
+        true
+    end
+  end
+
+  defp body_definition?(_definition, _side), do: true
+
+  # The evaluation-only slice of the engine window, recorded alongside the
+  # transformations. Absent on executions written before the breakdown
+  # existed, and the map may come back from JSONB with string keys.
+  defp execution_evaluation_time_us(execution) do
+    case execution_context(execution, :evaluation_time_us) do
+      value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # Compiled vs interpreted for this execution. Same colour language as the
+  # monitor's Pipelines badge (green = compiled, blue = interpreted) so the two
+  # views read alike. nil for rows recorded before the mode was captured.
+  defp execution_evaluation_mode(execution) do
+    case execution_context(execution, :evaluation_mode) do
+      mode when mode in [:compiled, "compiled"] -> :compiled
+      mode when mode in [:interpreted, "interpreted"] -> :interpreted
+      _ -> nil
+    end
+  end
+
+  defp execution_compiled_version(execution) do
+    case execution_context(execution, :compiled_pipelines_version) do
+      value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # Per-request context the engine records alongside the transformations.
+  # JSONB round-trips atom keys to strings, so accept both.
+  defp execution_context(execution, key) do
+    case Map.get(execution, :summary) do
+      %{} = applied -> Map.get(applied, key) || Map.get(applied, to_string(key))
+      _ -> nil
+    end
+  end
+
+  defp build_edit_link(base_path, nil), do: base_path
+
+  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
+    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
+  end
+
+  defp build_edit_link(base_path, _), do: base_path
+end

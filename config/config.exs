@@ -126,7 +126,7 @@ config :reactive_proxy,
     ReactiveProxy.Proxy,
     ReactiveProxy.Mcp,
     ReactiveProxy.SSL,
-    ReactiveProxy.RoutingRules,
+    ReactiveProxy.Pipelines,
     ReactiveProxy.Monitoring,
     ReactiveProxy.Search,
     ReactiveProxy.Testing,
@@ -503,8 +503,8 @@ config :reactive_proxy,
         max_buffer_size: 100,
         max_message_age: 10
       },
-      # Routing rule executions - low volume stream
-      rule_executions: %{
+      # Pipeline executions - low volume stream
+      pipeline_executions: %{
         enabled: true,
         batch_interval: 200,
         max_buffer_size: 100,

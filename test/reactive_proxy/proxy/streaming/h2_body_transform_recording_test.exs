@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
   @moduledoc """
-  What the H2 codec records for an exchange a rule's body transformations
+  What the H2 codec records for an exchange a pipeline's body transformations
   rewrote: the bodies as the client and the upstream sent them in the body
   columns, and the rewritten ones in `rewritten_bodies`.
 
@@ -11,10 +11,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
-  alias ReactiveProxy.RoutingRules.RuleEvaluator
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.TrafficRepo
 
   defmodule AnswerPlug do
@@ -45,7 +44,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
 
     ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "rewrite both ways",
       host_pattern: "127.0.0.1",
@@ -57,9 +56,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
       response_transformations: [%{"type" => "body", "action" => "prepend", "value" => "seen "}]
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
-    RuleEvaluator.invalidate_host_rules_cache(tenant.id)
-    RuleEvaluator.invalidate_eval_mode_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
 
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
   end
@@ -103,5 +102,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
              "request" => %{"storage_type" => "inline_text", "text" => "order (sent)"},
              "response" => %{"text" => "seen from upstream", "size" => 18}
            } = recorded.rewritten
+  end
+
+  # Pipeline executions are written through the `:traffic_repo` app env,
+  # which the test config points at the sandboxed `Repo`.
+  defp await_execution_summary(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.Repo.query(
+        "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[summary]]}} ->
+        summary
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_execution_summary(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no pipeline execution recorded: #{inspect(other)}")
+    end
+  end
+
+  # A HEAD response carries no body even when the upstream ends it with an
+  # empty DATA frame rather than on its head: the response body steps are
+  # skipped, and the execution says why.
+  test "a HEAD response's body steps are recorded as skipped", ctx do
+    authority =
+      start_raw_upstream(fn _request ->
+        [{:headers, [{":status", "200"}, {"content-length", "5"}], false}, {:data, <<>>, true}]
+      end)
+
+    request = [
+      {":method", "HEAD"},
+      {":scheme", "http"},
+      {":authority", authority},
+      {":path", "/orders"}
+    ]
+
+    conn = send_request(connect(ctx.tenant.id, auth_info: %{}), 1, request)
+    {_conn, "200", body, headers} = read_response(conn, 1)
+
+    assert body == ""
+    assert {"content-length", "5"} in headers
+
+    assert %{
+             "body" => %{
+               "response" => %{"status" => "skipped", "reason" => "response has no body"}
+             }
+           } =
+             await_execution_summary(ctx.tenant.id)
   end
 end

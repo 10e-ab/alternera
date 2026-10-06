@@ -14,7 +14,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.JsonApi do
     ReactiveProxy.Accounts => "Accounts",
     ReactiveProxy.Proxy => "Proxy",
     ReactiveProxy.SSL => "SSL",
-    ReactiveProxy.RoutingRules => "Routing rules",
+    ReactiveProxy.Pipelines => "Pipelines",
     ReactiveProxy.Testing => "Testing",
     ReactiveProxy.Observatory => "Observatory"
   }

@@ -75,36 +75,41 @@ defmodule ReactiveProxyWeb.Tests.ScenariosTab do
           handle_execution_finished(socket, assigns.execution_finished)
 
         true ->
-          # Normal update - copy assigns
-          socket
-          |> assign(:tenant_id, assigns.tenant_id)
-          |> assign(:current_user, assigns.current_user)
-          |> assign(:timezone, assigns[:timezone] || "UTC")
-          |> assign(:live_action, assigns[:live_action] || :index)
-          |> assign(:scenario_id, assigns[:scenario_id])
-          |> assign_run_access(assigns[:can_create_test] == true)
-          |> then(fn s ->
-            if s.assigns.initialized do
-              s
-            else
-              # Restore the expanded rows from the URL once, on first init only —
-              # later updates must not clobber the live local state. This runs
-              # before load_scenarios/1 so restored rows render expanded.
-              s
-              |> assign(:initialized, true)
-              |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
-              |> apply_url_params(assigns[:url_params] || %{})
-              |> subscribe_to_updates()
-              |> load_scenarios()
-            end
-          end)
-          |> then(fn s ->
-            # Handle live_action changes (edit/new/index)
-            apply_action(s, s.assigns.live_action, assigns[:scenario_id])
-          end)
+          apply_assigns(socket, assigns)
       end
 
     {:ok, socket}
+  end
+
+  # A normal update: copy the parent's assigns, initialise once, then apply
+  # the live action.
+  defp apply_assigns(socket, assigns) do
+    socket
+    |> assign(:tenant_id, assigns.tenant_id)
+    |> assign(:current_user, assigns.current_user)
+    |> assign(:timezone, assigns[:timezone] || "UTC")
+    |> assign(:live_action, assigns[:live_action] || :index)
+    |> assign(:scenario_id, assigns[:scenario_id])
+    |> assign_run_access(assigns[:can_create_test] == true)
+    |> then(fn s ->
+      if s.assigns.initialized do
+        s
+      else
+        # Restore the expanded rows from the URL once, on first init only —
+        # later updates must not clobber the live local state. This runs
+        # before load_scenarios/1 so restored rows render expanded.
+        s
+        |> assign(:initialized, true)
+        |> assign(:expanded_rows, parse_comma_set(assigns[:initial_expanded]))
+        |> apply_url_params(assigns[:url_params] || %{})
+        |> subscribe_to_updates()
+        |> load_scenarios()
+      end
+    end)
+    |> then(fn s ->
+      # Handle live_action changes (edit/new/index)
+      apply_action(s, s.assigns.live_action, assigns[:scenario_id])
+    end)
   end
 
   # A run of `scenario_id` finished (forwarded by the parent from the

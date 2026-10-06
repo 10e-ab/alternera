@@ -475,19 +475,19 @@ defmodule ReactiveProxy.SystemTest.HttpExchangeRecordingTest do
   end
 
   describe "metadata field recording" do
-    test "rules_applied defaults to false when no rules match", %{tenant: tenant} do
-      TestServer.add("/no-rules",
+    test "pipelines_applied defaults to false when no pipelines match", %{tenant: tenant} do
+      TestServer.add("/no-pipelines",
         via: :get,
         to: fn conn -> Plug.Conn.send_resp(conn, 200, "OK") end
       )
 
       {_response, test_id} =
-        SystemTestHelper.make_proxy_request(to: TestServer.url("/no-rules"))
+        SystemTestHelper.make_proxy_request(to: TestServer.url("/no-pipelines"))
 
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id)
 
-      assert exchange.rules_applied == false
-      assert exchange.applied_rule_ids == [] || exchange.applied_rule_ids == nil
+      assert exchange.pipelines_applied == false
+      assert exchange.applied_pipeline_ids == [] || exchange.applied_pipeline_ids == nil
     end
 
     test "test_executed defaults to false when no mock matches", %{tenant: tenant} do

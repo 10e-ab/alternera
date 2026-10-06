@@ -8,7 +8,7 @@ defmodule ReactiveProxy.CompiledBytecodeWritePolicyTest do
 
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.RoutingRules.CompiledModule
+  alias ReactiveProxy.Pipelines.CompiledModule
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.CompiledTestModule
 
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.CompiledBytecodeWritePolicyTest do
     }
   end
 
-  defp create_rules_module(tenant, actor) do
+  defp create_pipelines_module(tenant, actor) do
     CompiledModule
     |> Ash.Changeset.for_create(:create, module_attrs(tenant), actor: actor, tenant: tenant.id)
     |> Ash.create()
@@ -48,7 +48,7 @@ defmodule ReactiveProxy.CompiledBytecodeWritePolicyTest do
   end
 
   test "a tenant_admin cannot create a CompiledModule", %{tenant: tenant, admin: admin} do
-    assert {:error, %Ash.Error.Forbidden{}} = create_rules_module(tenant, admin)
+    assert {:error, %Ash.Error.Forbidden{}} = create_pipelines_module(tenant, admin)
   end
 
   test "a tenant_admin cannot create a CompiledTestModule", %{tenant: tenant, admin: admin} do
@@ -63,7 +63,7 @@ defmodule ReactiveProxy.CompiledBytecodeWritePolicyTest do
   end
 
   test "the system actor can create both", %{tenant: tenant} do
-    assert {:ok, _} = create_rules_module(tenant, SystemActor.new())
+    assert {:ok, _} = create_pipelines_module(tenant, SystemActor.new())
     assert {:ok, _} = create_test_module(tenant, SystemActor.new())
   end
 end

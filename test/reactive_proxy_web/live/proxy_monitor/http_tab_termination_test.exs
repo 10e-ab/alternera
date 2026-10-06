@@ -117,8 +117,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTerminationTest do
           requested_at: DateTime.utc_now(),
           responded_at: DateTime.utc_now(),
           direction: :forward,
-          rules_applied: false,
-          applied_rule_ids: []
+          pipelines_applied: false,
+          applied_pipeline_ids: []
         },
         overrides
       )

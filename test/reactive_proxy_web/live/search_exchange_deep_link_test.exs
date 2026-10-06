@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.SearchExchangeDeepLinkTest do
   @moduledoc """
-  Tests for the `?exchange_id=` deep link ("View Exchange" from rule/test
+  Tests for the `?exchange_id=` deep link ("View Exchange" from pipeline/test
   executions). The session's relative time range would hide older exchanges,
   so the search page derives a Custom Range (±1 hour) from the millisecond
   timestamp embedded in the UUIDv7 exchange id. Non-v7 ids drop the date

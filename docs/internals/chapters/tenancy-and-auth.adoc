@@ -25,7 +25,7 @@ settings that the rest of the system reads.
   `disabled` flag and a `must_change_password` flag (both below).
 
 | `Accounts.Tenant`
-| The organisation. Owns settings, traffic, tests, rules and certificates.
+| The organisation. Owns settings, traffic, tests, pipelines and certificates.
 
 | `Accounts.UserTenantMembership`
 | Links a user to a tenant with a role: `tenant_admin`, `test_admin` or
@@ -704,7 +704,7 @@ plug refuse first. For a signed-in user it is closed at mount and on
 every tenant switch; a LiveView that was already open when the membership
 was disabled keeps passing those policies until it remounts. A create
 policy cannot match through the record, which does not exist yet, so
-`RoutingRule` and `Test` read the membership with
+`Pipeline` and `Test` read the membership with
 `Checks.ActorTenantMembership`, and that check does test `disabled`.
 
 An actor is a `User` or the `SystemActor`, never a `Tenant`: only `User`
@@ -723,9 +723,19 @@ create tests without a user are unaffected: `AutoMockCreator` acts as
 `SystemActor`, and the importer acts as whoever started the import, so an
 import by a `log_viewer` counts each test as failed.
 
+Creating a `Pipeline` needs `tenant_admin` on both create actions
+(`:create` and `:create_from_exchange`), through the same
+`Checks.ActorTenantMembership` clause. `:create_from_exchange` reads the
+exchange as `SystemActor` but only in the changeset's tenant
+(`Pipelines.Changes.SeedFromExchange`), so an exchange of another tenant
+is not found; reading a tenant's exchanges is no more than its
+`tenant_admin` may do. The MCP tool `create_pipeline_from_exchange` calls
+the action with the key's user as actor, behind the tool's own
+`ApiKeyRole` clause for `tenant_admin`.
+
 In the web application `ReactiveProxyWeb.TestWriteAccess` asks the same
 question of `EffectiveRole.fetch/2`, with the three outcomes of
-`RuleWriteAccess`. The Tests page, the monitor, Search and the import
+`PipelineWriteAccess`. The Tests page, the monitor, Search and the import
 page read it at mount and on a tenant switch and leave the create
 controls out unless it is granted (the import page disables its Tests
 checkbox). Every handler that leads to a create reads it again
@@ -1000,8 +1010,8 @@ installation-scoped notification of category `:license` (see
 
 The catalogue below says what each gate blocks, as enforced in code
 rather than as labelled in the UI. Several gates cover only a control or
-a configuration surface while the engine runs regardless: compiled rules
-gate *compiling*, not evaluation; rate limiting gates the settings card,
+a configuration surface while the engine runs regardless: compiled
+pipelines and compiled tests gate *compiling*, not evaluation; rate limiting gates the settings card,
 not enforcement; scheduled probes gate the cron worker, not manual runs.
 
 [cols="1,3"]
@@ -1019,16 +1029,24 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | The tenant switcher, memberships and cross-tenant sharing; the membership
   list is truncated to one.
 
-| `compiled_rules`
-| Compiling rules and tests into versioned modules, and activating one.
+| `compiled_pipelines`, `compiled_tests`
+| Compiling pipelines (`compiled_pipelines`) or mocks and spies
+  (`compiled_tests`) into versioned modules, and activating one.
   Evaluation is free and interpreted. Nothing on the proxy path checks the
   licence, so an active version keeps serving after a lapse; activating
   `nil` stays open in the LiveViews and over MCP, and the LiveViews show
   their compile controls without the licence only while a version is
   active.
 
+| `configuration_plugin`
+| The Configuration plugin. `Pipelines.Changes.ValidateSteps` refuses a
+  new or changed Configuration step while the feature is off, and the
+  pipelines runner skips a stored one as `:unlicensed` on every request,
+  so a lapse stops the overrides at once while the steps stay stored and
+  removable (<<interception>>).
+
 | `compiled_proxy_users`
-| Pinning a proxy user to rule, mock and spy versions. Clearing a pin is
+| Pinning a proxy user to pipeline, mock and spy versions. Clearing a pin is
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
 
 | `protocol_bridging`
@@ -1134,7 +1152,11 @@ instead of at the normal refresh interval until the database comes back. A
 tenant write refreshes the cache through a change hook on the node that
 handled the write; other nodes pick it up on the scheduled refresh. The
 codecs read `body_matching_enabled` and `body_match_max_bytes` off the
-cache per request (<<body-matching>>).
+cache per request (<<body-matching>>). `body_matching_enabled`, which every
+proxied request asks for, has an entry of its own,
+`{:body_matching_enabled, tenant_id}`, written in the same insert as the
+settings map and deleted with it, so the answer is read without copying
+the map out of the table.
 
 === Rate limits
 
@@ -1179,7 +1201,7 @@ the `version_history` feature is on.
 
 Deleting a tenant is hard but possible, by design. `Accounts.TenantDeletion`
 refuses unless the tenant is disabled, has no other members, and holds
-none of the user-authored content or credentials it lists (tests, rules,
+none of the user-authored content or credentials it lists (tests, pipelines,
 variables, API keys, every certificate kind, reverse sites and more), and
 the error names each blocker with a count. What goes with the tenant is
 its proxy users, memberships, all recorded traffic (partitions dropped

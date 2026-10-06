@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
 
   @reads [
     {:list_test_versions, %{test_id: Ecto.UUID.generate()}},
-    {:list_rule_versions, %{rule_id: Ecto.UUID.generate()}},
+    {:list_pipeline_versions, %{pipeline_id: Ecto.UUID.generate()}},
     {:list_settings_versions, %{}},
     {:compare_versions,
      %{
@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Mcp.VersionToolsPolicyTest do
        resource_type: "test"
      }},
     {:export_test, %{test_id: Ecto.UUID.generate()}},
-    {:export_rule, %{rule_id: Ecto.UUID.generate()}},
+    {:export_pipeline, %{pipeline_id: Ecto.UUID.generate()}},
     {:export_settings, %{}},
     {:export_all, %{}},
     {:import_validate, %{data: Base.encode64("not-an-archive")}}

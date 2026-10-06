@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PendingRowTest do
 
   setup do
     # `shared: true`, so the codec process and the Bandit plug can both reach
-    # the sandbox — the request path reads settings/rules and records the dial.
+    # the sandbox — the request path reads settings/pipelines and records the dial.
     ReactiveProxy.TestHelpers.checkout_proxy_repos!()
 
     drain_holder_registry()

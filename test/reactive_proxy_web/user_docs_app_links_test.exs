@@ -30,8 +30,8 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
     ReactiveProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
     ReactiveProxyWeb.TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
     ReactiveProxyWeb.TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
-    ReactiveProxyWeb.RoutingRulesLive.Index =>
-      {"rules_tab", {:template, "routing_rules_live/index.html.heex"}},
+    ReactiveProxyWeb.PipelinesLive.Index =>
+      {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
     ReactiveProxyWeb.SettingsLive => {"settings_tab", {:settings, nil}},
     ReactiveProxyWeb.SearchLive => [
       {"search_tab", {:ids, ~w(simple advanced)}},
@@ -121,7 +121,7 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
     assert problems("/monitor?monitor_tab=http") == []
     assert problems("/tenants/{tenant}?tenants_tab=proxy") == []
     assert problems("/settings?settings_tab=api") == []
-    assert problems("/routing-rules/new") == []
+    assert problems("/pipelines/new") == []
 
     assert [_] = problems("/nowhere")
     assert [_] = problems("/monitor?monitor_tab=htp")

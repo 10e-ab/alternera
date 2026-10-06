@@ -15,13 +15,13 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
 
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.ReverseProxyTestHelpers
-  import ReactiveProxy.RoutingRuleFactory, only: [insert_routing_rule: 1]
   import ReactiveProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import ReactiveProxy.TestHelpers, only: [assert_eventually: 1]
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.ConnectionTracker
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -585,7 +585,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
     setup ctx do
       rule_target = start_upstream!(body: "rule-target-ok")
 
-      insert_routing_rule(%{
+      insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "site -> another loopback port",
         host_pattern: ctx.host,
@@ -596,7 +596,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyH1Test do
         ]
       })
 
-      RoutingRuleEngine.clear_cache(ctx.tenant.id)
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
       %{rule_target: rule_target}
     end
 

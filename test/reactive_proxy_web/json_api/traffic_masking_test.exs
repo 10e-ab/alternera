@@ -52,6 +52,11 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
         response_headers: %{},
         request_trailing_headers: %{"authorization" => @bearer},
         response_trailing_headers: %{"authorization" => @bearer},
+        original_request: %{
+          "method" => "POST",
+          "url" => "https://idp.example.com/token?token=#{@secret}",
+          "headers" => %{"authorization" => @bearer}
+        },
         request_storage_type: :inline_text,
         request_text_body: "client_secret=#{@secret}",
         request_body_size: byte_size("client_secret=#{@secret}"),
@@ -206,6 +211,24 @@ defmodule ReactiveProxyWeb.JsonApi.TrafficMaskingTest do
       stored = read.(ctx.admin)
       assert stored.request_trailing_headers["authorization"] == @bearer
       assert stored.response_trailing_headers["authorization"] == @bearer
+    end
+
+    test "the original request head is masked like the recorded one", ctx do
+      read = fn actor ->
+        HttpExchange
+        |> Ash.Query.for_read(:api_get, %{}, actor: actor, tenant: ctx.tenant.id)
+        |> Ash.Query.filter(id == ^ctx.exchange.id)
+        |> Ash.read_one!()
+      end
+
+      masked = read.(ctx.viewer).original_request
+      refute masked["headers"]["authorization"] == @bearer
+      refute masked["url"] =~ @secret
+      assert masked["method"] == "POST"
+
+      stored = read.(ctx.admin).original_request
+      assert stored["headers"]["authorization"] == @bearer
+      assert stored["url"] =~ @secret
     end
 
     test "a tenant-admin key whose user was demoted reads masked", ctx do

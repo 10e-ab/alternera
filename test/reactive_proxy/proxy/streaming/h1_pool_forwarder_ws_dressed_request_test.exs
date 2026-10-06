@@ -1,10 +1,10 @@
 defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
   @moduledoc """
   A request that carries the four WebSocket handshake headers used to leave
-  the forwarder before the rule engine and the mock matcher ran. Any client
+  the forwarder before the pipeline engine and the mock matcher ran. Any client
   can add those headers to a plain `GET`, and an upstream that does not
   speak WebSocket answers it as the plain request it also is: the tenant's
-  rules were not applied to it, its mocks did not answer it, and the body of
+  pipelines were not applied to it, its mocks did not answer it, and the body of
   the answer was not recorded.
 
   The upstreams here decline the upgrade (they answer `200`), which is that
@@ -14,10 +14,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
 
   @moduletag :use_traffic_repo
 
-  import ReactiveProxy.RoutingRuleFactory
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Proxy.RoutingRuleEngine
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.Testing.{Test, TestMatcher}
   alias ReactiveProxy.TrafficRepo
@@ -135,7 +135,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
   end
 
   defp rule!(tenant, host_pattern, transformations) do
-    insert_routing_rule(%{
+    insert_pipeline(%{
       tenant_id: tenant.id,
       name: "ws dressed",
       host_pattern: host_pattern,
@@ -144,11 +144,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
       request_transformations: transformations
     })
 
-    RoutingRuleEngine.clear_cache(tenant.id)
+    Pipelines.Engine.clear_cache(tenant.id)
   end
 
   @tag :capture_log
-  test "a rule's header transformation is applied" do
+  test "a pipeline's header transformation is applied" do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
   end
 
   @tag :capture_log
-  test "a rule that rewrites the host moves the dial" do
+  test "a pipeline that rewrites the host moves the dial" do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
@@ -228,10 +228,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     assert {:ok, [200, @upstream_body]} = await_recorded(tenant.id)
   end
 
-  # H1-4 of docs/PROXY_SECURITY_REVIEW.md, the audit half: a rule could act
+  # H1-4 of docs/PROXY_SECURITY_REVIEW.md, the audit half: a pipeline could act
   # on a handshake and leave no trace of having done so.
   @tag :capture_log
-  test "the exchange row says a rule was applied" do
+  test "the exchange row says a pipeline was applied" do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
@@ -243,7 +243,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     assert_receive {:upstream_head, _head}, 5_000
 
     assert {:ok, [true]} =
-             await_row(TrafficRepo, "SELECT rules_applied FROM http_exchanges", tenant.id)
+             await_row(TrafficRepo, "SELECT pipelines_applied FROM http_exchanges", tenant.id)
   end
 
   @tag :capture_log

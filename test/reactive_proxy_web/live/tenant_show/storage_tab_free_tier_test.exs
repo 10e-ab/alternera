@@ -19,7 +19,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTabFreeTierTest do
       |> Ash.Changeset.for_update(:update, %{
         partition_interval: :day,
         http_exchanges_retention: 3,
-        rule_executions_retention: 9
+        pipeline_executions_retention: 9
       })
       |> Ash.update!(authorize?: false)
 

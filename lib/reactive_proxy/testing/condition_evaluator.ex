@@ -18,8 +18,8 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.Proxy.RoutingRuleMatcher
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.Testing.VariableSubstitutor
 
@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   and lets the author fill in the field name alone, which means "the header
   is present". Comparing against `""` instead asked for a header whose value
   is the empty string, which real traffic never sends, so a name-only
-  condition matched nothing. `RoutingRuleMatcher` reads a blank the same way
+  condition matched nothing. `Pipelines.Matcher` reads a blank the same way
   for the rules engine.
 
   Exactly `""`, not whitespace: `TestsCompiler.map_equals_head/2` bakes any
@@ -383,10 +383,10 @@ defmodule ReactiveProxy.Testing.ConditionEvaluator do
   end
 
   # The proxy user the request authenticated as; a request with none never
-  # matches. Same reading as `RoutingRuleMatcher` for rules.
+  # matches. Same reading as `Pipelines.Matcher` for rules.
   def evaluate_condition(%{"type" => "proxy_user"} = condition, request) do
     expected = Map.get(condition, "value")
-    actual = RoutingRuleMatcher.request_proxy_user_id(request)
+    actual = Pipelines.Matcher.request_proxy_user_id(request)
 
     if is_binary(expected) and expected != "" and actual == expected do
       {:match, %{proxy_user: %{expected: expected, actual: actual}}}

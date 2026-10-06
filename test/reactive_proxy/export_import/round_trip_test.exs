@@ -4,7 +4,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer}
-  alias ReactiveProxy.RoutingRules.RoutingRule
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
   setup do
@@ -294,37 +294,47 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     end
   end
 
-  describe "single rule round-trip" do
-    test "export → import preserves rule fields", %{source: source, target: target, user: user} do
+  describe "single pipeline round-trip" do
+    test "export → import preserves pipeline fields", %{
+      source: source,
+      target: target,
+      user: user
+    } do
       conditions = [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
 
       {:ok, original} =
-        create_rule_resource(source, user, %{
-          name: "RT Rule",
-          host_pattern: "api\\.example\\.com",
-          priority: 25,
-          conditions: conditions,
-          request_transformations: [
-            %{"type" => "header_add", "name" => "X-Via", "value" => "proxy"}
-          ],
-          labels: %{"env" => "staging", "team" => "edge"}
-        })
+        create_pipeline_resource(
+          source,
+          user,
+          ReactiveProxy.PipelineFactory.with_steps(%{
+            name: "RT Pipeline",
+            host_pattern: "api\\.example\\.com",
+            priority: 25,
+            conditions: conditions,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Via" => "proxy"}}
+            ],
+            labels: %{"env" => "staging", "team" => "edge"}
+          })
+        )
 
       # Export
-      yaml = original |> Exporter.export_rule() |> Exporter.to_yaml()
+      yaml = original |> Exporter.export_pipeline() |> Exporter.to_yaml()
 
       # Import
       assert {:ok, results} = Importer.apply_import(yaml, target.id, :create_only)
-      assert results.rules.created == 1
+      assert results.pipelines.created == 1
 
       # Verify
-      rules = RoutingRule |> Ash.read!(authorize?: false, tenant: target.id)
-      imported = Enum.find(rules, &(&1.name == "RT Rule"))
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: target.id)
+      imported = Enum.find(pipelines, &(&1.name == "RT Pipeline"))
 
       assert imported != nil
       assert imported.host_pattern == "api\\.example\\.com"
       assert imported.priority == 25
       assert imported.conditions == conditions
+      assert imported.steps == original.steps
+      assert [%{"plugin" => "rewrite"}] = imported.steps
       assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end
@@ -333,15 +343,15 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     test "export all → import to empty tenant", %{source: source, target: target, user: user} do
       {:ok, test1} = create_test_resource(source, user, %{name: "Bulk Test 1", status_code: 200})
       {:ok, test2} = create_test_resource(source, user, %{name: "Bulk Test 2", status_code: 404})
-      {:ok, rule1} = create_rule_resource(source, user, %{name: "Bulk Rule 1"})
+      {:ok, pipeline1} = create_pipeline_resource(source, user, %{name: "Bulk Pipeline 1"})
 
       # Export as ZIP
-      {:ok, zip} = Archive.create_archive([test1, test2], [rule1], source)
+      {:ok, zip} = Archive.create_archive([test1, test2], [pipeline1], source)
 
       # Import
       assert {:ok, results} = Importer.apply_import(zip, target.id, :create_only)
       assert results.tests.created == 2
-      assert results.rules.created == 1
+      assert results.pipelines.created == 1
 
       # Verify tests
       tests = TestResource |> Ash.read!(authorize?: false, tenant: target.id)
@@ -349,10 +359,10 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert Enum.any?(tests, &(&1.name == "Bulk Test 1"))
       assert Enum.any?(tests, &(&1.name == "Bulk Test 2"))
 
-      # Verify rules
-      rules = RoutingRule |> Ash.read!(authorize?: false, tenant: target.id)
-      assert length(rules) == 1
-      assert hd(rules).name == "Bulk Rule 1"
+      # Verify pipelines
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: target.id)
+      assert length(pipelines) == 1
+      assert hd(pipelines).name == "Bulk Pipeline 1"
     end
 
     test "large response body round-trips via body_ref", %{
@@ -571,23 +581,25 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     }
 
     TestResource
-    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+    |> Ash.Changeset.for_create(
+      :create,
+      ReactiveProxy.PipelineFactory.with_steps(Map.merge(defaults, attrs)),
       tenant: tenant.id,
       actor: user
     )
     |> Ash.create(tenant: tenant.id)
   end
 
-  defp create_rule_resource(tenant, user, attrs) do
+  defp create_pipeline_resource(tenant, user, attrs) do
     defaults = %{
       tenant_id: tenant.id,
-      name: "Rule #{System.unique_integer([:positive])}",
+      name: "Pipeline #{System.unique_integer([:positive])}",
       host_pattern: "example\\.com",
       priority: 100,
       enabled: true
     }
 
-    RoutingRule
+    Pipeline
     |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
       tenant: tenant.id,
       actor: user

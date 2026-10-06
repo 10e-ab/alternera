@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
                )
 
       for pattern <- [include, exclude] do
-        assert :ets.lookup(:routing_rules_cache, {:regex, pattern, ""}) == []
+        assert :ets.lookup(:pipelines_cache, {:regex, pattern, ""}) == []
       end
     end
   end
@@ -343,6 +343,42 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       body_assertion = Enum.find(assertions, &(&1["type"] == "response_body"))
       assert body_assertion != nil
       assert body_assertion["value"] == ~s({"id": 1, "created": true})
+    end
+
+    # The spy evaluates the response after the pipelines' response steps, so
+    # its body assertion is pinned to the body the client got.
+    test "a spy's body assertion takes the rewritten body", %{tenant: tenant} do
+      # The recorder writes `rewritten_bodies`; the create action does not
+      # accept it, so the exchange view the codecs hand over carries it.
+      exchange = create_exchange(tenant, %{response_text_body: ~s({"a":1})})
+
+      view = %{
+        exchange
+        | rewritten_bodies: %{
+            "response" => %{"storage_type" => "inline_text", "text" => ~s({"a":1,"b":2})}
+          }
+      }
+
+      {:ok, test} =
+        AutoMockCreator.create_test_from_view(view, "session-1", tenant.id, types: [:spy])
+
+      body_assertion = Enum.find(test.assertions["assertions"], &(&1["type"] == "response_body"))
+      assert body_assertion["value"] == ~s({"a":1,"b":2})
+    end
+
+    test "a mock takes the response headers before the steps", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          response_headers: %{"content-type" => "application/json", "x-trace" => "a, b"},
+          original_response: %{
+            "headers" => %{"content-type" => "application/json", "x-trace" => "a"}
+          }
+        })
+
+      {:ok, test} =
+        AutoMockCreator.create_test(exchange.id, "session-1", tenant.id, types: [:mock])
+
+      assert test.response_headers["x-trace"] == "a"
     end
 
     test "spy without response body gets no response-body assertion", %{tenant: tenant} do

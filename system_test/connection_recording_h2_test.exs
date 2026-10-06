@@ -12,7 +12,7 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
   These tests verify two bugs that were found:
   1. h2c (HTTP/2 cleartext via prior knowledge) did not record inbound connections
   2. HTTPS CONNECT tunnels were not intercepted for tenants with recording_mode: :record_all
-     but no routing rules (traffic passed through as raw TCP pipe)
+     but no pipelines (traffic passed through as raw TCP pipe)
 
   Run with: ./system_test/run_system_test.sh system_test/connection_recording_h2_test.exs
   Requires: Proxy server running on port 8888
@@ -432,12 +432,12 @@ defmodule ReactiveProxy.SystemTest.ConnectionRecordingH2Test do
       assert response.body == "Intercepted!"
 
       # Verify the exchange was recorded (this would fail with the old
-      # should_intercept_connect? that required routing rules)
+      # should_intercept_connect? that required pipelines)
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
 
       assert exchange != nil,
              "Exchange should be recorded for HTTPS CONNECT request " <>
-               "when tenant has recording_mode: :record_all (no routing rules needed)"
+               "when tenant has recording_mode: :record_all (no pipelines needed)"
 
       assert exchange.method == "GET"
       assert exchange.url =~ "/connect-intercept-test"
