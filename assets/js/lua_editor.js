@@ -94,8 +94,15 @@ const lightChrome = EditorView.theme(
       "--lua-editor-gutter-bg": "#f9fafb",
       "--lua-editor-gutter-fg": "#6b7280",
     },
-    ".cm-activeLine": { backgroundColor: "#f3f4f6" },
+    // Translucent: the selection is drawn BEHIND the text
+    // (.cm-selectionLayer), so an opaque current-line background would hide
+    // a selection on that line.
+    ".cm-activeLine": { backgroundColor: "rgba(229, 231, 235, 0.45)" },
     ".cm-activeLineGutter": { backgroundColor: "#e5e7eb" },
+    ".cm-selectionBackground": { backgroundColor: "#dbeafe" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+      backgroundColor: "#bfdbfe",
+    },
   },
   { dark: false },
 );
@@ -109,10 +116,12 @@ const darkChrome = EditorView.theme(
       "--lua-editor-gutter-bg": "#1f2937",
       "--lua-editor-gutter-fg": "#9ca3af",
     },
-    ".cm-activeLine": { backgroundColor: "#4b556380" },
+    ".cm-activeLine": { backgroundColor: "rgba(75, 85, 99, 0.35)" },
     ".cm-activeLineGutter": { backgroundColor: "#4b5563" },
-    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
-      { backgroundColor: "#1e40af80" },
+    ".cm-selectionBackground": { backgroundColor: "rgba(30, 64, 175, 0.45)" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+      backgroundColor: "rgba(37, 99, 235, 0.6)",
+    },
   },
   { dark: true },
 );
