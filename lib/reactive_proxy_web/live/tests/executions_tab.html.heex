@@ -367,7 +367,7 @@
 
           <%!-- Failure Reason --%>
           <%= if execution.failure_reason do %>
-            <div class="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+            <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 rounded-lg p-4">
               <h3 class="text-sm font-semibold text-red-700 dark:text-red-400 mb-2">
                 Failure Reason
               </h3>
@@ -520,8 +520,10 @@
                   <div class={[
                     "p-3 rounded-lg border",
                     if(passed,
-                      do: "bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800",
-                      else: "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800"
+                      do:
+                        "bg-white dark:bg-gray-900/60 border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500",
+                      else:
+                        "bg-white dark:bg-gray-900/60 border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500"
                     )
                   ]}>
                     <div class="flex items-center gap-2">
@@ -609,7 +611,7 @@
                               <span class="text-gray-500 dark:text-gray-300 flex-shrink-0">
                                 Actual:
                               </span>
-                              <pre class="text-red-700 dark:text-red-300 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-red-50 dark:bg-red-900/20 rounded p-2 flex-1"><code>{if is_binary(actual_val), do: actual_val, else: Jason.encode!(actual_val, pretty: true)}</code></pre>
+                              <pre class="text-red-700 dark:text-red-300 font-mono text-xs break-all whitespace-pre-wrap max-h-40 overflow-y-auto bg-gray-50 dark:bg-gray-800 rounded p-2 flex-1"><code>{if is_binary(actual_val), do: actual_val, else: Jason.encode!(actual_val, pretty: true)}</code></pre>
                             </div>
                           <% end %>
                         <% end %>
@@ -641,7 +643,7 @@
                             actual_val != nil
                           end %>
                         <%= if has_real_diff && assertion_id && execution.test_id do %>
-                          <div class="mt-2 pt-2 border-t border-red-200 dark:border-red-800">
+                          <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                             <button
                               type="button"
                               phx-click="update_assertion"

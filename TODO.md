@@ -20,6 +20,7 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
+- [ ] The host pattern for pipelines is in a different place than the rest of the conditions. Can we unify and use the same matching we have for Tests?
 - [ ] Ignore host/domain and "Stop Ignore host/domain" is not very user friendly. Maybe: Add host/domain to passthrough
 - [ ] In Live - If we reach the cap to X (1000000) rows we should indicate this to the user, even when there is no filter. Because if effects the Stats Card
 - [ ] Should we reduce the scan default limit in Live to 100 000?
