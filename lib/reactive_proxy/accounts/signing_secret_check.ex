@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Accounts.SigningSecretCheck do
   def run(secret \\ Application.get_env(:reactive_proxy, :token_signing_secret)) do
     case classify(secret) do
       :ok ->
+        # SystemNotifications logs a failed write itself (`log_failure/3`).
         _ = SystemNotifications.resolve(@reference_id)
         :ok
 
@@ -54,6 +55,7 @@ defmodule ReactiveProxy.Accounts.SigningSecretCheck do
 
         Logger.warning("[SigningSecretCheck] " <> message)
 
+        # As above, a failed write is logged by SystemNotifications.
         _ =
           SystemNotifications.upsert(
             @reference_id,
