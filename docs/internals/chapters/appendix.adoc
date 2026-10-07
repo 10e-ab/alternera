@@ -18,7 +18,7 @@
 | Relay | The companion process that carries client traffic to the secure ingress over ALPN `rpsr/1` with a preamble.
 | Exchange | One request and its response, the unit of recording.
 | Mock, spy, probe | Test types: answer instead of the upstream; assert on real traffic; generate traffic on a schedule.
-| Pipeline | A match (host pattern and conditions) plus an ordered list of plugin steps, evaluated before mocks.
+| Pipeline | A match (host pattern and conditions) plus three sections of plugin steps (On request, On response, On error), evaluated before mocks.
 | Plugin, step | A capability a pipeline step uses (`rewrite`, `transform`, `configuration`); a step names the plugin and holds its settings.
 | Island | The `RecordingAndCleanupSupervisor`, whose crashes never reach the listener.
 | Never drop | The recording policy: a row leaves a buffer only when durably inserted or quarantined as poison; buffers absorb bursts in memory, and nothing stalls or sheds traffic.

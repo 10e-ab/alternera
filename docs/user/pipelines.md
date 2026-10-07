@@ -2,20 +2,25 @@
 title: Pipelines
 section: Traffic control
 order: 10
-summary: Match requests by host and conditions, then run them through an ordered list of plugin steps before they reach the upstream.
+summary: Match requests by host and conditions, then run plugin steps on the request, on the response and on errors; branch, catch failures, answer locally or call another pipeline.
 verified: "0.1.0"
 ---
 
-A **pipeline** pairs a host pattern and a set of conditions with an
-ordered list of **steps**. When a request matches, its steps run before
-the request is forwarded, and the steps that work on the response run on
-the upstream's response on the way back. Each step is run by a
-**plugin**: **Rewrite** changes the head of the request or of the
-response (headers, and on the request path, query, host and protocol),
-**Transform** changes the body of the request or of the response,
-**Script** runs a Lua script on the body, and **Configuration** replaces three tenant
-settings for the matched requests. A pipeline never answers a request itself — for that, use a
-[mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
+A **pipeline** pairs a host pattern and a set of conditions with three
+lists of **steps**, its sections: **On request** runs before the request
+is forwarded, **On response** on the response on its way back, and
+**On error** when a step fails or the upstream cannot be reached
+([sections](#sections)). Each step is run by a **plugin**: **Rewrite**
+changes the head of the request or of the response (headers, and on the
+request path, query, host and protocol), **Transform** changes the body
+of the request or of the response, **Script** runs a Lua script on the
+body, **Configuration** replaces three tenant settings for the matched
+requests, **Respond** answers the request itself, **Fail** stops with an
+error of your naming, and **Call pipeline** runs another pipeline. Steps
+can be grouped: a **choice** runs one of several branches, a **try**
+catches the failures of the steps it holds ([choice and try](#choice-and-try)).
+For a canned answer matched on the request, a
+[mock](mocks.md#mock-responses) is still the simpler tool. Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
 rewritten host, path, query or URL does not change what a mock or spy
 sees, while headers a pipeline adds or changes (other than `Host`) do.
@@ -29,14 +34,13 @@ assertions see the response the client receives.
 
 1. Open [**New Pipeline**](app:/pipelines/new). Give it a **Name** and
    the **Host Pattern** `api.example.com`.
-2. Under **Steps** pick **Rewrite** from **Add step...**; it starts on
-   the request. In the step, pick **Header Manipulation** from **Add
-   rewrite...**
+2. Under **On request** pick **Rewrite** from **Add step...**. In the
+   step, pick **Header Manipulation** from **Add rewrite...**
    and under **Add headers** press **Add**, then type `X-Env` as the name
    and `staging` as the value.
 3. **Create Pipeline**, then expand the pipeline in the
    [list](app:/pipelines?pipelines_tab=pipelines) and check that
-   **Step 1: Rewrite** shows the header.
+   the **On request** step `rewrite-1` shows the header.
 4. On a tenant with a compiled version active, compile and activate a
    new version; interpreted tenants pick the pipeline up on the next
    request ([compilation status](#compilation-status)).
@@ -53,17 +57,20 @@ assertions see the response the client receives.
 
 A pipeline is stored as its match — **Host Pattern**, conditions,
 **Priority**, **Enabled**, **Continue Processing**, labels and a
-description — and a list of steps. Each step names its plugin by the
-plugin id, holds that plugin's settings, has a step id and may have a
-description:
+description — its **Deadline** (`deadline_ms`) and its three sections,
+`on_request`, `on_response` and `on_error`. Each step names its plugin
+by the plugin id, holds that plugin's settings, has a step id and may
+have a description:
 
 ```json
-{"id": "rewrite-1", "description": "Tag staging traffic", "plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}
+{"on_request": [{"id": "rewrite-1", "description": "Tag staging traffic", "plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}],
+ "on_response": [],
+ "on_error": []}
 ```
 
-The steps of a matched pipeline run in list order, and each sees the
-request as the steps before it left it. A pipeline without steps matches
-requests and changes nothing.
+The steps of a section run in list order, and each sees the message as
+the steps before it left it. A pipeline without steps matches requests
+and changes nothing.
 
 | Plugin        | Plugin id       | What it does                                                    | Gate                   |
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
@@ -71,12 +78,15 @@ requests and changes nothing.
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
 | Script        | `script`        | Runs a Lua script on the body as a string, JSON or any other, and sends on the string it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
+| Respond       | `respond`       | Answers the request with a status, headers and a body of its own; the upstream is not asked, or its response is replaced | none |
+| Fail          | `fail`          | Stops the section with an error of the type and message you give, for a try or On error to handle | none |
+| Call pipeline | `call`          | Runs another pipeline's On request or On response on the current exchange | none |
 
 A plugin checks its settings on every save, in the editor, over the
 JSON:API, through the MCP tools and on import; a step it refuses is
-named by position ("step 2: …") and the pipeline is not saved. A step
-whose plugin fails while a request is processed is recorded as failed
-and the exchange carries on without it.
+named by its section and step id ("on_request step rewrite-2: …") and
+the pipeline is not saved. What happens when a step fails while a
+request is processed is the step's [error policy](#when-a-step-fails).
 
 ### Step ids
 
@@ -86,22 +96,28 @@ steps in the editor, the pipelines list, the
 is the step's `plugin`. A step id is optional when you save: in the
 editor, over the JSON:API, through the MCP tools and on import. It is
 lowercase letters, digits and `-`, starting with a letter or digit, such
-as `strip-password`, at most 64 characters, and is used by one step of
-the pipeline only; any other is refused with "step 2: id …" and the
-pipeline is not saved.
+as `strip-password`, at most 64 characters, and is used by one node of
+the pipeline only, across all three sections and inside choices and
+tries; any other is refused with "on_response step on_response/0: id
+"tag" is already used by on_request step on_request/0" and the pipeline
+is not saved. A step without an id is named by its path in such
+messages: its section, its position and, inside a container, the branch
+or list it is in (`on_request/2/branch:0/1`).
 
 A step saved without a step id gets one: its plugin id and the smallest
-number no step of the pipeline uses with it yet, counted per plugin —
-`rewrite-1`, `transform-1`, `transform-2`. A step keeps its step id after
-that: moving it does not change it, and a step sent back without its
-step id, its plugin and settings unchanged, keeps the one it had.
-Pipelines saved before steps had ids were given theirs in step order by
-the same rule, and an export made before then imports with the same step
-ids.
+number no node of the pipeline uses with it yet, counted per plugin —
+`rewrite-1`, `transform-1`, `transform-2`; a choice gets `choice-1`, a
+try `try-1`. A step keeps its step id after that: moving it, into a
+container or another section included, does not change it, and a step
+sent back without its step id, its plugin and settings unchanged, keeps
+the one it had. Pipelines saved before steps had ids were given theirs
+in step order by the same rule, and an export made before then imports
+with the same step ids.
 
 A step's `description` is optional free text that says what the step is
 for, at most 500 characters; it may run over several lines, and holds no
-other control characters ("step 2: description …" otherwise). Several
+other control characters ("on_request step rewrite-1: description …"
+otherwise). Several
 steps may have the same one. It is shown in the editor, in the editor's
 preview and in the pipelines list, travels with an export, and is not
 recorded on executions. Changing a step's id or description does not
@@ -117,11 +133,190 @@ does not make the proxy hold a body for it; its executions list it with
 the outcome `disabled`. A pipeline whose steps are all disabled still
 matches requests and records executions. Its settings are still checked
 on save, so it can be switched back on as it is. `enabled` is `true` or
-`false` ("step 2: enabled must be true or false" otherwise); a disabled
+`false` ("on_request step rewrite-1: enabled must be true or false"
+otherwise); a disabled
 step is stored with `"enabled": false` and an enabled one without the
 key. Like the id and description, switching a step on or off does not
 change it: a step whose plugin is not licensed or not installed can be
-disabled or enabled again.
+disabled or enabled again. A choice or a try can be disabled the same
+way: nothing in it runs.
+
+## Sections
+
+A pipeline's steps sit in three sections:
+
+- **On request** runs on the request before it is forwarded. Its steps
+  read and write the request and the [variables](#sources-targets-and-variables).
+  A Configuration step belongs here only.
+- **On response** runs on the response before it is returned: the
+  upstream's, a [mock](mocks.md#pipelines-and-a-mocks-answer)'s, or a
+  pipeline's own answer. Its steps read the whole exchange and write the
+  response and the variables.
+- **On error** runs when an error reaches the pipeline that no
+  [try](#choice-and-try) caught: a step that failed, or an upstream that
+  could not be reached ([On error](#on-error)).
+
+The section is a step's side: a step stores no direction, and moving a
+step from **On request** to **On response** in the editor makes it a
+response step. A Rewrite, Transform or Script step in a section works on
+that section's message; a step in **On error** works on the side the
+error happened on. Pipelines saved before sections had a direction on
+each step: their request steps moved to **On request** and their
+response steps to **On response**, in their order, and each kept
+**On failure: Continue**, so they behave as they did
+([when a step fails](#when-a-step-fails)).
+
+Within a section a step runs in the head phase, before any body is read,
+unless it needs the body: a body step (a Transform body action, a Script
+that reads the body) runs once the body is in, after every head step of
+the section. A Respond or Fail step runs where the steps before it are:
+after a body step it waits for the body too.
+
+## Choice and try
+
+Two kinds of node group steps inside a section, and may hold each other.
+
+A **choice** runs one of its branches. Each branch has **When**
+conditions and steps; the first branch whose conditions all hold runs,
+or else the **Otherwise** steps, when there are any, or else nothing.
+The steps after the choice run either way. Branch conditions are the
+pipeline's [conditions](#conditions) without the body ones (a branch is
+decided before any body is read), plus three of their own:
+
+| Condition | Holds when | Example |
+|-----------|-----------|---------|
+| Variable | a [variable](#sources-targets-and-variables) `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "kind", "operator": "equals", "value": "gold"}` |
+| Response status | in On response or On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
+
+`"negate": true` inverts any of them. A response status condition in
+On request is refused on save; it and an error condition never hold
+where there is no response or no error.
+
+The branch is decided when the choice is first reached and kept for the
+exchange, so a body step inside a branch runs in the branch the head
+phase chose.
+
+```json
+{"type": "choice", "id": "choice-1",
+ "branches": [{"when": [{"type": "header", "name": "X-Tier", "operator": "equals", "value": "gold"}],
+               "steps": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "rewrite_host", "target_host": "gold.internal"}]}}]}],
+ "otherwise": []}
+```
+
+A **try** runs its steps and catches their failures. Each **catch** has
+**Errors**, the [error types](#when-a-step-fails) it takes (none, or
+`*`, takes any), optional **When** conditions, its own steps, and
+**Then**: **Continue**, the steps after the try run, or **Propagate**, the
+error goes on to the enclosing try or out of the section once the
+catch's steps have run. The first catch that takes the error runs;
+inside it the error is readable as `${error.type}`, `${error.message}`,
+`${error.status}`, `${error.step_id}` and `${error.attempt}`, as the
+**Error** location of a Transform source and as `err` in a Script. A
+failure inside a catch goes to the enclosing try, never to a sibling
+catch. A catch may answer with a [Respond](#the-respond-plugin) step.
+
+```json
+{"type": "try", "id": "try-1",
+ "steps": [{"plugin": "script", "settings": {"source": "return json.encode(json.decode(req.body))"}}],
+ "catches": [{"errors": ["script_error"], "then": "continue",
+              "steps": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "set": {"X-Body-Invalid": "1"}}]}}]}]}
+```
+
+A choice is refused on save without a branch, a branch without a
+condition, a try without a catch and a catch whose **Then** is not
+`continue` or `propagate`. Their outcomes are recorded like a step's:
+the branch a choice took, the catch that caught.
+
+## When a step fails
+
+A step fails when its plugin reports an error, raises, returns what its
+contract does not allow, writes where its section may not, or runs past
+its time. Each failure has a **type**:
+
+| Type | Raised by |
+|------|-----------|
+| `timeout` | a step that ran past its **Timeout** |
+| `deadline` | a step that ran past, or started after, the pipeline's [deadline](#timeouts-and-the-deadline) |
+| `script_error` | a Script that raised an error or went over its memory limit |
+| `invalid_result` | a step whose result its target cannot take (a Script returning a table for a header) |
+| `write_refused` | a step that wrote where its section may not |
+| `crashed` | a plugin that raised |
+| `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step |
+| `connection`, `tls`, `timeout`, `unavailable` | an [upstream failure](#on-error) |
+| any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
+
+What follows is the step's **On failure** (`on_error` in the stored step):
+
+- **Fail**, the default: the section stops. The nearest enclosing try
+  whose catch takes the error handles it; with none, the pipeline's
+  [On error](#on-error) does. When nothing answers the error, the
+  exchange **fails closed**: the client gets `502` with the body
+  `{"error":"pipeline_failed"}`, which names nothing internal, and the
+  request is not forwarded (or the response is not returned). The
+  execution records the step, the type and the message.
+- **Continue** (`"on_error": "continue"`): the failure is recorded, the
+  message stays as it was before the step, and the steps after it run.
+
+When the response head has already gone to the client (a long response
+streamed without a body step), there is nothing to answer with: the
+connection is closed (HTTP/1.1) or the stream reset (HTTP/2), and the
+error is recorded the same way. A failed step is logged with the tenant,
+the pipeline, the step and the type, never a body.
+
+## On error
+
+**On error** is a section like the others; it runs when an error reaches
+it, in the phase the error happened in, with the error readable as in a
+catch. Which pipeline's On error runs: the failing pipeline's when it
+has one; otherwise the nearest earlier matched pipeline's (pipelines
+that matched before it in the [cascade](#order-and-continue)) that has
+one. Only one On error runs per error.
+
+On error answers the error with a [Respond](#the-respond-plugin) step —
+for example a `503` whose body names the error type with
+`${error.type}`, or a status taken from the error with
+`"status": "${error.status}"`. On error that does not answer, or that
+fails itself, leaves the error: the exchange fails closed. Its other
+steps still run (to set a variable a later On response reads, or to
+record something in a header of the answer).
+
+An **upstream failure** reaches On error too: the upstream could not be
+reached (`connection`), its TLS handshake failed (`tls`), it gave no
+response head in time (`timeout`) or the proxy had no connection to give
+the request (`unavailable`, the pool or the handshake limit was full).
+On error runs from the last matched pipeline, in the response phase,
+with `${error.status}` the status the proxy would answer with (502, 503
+or 504). When it answers, the client gets its answer instead of the
+proxy's error; when it does not, the proxy answers as it always did. A
+client on HTTP/1.1 reaches On error on all four; a client on HTTP/2 on
+a failed connection or TLS handshake and on a full pool of the HTTP/2
+to HTTP/1.1 bridge; its other upstream failures end as they did before
+pipelines had On error.
+
+A pipeline's answer, from On error or a Respond step, is recorded with
+the exchange marked **Answered by pipeline** in the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab, and its execution names the
+pipeline and the step that answered and, when On error handled an
+error, the pipeline whose On error did.
+
+## Timeouts and the deadline
+
+A step has a **Timeout** (`timeout_ms`, 1 to 600000 ms, 10000 when
+left out). A Script step is stopped when it runs out of time and fails
+with `timeout`; any other step runs to its end, and a result that came
+later than its timeout is discarded and the step fails with `timeout`.
+The editor shows the field on Script and Call pipeline steps, the ones
+whose time depends on what they run.
+
+A pipeline has a **Deadline** (`deadline_ms`, 1 to 600000 ms, 10000 by
+default): a budget of step time for the whole exchange. Every step's
+time, in every phase, comes off it; the time spent waiting for the
+upstream does not. A step gets the smaller of its timeout and the budget
+left, and a step that would start with nothing left fails with
+`deadline` without running. A pipeline it calls runs on the caller's
+budget. On error has a budget of the same size of its own, so an error
+caused by a spent budget can still be answered.
 
 ## Sources, targets and variables
 
@@ -137,6 +332,8 @@ or a JSON path:
 | Request header, Response header | a header, by name, whatever its case; without a name, all of them | `{"in": "request_headers", "name": "X-User-Id"}` |
 | Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
 | Variable | a variable of the exchange, by name | `{"in": "vars", "name": "order_id"}` |
+| Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
+| Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -151,14 +348,19 @@ itself. A Transform's body path is written into a JSON body (an empty one
 starts as an object), with missing objects along the path created, as
 **JSON set** does.
 
-The step's direction bounds what it may name. A **Request** step reads
-and writes the request and the variables: there is no response yet. A
-**Response** step reads everything, the request as it was forwarded
-included, and writes the response and the variables: the request has
-already gone. A step that names anything else is refused on save
-("a request step cannot read the response body: there is no response
-yet"). A request body step cannot write a query parameter, since the
-request line is set before the body is read.
+The step's section bounds what it may name. A step in **On request**
+reads and writes the request and the variables: there is no response
+yet. A step in **On response** reads everything, the request as it was
+forwarded included, and writes the response and the variables: the
+request has already gone. A step that names anything else is refused on
+save ("a request step cannot read the response body: there is no
+response yet"). A step in **On error** may name what the side of the
+error allows. A request body step cannot write a query parameter, since
+the request line is set before the body is read, and a response body
+step cannot write the response status, set before the body is read. A
+written status that would turn a response with a body into one without
+(1xx, 204, 304), or the reverse, is not applied: the upstream's status is
+kept and a warning logged.
 
 A **variable** carries a value from one step to a later one for one
 exchange: set on the request, it is read on the response, by later
@@ -258,13 +460,10 @@ regex host could match every request and have every body read.
 
 A **Rewrite** step changes the head of a message, a **Transform** step
 its body, or any other place of the exchange it is pointed at
-([From and To](#from-and-to)). Each works on one side, its direction,
-**Runs on** in the editor: **Request** (before the request is forwarded)
-or **Response** (before the response is returned); the editor says which
-next to the select. A new Rewrite step starts on the request. A new Transform
-step starts on the response when the pipeline was made from an exchange
-whose request had no body, and on the request otherwise. The select at
-the top of the step's **Configuration** switches it. A Rewrite step holds a list of `rewrites`, each
+([From and To](#from-and-to)). Each works on the side of its
+[section](#sections): in **On request** on the request before it is
+forwarded, in **On response** on the response before it is returned.
+Moving the step to the other section switches it. A Rewrite step holds a list of `rewrites`, each
 naming its `type`; a Transform step a list of `actions`, body actions
 that carry no type. The step's editor lists them under
 **Configuration**, with an **Add rewrite...** or **Add action...** picker
@@ -273,26 +472,25 @@ hold any number of either, on either side, in any order with its other
 steps.
 
 ```json
-{"plugin": "rewrite", "settings": {"direction": "response", "rewrites": [{"type": "headers", "remove": ["Server"]}]}}
-{"plugin": "transform", "settings": {"direction": "request", "actions": [{"action": "json_remove", "field": "password"}]}}
+{"on_response": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "remove": ["Server"]}]}}],
+ "on_request": [{"plugin": "transform", "settings": {"actions": [{"action": "json_remove", "field": "password"}]}}]}
 ```
 
-`direction` is required. An entry the step does not take is refused on
-save, naming the step and the entry's position, for example "step 2:
-response rewrite 1: a Rewrite step on the response changes
-headers only, not "rewrite"" or "step 3: request action 1: a Transform
-action has no "type"; drop "type": "body"". A body action belongs in a
-Transform step and every other transformation in a Rewrite step.
+A step stores no `direction`; one that names one is refused ("settings
+take no direction: the section is the step's phase"). An entry the step does
+not take is refused on save, naming the section, the step and the
+entry's position, for example "on_response step rewrite-2: response
+rewrite 1: a Rewrite step on the response changes headers only, not
+"rewrite"" or "on_request step transform-1: request action 1: a
+Transform action has no "type"; drop "type": "body"". A body action
+belongs in a Transform step and every other transformation in a Rewrite
+step.
 
-Switching a Rewrite step's direction in the editor keeps its rows. On the
-response a Rewrite changes headers only, so switching a step with a path,
-query, host, URL or protocol rewrite to **Response** marks each such row
-"Not applied on the response: a response Rewrite changes headers only."
-and shows a notice over the list with a **Remove them** button, which
-drops those rows and nothing else. Nothing is removed until you press it:
-saving with a marked row is refused with the message above, and switching
-back to **Request** makes the rows valid again. A Transform step's
-actions work on either side and are never marked.
+Moving a Rewrite step to **On response** in the editor keeps its rows.
+On the response a Rewrite changes headers only, so a step with a path,
+query, host, URL or protocol rewrite is refused on save there with the
+message above until those rows are removed or the step is moved back. A
+Transform step's actions work on either side.
 
 **Request Rewrite transformations** change the request head before it is
 forwarded:
@@ -388,14 +586,14 @@ applied to the header list as it arrives so duplicate headers such as
 
 A Transform step reads one value from its **From** and writes the
 result of its actions to its **To**, two
-[locations](#sources-targets-and-variables) picked under the direction
+[locations](#sources-targets-and-variables) its section allows
 (a kind, and a name or a JSON path, with the recorded exchange's header
 and query names or body paths as suggestions). Both start as the
-direction's whole body, which is the step that changes the body; a step
+section's whole body, which is the step that changes the body; a step
 that keeps them is stored without them, as before:
 
 ```json
-{"plugin": "transform", "settings": {"direction": "request",
+{"plugin": "transform", "settings": {
   "source": {"in": "request_headers", "name": "X-User-Id"},
   "target": {"in": "request_body", "path": "user.id"}}}
 ```
@@ -404,7 +602,7 @@ Without actions the value is copied. With actions they run on the value
 read: a string as it is, any other JSON value (read from a body path or
 a variable) as JSON text, read back as JSON when it still is. A source
 with nothing there (no such header, field or variable) skips the step,
-saying which. A step that names its direction's body runs on the body,
+saying which. A step that names its section's body runs on the body,
 which the proxy then holds; any other step runs on the head and holds
 none. A response step whose source is the request body has the request
 body kept until the response.
@@ -475,7 +673,7 @@ filtering, reshaping by data, values built from several headers, and
 edits to a body that is not JSON at all (XML, text, a form, CSV).
 
 ```json
-{"plugin": "script", "settings": {"direction": "response", "language": "lua",
+{"plugin": "script", "settings": {"language": "lua",
   "source": "return string.upper(res.body)"}}
 ```
 
@@ -524,22 +722,21 @@ Changing any of these tables changes nothing: what the script returns is
 what is written.
 
 Which bodies a step holds is worked out from its text when it is saved,
-not by running it. A step holds its direction's body when its text
+not by running it. A step holds its section's body when its text
 names `req.body` (on the request) or `res.body` (on the response), or
 when it writes that body; otherwise it runs before the body is read and
 holds none, so a request script that sets a header from `req.headers`
 does not hold or delay the request. A response script that names
 `req.body` has the request body kept until the response. When the text
 uses `req` or `res` in a way that cannot be followed (`local r = req`,
-`req[name]`) the step holds every body its direction allows. Under the
+`req[name]`) the step holds every body its section allows. Under the
 code, **Reads** says what the step reads: `req.headers, res.body`, or
 "anything" for one that cannot be followed. `req.body` is `nil` when the
 body is not held.
 
 ### What a script writes
 
-**To**, under the direction, is where the result goes: the direction's
-whole body unless you pick another [location](#sources-targets-and-variables),
+**To** is where the result goes: the section's whole body unless you pick another [location](#sources-targets-and-variables),
 stored as `target`. What the chunk returns is written there:
 
 | Returned | Result |
@@ -809,13 +1006,16 @@ and for text with characters XML cannot hold.
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
 `loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
-`collectgarbage` and `string.dump`: it sees `req`, `res` and `vars` and
-nothing else, not the method, the path or the status, and it writes its
-**To** and, for a body, the content type. Each
+`collectgarbage` and `string.dump`: it sees `req`, `res`, `vars` and, in
+a catch or On error, `err`, and nothing else, not the method, the path
+or the status; it writes its **To** and, for a body, the content type,
+and may [call another pipeline](#calling-another-pipeline-from-a-script). Each
 call starts from the prepared script, so a global one request sets is
 gone in the next. A call has limits:
 
-- **Time**: one second. A script still running then is stopped.
+- **Time**: the step's [timeout](#timeouts-and-the-deadline) (10
+  seconds unless set), or the pipeline's budget left when that is less.
+  A script still running then is stopped.
 - **Memory**: sixteen machine words per byte of the bodies it gets, at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
@@ -825,13 +1025,45 @@ gone in the next. A call has limits:
   string limit is at least 32 times the body, so the body and a result
   several times its size always fit.
 
-A script stopped by a limit, or by a runtime error (reported with its
-line, `error: line 3: …`), leaves its target as it was; the
-[execution](#step-outcomes) records the reason (`timeout`,
-`memory_limit`, `no_result`, or the error) and the proxy's log names the
-tenant, the pipeline and the step, never the body. A result that is not
-a string or `nil` makes the step fail, with the message above. When it
-ran, the step records its run time (`time_us`).
+A script stopped by its time fails with `timeout`; one stopped by the
+memory limit or by a runtime error (reported with its line, `line 3:
+…`) fails with `script_error`; a result its target cannot take fails
+with `invalid_result`, with the message above. The step's
+[On failure](#when-a-step-fails) decides what follows; its target is
+left as it was. The [execution](#step-outcomes) records the type and the
+message, and the proxy's log names the tenant, the pipeline and the
+step, never the body. A script that returns nothing is skipped
+(`no_result`). When it ran, the step records its run time (`time_us`).
+
+### The error a script handles
+
+In a catch or On error a script reads the error it handles as `err`:
+`err.type`, `err.message`, `err.status`, `err.step_id` and
+`err.attempt`. (`error` stays Lua's own function.) Elsewhere `err` is
+`nil`.
+
+### Calling another pipeline from a script
+
+`pipeline.call("name")` runs another pipeline of the tenant, named or by
+id, as a [Call pipeline](#the-call-pipeline-plugin) step would: its
+On request from a request step, its On response from a response step.
+It runs on the exchange as the step started it, plus what earlier calls
+in the same script wrote, not on the script's own changes to `req`,
+`res` or `vars`; afterwards the script reads what the call left, and
+what the called pipeline wrote stays on the exchange whatever the script
+returns.
+
+```lua
+pipeline.call("tax")
+return req.headers["x-tax"]
+```
+
+It returns `true`. A failure of the called pipeline is raised as a Lua
+error naming the pipeline and its message; a script that does not catch
+it with `pcall` fails with the called pipeline's error type. The call
+counts against the step's time, and one made after it is spent is
+refused. A called pipeline that answers (a Respond step) fails the call:
+a script cannot answer, use a Call pipeline step.
 
 ### Starter scripts
 
@@ -969,14 +1201,98 @@ compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.
 
+## The Respond plugin
+
+A **Respond** step answers the exchange itself:
+
+```json
+{"plugin": "respond", "settings": {"status": 200,
+  "headers": [{"name": "X-Source", "value": "${var.source}"}],
+  "body": "{\"status\":\"UP\"}", "content_type": "application/json"}}
+```
+
+- In **On request** the upstream is not asked: the answer is served as a
+  [mock](mocks.md#mock-responses) would be, after the request body, if
+  any, is read or drained, and every matched pipeline's On response runs
+  on it.
+- In **On response** it replaces the upstream's response; the
+  upstream's status and headers are kept on the exchange as its original
+  response.
+- In a catch or On error it answers the error, in whichever phase the
+  error happened.
+
+The section stops at it, and so does the cascade: no later pipeline
+runs. **Status** is a number of 100 to 599, 200 when left out, or a
+template that resolves to one (`${error.status}`); **Headers** are name
+and value pairs whose values are templates; **Body** is a template, or
+**Body from** reads a [location](#sources-targets-and-variables) instead
+(a value that is not text is sent as its JSON); **Content type** adds a
+`Content-Type` header when the headers have none. Templates resolve like
+a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
+`${error.<name>}`, `${method}`, `${path}`, `${client_ip}`,
+`${request_id}`, `${timestamp}`. `Content-Length` and
+`Transfer-Encoding` are the proxy's and refused on save; a header value
+that resolves to a line break fails the step, and a `Connection` header
+is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
+fails the step with `invalid_result`. A `HEAD` request, a 1xx, a 204 and
+a 304 get no body. The exchange is recorded with **Answered by
+pipeline**, and its execution names the step.
+
+## The Fail plugin
+
+A **Fail** step fails on purpose, for a [try](#choice-and-try) or
+[On error](#on-error) to handle:
+
+```json
+{"plugin": "fail", "settings": {"type": "not_found", "message": "no route for ${path}", "status": 404}}
+```
+
+**Error type** is a slug of your choosing (`failed` when left out),
+**Message** a template, and **Status**, optional, a number of 100 to
+599 that On error can answer with (`"status": "${error.status}"` in a
+Respond). A Fail step with **On failure: Continue** is recorded as
+failed and the steps after it run, like any failed step.
+
+## The Call pipeline plugin
+
+A **Call pipeline** step runs another pipeline of the tenant on the
+current exchange:
+
+```json
+{"plugin": "call", "settings": {"pipeline_id": "0192f0c4-…"}}
+```
+
+It runs the called pipeline's section for the current side — its
+On request from **On request**, its On response from **On response**,
+and from a catch or On error the one for the side of the error — on the
+message as it stands; what the called pipeline writes is there for the
+steps after the call. The called pipeline's host pattern, conditions,
+priority, Continue, On error and deadline do not apply: it runs on the
+caller's budget, and a failure in it is the calling step's (its On
+failure, the enclosing try, the caller's On error). Its step outcomes
+are listed under the calling step.
+
+A pipeline that is disabled or no longer exists fails the call with
+`not_found`. Calls may form a cycle (the editor notes it), and nest at
+most 8 deep: a deeper call fails with `depth_exceeded`. The step holds
+the called pipeline's id, so renaming it does not break the call; a
+pipeline another one calls cannot be deleted ("tax is called by
+checkout: remove those calls first, or disable it"), and saving a call
+to a pipeline the tenant does not have is refused. An export carries the
+called pipeline's name next to its id, and an import into another tenant
+points the call at the pipeline of that name. A Script can do the same
+with [`pipeline.call`](#calling-another-pipeline-from-a-script).
+
 ## Order and continue
 
 Pipelines are sorted by **Priority**, lowest number first; pipelines with
 the same priority run in name order. The first pipeline that matches runs
-its steps and, unless it has **Continue Processing** on, ends the
+its On request and, unless it has **Continue Processing** on, ends the
 evaluation. With Continue on, the transformed request is matched against
 the remaining pipelines, and every pipeline that matched is listed on the
-exchange. Response steps run in the same order as the request steps.
+exchange. A pipeline whose On request answered or failed ends the
+evaluation whatever its Continue. On response runs in the same order as
+On request.
 
 ```mermaid
 flowchart LR
@@ -985,7 +1301,8 @@ flowchart LR
   B -- yes --> C[Next pipeline by priority]
   C --> D{Conditions hold?}
   D -- no --> C
-  D -- yes --> E[Run steps in order]
+  D -- yes --> E[Run On request]
+  E -- answered or failed --> H[Answer or fail closed]
   E --> G{Continue?}
   G -- no --> F
   G -- yes --> C
@@ -999,9 +1316,8 @@ With the `version_history` feature licensed, the editor shows a
 **History** button for an existing pipeline. The **Pipeline History**
 panel lists one row per version with its action, the number of fields it
 changed and its time; expanding a row shows those fields. **Restore this
-version** re-applies only the fields that version changed — the whole
-step list counts as one field — and records the restore as a new
-version. Tick two rows to **Compare Selected**; **Load more...** fetches
+version** re-applies only the fields that version changed and records the restore as a new
+version. Each of the three sections counts as one field. Tick two rows to **Compare Selected**; **Load more...** fetches
 twenty more. Compiled versions are versioned separately — see
 [Compilation status](#compilation-status).
 
@@ -1079,7 +1395,10 @@ executions, **Match tester** and **Export** work, the row's action is
 **View** and opens the pipeline with every field disabled, and **New
 Pipeline**, **Import** and the enable, disable and delete controls are
 not shown. Deleting a pipeline deletes its rows on the
-[Executions](app:/pipelines?pipelines_tab=executions) tab with it.
+[Executions](app:/pipelines?pipelines_tab=executions) tab with it. A
+pipeline another pipeline [calls](#the-call-pipeline-plugin) is not
+deleted: the refusal names the callers; disable it instead, or remove
+the calls first.
 
 The view, grouping, expanded rows, filters, label chips, sort order and
 table page are kept in the URL, so a bookmarked or shared link opens the
@@ -1461,9 +1780,9 @@ The same details open from the monitor's
 
 ### Step outcomes
 
-**Steps** lists each step with its position, its [step id](#step-ids),
-its plugin and its outcome (**1. rewrite-1 · Rewrite**), the
-`summary.steps` the execution recorded; an execution recorded before steps
+**Steps** lists each step with its section, its [step id](#step-ids),
+its plugin and its outcome, nested as the steps are in choices and
+tries, the `summary.steps` the execution recorded; an execution recorded before steps
 had ids, or by a compiled version compiled before then, shows the
 plugin alone. An execution does not record step descriptions. The
 outcomes:
@@ -1473,7 +1792,11 @@ outcomes:
 | `applied`     | The plugin ran. Below it, what it recorded: a Rewrite step its **transformations**, a Configuration step its **overrides** |
 | `unlicensed`  | The plugin's gate is not licensed; the step did not run |
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
-| `failed`      | The plugin raised or returned something the engine could not use; the error is shown and the exchange carried on without the step |
+| `failed`      | The step failed; its error type and message are shown. Under **On failure: Continue** the exchange carried on without it, otherwise [the error was handled or the exchange failed closed](#when-a-step-fails) |
+| `branched`    | A choice; the branch it took (its number, `otherwise`, or none) |
+| `caught`      | A try's catch ran for a failure in it |
+| `called`      | A Call pipeline step; the called pipeline's step outcomes are listed under it |
+| `responded`   | A Respond step answered the exchange |
 | `skipped`     | The step had nothing to do in that phase, or a body phase skipped the body, with the reason |
 | `disabled`    | The step is [disabled](#disabling-a-step); it did not run |
 
@@ -1489,16 +1812,23 @@ whether they were **applied**, left the body **unchanged** or were
 **skipped** (with the reason), and names any action that was skipped. A
 body step's own line shows what its plugin recorded: a Script step its
 run time, and a skipped step its
-reason (`not_json`, `timeout`, `error: line 3: …`).
+reason (`not_json`, `no_result`).
 The bodies themselves, as sent and after the pipelines, are under
 **Changes on this exchange**.
+
+When a pipeline answered the exchange or an error stopped it, the
+execution says so above the steps: **Answered by** with the pipeline and
+the step that answered, the **Error** with its type, message and the
+step it came from, and **Handled by** with the pipeline whose On error
+ran.
 
 ## A pipeline as the engine sees it
 
 In the default *interpreted* mode the engine keeps each tenant's enabled
 pipelines in an in-memory cache, with every step's settings prepared by
 its plugin once, and walks them in priority order for every request
-whose host matches at least one host pattern. Saving, enabling,
+whose host matches at least one host pattern; a [Call pipeline](#the-call-pipeline-plugin)
+step finds the pipeline it calls in the same cache. Saving, enabling,
 disabling or deleting a pipeline clears the cache, so a change applies
 to the next request without a restart.
 
@@ -1525,7 +1855,9 @@ body by the same code the interpreted matcher runs, so both modes agree
 by construction. Each step's prepared settings are written into the
 module, and its plugin runs them as it does when interpreted. A
 **Continue** cascade is compiled too: a matched pipeline's steps run and
-the remaining pipelines are matched against the transformed request.
+the remaining pipelines are matched against the transformed request. A
+pipeline a compiled pipeline calls runs interpreted, from the cache,
+which a call fills when it is empty.
 
 ## Compilation status [pro]
 

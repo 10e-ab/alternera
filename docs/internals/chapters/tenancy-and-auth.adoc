@@ -1071,7 +1071,7 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   active.
 
 | `configuration_plugin`
-| The Configuration plugin. `Pipelines.Changes.ValidateSteps` refuses a
+| The Configuration plugin. `Pipelines.Changes.ValidateSections` refuses a
   new or changed Configuration step while the feature is off, and the
   pipelines runner skips a stored one as `:unlicensed` on every request,
   so a lapse stops the overrides at once while the steps stay stored and
