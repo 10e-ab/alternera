@@ -136,6 +136,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert attr(node, "data-error-message") == nil
   end
 
+  test "the help is closed under a Help toggle, remembered per browser", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = open(conn, pipeline)
+
+    # The step card's disclosure, closed: the help is in the DOM, hidden.
+    assert has_element?(
+             view,
+             "#pipeline-step-0-help-section-toggle[aria-expanded='false']" <>
+               "[aria-controls='pipeline-step-0-help-section-fields']" <>
+               "[phx-hook='RememberCollapse'][data-remember='pipelineEditor.help.script']",
+             "Help"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-step-0-help-section-fields.hidden #pipeline-step-0-help",
+             "json.decode(body)"
+           )
+  end
+
   test "a syntax error is shown with its line, as typed and on save", %{
     conn: conn,
     tenant: tenant,

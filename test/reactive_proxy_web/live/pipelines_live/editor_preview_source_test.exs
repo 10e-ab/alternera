@@ -162,12 +162,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       assert previewed?(view, "/linked")
     end
 
-    test "with neither, there is no preview", %{conn: conn, tenant: tenant} do
+    test "with neither, the Preview column says why it is empty", %{conn: conn, tenant: tenant} do
       view = edit(conn, pipeline(tenant))
 
       refute has_element?(view, "#pipeline-preview")
       refute has_element?(view, "#pipeline-preview-selector")
-      refute has_element?(view, "#pipeline-editor-with-preview")
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-preview-column #pipeline-preview-empty",
+               "a match from the last hour is used automatically"
+             )
+
+      assert has_element?(view, "#pipeline-editor-collapse-preview")
     end
   end
 

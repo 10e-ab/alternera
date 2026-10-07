@@ -248,6 +248,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   re-render on assign changes) — see the colocated <style> block in
   HttpExchangeComponents.http_exchange_details/1. Without it, toggling is
   client-side (JS.toggle) and resets when the row is re-rendered from scratch.
+  The client-side toggle's operations are sticky, so a patch of the section
+  keeps it as it was left; with `remember` the state also outlives the
+  page: the `RememberCollapse` hook stores it per browser under that key
+  and collapses the section again when it is drawn.
   """
   attr :title, :string, required: true
   attr :id, :string, required: true
@@ -256,15 +260,25 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :toggle_target, :any, default: nil
   attr :group, :string, default: nil, doc: "Group key sent as phx-value-group."
 
+  attr :remember, :string,
+    default: nil,
+    doc:
+      "Client mode only: the key the collapsed state is remembered under in the browser (the RememberCollapse hook)."
+
+  attr :class, :string, default: "mt-6", doc: "The section's own spacing."
+
   slot :inner_block, required: true
+  slot :aside, doc: "Beside the title, shown collapsed too (a status badge)."
 
   def details_subsection(assigns) do
+    assigns = assign(assigns, :remember, is_nil(assigns.toggle_event) && assigns.remember)
+
     ~H"""
-    <div class="mt-6">
-      <h3 class="font-semibold text-gray-900 dark:text-white">
+    <div class={@class}>
+      <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
         <button
           type="button"
-          id={@toggle_event && "#{@id}-toggle"}
+          id={(@toggle_event || @remember) && "#{@id}-toggle"}
           phx-click={
             section_toggle_js(
               @toggle_event,
@@ -276,8 +290,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           }
           phx-target={@toggle_target}
           phx-value-group={@group}
-          phx-hook={@toggle_event && "CollapseLabel"}
+          phx-hook={(@toggle_event && "CollapseLabel") || (@remember && "RememberCollapse")}
+          data-remember={@remember}
           aria-expanded={section_aria_expanded(@toggle_event)}
+          aria-controls={@remember && "#{@id}-content"}
           aria-label={section_static_label(@toggle_event, @title)}
           title={section_static_label(@toggle_event, @title)}
           data-details-group-toggle={@toggle_event && @group}
@@ -300,6 +316,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           />
           {@title}
         </button>
+        {render_slot(@aside)}
       </h3>
       <div
         id={"#{@id}-content"}
@@ -1070,13 +1087,17 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :message, :string, required: true
   attr :icon, :string, default: "hero-document"
   attr :class, :string, default: nil
+  attr :id, :string, default: nil
 
   def details_empty(assigns) do
     ~H"""
-    <div class={[
-      "flex flex-col items-center justify-center py-4 text-gray-600 dark:text-gray-300",
-      @class
-    ]}>
+    <div
+      id={@id}
+      class={[
+        "flex flex-col items-center justify-center py-4 text-gray-600 dark:text-gray-300",
+        @class
+      ]}
+    >
       <.icon name={@icon} class="w-8 h-8 mb-2" />
       <p class="text-sm">{@message}</p>
     </div>

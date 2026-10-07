@@ -403,7 +403,9 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
-The source is edited in a code editor with line numbers and Lua
+A short summary of the globals and helpers sits under **Help** above the
+controls, closed until you open it; your browser remembers whether you
+left it open. The source is edited in a code editor with line numbers and Lua
 colouring; the line a syntax error names is marked in it. **Ctrl-Space**
 lists completions: the globals and helpers below, the members of `json`,
 `xml`, `string`, `table`, `math` and `utf8` after their dot, a few
@@ -999,6 +1001,17 @@ Exchange** (see [below](#linking-an-exchange)), **Name**
 ignored, the bin removes a label) and **Match Conditions**, added from
 **Add condition...**. On the right: **Steps**.
 
+Where the columns sit side by side (**Details**, the fields above;
+**Pipeline**, the steps; and **Preview**, the
+[preview](#previewing-against-the-recorded-exchange)), the double chevron
+in a column's header collapses it to a narrow strip with its name, giving
+the others its room; clicking the strip opens it again. The last open
+column cannot be collapsed. A collapsed column's fields are still saved,
+and your browser remembers which columns you collapsed. On a narrow
+screen, where the columns stack, all of them show. The editor's heading
+and each column's header row (with **Add step...** and **Preview
+against:**) stay in view while the content under them scrolls.
+
 ### Starting from a recorded exchange
 
 **Create Pipeline** in an exchange's **Actions** menu, on the
@@ -1091,9 +1104,9 @@ every row of the list.
 
 ### Previewing against the recorded exchange
 
-A pipeline with a linked exchange or a match in the last hour opens the
-editor with **Preview against the recorded exchange** beside the form
-(below it on a narrow screen), with **View Exchange** and **Refresh**.
+A pipeline with a linked exchange or a match in the last hour shows
+**Preview against the recorded exchange** in the editor's **Preview**
+column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
@@ -1107,7 +1120,10 @@ the ones there are:
   recorded execution in the last hour; hovering shows the time in full.
 
 It starts on the linked exchange when there is one, else on the last
-match; a pipeline with neither has no preview. Your choice is kept in
+match. With neither, the **Preview** column says so: link an exchange in
+**Details**, or send a request the pipeline matches, and a match from
+the last hour is used automatically (a new pipeline asks you to link an
+exchange). Your choice is kept in
 the page address (`preview=source` or `preview=last`), so a reload keeps
 it. The last match is looked up once, when the editor opens, and kept
 while you edit, so the preview does not move to a newer match under you;
@@ -1134,12 +1150,19 @@ last match: the pipeline you are editing already changed that exchange,
 and the preview shows its effect once, not twice. An exchange recorded before
 this was kept starts from the request as forwarded.
 
+**Match**, **Request**, **Directives**, **Request steps** and
+**Response** each open and close from their title, and your browser
+remembers which you closed. The headers are listed as on an exchange,
+one line per value, in a box that scrolls; the copy button beside them
+copies the headers after the steps, as shown.
+
 - **Match**: whether the pipeline matches, and the host pattern and each
   condition with a tick or a cross, so a pipeline that does not match
   shows which condition fails. Body conditions see the recorded request
   body.
 - **Request**: the method, URL and headers before and after the steps,
-  each header marked added, removed or changed. The steps run even when
+  each header that is not unchanged marked added, removed, changed or set
+  with a coloured edge, its value before struck through. The steps run even when
   the pipeline does not match, so their effect shows while you write it.
 - **Directives**: what Configuration steps would set, such as a timeout.
 - **Request steps**: each step's outcome, as on an

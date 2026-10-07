@@ -43,6 +43,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
+  alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
 
   @type state :: nil | {:ok, map()} | :gone | :error
@@ -200,7 +201,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <section
       id="pipeline-preview"
-      class="p-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
+      class="min-w-0 overflow-x-auto p-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0">
@@ -286,83 +287,94 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     <div id="pipeline-preview-result" class="mt-3 space-y-4">
       <.match match={@result.match} host_pattern={@result.host_pattern} />
 
-      <div id="pipeline-preview-request" class="space-y-2">
-        <h5 class={heading_class()}>Request</h5>
-        <BeforeAfterComponents.line_diff
-          id="pipeline-preview-request-method"
-          label="Method"
-          old={@result.request.before.method}
-          new={@result.request.after.method}
-          changed={changed(@result.request, :method)}
-        />
-        <BeforeAfterComponents.line_diff
-          id="pipeline-preview-request-url"
-          label="URL"
-          old={@result.request.before.url}
-          new={@result.request.after.url}
-          changed={changed(@result.request, :url)}
-        />
-        <BeforeAfterComponents.header_diff
-          id="pipeline-preview-request-headers"
-          old={@result.request.before.headers}
-          new={@result.request.after.headers}
-          changed={changed(@result.request, :headers) || []}
-        />
-      </div>
+      <.section id="pipeline-preview-request-section" title="Request" remember="request">
+        <div id="pipeline-preview-request" class="space-y-2">
+          <BeforeAfterComponents.line_diff
+            id="pipeline-preview-request-method"
+            label="Method"
+            old={@result.request.before.method}
+            new={@result.request.after.method}
+            changed={changed(@result.request, :method)}
+          />
+          <BeforeAfterComponents.line_diff
+            id="pipeline-preview-request-url"
+            label="URL"
+            old={@result.request.before.url}
+            new={@result.request.after.url}
+            changed={changed(@result.request, :url)}
+          />
+          <BeforeAfterComponents.header_diff
+            id="pipeline-preview-request-headers"
+            old={@result.request.before.headers}
+            new={@result.request.after.headers}
+            changed={changed(@result.request, :headers) || []}
+            region_label="Request headers"
+          />
+        </div>
+      </.section>
 
-      <div
+      <.section
         :if={map_size(@result.directives) > 0}
-        id="pipeline-preview-directives"
-        class="space-y-1"
+        id="pipeline-preview-directives-section"
+        title="Directives"
+        remember="directives"
       >
-        <h5 class={heading_class()}>Directives</h5>
-        <ul class="text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
-          <li
-            :for={{key, value} <- Enum.sort_by(@result.directives, &to_string(elem(&1, 0)))}
-            data-directive={key}
-          >
-            {key} {format_value(value)}
-          </li>
-        </ul>
-      </div>
+        <div id="pipeline-preview-directives" class="space-y-1">
+          <ul class="text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
+            <li
+              :for={{key, value} <- Enum.sort_by(@result.directives, &to_string(elem(&1, 0)))}
+              data-directive={key}
+              class="break-all"
+            >
+              {key} {format_value(value)}
+            </li>
+          </ul>
+        </div>
+      </.section>
 
-      <div :if={@result.request_outcomes != []} class="space-y-1">
-        <h5 class={heading_class()}>Request steps</h5>
+      <.section
+        :if={@result.request_outcomes != []}
+        id="pipeline-preview-request-steps-section"
+        title="Request steps"
+        remember="request_steps"
+      >
         <PipelineExecutionComponents.step_outcomes
           id="pipeline-preview-request-steps"
           steps={@result.request_outcomes}
           descriptions={@descriptions}
         />
-      </div>
+      </.section>
 
-      <div id="pipeline-preview-response" class="space-y-2">
-        <h5 class={heading_class()}>Response</h5>
-        <%= if @result.response do %>
-          <BeforeAfterComponents.line_diff
-            id="pipeline-preview-response-status"
-            label="Status"
-            old={@result.response.before.status}
-            new={@result.response.after.status}
-            changed={changed(@result.response, :status)}
-          />
-          <BeforeAfterComponents.header_diff
-            id="pipeline-preview-response-headers"
-            old={@result.response.before.headers}
-            new={@result.response.after.headers}
-            changed={changed(@result.response, :headers) || []}
-          />
-          <PipelineExecutionComponents.step_outcomes
-            :if={@result.response.outcomes != []}
-            id="pipeline-preview-response-steps"
-            steps={@result.response.outcomes}
-            descriptions={@descriptions}
-          />
-        <% else %>
-          <p class="text-xs text-gray-500 dark:text-gray-300">
-            The exchange has no recorded response.
-          </p>
-        <% end %>
-      </div>
+      <.section id="pipeline-preview-response-section" title="Response" remember="response">
+        <div id="pipeline-preview-response" class="space-y-2">
+          <%= if @result.response do %>
+            <BeforeAfterComponents.line_diff
+              id="pipeline-preview-response-status"
+              label="Status"
+              old={@result.response.before.status}
+              new={@result.response.after.status}
+              changed={changed(@result.response, :status)}
+            />
+            <BeforeAfterComponents.header_diff
+              id="pipeline-preview-response-headers"
+              old={@result.response.before.headers}
+              new={@result.response.after.headers}
+              changed={changed(@result.response, :headers) || []}
+              region_label="Response headers"
+            />
+            <PipelineExecutionComponents.step_outcomes
+              :if={@result.response.outcomes != []}
+              id="pipeline-preview-response-steps"
+              steps={@result.response.outcomes}
+              descriptions={@descriptions}
+            />
+          <% else %>
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              The exchange has no recorded response.
+            </p>
+          <% end %>
+        </div>
+      </.section>
 
       <.body_preview
         id="pipeline-preview-body-request"
@@ -387,39 +399,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp match(assigns) do
     ~H"""
-    <div
-      id="pipeline-preview-match"
-      data-matched={to_string(@match.matched?)}
-      class="space-y-1"
-    >
-      <div class="flex items-center gap-2">
-        <h5 class={heading_class()}>Match</h5>
-        <span class={[
-          "px-1.5 py-0.5 rounded text-xs font-medium",
-          if(@match.matched?,
-            do: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
-            else: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
-          )
-        ]}>
+    <.section id="pipeline-preview-match-section" title="Match" remember="match">
+      <:aside>
+        <span
+          id="pipeline-preview-match-badge"
+          class={[
+            "px-1.5 py-0.5 rounded text-xs font-medium",
+            if(@match.matched?,
+              do: "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300",
+              else: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+            )
+          ]}
+        >
           {if @match.matched?, do: "matched", else: "not matched"}
         </span>
+      </:aside>
+      <div id="pipeline-preview-match" data-matched={to_string(@match.matched?)}>
+        <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-0.5">
+          <li id="pipeline-preview-host" data-holds={to_string(@match.host?)} class="flex gap-1">
+            <.holds holds?={@match.host?} />
+            <span>host pattern <code class="font-mono">{@host_pattern}</code></span>
+          </li>
+          <li
+            :for={{entry, index} <- Enum.with_index(@match.conditions)}
+            id={"pipeline-preview-condition-#{index}"}
+            data-holds={to_string(entry.holds?)}
+            class="flex gap-1"
+          >
+            <.holds holds?={entry.holds?} />
+            <span class="font-mono break-all">{condition_label(entry.condition)}</span>
+          </li>
+        </ul>
       </div>
-      <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-0.5">
-        <li id="pipeline-preview-host" data-holds={to_string(@match.host?)} class="flex gap-1">
-          <.holds holds?={@match.host?} />
-          <span>host pattern <code class="font-mono">{@host_pattern}</code></span>
-        </li>
-        <li
-          :for={{entry, index} <- Enum.with_index(@match.conditions)}
-          id={"pipeline-preview-condition-#{index}"}
-          data-holds={to_string(entry.holds?)}
-          class="flex gap-1"
-        >
-          <.holds holds?={entry.holds?} />
-          <span class="font-mono break-all">{condition_label(entry.condition)}</span>
-        </li>
-      </ul>
-    </div>
+    </.section>
+    """
+  end
+
+  # A section of the result: the expanded exchange's collapsible
+  # subsection, toggled on the client (sticky across the re-render every
+  # editor change brings) and remembered per browser.
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :remember, :string, required: true
+  slot :inner_block, required: true
+  slot :aside
+
+  defp section(assigns) do
+    ~H"""
+    <ReactiveDetailsView.details_subsection
+      id={@id}
+      title={@title}
+      remember={"pipelinePreview." <> @remember}
+      class=""
+    >
+      <:aside>{render_slot(@aside)}</:aside>
+      {render_slot(@inner_block)}
+    </ReactiveDetailsView.details_subsection>
     """
   end
 

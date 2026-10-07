@@ -23,7 +23,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   input body the pipeline editor sends back a `generate_note`, shown under
   the button until the source or the direction changes.
 
-  The help above the controls names the two globals (`body`,
+  The help above the controls (collapsed under a **Help** toggle,
+  `Editor.disclosure/1`, its state remembered per browser) names the two globals (`body`,
   `content_type`), what the script must return (and the second value that
   sets the content type), and the JSON helpers. The pipeline editor also swaps the starter on a
   direction change while the source is still unedited.
@@ -258,26 +259,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
     ~H"""
     <div id={@id} data-step-editor="script" class="space-y-4">
-      <div id={"#{@prefix}-help"} class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
-        <p>
-          The script gets <code class="font-mono">body</code>
-          (the body as a string) and <code class="font-mono">content_type</code>
-          (its Content-Type, or nil). It returns the new body as a string, or nothing to leave the body unchanged; any other result fails the step.
-        </p>
-        <p>
-          For JSON, decode with <code class="font-mono">json.decode(body)</code>
-          and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
-        </p>
-        <p>
-          For XML, <code class="font-mono">xml.decode(body)</code>
-          gives an element tree (<code class="font-mono">name</code>, <code class="font-mono">attrs</code>, <code class="font-mono">children</code>) and
-          <code class="font-mono">xml.encode(tree)</code>
-          writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
-          <code class="font-mono">xml.element</code>
-          and <code class="font-mono">xml.totable</code>
-          (for JSON) work on it.
-        </p>
-      </div>
+      <Editor.disclosure
+        id={"#{@prefix}-help-section"}
+        label="Help"
+        remember="pipelineEditor.help.script"
+      >
+        <div id={"#{@prefix}-help"} class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
+          <p>
+            The script gets <code class="font-mono">body</code>
+            (the body as a string) and <code class="font-mono">content_type</code>
+            (its Content-Type, or nil). It returns the new body as a string, or nothing to leave the body unchanged; any other result fails the step.
+          </p>
+          <p>
+            For JSON, decode with <code class="font-mono">json.decode(body)</code>
+            and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
+          </p>
+          <p>
+            For XML, <code class="font-mono">xml.decode(body)</code>
+            gives an element tree (<code class="font-mono">name</code>, <code class="font-mono">attrs</code>, <code class="font-mono">children</code>) and
+            <code class="font-mono">xml.encode(tree)</code>
+            writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
+            <code class="font-mono">xml.element</code>
+            and <code class="font-mono">xml.totable</code>
+            (for JSON) work on it.
+          </p>
+        </div>
+      </Editor.disclosure>
 
       <div class="flex flex-wrap items-center gap-3">
         <select

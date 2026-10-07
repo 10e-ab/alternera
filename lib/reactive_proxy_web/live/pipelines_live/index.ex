@@ -120,7 +120,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
       |> assign(:editor_preview, nil)
-      |> assign(:editor_wide?, false)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -452,7 +451,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, editor_preview_param(params))
-    |> assign(:editor_wide?, not is_nil(Map.get(pipeline, :source_exchange_id)))
     |> assign(
       :page_title,
       if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
@@ -492,7 +490,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, nil)
-    |> assign(:editor_wide?, not is_nil(Map.get(pipeline, :source_exchange_id)))
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
     |> assign(:show_editor, true)
@@ -1630,11 +1627,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
         {:noreply, socket}
     end
-  end
-
-  # Whether the editor shows its preview, which widens the modal.
-  def handle_info({:pipeline_editor_preview_shown, shown?}, socket) do
-    {:noreply, assign(socket, :editor_wide?, shown?)}
   end
 
   # The editor refused an event (logged there) and hands over the message.

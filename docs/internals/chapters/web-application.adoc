@@ -389,6 +389,53 @@ names a line (`line 3: ...`); Luerl counts lines from the chunk's first
 line, which is the editor's line 1. The theme follows `data-theme` on
 `<html>` live through a `MutationObserver`.
 
+[[web-editor-columns]]
+==== The pipeline editor's collapsible columns
+
+The pipeline editor's columns (Details, the settings and conditions;
+Pipeline, the steps; and Preview, always there and holding an empty state
+without an exchange to preview against) collapse to a strip on the client alone. The
+`EditorColumns` hook (`assets/js/hooks/editor_columns.js`) on
+`#pipeline-editor` writes the collapsed set into its `data-collapsed`
+attribute and keeps that attribute out of patches with
+`ignoreAttributes`, since the editor re-renders on every change to the
+form; the set is stored in `localStorage` under
+`pipelineEditor.collapsedColumns`. What it applies never collapses every
+column (Pipeline stays open then). The rest is the editor's colocated
+CSS (`ReactiveProxyWeb.ColocatedCSS`): per breakpoint it shows the
+collapse control or the strip, sets the content to `display: none` and
+rewrites the two grids' `grid-template-columns`, only where the column
+sits beside another one; stacked, everything shows. Hidden content stays
+in the DOM, so a collapsed column's fields are still submitted and its
+hooks keep their state; the hook fires a window `resize` after each
+toggle, which a CodeMirror editor shown again measures itself on. The
+controls are `role="button"` spans, not buttons: the Details and
+Pipeline columns are inside the fieldset a read-only member gets `disabled`,
+which would disable a button. The modal is `size="full"` whatever
+shows, so collapsing a column widens the others and the modal never
+shrinks. The editor heading is `sticky top-0` in the modal body, and
+each column's header row (`column_header_class/0`, `data-editor-header`)
+and each strip is `sticky top-12` under it; from xl, where the form and
+the preview scroll on their own, the colocated style sets them to
+`top: 0` of their own column, so a strip stays in view however far the
+column beside it is scrolled.
+
+The preview's sections (Match, Request, Directives, Request steps,
+Response) are `ReactiveDetailsView.details_subsection/1` in its
+client-side mode with `remember`: the title's `JS.toggle` commands are
+sticky across the patches every editor change brings, and the
+`RememberCollapse` hook (`assets/js/hooks/remember_collapse.js`) stores
+the state (`open` or `closed`) under `pipelinePreview.<section>` in
+`localStorage` and replays the toggle on mount when it differs. The same
+hook remembers a step editor's help (`pipelineEditor.help.script`), which
+sits under a **Help** toggle, `PipelinesLive.Editor.disclosure/1`, the
+component the step card's Id & description toggle uses too. Header lists in the preview and in the
+Pipeline Executions modal's Changes view are
+`BeforeAfterComponents.header_diff/1`, drawn as the expanded exchange's
+key/value box: its copy button (`CopyContent` with `data-copy-kv`)
+copies the rows that carry `data-kv-key`, the values after the change
+as shown (masked); the struck-through values before carry none.
+
 [[web-new-deploys]]
 === New deploys
 
