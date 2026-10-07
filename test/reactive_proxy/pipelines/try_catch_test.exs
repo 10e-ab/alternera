@@ -14,7 +14,6 @@ defmodule ReactiveProxy.Pipelines.TryCatchTest do
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 
-
   defp pipeline(sections),
     do: Map.merge(%{id: "p", name: "p", tenant_id: "t"}, Runner.prepare(sections))
 

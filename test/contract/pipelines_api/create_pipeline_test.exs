@@ -386,7 +386,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert json["data"]["attributes"]["deadline_ms"] == 2_500
 
       bad = Map.put(step, "on_error", "retry")
-      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Policy", "on_response" => [bad]}, 400)
+
+      json =
+        post_pipeline(conn, tenant_id, %{"name" => "Bad Policy", "on_response" => [bad]}, 400)
+
       details = Enum.map(json["errors"], &(&1["detail"] || ""))
 
       assert Enum.any?(details, &(&1 =~ ~s(on_error must be "continue" or "fail"))),

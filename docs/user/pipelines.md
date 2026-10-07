@@ -1372,11 +1372,13 @@ description, a **Settings:** line with priority, Continue or Terminal and
 Enabled or Disabled, its [linked exchange and last
 match](#linked-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
 first, then one line per condition, `NOT` in front of a negated one), one
-box per step headed **Step N: <step id> · <plugin>**, with the step's
-description under the heading — a Rewrite or Transform step
-lists its transformations under its direction, a Configuration step its
-overrides
-— and its created and updated times in UTC. A header or parameter whose
+box per node, in walk order, headed with its section, its step id and its
+plugin (**On request · rewrite-1 · Rewrite**; a container **choice-1:
+choice**), with the step's description under the heading — a Rewrite or
+Transform step lists its transformations, a Configuration step its
+overrides, a step with **On failure: Continue** or a timeout says so, a
+choice lists its branches and a try its catches — and its created and
+updated times in UTC. A header or parameter whose
 name looks like a credential — it contains `auth`, `token`, `secret`,
 `passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
 expanded row also has the **Actions** menu: **Enable**/**Disable**,
@@ -1437,9 +1439,12 @@ Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
 (Optional)** (up to 1000), **Host Pattern** (up to 255), **Priority
 (lower = higher priority)** from 1 to 1000 (default 100), **Enabled**,
-**Continue Processing**, **Labels** (key, value, **Add**; a blank key is
-ignored, the bin removes a label) and **Match Conditions**, added from
-**Add condition...**. On the right: **Steps**.
+**Continue Processing**, **Deadline (ms)** (1 to 600000, default 10000;
+[timeouts and the deadline](#timeouts-and-the-deadline)), **Labels**
+(key, value, **Add**; a blank key is ignored, the bin removes a label)
+and **Match Conditions**, added from **Add condition...**. On the right:
+the three [sections](#sections), **On request**, **On response** and
+**On error**.
 
 Where the columns sit side by side (**Details**, the fields above;
 **Pipeline**, the steps; and **Preview**, the
@@ -1643,39 +1648,61 @@ editor and not saved yet), the panel says it is no longer stored.
 
 ### Steps
 
-**Add step...** lists the plugins this installation may use; picking one
-appends a step with empty settings: a Rewrite step on the request, a
-Transform or Script step on the response when the pipeline was made
-from an exchange without a request body and on the request otherwise,
-and a Script step with a script that returns the body as it is
-([generated from its input](#the-script-plugin) when it has one). Each step is headed with its position, its [step id](#step-ids)
-and its plugin name (**1. transform-1 · Transform**), followed
-for a Rewrite, Transform or Script step by its direction, **Request** or
-**Response**, which follows the step's direction select; it has up
-and down arrows to move it and a bin to remove it. The chevron before
-the title collapses the step to its header and its description; the step
-keeps it while you move it, a step with an error stays open, and nothing
-of it is saved. **Configuration**, open at first, holds the step's
-settings — the direction, the list or the script — and closes on its own
-chevron; it opens again when the page is reloaded. Below the header,
-**Id & description** opens the step's id and description fields; they
-are closed until you open them, and open on their own while one of them
-has an error. The header's **Enabled** switch [disables the
-step](#disabling-a-step): its card turns grey and reads **Disabled**,
-its fields stay editable, and the preview lists it as `disabled`. A step you add has its [default step id](#step-ids) in
-**Id**, a saved step shows its own, and a field you
-clear shows as its placeholder the step id the step gets on save. A step
-id that is not valid, or that another step has, is flagged under the
-field as you type. Under it, **Description (optional)** holds the
-step's description, flagged the same way when it is not valid. The
-preview shows each step's description under the step in its step lists.
-Below that the step shows
-its plugin's own form: the [Rewrite or
-Transform](#the-rewrite-and-transform-plugins) direction and list, the
-[Script](#the-script-plugin) source,
-or the [Configuration](#the-configuration-plugin) fields. With no steps the
-editor says "No steps. A pipeline without steps matches requests and
-changes nothing."
+Each section, and each list inside a choice or a try, has an **Add
+step...** picker of the plugins this installation may use (Configuration
+in **On request** only) and **Add choice** and **Add try** buttons; a
+new node goes at the end of its list. A new Script step starts with a
+script that returns the body as it is ([generated from its
+input](#the-script-plugin) when it has one), a Respond step with status
+200. An empty list says "No steps."
+
+Each node is a card headed with its position in its list, its [step
+id](#step-ids) and its plugin name, or **Choice** or **Try**
+(**1. transform-1 · Transform**); a step whose **On failure** is
+**Continue** is badged **Continue on failure**. The header has a drag
+handle, up and down arrows that move the node within its list, an
+**Enabled** switch that [disables it](#disabling-a-step) (the card turns
+grey and reads **Disabled**; a disabled choice or try runs nothing in
+it) and a bin. Drag a card by its handle to any place of any list, into
+or out of a choice or a try, or to another section: moving a Rewrite,
+Transform or Script step to the other section makes it work on that
+side. A container cannot be dropped into itself. The chevron before the
+title collapses the card to its header; the card keeps it while you move
+it, a card with an error stays open, and nothing of it is saved.
+
+Below the header, **Id & description** opens the node's id and
+description fields; they are closed until you open them, and open on
+their own while one of them has an error. A node you add shows its
+[default step id](#step-ids) as the placeholder of **Id**, a saved node
+its own. A step id that is not valid, or that another node of the
+pipeline has, is flagged under the field as you type; so is a
+description that is not valid. The preview shows each step's description
+under the step in its step lists.
+
+A plugin step then has **On failure**, **Fail** (the default) or
+**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script
+or Call pipeline step, **Timeout (ms)**. Below that the step shows its
+plugin's own form: the [Rewrite or
+Transform](#the-rewrite-and-transform-plugins) list, the
+[Script](#the-script-plugin) source, the
+[Configuration](#the-configuration-plugin) fields, or the
+[Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
+from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
+**Message**, **Status**) or [Call pipeline](#the-call-pipeline-plugin)
+fields. **Pipeline** in a Call pipeline step lists the tenant's other
+pipelines by name, and the step says so when the pipeline it calls calls
+this one back ("Calls back into this pipeline …"). A Map step's direction
+select is shown and disabled: its section sets it.
+
+A **choice** card holds its branches, **Branch 1**, **Branch 2** and so
+on, each with its **When** conditions, edited like the match conditions
+(no body conditions, and no response status in **On request**), and its
+steps; **Add branch** adds one, **Add otherwise** adds the **Otherwise**
+list, which can be removed again. A **try** card holds its **Try** list
+and its catches, **Catch 1** and on, each with **Errors** (error types
+separated by commas or spaces; empty takes any), **When** conditions,
+its steps and **Then**, **Continue** or **Propagate**; **Add catch** adds
+one.
 
 In a Rewrite step's form, header and query manipulations are rows of a
 name and a value (a name only for **Remove**), described under
@@ -1711,8 +1738,9 @@ entries were not applied; **Show** opens the list.
 ### Saving
 
 **Create Pipeline** or **Update Pipeline** validates the pipeline — a
-duplicate name, a condition without a type, a step its plugin refuses —
-and shows the problem without saving: a step's problem under that step,
+duplicate name, a condition without a type, a step its plugin refuses, a
+choice without a branch, a call to a pipeline that does not exist — and
+shows the problem without saving: a node's problem under that node,
 anything else above the form. A successful save clears the tenant's
 pipeline cache.
 

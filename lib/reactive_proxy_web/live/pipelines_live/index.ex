@@ -548,7 +548,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp new_pipeline_for(socket, _params), do: {socket, blank_pipeline(socket.assigns.tenant_id)}
 
   defp blank_pipeline(tenant_id) do
-    %Pipeline{tenant_id: tenant_id, priority: 100, enabled: true, conditions: %{}, steps: []}
+    %Pipeline{
+      tenant_id: tenant_id,
+      priority: 100,
+      enabled: true,
+      conditions: %{},
+      on_request: [],
+      on_response: [],
+      on_error: [],
+      deadline_ms: 10_000
+    }
   end
 
   defp new_return_to(%{"return_to" => return_to}) when is_binary(return_to) and return_to != "",
@@ -2440,7 +2449,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         id={"pipeline-#{@pipeline.id}-step-#{dom_path(path)}"}
         label={"#{section_title(path)} · #{node_label(node)}#{if Step.enabled?(node), do: "", else: " (disabled)"}"}
         description={Step.description(node)}
-        lines={node_lines(node)}
+        lines={node_lines(node, path)}
         muted={not Step.enabled?(node)}
       />
 
@@ -3940,11 +3949,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # Every plugin step of the pipeline's sections, depth first.
+  # Every plugin step of the pipeline's sections, depth first, each with
+  # its section's side (`with_side/2`).
   defp all_steps(pipeline) do
-    ReactiveProxy.Pipelines.Sections.keys()
-    |> Enum.flat_map(&ReactiveProxy.Pipelines.Sections.get(pipeline, &1))
-    |> ReactiveProxy.Pipelines.Node.steps_in()
+    Enum.flat_map(ReactiveProxy.Pipelines.Sections.keys(), fn section ->
+      pipeline
+      |> ReactiveProxy.Pipelines.Sections.get(section)
+      |> ReactiveProxy.Pipelines.Node.steps_in()
+      |> Enum.map(&with_side(&1, section))
+    end)
+  end
+
+  # A directional plugin's step (Rewrite, Transform, Map, Script) with its
+  # section's side in `settings.direction`, as its plugin describes it: the
+  # section is the step's phase, so the stored settings carry none.
+  defp with_side(step, section) when is_map(step) do
+    side = ReactiveProxy.Pipelines.Sections.direction(section)
+
+    directional? =
+      case Plugins.fetch(step_plugin_id(step)) do
+        {:ok, plugin} -> Map.get(plugin.__plugin__(), :directional, false) == true
+        :error -> false
+      end
+
+    if side && directional? do
+      Map.put(step, "settings", Map.put_new(step_settings(step), "direction", side))
+    else
+      step
+    end
+  end
+
+  defp with_side(step, _section), do: step
+
+  defp section_of_path(path) do
+    case String.split(path, "/", parts: 2) do
+      [section | _] when section in ["on_request", "on_response", "on_error"] ->
+        String.to_existing_atom(section)
+
+      _ ->
+        :on_request
+    end
   end
 
   # Every node of every section with its path, depth first.
@@ -3971,29 +4015,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
-  defp node_lines(node) do
+  # A node's detail lines, `{label, text}`: a step's (with its section's
+  # side) and its error policy and timeout; a choice's branches; a try's
+  # catches.
+  defp node_lines(node, path) do
     case ReactiveProxy.Pipelines.Node.type(node) do
       :step ->
-        step_lines(node) ++ policy_lines(node)
+        step_lines(with_side(node, section_of_path(path))) ++ policy_lines(node)
 
       :choice ->
         branches = Map.get(node, "branches") || []
-        ["#{length(branches)} branch(es)#{if Map.get(node, "otherwise"), do: " and otherwise", else: ""}"]
+
+        [
+          {"Branches",
+           "#{length(branches)}#{if Map.get(node, "otherwise"), do: ", then Otherwise", else: ""}"}
+        ]
 
       :try ->
-        catches = Map.get(node, "catches") || []
+        node
+        |> Map.get("catches")
+        |> List.wrap()
+        |> Enum.with_index(1)
+        |> Enum.map(fn {handler, index} ->
+          errors =
+            case Map.get(handler, "errors") do
+              [_ | _] = errors -> Enum.join(errors, ", ")
+              _ -> "any error"
+            end
 
-        Enum.map(catches, fn handler ->
-          errors = Map.get(handler, "errors") || ["any error"]
-          "catch #{Enum.join(errors, ", ")} → #{Map.get(handler, "then", "continue")}"
+          {"Catch #{index}", "#{errors} → #{Map.get(handler, "then", "continue")}"}
         end)
     end
   end
 
   defp policy_lines(step) do
     [
-      if(Map.get(step, "on_error") == "continue", do: "On error: continue"),
-      if(is_integer(Map.get(step, "timeout_ms")), do: "Timeout: #{step["timeout_ms"]} ms")
+      if(Map.get(step, "on_error") == "continue", do: {"On failure", "Continue"}),
+      if(is_integer(Map.get(step, "timeout_ms")), do: {"Timeout", "#{step["timeout_ms"]} ms"})
     ]
     |> Enum.reject(&is_nil/1)
   end

@@ -297,14 +297,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
   describe "Map" do
     test "maps the request body before it is forwarded", %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [
-        map_step(%{
-          "fields" => [
-            %{"to" => "order.id", "from" => "OrderId"},
-            %{"to" => "source", "value" => ~s("web")}
-          ]
-        })
-      ])
+      create_pipeline(tenant,
+        on_request: [
+          map_step(%{
+            "fields" => [
+              %{"to" => "order.id", "from" => "OrderId"},
+              %{"to" => "source", "value" => ~s("web")}
+            ]
+          })
+        ]
+      )
 
       {_head, body} = post(tenant, ~s({"OrderId": 17, "Noise": true}))
       assert body == "upstream"
@@ -350,11 +352,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
   describe "Script" do
     test "rewrites the request body before it is forwarded", %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [
-        script_step(:on_request, "local payload = json.decode(body)\n" <>
-            "return json.encode(obj('items', map(payload, function(x) return x * 10 end)))"
-        )
-      ])
+      create_pipeline(tenant,
+        on_request: [
+          script_step(
+            :on_request,
+            "local payload = json.decode(body)\n" <>
+              "return json.encode(obj('items', map(payload, function(x) return x * 10 end)))"
+          )
+        ]
+      )
 
       {_head, body} = post(tenant, "[1, 2, 3]")
       assert body == "upstream"
@@ -366,7 +372,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "rewrites a gzipped response body and compresses it again", %{tenant: tenant} do
-      create_pipeline(tenant, on_response: [script_step(:on_response, ItemMappingFixture.lua_source())])
+      create_pipeline(tenant,
+        on_response: [script_step(:on_response, ItemMappingFixture.lua_source())]
+      )
 
       gzipped = :zlib.gzip(ItemMappingFixture.input(10))
       {head, body} = get(tenant, ok_response(gzipped, "Content-Encoding: gzip\r\n"))
@@ -379,9 +387,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "rewrites a text response as text: new Content-Length, Content-Type kept",
          %{tenant: tenant} do
-      create_pipeline(tenant, on_response: [
-        script_step(:on_response, "return string.upper(body) .. '|' .. content_type")
-      ])
+      create_pipeline(tenant,
+        on_response: [
+          script_step(:on_response, "return string.upper(body) .. '|' .. content_type")
+        ]
+      )
 
       type = "text/plain; charset=utf-8"
       {head, body} = get(tenant, ok_response("hello world", "", type))
@@ -395,11 +405,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "rewrites a form request body as text, with its content type", %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [
-        script_step(:on_request, "if payload ~= nil then return 'payload is defined' end\n" <>
-            "return (string.gsub(body, 'qty=%d+', 'qty=5')) .. '&type=' .. content_type"
-        )
-      ])
+      create_pipeline(tenant,
+        on_request: [
+          script_step(
+            :on_request,
+            "if payload ~= nil then return 'payload is defined' end\n" <>
+              "return (string.gsub(body, 'qty=%d+', 'qty=5')) .. '&type=' .. content_type"
+          )
+        ]
+      )
 
       type = "application/x-www-form-urlencoded"
       {_head, body} = post(tenant, "sku=a&qty=2", ok_response("upstream"), type)
@@ -409,16 +423,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "a second return value replaces the response's Content-Type",
          %{tenant: tenant} do
-      create_pipeline(tenant, on_response: [
-        script_step(:on_response, ~S"""
+      create_pipeline(tenant,
+        on_response: [
+          script_step(:on_response, ~S"""
           local rows = {}
           string.gsub(body, "(%a+),(%d+)", function(name, n)
             rows[#rows + 1] = obj("name", name, "n", n)
           end)
           return json.encode(rows), "application/json"
-          """
-        )
-      ])
+          """)
+        ]
+      )
 
       csv = "a,1\nb,22\n"
 
@@ -445,9 +460,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "a second return value replaces the request's Content-Type before it is forwarded",
          %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [
-        script_step(:on_request, ~s|return json.encode(obj("text", body)), "application/json"|)
-      ])
+      create_pipeline(tenant,
+        on_request: [
+          script_step(:on_request, ~s|return json.encode(obj("text", body)), "application/json"|)
+        ]
+      )
 
       {_head, "upstream"} = post(tenant, "hello", ok_response("upstream"), "text/plain")
 
@@ -466,7 +483,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "a request without a Content-Type gets one", %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [script_step(:on_request, ~s|return body, "text/plain"|)])
+      create_pipeline(tenant,
+        on_request: [script_step(:on_request, ~s|return body, "text/plain"|)]
+      )
 
       raw =
         "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 2\r\n" <>
@@ -528,16 +547,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     # body.
     test "a request script that does not read the body forwards the head before the body",
          %{tenant: tenant} do
-      create_pipeline(tenant, on_request: [
-        %{
-          "plugin" => "script",
-          "settings" => %{
-            "language" => "lua",
-            "source" => ~s|return "web"|,
-            "target" => %{"in" => "request_headers", "name" => "X-Source"}
+      create_pipeline(tenant,
+        on_request: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" => ~s|return "web"|,
+              "target" => %{"in" => "request_headers", "name" => "X-Source"}
+            }
           }
-        }
-      ])
+        ]
+      )
 
       {:ok, upstream_listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, upstream_port} = :inet.port(upstream_listener)

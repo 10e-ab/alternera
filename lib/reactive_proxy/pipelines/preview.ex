@@ -248,6 +248,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     |> update_in([:request, :before], &mask_request(&1, tenant_id, scope))
     |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
     |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope))
+    |> Map.update(:request_stop, nil, &mask_stop(&1, tenant_id, scope))
     |> Map.update!(:response, fn
       nil ->
         nil
@@ -257,7 +258,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
           response
           | before: mask_response(response.before, tenant_id, scope),
             after: mask_response(response.after, tenant_id, scope),
-            outcomes: mask_outcomes(response.outcomes, tenant_id, scope)
+            outcomes: mask_outcomes(response.outcomes, tenant_id, scope),
+            stop: mask_stop(Map.get(response, :stop), tenant_id, scope)
         }
     end)
     |> Map.update!(:bodies, fn bodies ->
@@ -615,6 +617,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
     outcomes
     |> Enum.map(&mask_vars(&1, tenant_id, scope))
     |> Enum.map(fn
+      # A called pipeline's outcomes are masked like the caller's.
+      %{calls: calls} = outcome when is_list(calls) ->
+        %{outcome | calls: mask_outcomes(calls, tenant_id, scope)}
+
+      outcome ->
+        outcome
+    end)
+    |> Enum.map(fn
       %{summary: %{rewrites: rewrites} = summary} = outcome when is_list(rewrites) ->
         %{
           outcome
@@ -630,6 +640,29 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_outcomes(outcomes, _tenant_id, _scope), do: outcomes
+
+  # An answer's headers and body are shown as the exchange's would be.
+  defp mask_stop(%{answer: %{} = answer} = stop, tenant_id, scope) do
+    headers =
+      answer
+      |> Map.get(:headers, [])
+      |> Map.new(fn {name, value} -> {name, value} end)
+      |> DataMasker.shown_headers(tenant_id, scope)
+      |> Enum.to_list()
+
+    answer =
+      case Map.get(answer, :body) do
+        body when is_binary(body) and body != "" ->
+          Map.put(answer, :body, DataMasker.shown_body(body, tenant_id, scope))
+
+        _none ->
+          answer
+      end
+
+    %{stop | answer: Map.put(answer, :headers, headers)}
+  end
+
+  defp mask_stop(stop, _tenant_id, _scope), do: stop
 
   defp mask_vars(%{vars: vars} = outcome, tenant_id, scope),
     do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope)}

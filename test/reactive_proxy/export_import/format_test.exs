@@ -122,8 +122,14 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
             "name" => "p",
             "conditions" => [],
             "steps" => [
-              %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => []}},
-              %{"plugin" => "rewrite", "settings" => %{"direction" => "response", "rewrites" => []}},
+              %{
+                "plugin" => "rewrite",
+                "settings" => %{"direction" => "request", "rewrites" => []}
+              },
+              %{
+                "plugin" => "rewrite",
+                "settings" => %{"direction" => "response", "rewrites" => []}
+              },
               %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 5_000}}
             ]
           }

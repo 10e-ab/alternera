@@ -25,7 +25,6 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
     id: "exch-1"
   }
 
-
   defp pipeline(id, sections, extra \\ %{}) do
     %{id: id, name: id, tenant_id: "t", priority: 100, continue: false}
     |> Map.merge(Runner.prepare(sections, %{tenant_id: "t", pipeline_id: id, pipeline_name: id}))

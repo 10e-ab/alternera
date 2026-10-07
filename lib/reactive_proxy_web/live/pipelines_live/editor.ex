@@ -642,6 +642,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # only then does the step show its Timeout field.
   defp stoppable?(plugin_id, settings, section) do
     with {:ok, plugin} <- Plugins.fetch(plugin_id),
+         true <- Code.ensure_loaded?(plugin),
          true <- function_exported?(plugin, :stoppable?, 1) do
       opts =
         case plugin.init(editor_settings(plugin_id, settings, section)) do
@@ -832,6 +833,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> with_typed(:step_id, submitted(params, "step_id"))
           |> with_typed(:description, submitted(params, "step_description"))
           |> with_typed(:timeout_ms, submitted(params, "step_timeout"))
+          |> with_typed_parts(:errors, submitted(params, "catch_errors"))
 
         stored =
           sections
@@ -1732,6 +1734,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           _not_typed -> node
         end
       end)
+    end)
+  end
+
+  # The catches with `field` set to the values typed into their fields, by
+  # catch key.
+  defp with_typed_parts(sections, field, values) do
+    Enum.reduce(values, sections, fn
+      {key, value}, acc when is_binary(value) ->
+        if EditorTree.part?(acc, key),
+          do: EditorTree.update_part(acc, key, &Map.put(&1, field, value)),
+          else: acc
+
+      _other, acc ->
+        acc
     end)
   end
 

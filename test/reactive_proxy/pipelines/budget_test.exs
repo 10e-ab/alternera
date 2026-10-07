@@ -59,7 +59,6 @@ defmodule ReactiveProxy.Pipelines.BudgetTest do
   defp pipeline(on_request, extra \\ %{}),
     do: Map.merge(%{id: "p", name: "p", tenant_id: "t", on_request: on_request}, extra)
 
-
   test "the budget starts at the deadline and each step's time is subtracted" do
     result =
       Runner.run_request(

@@ -106,7 +106,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
         |> Map.merge(%{
           description: text(normalized, "description"),
           enabled: Step.enabled?(normalized),
-          on_error: if(Map.get(normalized, "on_error") == "continue", do: "continue", else: "fail"),
+          on_error:
+            if(Map.get(normalized, "on_error") == "continue", do: "continue", else: "fail"),
           timeout_ms: timeout_text(Map.get(normalized, "timeout_ms")),
           stored: %{settings: settings, skipped: skipped.(plugin, settings, section)}
         })
@@ -232,7 +233,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   @doc "A new catch: any error, no condition, `continue`."
   @spec new_catch() :: map()
-  def new_catch, do: %{key: new_key("c"), errors: "", conditions: %{}, steps: [], then: "continue"}
+  def new_catch,
+    do: %{key: new_key("c"), errors: "", conditions: %{}, steps: [], then: "continue"}
 
   # A list of stored conditions as the condition editor holds them.
   defp conditions_map(conditions) when is_list(conditions) do
@@ -332,7 +334,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     stored
     |> put_typed("id", Map.get(node, :step_id))
     |> put_typed("description", Map.get(node, :description))
-    |> then(&if(Map.get(node, :enabled, true) == false, do: Map.put(&1, "enabled", false), else: &1))
+    |> then(
+      &if(Map.get(node, :enabled, true) == false, do: Map.put(&1, "enabled", false), else: &1)
+    )
   end
 
   defp put_typed(stored, key, value) do
@@ -409,7 +413,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     nodes
     |> Enum.with_index()
     |> Enum.flat_map(fn {node, index} ->
-      [{node, list_key, index} | Enum.flat_map(child_lists(node), fn {key, list} -> walk_list(list, key) end)]
+      [
+        {node, list_key, index}
+        | Enum.flat_map(child_lists(node), fn {key, list} -> walk_list(list, key) end)
+      ]
     end)
   end
 
@@ -575,7 +582,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   sections}`, or `{:error, reason}` when there is no such node or list, or
   the list lies inside the node itself.
   """
-  @spec move(sections(), String.t(), String.t(), integer()) :: {:ok, sections()} | {:error, String.t()}
+  @spec move(sections(), String.t(), String.t(), integer()) ::
+          {:ok, sections()} | {:error, String.t()}
   def move(sections, key, list_key, index) do
     case find(sections, key) do
       {:ok, node, _from, _at} ->
@@ -637,7 +645,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   and path: `%{key => %{id: id | nil, path: path}}`. `stored` is
   `to_stored/2`'s answer for the same sections.
   """
-  @spec info(sections(), map(), map()) :: %{String.t() => %{id: String.t() | nil, path: String.t()}}
+  @spec info(sections(), map(), map()) :: %{
+          String.t() => %{id: String.t() | nil, path: String.t()}
+        }
   def info(sections, stored, previous) do
     assigned = Step.assign_section_ids(stored, previous || %{})
 

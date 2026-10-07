@@ -400,7 +400,8 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   # the Configuration plugin's licence gate runs where the write runs, and
   # only the proxy under test carries the licence.
   defp create_pipeline(tenant_id, compiled?, attrs) do
-    attrs = Map.merge(%{enabled: true, host_pattern: "*", priority: 10, tenant_id: tenant_id}, attrs)
+    attrs =
+      Map.merge(%{enabled: true, host_pattern: "*", priority: 10, tenant_id: tenant_id}, attrs)
 
     resp =
       json_api(:post, "/tenants/#{tenant_id}/pipelines", %{

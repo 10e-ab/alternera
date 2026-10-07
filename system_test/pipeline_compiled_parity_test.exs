@@ -98,16 +98,18 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   test "1. request header add, modify and remove", %{tenant: tenant, api_key: api_key} do
     ids =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("headers", "/parity-headers", on_request: [
-          rewrite([
-            %{
-              "type" => "headers",
-              "add" => %{"X-Parity-Added" => "added"},
-              "modify" => %{"X-Parity-Modify" => "modified"},
-              "remove" => ["X-Parity-Remove"]
-            }
-          ])
-        ])
+        pipeline("headers", "/parity-headers",
+          on_request: [
+            rewrite([
+              %{
+                "type" => "headers",
+                "add" => %{"X-Parity-Added" => "added"},
+                "modify" => %{"X-Parity-Modify" => "modified"},
+                "remove" => ["X-Parity-Remove"]
+              }
+            ])
+          ]
+        )
       ])
 
     request = fn ->
@@ -133,12 +135,14 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   test "2. path rewrite plus query add and remove", %{tenant: tenant, api_key: api_key} do
     ids =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("path and query", "/parity-path", on_request: [
-          rewrite([
-            %{"type" => "query", "add" => %{"added" => "yes"}, "remove" => ["drop"]},
-            %{"type" => "rewrite", "new_path" => "/parity-path-dest"}
-          ])
-        ])
+        pipeline("path and query", "/parity-path",
+          on_request: [
+            rewrite([
+              %{"type" => "query", "add" => %{"added" => "yes"}, "remove" => ["drop"]},
+              %{"type" => "rewrite", "new_path" => "/parity-path-dest"}
+            ])
+          ]
+        )
       ])
 
     request = fn -> [to: TestServer.url("/parity-path/src?keep=1&drop=2")] end
@@ -167,11 +171,13 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
 
     ids =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("host", "/parity-host", on_request: [
-          rewrite([
-            %{"type" => "rewrite_host", "target_host" => "localhost:#{ts_port}"}
-          ])
-        ])
+        pipeline("host", "/parity-host",
+          on_request: [
+            rewrite([
+              %{"type" => "rewrite_host", "target_host" => "localhost:#{ts_port}"}
+            ])
+          ]
+        )
       ])
 
     request = fn -> [to: "http://localhost:#{dead_port}/parity-host?x=1"] end
@@ -193,9 +199,11 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
 
     ids =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("url", "/parity-url", on_request: [
-          rewrite([%{"type" => "rewrite_url", "target_url" => target}])
-        ])
+        pipeline("url", "/parity-url",
+          on_request: [
+            rewrite([%{"type" => "rewrite_url", "target_url" => target}])
+          ]
+        )
       ])
 
     request = fn -> [to: TestServer.url("/parity-url/old?page=2")] end
@@ -217,15 +225,17 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   test "5. response header set and remove", %{tenant: tenant, api_key: api_key} do
     ids =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("response headers", "/parity-resp-headers", on_response: [
-          rewrite([
-            %{
-              "type" => "headers",
-              "set" => %{"X-Parity-Resp" => "set"},
-              "remove" => ["X-Server-Internal"]
-            }
-          ])
-        ])
+        pipeline("response headers", "/parity-resp-headers",
+          on_response: [
+            rewrite([
+              %{
+                "type" => "headers",
+                "set" => %{"X-Parity-Resp" => "set"},
+                "remove" => ["X-Server-Internal"]
+              }
+            ])
+          ]
+        )
       ])
 
     responder = fn conn ->
@@ -389,9 +399,11 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   } do
     [pid] =
       create_pipelines!(tenant.id, api_key, [
-        pipeline("no match", "/parity-nomatch-never", on_request: [
-          rewrite([%{"type" => "headers", "add" => %{"X-Parity-Nomatch" => "applied"}}])
-        ])
+        pipeline("no match", "/parity-nomatch-never",
+          on_request: [
+            rewrite([%{"type" => "headers", "add" => %{"X-Parity-Nomatch" => "applied"}}])
+          ]
+        )
       ])
 
     request = fn -> [to: TestServer.url("/parity-nomatch")] end
