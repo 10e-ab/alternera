@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Pipelines.BindScriptBodyGlobalsMigrationTest do
   (`priv/repo/migrations/20261007120000_bind_script_body_globals.exs`),
   in the pipelines and in their versions, and takes it off on `down`.
   """
+  # async: false — the migration's statements update every row of
+  # `pipelines` and `pipelines_versions`, not only this test's.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
