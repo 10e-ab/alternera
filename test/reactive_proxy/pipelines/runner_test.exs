@@ -351,7 +351,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
       refute Runner.needs_phase?(pipelines, :response_body)
     end
 
-    test "run_body/3 runs the asking steps in pipeline then step order" do
+    test "run_body/4 runs the asking steps in pipeline then step order" do
       steps =
         Runner.prepare([
           %{
@@ -364,7 +364,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
           }
         ])
 
-      assert {"x!!", [[%{outcome: :applied}, %{outcome: :applied}]]} =
+      assert {"x!!", [[%{outcome: :applied}, %{outcome: :applied}]], nil} =
                Runner.run_body([pipeline(steps)], :request_body, "x")
     end
   end

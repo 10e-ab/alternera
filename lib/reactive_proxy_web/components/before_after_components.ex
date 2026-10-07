@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   @moduledoc """
   A request or response before and after pipelines: a value that changed
-  (`line_diff/1`), a header table with what happened to each header
+  (`line_diff/1`), a header list with what happened to each header
   (`header_diff/1`) and a body as the staleness review's line diff with the
   full bodies behind a toggle (`body_change/1`, `body_pane/1`).
 
@@ -30,8 +30,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.Testing.ResponseDiffer
   alias ReactiveProxyWeb.Components.DiffComponents
+  alias ReactiveProxyWeb.Components.HttpExchangeComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.JsonFormatter
+  alias ReactiveProxyWeb.XmlFormatter
 
   # How much of a body is shown; the rest is cut with a note.
   @body_display_max 16_384
@@ -76,14 +78,23 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   end
 
   @doc """
-  A header table. Either `old` and `new` (every header of either side,
-  `header_rows/2`) or ready `rows` (`%{name, status, old, new}`, status
-  `:same`, `:added`, `:removed`, `:changed` or `:set`; a nil `old` on a
-  changed or removed row is a value that was not recorded). With
-  `only_changed`, unchanged headers are counted instead of listed.
-  `changed` names the headers whose values differ before masking
+  A header list with what happened to each header, in the expanded
+  exchange's key/value box (`ReactiveDetailsView.details_kv_list/1`'s
+  look: bordered, scrolling past `max-h-48`, one line per value of a
+  repeated header, and its copy button). Either `old` and `new` (every
+  header of either side, `header_rows/2`) or ready `rows` (`%{name,
+  status, old, new}`, status `:same`, `:added`, `:removed`, `:changed` or
+  `:set`; a nil `old` on a changed or removed row is a value that was not
+  recorded). With `only_changed`, unchanged headers are counted instead of
+  listed. `changed` names the headers whose values differ before masking
   (`ReactiveProxy.DataMasker.changed_keys/2`), so one masked on both sides
   still reads as changed.
+
+  A header that is not `:same` gets a coloured stripe and its status as a
+  badge; the value it had before is struck through. The copy button
+  copies the headers after the change, as shown (masked), one
+  `name: value` line per value: the lines that carry `data-kv-key`, which
+  a removed header and a struck value do not.
   """
   attr :id, :string, required: true
   attr :old, :map, default: nil
@@ -92,6 +103,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   attr :rows, :list, default: nil
   attr :only_changed, :boolean, default: false
   attr :label, :string, default: "Headers"
+
+  attr :region_label, :string,
+    default: nil,
+    doc: "The scroll region's accessible name, when several lists share one label."
 
   def header_diff(assigns) do
     rows = assigns.rows || header_rows(assigns.old, assigns.new, assigns.changed)
@@ -103,49 +118,78 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
     assigns =
       assigns
-      |> assign(:shown, shown)
+      |> assign(:shown, Enum.map(shown, &with_lines/1))
       |> assign(:same_count, length(same))
       |> assign(:empty?, rows == [])
 
     ~H"""
-    <div id={@id} class="text-xs">
-      <span class="text-gray-500 dark:text-gray-400">{@label}</span>
+    <div id={@id} class="text-xs" data-kv-list data-copy-pair-sep=": " data-copy-line-sep="\n">
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
+        <ReactiveDetailsView.copy_button
+          :if={Enum.any?(@shown, &(&1.new_lines != []))}
+          id={"copy-all-#{@id}"}
+          copy_kv={true}
+          title={
+            if @only_changed,
+              do: "Copy the changed #{String.downcase(@label)} to clipboard",
+              else: "Copy all #{String.downcase(@label)} after the change to clipboard"
+          }
+        />
+      </div>
       <p :if={@empty?} class="text-gray-500 dark:text-gray-300">None</p>
-      <table :if={@shown != []} class="mt-1 w-full table-fixed">
-        <tbody>
-          <tr
+      <div
+        :if={@shown != []}
+        tabindex="0"
+        role="region"
+        aria-label={@region_label || @label}
+        class="mt-1 min-w-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto overflow-x-auto max-h-48"
+      >
+        <div class="space-y-1">
+          <div
             :for={row <- @shown}
             data-header={row.name}
             data-status={row.status}
-            class={header_row_class(row.status)}
+            class={["flex items-start gap-2", header_row_class(row.status)]}
           >
-            <td class="w-1/3 px-2 py-0.5 align-top font-mono break-all">{row.name}</td>
-            <td class="py-0.5 align-top font-mono break-all">
-              <%= case row.status do %>
-                <% :changed -> %>
-                  <div :if={row.old} class="line-through text-red-700 dark:text-red-400">
-                    {row.old}
-                  </div>
-                  <div class="text-green-700 dark:text-green-400">{row.new}</div>
-                <% :removed -> %>
-                  <span :if={row.old} class="line-through">{row.old}</span>
-                <% status when status in [:added, :set] -> %>
-                  {row.new}
-                <% :same -> %>
-                  {row.old}
-              <% end %>
-            </td>
-            <td class="w-20 py-0.5 pr-1 align-top text-right">
-              <span
-                :if={row.status != :same}
-                class={["px-1.5 py-0.5 rounded text-[11px]", status_badge_class(row.status)]}
-              >
-                {row.status}
-              </span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            <div class="flex-1 min-w-0 space-y-0.5">
+              <%!-- The value before: struck through, not copied (no data-kv-key). --%>
+              <div :for={value <- row.old_lines} class="flex items-start gap-2">
+                <span class="font-medium text-gray-700 dark:text-gray-300 mr-2 break-all">
+                  {row.name}:
+                </span>
+                <span class="break-all flex-1 min-w-0 line-through text-red-700 dark:text-red-400">
+                  {value}
+                </span>
+              </div>
+              <%!-- Tight against their tags, as in details_kv_list/1: CopyContent
+                   rebuilds the clipboard text from these nodes' textContent. --%>
+              <div :for={value <- row.new_lines} class="flex items-start gap-2">
+                <span
+                  class="font-medium text-gray-700 dark:text-gray-300 mr-2 break-all"
+                  data-kv-key
+                  phx-no-format
+                >{row.name}</span>
+                <span
+                  data-kv-value
+                  phx-no-format
+                  class={[
+                    "break-all flex-1 min-w-0",
+                    new_value_class(row.status),
+                    HttpExchangeComponents.masked_value_class(value)
+                  ]}
+                >{value}</span>
+              </div>
+            </div>
+            <span
+              :if={row.status != :same}
+              class={["shrink-0 px-1.5 py-0.5 rounded text-[11px]", status_badge_class(row.status)]}
+            >
+              {row.status}
+            </span>
+          </div>
+        </div>
+      </div>
       <p
         :if={@only_changed and @shown == [] and not @empty?}
         id={"#{@id}-unchanged"}
@@ -161,6 +205,25 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       </p>
     </div>
     """
+  end
+
+  # The lines a row shows: the value before (struck through) for a changed
+  # or removed header, the value after (copied) for the rest, one line per
+  # value of a repeated header. A removed header whose value was not
+  # recorded still shows its name.
+  defp with_lines(row) do
+    old_values = Map.get(row, :old_values) || List.wrap(row.old)
+    new_values = Map.get(row, :new_values) || List.wrap(row.new)
+
+    {old_lines, new_lines} =
+      case row.status do
+        :changed -> {old_values, new_values}
+        :removed -> {if(old_values == [], do: [""], else: old_values), []}
+        :same -> {[], old_values}
+        _added_or_set -> {[], new_values}
+      end
+
+    Map.merge(row, %{old_lines: old_lines, new_lines: new_lines})
   end
 
   @doc """
@@ -199,7 +262,9 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
         name: to_string(name),
         status: status,
         old: fetched(old),
-        new: fetched(new)
+        new: fetched(new),
+        old_values: fetched_values(old),
+        new_values: fetched_values(new)
       }
     end)
   end
@@ -207,18 +272,25 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   defp fetched({:ok, value}), do: format_value(value)
   defp fetched(:error), do: nil
 
+  # A repeated header's values, one per line, as the expanded exchange lists them.
+  defp fetched_values({:ok, values}) when is_list(values), do: Enum.map(values, &format_value/1)
+  defp fetched_values({:ok, value}), do: [format_value(value)]
+  defp fetched_values(:error), do: []
+
   # Neutral rows with a coloured stripe, as in the staleness review: a
-  # tinted row background read as brown in dark mode.
+  # tinted row background read as brown in dark mode. The negative margin
+  # puts the stripe on the box's edge and keeps the text in line with the
+  # unchanged rows.
   defp header_row_class(status) when status in [:added, :set],
-    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-green-500"
+    do: "-ml-3 pl-2 border-l-4 border-green-500"
 
-  defp header_row_class(:removed),
-    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-red-500"
+  defp header_row_class(:removed), do: "-ml-3 pl-2 border-l-4 border-red-500"
+  defp header_row_class(:changed), do: "-ml-3 pl-2 border-l-4 border-amber-500"
+  defp header_row_class(:same), do: nil
 
-  defp header_row_class(:changed),
-    do: "bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border-l-4 border-amber-500"
-
-  defp header_row_class(:same), do: "text-gray-700 dark:text-gray-300"
+  # The value after: green when it replaced another, the list's grey else.
+  defp new_value_class(:changed), do: "text-green-700 dark:text-green-400"
+  defp new_value_class(_status), do: "text-gray-600 dark:text-gray-300"
 
   defp status_badge_class(status) when status in [:added, :set],
     do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
@@ -376,8 +448,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       if text_body?(body.before) and text_body?(body.after),
         do: Map.get(body, :content_type)
 
-    body.before
-    |> ResponseDiffer.diff_bodies(body.after, content_type)
+    {before, after_body, content_type} = comparable(body.before, body.after, content_type)
+
+    before
+    |> ResponseDiffer.diff_bodies(after_body, content_type)
     |> String.split("\n")
     |> Enum.map_reduce(false, fn line, cut? ->
       if String.length(line) > max,
@@ -386,6 +460,26 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     end)
     |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
   end
+
+  # XML on both sides is diffed as the panes show it, pretty-printed one
+  # element per line (`XmlFormatter`, which drops comments and keeps each
+  # side's own declaration, so adding or dropping one shows): a raw line diff of an indented body against the
+  # compact XML a script writes marks every line changed. Anything else, or
+  # XML that does not parse, is diffed as it is.
+  defp comparable(before, after_body, content_type) do
+    with true <- xml?(content_type, before) and xml?(content_type, after_body),
+         {:ok, pretty_before} <- XmlFormatter.prettify_xml(before),
+         {:ok, pretty_after} <- XmlFormatter.prettify_xml(after_body) do
+      {pretty_before, pretty_after, "text/plain"}
+    else
+      _not_xml -> {before, after_body, content_type}
+    end
+  end
+
+  defp xml?(content_type, body) when is_binary(body),
+    do: XmlFormatter.xml_content?(content_type || "", body)
+
+  defp xml?(_content_type, _body), do: false
 
   defp body_display_max, do: @body_display_max
 

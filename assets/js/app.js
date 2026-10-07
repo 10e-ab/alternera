@@ -35,6 +35,9 @@ import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
+import LuaEditor from "./hooks/lua_editor";
+import EditorColumns from "./hooks/editor_columns";
+import RememberCollapse from "./hooks/remember_collapse";
 import DocsHash from "./hooks/docs_hash";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
@@ -1335,10 +1338,16 @@ const CopyContent = {
         // Direct text provided
         textContent = this.el.dataset.copyText;
       } else if (this.el.dataset.copySelector) {
-        // Find element by selector and copy its content
+        // Find element by selector and copy its content. A form field
+        // (a textarea the user edits) copies its current value: its
+        // textContent is only the text it was first rendered with.
         const targetElement = document.querySelector(this.el.dataset.copySelector);
         if (targetElement) {
-          textContent = targetElement.textContent || targetElement.innerText;
+          textContent =
+            targetElement instanceof HTMLTextAreaElement ||
+            targetElement instanceof HTMLInputElement
+              ? targetElement.value
+              : targetElement.textContent || targetElement.innerText;
         } else {
           console.error('Element not found:', this.el.dataset.copySelector);
           return;
@@ -2252,6 +2261,9 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PrettifyJson: PrettifyJson,
     TimelineChart: TimelineChart,
     MermaidDiagram: MermaidDiagram,
+    LuaEditor: LuaEditor,
+    EditorColumns: EditorColumns,
+    RememberCollapse: RememberCollapse,
     DocsHash: DocsHash,
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,

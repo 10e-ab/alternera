@@ -10,7 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   list (framing headers already gone) and its whole body, after the
   serve-time re-compression. The header phase runs first
   (`ResponsePipelineTransforms.apply_recorded/2`), then the body phase
-  (`BodyRewrite.rewrite/5`) under the gates an upstream response passes:
+  (`BodyRewrite.rewrite/6`) under the gates an upstream response passes:
   the tenant's `body_transformations_enabled`, a body to rewrite (not a
   `HEAD`, a `204` or a `304`, not empty), not a `206`, not an event
   stream, and the tenant's `body_inspect_max_bytes`. A compressed body is
@@ -19,7 +19,9 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   The pipeline meta comes back with what the recorder writes for an
   upstream exchange: the steps' outcomes on each pipeline execution, the
   headers before the steps in `original_response` when a step changed
-  them, and the rewritten body, decoded, in `rewritten_bodies`. The codec
+  them (a body step that set the content type included: the headers come
+  back with it, `BodyRewrite.put_content_type/2`), and the rewritten body,
+  decoded, in `rewritten_bodies`. The codec
   records the mock's own body as the response body, the way it records the
   upstream's.
   """
@@ -48,13 +50,9 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
       when is_binary(body) do
     {new_headers, outcomes} = ResponsePipelineTransforms.apply_recorded(headers, applied)
 
-    pipeline_meta =
-      pipeline_meta
-      |> update_pipelines(&StepOutcomes.record(&1, :response, outcomes))
-      |> put_original_response(headers, new_headers)
-
-    {pipeline_meta, body} = rewrite_body(pipeline_meta, new_headers, body, opts)
-    {pipeline_meta, new_headers, body}
+    pipeline_meta = update_pipelines(pipeline_meta, &StepOutcomes.record(&1, :response, outcomes))
+    {pipeline_meta, final_headers, body} = rewrite_body(pipeline_meta, new_headers, body, opts)
+    {put_original_response(pipeline_meta, headers, final_headers), final_headers, body}
   end
 
   def apply(pipeline_meta, headers, body, _opts), do: {pipeline_meta, headers, body}
@@ -62,12 +60,12 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   defp rewrite_body(pipeline_meta, headers, body, opts) do
     case BodyRewrite.pipelines_for(pipeline_meta.applied_pipelines, :response) do
       [] ->
-        {pipeline_meta, body}
+        {pipeline_meta, headers, body}
 
       pipelines ->
         case skip_reason(headers, body, opts) do
           nil -> run_rewrite(pipeline_meta, pipelines, headers, body, opts)
-          reason -> {record_outcome(pipeline_meta, {:skipped, reason}), body}
+          reason -> {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
         end
     end
   end
@@ -95,22 +93,20 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
   defp run_rewrite(pipeline_meta, pipelines, headers, body, opts) do
     encoding = header_value(headers, "content-encoding")
+    content_type = header_value(headers, "content-type")
+    cap = Keyword.fetch!(opts, :cap)
 
-    case BodyRewrite.rewrite(body, encoding, Keyword.fetch!(opts, :cap), pipelines, :response) do
-      {:ok, new_body, rewritten, outcomes} ->
+    case BodyRewrite.rewrite(body, encoding, cap, pipelines, :response, content_type) do
+      {:ok, new_body, rewritten, outcomes, new_type} ->
         pipeline_meta =
           pipeline_meta
           |> record_outcome({:applied, outcomes})
-          |> BodyRewrite.put_rewritten(
-            :response,
-            rewritten,
-            header_value(headers, "content-type")
-          )
+          |> BodyRewrite.put_rewritten(:response, rewritten, new_type || content_type)
 
-        {pipeline_meta, new_body}
+        {pipeline_meta, BodyRewrite.put_content_type(headers, new_type), new_body}
 
       {:unchanged, outcomes} ->
-        {record_outcome(pipeline_meta, {:unchanged, outcomes}), body}
+        {record_outcome(pipeline_meta, {:unchanged, outcomes}), headers, body}
 
       {:skip, reason} ->
         Logger.info(
@@ -118,7 +114,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
             "transformation skipped: #{reason}"
         )
 
-        {record_outcome(pipeline_meta, {:skipped, reason}), body}
+        {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
     end
   end
 

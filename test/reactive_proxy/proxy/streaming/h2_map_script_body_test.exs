@@ -20,7 +20,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
 
   # Records the body it got and answers with the JSON the test put in the
   # request's `x-answer` header, or with the item-mapping fixture of as many
-  # items as `x-fixture` says (too large for a header).
+  # items as `x-fixture` says (too large for a header), as
+  # `application/json` or as the type `x-type` names.
   defmodule JsonPlug do
     @behaviour Plug
 
@@ -32,6 +33,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
       {:ok, body, conn} = Plug.Conn.read_body(conn, length: 5_000_000)
       send(Keyword.fetch!(opts, :parent), {:upstream_body, body})
 
+      send(
+        Keyword.fetch!(opts, :parent),
+        {:upstream_content_type, Plug.Conn.get_req_header(conn, "content-type")}
+      )
+
       answer =
         case {Plug.Conn.get_req_header(conn, "x-answer"),
               Plug.Conn.get_req_header(conn, "x-fixture")} do
@@ -40,8 +46,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
           {[], []} -> ~s({"ok":true})
         end
 
+      type =
+        case Plug.Conn.get_req_header(conn, "x-type") do
+          [type] -> type
+          [] -> "application/json"
+        end
+
       conn
-      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.put_resp_header("content-type", type)
       |> Plug.Conn.send_resp(200, answer)
     end
   end
@@ -88,6 +100,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     }
 
   defp post(ctx, body, answer, opts \\ []) do
+    {response_body, _headers} = post_with_headers(ctx, body, answer, opts)
+    response_body
+  end
+
+  # `opts`: `:auth_info` for the connection, `:headers` to add to the
+  # request (a header already there is replaced).
+  defp post_with_headers(ctx, body, answer, opts) do
+    {extra, opts} = Keyword.pop(opts, :headers, [])
     conn = connect(ctx.tenant.id, opts)
 
     answer_header =
@@ -96,12 +116,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
         json -> {"x-answer", Base.encode64(json)}
       end
 
-    headers = post_headers(ctx.authority, "/orders") ++ [answer_header]
+    names = Enum.map(extra, &elem(&1, 0))
+
+    headers =
+      Enum.reject(post_headers(ctx.authority, "/orders"), &(elem(&1, 0) in names)) ++
+        extra ++ [answer_header]
+
     conn = send_request(conn, 1, headers, body)
-    {_conn, status, response_body, _headers} = read_response(conn, 1)
+    {_conn, status, response_body, response_headers} = read_response(conn, 1)
     assert status == "200"
-    response_body
+    {response_body, response_headers}
   end
+
+  defp header(headers, name), do: Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
 
   defp upstream_body do
     assert_receive {:upstream_body, body}, 3_000
@@ -112,15 +139,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     result =
       TrafficRepo.query(
         """
-        SELECT request_text_body, response_text_body, rewritten_bodies
+        SELECT request_text_body, response_text_body, rewritten_bodies, request_headers,
+               original_request, response_headers, original_response
         FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
         """,
         [Ecto.UUID.dump!(tenant_id)]
       )
 
     case result do
-      {:ok, %{rows: [[request_body, response_body, rewritten]]}} when not is_nil(rewritten) ->
-        %{request: request_body, response: response_body, rewritten: rewritten}
+      {:ok,
+       %{
+         rows: [
+           [
+             request_body,
+             response_body,
+             rewritten,
+             request_headers,
+             original_request,
+             response_headers,
+             original_response
+           ]
+         ]
+       }}
+      when not is_nil(rewritten) ->
+        %{
+          request: request_body,
+          response: response_body,
+          rewritten: rewritten,
+          request_headers: request_headers,
+          original_request: original_request,
+          response_headers: response_headers,
+          original_response: original_response
+        }
 
       _ when attempts > 0 ->
         Process.sleep(20)
@@ -134,7 +184,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
   test "Map on the request, Script on the response, both recorded", ctx do
     create_pipeline(ctx.tenant, [
       map_step("request", %{"fields" => [%{"to" => "id", "from" => "Order.Id"}]}),
-      script_step("response", "return obj('status', payload.state, 'echo', payload.id)")
+      script_step(
+        "response",
+        "local payload = json.decode(body)\n" <>
+          "return json.encode(obj('status', payload.state, 'echo', payload.id))"
+      )
     ])
 
     # Recording on: the client's default turns it off for the codec tests.
@@ -155,11 +209,87 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
 
   test "Script on the request", ctx do
     create_pipeline(ctx.tenant, [
-      script_step("request", "payload.added = arr() return payload")
+      script_step(
+        "request",
+        "local payload = json.decode(body) payload.added = arr() return json.encode(payload)"
+      )
     ])
 
     assert post(ctx, ~s({"z": 1, "a": {}}), ~s({"ok":true})) == ~s({"ok":true})
     assert upstream_body() == ~s({"z":1,"a":{},"added":[]})
+  end
+
+  test "Script on a text request body: the bytes it returns, its content type", ctx do
+    create_pipeline(ctx.tenant, [
+      script_step("request", "return string.upper(body) .. '|' .. content_type")
+    ])
+
+    post(ctx, "hello", ~s({"ok":true}), headers: [{"content-type", "text/plain"}])
+    assert upstream_body() == "HELLO|text/plain"
+  end
+
+  test "Script on a text response: new content-length, content-type kept", ctx do
+    create_pipeline(ctx.tenant, [
+      script_step(
+        "response",
+        "if payload then return 'payload is defined' end return body .. '!'"
+      )
+    ])
+
+    {body, headers} =
+      post_with_headers(ctx, "{}", "plain text",
+        headers: [{"x-type", "text/plain; charset=utf-8"}]
+      )
+
+    assert body == "plain text!"
+    assert header(headers, "content-type") == "text/plain; charset=utf-8"
+    assert header(headers, "content-length") == "#{byte_size(body)}"
+  end
+
+  defp content_type_of(headers) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == "content-type", do: v
+    end)
+  end
+
+  test "a Script's second value replaces the request's content-type upstream", ctx do
+    create_pipeline(ctx.tenant, [
+      script_step("request", ~s|return json.encode(obj("text", body)), "application/json"|)
+    ])
+
+    post(ctx, "hello", ~s({"ok":true}),
+      headers: [{"content-type", "text/plain"}],
+      auth_info: %{}
+    )
+
+    assert upstream_body() == ~s({"text":"hello"})
+    assert_receive {:upstream_content_type, ["application/json"]}, 3_000
+
+    recorded = await_recorded_exchange(ctx.tenant.id)
+    assert content_type_of(recorded.request_headers) == "application/json"
+    assert %{"headers" => original} = recorded.original_request
+    assert content_type_of(original) == "text/plain"
+  end
+
+  test "a Script's second value replaces the response's content-type", ctx do
+    create_pipeline(ctx.tenant, [
+      script_step("response", ~s|return string.upper(body), "text/x-shout"|)
+    ])
+
+    {body, headers} =
+      post_with_headers(ctx, "{}", "quiet", headers: [{"x-type", "text/plain"}], auth_info: %{})
+
+    assert body == "QUIET"
+    assert content_type_of(headers) == "text/x-shout"
+    assert Enum.count(headers, fn {k, _v} -> k == "content-type" end) == 1
+    assert content_type_of(headers) != nil
+    assert List.keyfind(headers, "content-length", 0) == {"content-length", "5"}
+
+    recorded = await_recorded_exchange(ctx.tenant.id)
+    assert content_type_of(recorded.response_headers) == "text/x-shout"
+    assert %{"headers" => original} = recorded.original_response
+    assert content_type_of(original) == "text/plain"
+    assert %{"response" => %{"content_type" => "text/x-shout"}} = recorded.rewritten
   end
 
   test "Map on the response: the item mapping", ctx do

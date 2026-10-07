@@ -16,17 +16,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   (`PipelinesLive.Editor.request_step_input/1`) to put the starter script
   of the step's input in the source: a script that returns the body this
   step gets (the exchange's body on its side as the earlier steps leave
-  it) unchanged, built from its key names (`Plugins.Script.Starter`). It
-  asks first (`data-confirm`) when the source is neither empty nor that
-  starter. When the input is not JSON the pipeline editor sends back a
-  `generate_note`, shown under the button until the source or the
-  direction changes. The pipeline editor also swaps the starter on a
+  it) unchanged: for JSON one that decodes it, rebuilds it from its key
+  names and encodes it again, and `return body` otherwise
+  (`Plugins.Script.Starter`). It asks first (`data-confirm`)
+  when the source is neither empty nor that starter. When there is no
+  input body the pipeline editor sends back a `generate_note`, shown under
+  the button until the source or the direction changes.
+
+  The help above the controls (collapsed under a **Help** toggle,
+  `Editor.disclosure/1`, its state remembered per browser) names the two globals (`body`,
+  `content_type`), what the script must return (and the second value that
+  sets the content type), and the JSON helpers. The pipeline editor also swaps the starter on a
   direction change while the source is still unedited.
+
+  The source is edited in a code editor (the `LuaEditor` hook,
+  `assets/js/hooks/lua_editor.js`, CodeMirror in the separate
+  `lua_editor.js` bundle): Lua colouring, completion of the globals, the
+  helper tables and the step input's JSON fields (`data-fields`, the
+  `json_paths` of the step's side: key names and array positions, never
+  values), and a marker on the line the check or the save names
+  (`data-error-line`, `data-error-message`). The textarea stays the form's
+  field; the editor hides it and writes every edit into it, so the
+  `change` event, its debounce and the copy button read it as before.
+  A source the pipeline editor replaces reaches the editor as the
+  `"lua_editor:set"` event. Without JavaScript, or until the bundle has
+  loaded, the textarea is shown and used as it is.
 
   Assigns from the pipeline editor: `id`, `index` (every DOM id and input
   name here starts with `pipeline-step-<index>`), `settings`, `errors`,
-  `tenant_id`, `read_only`, `step_input?`, `starter` (the source last
-  generated for the step, or nil) and `notify` (it ignores the others the
+  `tenant_id`, `read_only`, `step_input?`, `json_paths`, `starter` (the
+  source last generated for the step, or nil) and `notify` (it ignores the others the
   pipeline editor passes every step editor). The new settings go to the pipeline
   editor with `PipelinesLive.Editor.notify_step_settings_changed/2` as
   `%{"direction" => …, "language" => "lua", "source" => …}`. A read-only
@@ -56,10 +75,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign_new(:starter, fn -> nil end)
       |> assign_new(:generate_note, fn -> nil end)
       |> assign_new(:check, fn -> nil end)
+      |> assign_new(:json_paths, fn -> %{} end)
       |> then(&if(replaced?, do: assign(&1, check: nil, generate_note: nil), else: &1))
       |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
 
-    {:ok, socket}
+    # The code editor over the textarea takes a replaced source from this
+    # event, whatever it holds (see assets/js/hooks/lua_editor.js).
+    if replaced? do
+      {:ok,
+       push_event(socket, "lua_editor:set", %{
+         id: "#{socket.assigns.prefix}-source",
+         source: source_of(socket.assigns.settings)
+       })}
+    else
+      {:ok, socket}
+    end
   end
 
   @impl true
@@ -176,6 +206,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   defp source_of(settings), do: settings(settings)["source"]
 
+  # The JSON paths of the step's side of the preview exchange (`$.a.0.b`,
+  # key names and array positions, never values), for the code editor's
+  # field completions after `input.`; nil without any.
+  defp fields_json(json_paths, direction) do
+    case Map.get(json_paths || %{}, String.to_existing_atom(direction), []) do
+      [] -> nil
+      paths -> Jason.encode!(paths)
+    end
+  end
+
+  # The line and message the code editor marks: the first message naming a
+  # line (`line 3: syntax error before: end`), from the save's refusal when
+  # there is one, else from the check of the source as typed. Luerl counts
+  # lines from the script's first line, as the editor does.
+  defp error_marker(check, errors) do
+    messages = if errors != [], do: errors, else: check || []
+
+    Enum.find_value(messages, {nil, nil}, fn message ->
+      case Regex.run(~r/line (\d+): (.*)/s, to_string(message)) do
+        [_all, line, text] -> {line, text}
+        nil -> nil
+      end
+    end)
+  end
+
   # Generating over a source that is neither empty nor the starter itself
   # asks first.
   defp generate_confirm(source, starter) do
@@ -189,19 +244,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   def render(assigns) do
     settings = settings(assigns.settings)
 
+    {error_line, error_message} = error_marker(assigns.check, assigns.errors)
+
     assigns =
       assign(assigns,
         direction: settings["direction"],
         source: settings["source"],
         input_class: @input_class,
-        max_kib: div(Script.Settings.max_source_bytes(), 1024)
+        max_kib: div(Script.Settings.max_source_bytes(), 1024),
+        fields_json: fields_json(assigns.json_paths, settings["direction"]),
+        error_line: error_line,
+        error_message: error_message
       )
 
     ~H"""
     <div id={@id} data-step-editor="script" class="space-y-4">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        The body, decoded from JSON, is the global <code class="font-mono">payload</code>; what the script returns becomes the new body. Returning nothing leaves the body as it is.
-      </p>
+      <Editor.disclosure
+        id={"#{@prefix}-help-section"}
+        label="Help"
+        remember="pipelineEditor.help.script"
+      >
+        <div id={"#{@prefix}-help"} class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
+          <p>
+            The script gets <code class="font-mono">body</code>
+            (the body as a string) and <code class="font-mono">content_type</code>
+            (its Content-Type, or nil). It returns the new body as a string, or nothing to leave the body unchanged; any other result fails the step.
+          </p>
+          <p>
+            For JSON, decode with <code class="font-mono">json.decode(body)</code>
+            and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
+          </p>
+          <p>
+            For XML, <code class="font-mono">xml.decode(body)</code>
+            gives an element tree (<code class="font-mono">name</code>, <code class="font-mono">attrs</code>, <code class="font-mono">children</code>) and
+            <code class="font-mono">xml.encode(tree)</code>
+            writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
+            <code class="font-mono">xml.element</code>
+            and <code class="font-mono">xml.totable</code>
+            (for JSON) work on it.
+          </p>
+        </div>
+      </Editor.disclosure>
 
       <div class="flex flex-wrap items-center gap-3">
         <select
@@ -240,18 +323,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       </p>
 
       <div>
-        <label
-          for={"#{@prefix}-source"}
-          class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Source (at most {@max_kib} KiB)
-        </label>
+        <div class="flex items-center justify-between mb-1">
+          <label
+            id={"#{@prefix}-source-label"}
+            for={"#{@prefix}-source"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Source (at most {@max_kib} KiB)
+          </label>
+          <%!-- Copies the source as it stands in the field, typed but not
+                yet sent included (`CopyContent` reads a field's value). --%>
+          <button
+            type="button"
+            id={"#{@prefix}-source-copy"}
+            phx-hook="CopyContent"
+            data-copy-selector={"##{@prefix}-source"}
+            title="Copy the script"
+            aria-label="Copy the script"
+            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+          >
+            <.icon name="hero-clipboard-document" class="w-4 h-4" />
+          </button>
+        </div>
+        <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
+              and hides the textarea, which stays the form's field: the hook
+              writes every edit into it. Its data-* attributes reach the
+              editor on each patch; data-fields carries JSON key paths only. --%>
+        <div id={"#{@prefix}-source-cm"} phx-update="ignore" data-lua-editor></div>
         <textarea
           id={"#{@prefix}-source"}
           name={"#{@prefix}-source"}
           phx-change="change"
           phx-debounce="500"
           phx-target={@myself}
+          phx-hook="LuaEditor"
+          data-editor-parent={"#{@prefix}-source-cm"}
+          data-editor-src={~p"/assets/js/lua_editor.js"}
+          data-labelled-by={"#{@prefix}-source-label"}
+          data-read-only={to_string(@read_only)}
+          data-fields={@fields_json}
+          data-error-line={@error_line}
+          data-error-message={@error_message}
           rows="12"
           spellcheck="false"
           autocomplete="off"

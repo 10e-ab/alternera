@@ -333,6 +333,109 @@ never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
 
+[[web-lua-editor]]
+==== The Script step's code editor
+
+The Lua source of a Script step
+(`PipelinesLive.Plugins.ScriptEditor`) is edited in CodeMirror 6, which
+lives in a third esbuild entry, `assets/js/lua_editor.js` (the
+`:lua_editor` profile, one classic script at
+`priv/static/assets/js/lua_editor.js`, about 120 KB gzipped), so `app.js`
+does not carry it. The `LuaEditor` hook in `app.js`
+(`assets/js/hooks/lua_editor.js`) sits on the source `<textarea>` and,
+on its first mount in a page, appends a `<script>` with the URL from
+`data-editor-src` (a `~p` static path, so a deploy gets the digested
+name); the CSP's `script-src 'self'` lets a same-origin script in
+without a nonce. The bundle publishes `window.ReactiveProxyLuaEditor`,
+and the hook then draws the editor into the sibling element named by
+`data-editor-parent`, which is `phx-update="ignore"` so patches leave
+CodeMirror's DOM alone, and hides the textarea (`hidden`, kept out of
+patches with `ignoreAttributes`). Until the script has loaded, or if it
+fails, the textarea is shown and works as before.
+
+The textarea stays the form's field. Each change the user makes in the
+editor is written into `textarea.value` and an `input` event is
+dispatched on it, so its `phx-change` and 500 ms `phx-debounce`, form
+recovery and the `CopyContent` button all read the textarea as before.
+The other way, a source the server replaces (the starter from "Generate
+from step input" or the swap on a direction change) arrives as the
+`"lua_editor:set"` event that `ScriptEditor.update/2` pushes whenever
+the settings' source differs from the component's own, and always
+replaces the editor's text. Because the hook is on the patched textarea,
+its `updated/0` runs on every patch: it re-reads `data-read-only`
+(an `EditorState.readOnly` compartment), `data-fields` and
+`data-error-line`/`data-error-message`; when the patched value differs
+from the editor's text it takes it only while the editor is not focused
+and has no edit the server has not yet echoed, and otherwise writes the
+editor's text back. LiveView does not patch the value of a focused
+field, but the hidden textarea is never the focused one, so without that
+rule a render of an older debounced value would undo what was typed
+since. Text brought in from the textarea is annotated so the editor's
+update listener does not send it back.
+
+Completion (`assets/js/lua_editor/completions.js`, plain functions with
+no CodeMirror import) offers the globals the sandboxed Luerl state has
+(`Script.Lua.removed_globals/0` gone), the members of `json`, `xml`,
+`string`, `table`, `math` and `utf8` after their dot, a few snippets,
+and after `input.` the field names of the step's side of the preview
+exchange: `data-fields` is the `json_paths` the pipeline editor already
+computes (`Pipelines.JsonPaths`, key names and array positions, never
+values), every array position folded into one `[n]` child. It is the
+exchange's body as recorded, not the step input after the earlier
+steps. Nothing is offered inside a string or a comment (the Lua stream
+mode names those tokens `string` and `comment`). The error marker is the
+first message of the save's refusal, or else of the check as typed, that
+names a line (`line 3: ...`); Luerl counts lines from the chunk's first
+line, which is the editor's line 1. The theme follows `data-theme` on
+`<html>` live through a `MutationObserver`.
+
+[[web-editor-columns]]
+==== The pipeline editor's collapsible columns
+
+The pipeline editor's columns (Details, the settings and conditions;
+Pipeline, the steps; and Preview, always there and holding an empty state
+without an exchange to preview against) collapse to a strip on the client alone. The
+`EditorColumns` hook (`assets/js/hooks/editor_columns.js`) on
+`#pipeline-editor` writes the collapsed set into its `data-collapsed`
+attribute and keeps that attribute out of patches with
+`ignoreAttributes`, since the editor re-renders on every change to the
+form; the set is stored in `localStorage` under
+`pipelineEditor.collapsedColumns`. What it applies never collapses every
+column (Pipeline stays open then). The rest is the editor's colocated
+CSS (`ReactiveProxyWeb.ColocatedCSS`): per breakpoint it shows the
+collapse control or the strip, sets the content to `display: none` and
+rewrites the two grids' `grid-template-columns`, only where the column
+sits beside another one; stacked, everything shows. Hidden content stays
+in the DOM, so a collapsed column's fields are still submitted and its
+hooks keep their state; the hook fires a window `resize` after each
+toggle, which a CodeMirror editor shown again measures itself on. The
+controls are `role="button"` spans, not buttons: the Details and
+Pipeline columns are inside the fieldset a read-only member gets `disabled`,
+which would disable a button. The modal is `size="full"` whatever
+shows, so collapsing a column widens the others and the modal never
+shrinks. The editor heading is `sticky top-0` in the modal body, and
+each column's header row (`column_header_class/0`, `data-editor-header`)
+and each strip is `sticky top-12` under it; from xl, where the form and
+the preview scroll on their own, the colocated style sets them to
+`top: 0` of their own column, so a strip stays in view however far the
+column beside it is scrolled.
+
+The preview's sections (Match, Request, Directives, Request steps,
+Response) are `ReactiveDetailsView.details_subsection/1` in its
+client-side mode with `remember`: the title's `JS.toggle` commands are
+sticky across the patches every editor change brings, and the
+`RememberCollapse` hook (`assets/js/hooks/remember_collapse.js`) stores
+the state (`open` or `closed`) under `pipelinePreview.<section>` in
+`localStorage` and replays the toggle on mount when it differs. The same
+hook remembers a step editor's help (`pipelineEditor.help.script`), which
+sits under a **Help** toggle, `PipelinesLive.Editor.disclosure/1`, the
+component the step card's Id & description toggle uses too. Header lists in the preview and in the
+Pipeline Executions modal's Changes view are
+`BeforeAfterComponents.header_diff/1`, drawn as the expanded exchange's
+key/value box: its copy button (`CopyContent` with `data-copy-kv`)
+copies the rows that carry `data-kv-key`, the values after the change
+as shown (masked); the struck-through values before carry none.
+
 [[web-new-deploys]]
 === New deploys
 

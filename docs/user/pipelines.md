@@ -13,7 +13,7 @@ the upstream's response on the way back. Each step is run by a
 **plugin**: **Rewrite** changes the head of the request or of the
 response (headers, and on the request path, query, host and protocol),
 **Transform** changes the body of the request or of the response,
-**Script** runs a Lua script on a JSON body, and **Configuration** replaces three tenant
+**Script** runs a Lua script on the body, and **Configuration** replaces three tenant
 settings for the matched requests. A pipeline never answers a request itself — for that, use a
 [mock](mocks.md#mock-responses). Pipelines are evaluated before mock and
 spy matching, but matching uses the address the client asked for: a
@@ -69,7 +69,7 @@ requests and changes nothing.
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
-| Script        | `script`        | Runs a Lua script on a JSON body and sends on what it returns | none |
+| Script        | `script`        | Runs a Lua script on the body as a string, JSON or any other, and sends on the string it returns | none |
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
 
 A plugin checks its settings on every save, in the editor, over the
@@ -385,14 +385,16 @@ are masked like any recorded body.
 
 ## The Script plugin
 
-A **Script** step hands a JSON body to a script in Lua and sends on what
-the script returns. It is for what Transform's actions cannot express:
-renaming and projecting fields, conditions, computed values, filtering,
-reshaping by data.
+A **Script** step hands the body of the request or of the response to a
+script in Lua as a string, and sends on the string the script returns.
+It is for what Transform's actions cannot express: renaming and
+projecting fields, conditions, computed values, filtering, reshaping by
+data, and edits to a body that is not JSON at all (XML, text, a form,
+CSV).
 
 ```json
 {"plugin": "script", "settings": {"direction": "response", "language": "lua",
-  "source": "return map(payload.resultSet1, function(item)\n  return obj(\"code\", item.CompanyCode, \"price\", item.ItemListPrice)\nend)"}}
+  "source": "return string.upper(body)"}}
 ```
 
 `language` is `lua`, the only language today. The source is a Lua 5.3
@@ -401,9 +403,130 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
-The decoded body is the global `payload`; the chunk's return value,
-written as JSON, is the new body. A script that returns nothing (or
-`nil`) leaves the body as it was.
+A short summary of the globals and helpers sits under **Help** above the
+controls, closed until you open it; your browser remembers whether you
+left it open. The source is edited in a code editor with line numbers and Lua
+colouring; the line a syntax error names is marked in it. **Ctrl-Space**
+lists completions: the globals and helpers below, the members of `json`,
+`xml`, `string`, `table`, `math` and `utf8` after their dot, a few
+snippets (`pairs` and `ipairs` loops, `if`, `function`, `local input =
+json.decode(body)`), and, when the pipeline has an exchange to
+[preview](#previewing-against-the-recorded-exchange) against, the field
+names of that exchange's JSON body on the step's side after `input.`
+(key names only, as recorded, before any step). The list also opens by
+itself after such a dot. **Enter** or **Tab** takes the highlighted
+completion. Otherwise **Tab** indents; to move the focus out of the
+editor with the keyboard, press **Esc** and then **Tab**.
+
+A script is string in, string out. It gets two globals:
+
+| Global | What it holds |
+|--------|---------------|
+| `body` | The body as a Lua string: its bytes as they are, whatever the content type (Lua strings hold any bytes) |
+| `content_type` | The `Content-Type` header of the request or response, such as `text/csv; charset=utf-8`, or `nil` without one; after an earlier body step that set one, that one. Assigning to it changes nothing: return a second value instead |
+
+The body is the one the proxy holds for body steps: decompressed when it
+came compressed, and within the tenant's `body_inspect_max_bytes` (a
+larger body is not handed to the step at all). The proxy never decodes
+it for the script; a script that works on JSON decodes it itself.
+
+What the chunk returns is the new body:
+
+| Returned | Result |
+|----------|--------|
+| a string | the new body, byte for byte: nothing is quoted or encoded |
+| a string and a second string | the new body, and the message's new `Content-Type` |
+| nothing, or `nil` | the body as it was |
+| anything else (a table, a number, a boolean, `json.null`, a function) | the step fails: `script must return a string (use json.encode(...) for JSON) or nil; got a table`. The body goes on as it was |
+
+`return body` sends the body on unchanged. The proxy writes a new
+`Content-Length` for the new body, and compresses it again when the body
+came compressed. Without a second value the `Content-Type` header stays
+what it was, so a script that turns one format into another names the
+new one:
+
+```
+return json.encode(rows), "application/json"
+```
+
+The header is replaced where it stands, its name written as it was
+(`Content-Type`, `content-type`), and added when the message had none.
+The value must be one header value: not empty, at most 256 bytes, no
+line break, tab or other control character, no leading or trailing
+space. Anything else fails the step, as does a second value that is not
+a string or `nil`, or a content type returned with a `nil` body
+(`a content type needs a body string`); the message then goes on with
+its body and its `Content-Type` as they were. When several body steps
+set one, the last one wins, and each later step's `content_type` is the
+one set before it. On the request side the head is held until the body
+steps have run on every path, so the upstream always gets the new
+header. The exchange records the head as it was sent, with the
+`Content-Type` before the steps kept as the original, so
+[**Changes on this exchange**](#step-outcomes) shows it as a changed
+header; as with a [Rewrite](#the-rewrite-and-transform-plugins) step
+that sets the header, the recorded body is still the one that came in.
+
+A plain-text body made upper case:
+
+```
+return string.upper(body)
+```
+
+A form field changed in place (`string.gsub` returns the new string and
+a count; the parentheses keep the string only):
+
+```
+return (string.gsub(body, "qty=%d+", "qty=5"))
+```
+
+The second column of a CSV body doubled, line by line:
+
+```
+return (string.gsub(body, "([^,\n]*),(%d+)", function(name, n)
+  return name .. "," .. string.format("%d", tonumber(n) * 2)
+end))
+```
+
+A CSV body of `name,count` lines turned into JSON, with its new type
+(`tonumber` gives a float here, which JSON would write as `1.0`;
+`math.tointeger` makes it `1`):
+
+```
+local rows = {}
+string.gsub(body, "([^,\n]+),(%d+)", function(name, count)
+  rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
+end)
+return json.encode(rows), "application/json"
+```
+
+### JSON in a script
+
+`json.decode(body)` turns a JSON body into Lua values, and
+`json.encode(value)` turns them back into the string to return. A
+weather response reduced to the temperature series, renamed:
+
+```
+local payload = json.decode(body)
+local hourly = payload.hourly or {}
+
+return json.encode(obj(
+  "latitude", payload.latitude,
+  "longitude", payload.longitude,
+  "times", hourly.time,
+  "temperatures", hourly["temperature_2m"]
+))
+```
+
+A body that is not JSON makes `json.decode` raise an error, which skips
+the step; test `content_type`, or call `json.decode` under `pcall`, when
+a step sees both kinds:
+
+```
+local ok, payload = pcall(json.decode, body)
+if not ok then return body end
+payload.seen = true
+return json.encode(payload)
+```
 
 | JSON | Lua |
 |------|-----|
@@ -414,10 +537,10 @@ written as JSON, is the new body. A script that returns nothing (or
 
 Reading a field that is not there gives `nil`, so `if item.discount then`
 works. `json.null` is a table, and so true in a condition: test for it
-with `item.x == json.null`. A JSON object keeps its key order through the
-script; keys the script adds come after the original ones. A table a
-script builds itself is an array when its keys are exactly 1..n and an
-object otherwise, and an empty one is an object.
+with `item.x == json.null`. An object `json.decode` builds keeps its key
+order through `json.encode`; keys the script adds come after the
+original ones. A table a script builds itself is an array when its keys
+are exactly 1..n and an object otherwise, and an empty one is an object.
 
 Plain Lua table constructors lose key order and drop keys whose value is
 `nil`. That is right for Lua and wrong for an API mapping, so the script
@@ -429,69 +552,258 @@ gets helpers:
 | `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `json.null` | JSON null |
-| `json.decode(s)`, `json.encode(v)` | For string fields that themselves hold JSON |
+| `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
 
 A mapping that turns each element of the `resultSet1` array into an
 object of three renamed fields, and makes that array the body:
 
 ```
-return map(payload.resultSet1, function(item)
+local payload = json.decode(body)
+
+return json.encode(map(payload.resultSet1, function(item)
   return obj(
     "company_code", item.CompanyCode,
     "item_number", item.ItemNumber,
     "list_price", item.ItemListPrice)
-end)
+end))
 ```
 
+### XML in a script
+
+`xml.decode(body)` parses an XML body into an element tree, and
+`xml.encode(tree)` writes one back as the string to return. An element
+is a table of three fields:
+
+| Field | Holds |
+|-------|-------|
+| `name` | The element's name as written, prefix included: `"order"`, `"soap:Envelope"` |
+| `attrs` | The attributes, name to value, in the document's order (like `obj`) |
+| `children` | The child elements and the text between them, in document order; text is a string |
+
+```
+<order id="7"><item sku="a">2</item>
+</order>
+```
+
+decodes to an `order` element whose `attrs` are `id = "7"` and whose
+`children` are the `item` element and the string `"\n"`. Whitespace
+between elements is text like any other, kept so the document comes back
+as it was. Namespaces are not resolved: `xmlns` and `xmlns:x` are
+attributes like the others. `xml.decode` answers the root element; the
+XML declaration is not part of the tree.
+
+| Helper | Purpose |
+|--------|---------|
+| `xml.decode(s)` | An XML string to its root element |
+| `xml.encode(node)`, `xml.encode(node, {declaration = true})` | An element to an XML string; with `declaration`, it starts with `<?xml version="1.0" encoding="UTF-8"?>` and a line break |
+| `xml.element(name, attrs, children)` | A new element; `attrs` is an `obj(...)` or `nil`, `children` a table or `nil` |
+| `xml.find(node, "a/b")` | The first element at that path of child names below `node`, or `nil`; `*` matches any name |
+| `xml.findall(node, "a/*")` | All the elements at that path, as an array |
+| `xml.text(node)` | The element's text, its descendants' included, concatenated |
+| `xml.attr(node, name)` | The attribute's value, or `nil` |
+| `xml.totable(node)`, `xml.totable(node, {arrays = {"item"}})` | The element as a table for `json.encode` (below) |
+
+The elements `xml.find` and `xml.findall` return are part of the tree:
+change one and `xml.encode` writes the change. An order's `id` changed,
+its total replaced, and an element added:
+
+```
+local input = xml.decode(body)
+input.attrs.id = "8"
+local total = xml.find(input, "total")
+total.children = { "6" }
+table.insert(input.children, xml.element("note", obj("lang", "en"), { "thanks" }))
+return xml.encode(input)
+```
+
+An attribute set to `nil` or `json.null` is left out, and numbers are
+written as text. In `children`, a `nil` or an empty string is left out,
+and an array, such as the one `map` returns, is spliced in where it
+stands, so `{ title, map(rows, fn) }` writes the title and then each row. A plain table works as an element too
+(`{ name = "a", children = { "x" } }`), but its attributes come out in
+Lua's order; use `obj` to choose it.
+
+`xml.totable` turns an element into a table `json.encode` writes, so an
+XML response can be served as JSON:
+
+```
+local input = xml.decode(body)
+return json.encode(xml.totable(input)), "application/json"
+```
+
+The rules, applied to every element:
+
+- The result is `{ [root name] = value }`.
+- An element with no attributes and no child elements is its text
+  (`""` when empty): `<total>5</total>` is `"total": "5"`.
+- Any other element is an object: each attribute as `"@name"`, then
+  `"#text"` with its text when that is not only whitespace, then each
+  child element's name with its value, names in the order they first
+  appear.
+- A name that appears once is one value; a name that appears more than
+  once is an array. So one `<item>` gives an object where two give an
+  array; list the names that must always be arrays in `arrays`
+  (`xml.totable(input, {arrays = {"item"}})`).
+- Mixed content, text with elements between it, puts all its text in
+  `"#text"` and loses where the elements stood.
+
+```
+<order id="7"><item sku="a">2</item><item sku="b">3</item><total>5</total></order>
+```
+
+becomes
+
+```
+{"order":{"@id":"7","item":[{"@sku":"a","#text":"2"},{"@sku":"b","#text":"3"}],"total":"5"}}
+```
+
+`xml.encode(xml.decode(body))` gives the body back byte for byte when
+it is written the way `xml.encode` writes, and otherwise normalises it:
+
+- The XML declaration is gone; `{declaration = true}` writes the
+  standard one.
+- Comments and processing instructions are dropped.
+- A CDATA section becomes escaped text: `<![CDATA[<b>]]>` is written
+  `&lt;b&gt;`.
+- An empty element is written `<a/>`, `<a></a>` included; attributes are
+  double-quoted; spaces inside tags are dropped.
+- Text escapes `&`, `<` and `>`, so `x > y` is written `x &gt; y`;
+  attribute values escape `&`, `<`, `>`, `"`, tab and line breaks
+  (`&#9;`, `&#10;`). Character references (`&#65;`) are written as the
+  character.
+- XML turns a line break in an attribute value into a space and
+  `\r\n` in text into a line feed, before the script sees either.
+- Namespace declarations come first among an element's attributes.
+- Whitespace before and after the root element is dropped.
+- Whatever the document's encoding, the strings, and so the output, are
+  UTF-8.
+
+`xml.decode` refuses a document with a `DOCTYPE`: no DTD is read, no
+entity is declared or expanded, and nothing is fetched, so a document
+that names a file or a URL, or expands an entity a billion times, is a
+Lua error rather than a risk. So is a document that is not well-formed
+(the error names its line, never its content), one with content after
+the root element, and one nested deeper than 256 elements. As with
+`json.decode`, a step that sees other bodies too can call it under
+`pcall`. `xml.encode` raises an error for a name that is not an XML name
+and for text with characters XML cannot hold.
+
+### Limits and failures
+
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
-`loadfile`, `loadstring`, `dofile`, `print`, `debug`, `collectgarbage`
-and `string.dump`: it sees the body and nothing else, not the headers,
-the method, the path or the status. Each call starts from the prepared
-script, so a global one request sets is gone in the next. A call has
-limits:
+`loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
+`collectgarbage` and `string.dump`: it sees the body and its content type and nothing
+else, not the other headers, the method, the path or the status, and
+the content type is the only header it can change. Each
+call starts from the prepared script, so a global one request sets is
+gone in the next. A call has limits:
 
 - **Time**: one second. A script still running then is stopped.
 - **Memory**: sixteen machine words per byte of the body, at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
-  `json.encode`) that would build a string larger than a quarter of that
-  stops with an error before it starts.
+  `json.encode`, `xml.encode`) that would build a string larger than a quarter of that
+  stops with an error before it starts, and so does a returned string
+  that large. The body itself counts once against the limit, and the
+  string limit is at least 32 times the body, so `body` and a result
+  several times its size always fit.
 
-A script stopped by a limit, a runtime error (reported with its line,
-`error: line 3: …`), or a body that is not JSON leaves the body as it
-was; the [execution](#step-outcomes) records the reason (`timeout`,
-`memory_limit`, `not_json`, `no_result`, or the error) and the proxy's
-log names the tenant, the pipeline and the step, never the body. A
-result that cannot be written as JSON, such as a function, makes the
-step fail. When it ran, the step records its run time (`time_us`).
+A script stopped by a limit, or by a runtime error (reported with its
+line, `error: line 3: …`), leaves the body as it was; the
+[execution](#step-outcomes) records the reason (`timeout`,
+`memory_limit`, `no_result`, or the error) and the proxy's log names the
+tenant, the pipeline and the step, never the body. A result that is not
+a string or `nil` makes the step fail, with the message above. When it
+ran, the step records its run time (`time_us`).
+
+### Starter scripts
 
 When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
 against, a new Script step starts with a script generated from its
-input instead of `return payload`. The input is the body the step will
+input instead of `return body`. The input is the body the step will
 get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
-and neither does the script, so there is no input to build from). The
-script has an `obj(...)` per object, keys in the input's order, and a
-`map(...)` per array of objects, so that as written it returns its input
-unchanged and every field is there to rename, drop or compute. Only key
-names go into it, never values. A key that is not a Lua name is read
-with brackets (`payload["temperature 2m"]`), and each nested object is
-read once into a `local` with `or {}`, so a body without it gives nulls
-rather than an error. When the input is not JSON the step starts with
-`return payload`.
+and neither does the script, so there is no input to build from). For a
+JSON object or array the script decodes the body into `local input`,
+builds `local output` with an `obj(...)` per object, keys in the input's
+order, and a `map(...)` per array of objects, and returns it through
+`json.encode` with the incoming `content_type`, so that as written it
+returns its input unchanged and every field is there to rename, drop or
+compute. Only key names go into it, never values. A key that is not a
+Lua name is read with brackets (`input["temperature 2m"]`), and each
+nested object is read once into a `local` with `or {}`, so a body
+without it gives nulls rather than an error.
+
+For an XML input the script decodes it with `xml.decode` and rebuilds
+the document's structure with `xml.element`, element names and
+attribute names only, never text or values, and returns
+`xml.encode(output)` with the incoming `content_type`:
+
+```
+<order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
+```
+
+gives
+
+```
+local input = xml.decode(body)
+local customer = xml.find(input, "customer")
+
+local output = xml.element("order", obj("id", xml.attr(input, "id")), {
+  customer and xml.element("customer", nil, { xml.text(customer) }),
+  map(xml.findall(input, "item"), function(item)
+    return xml.element("item", obj("sku", xml.attr(item, "sku")), { xml.text(item) })
+  end)
+})
+
+return xml.encode(output), content_type
+```
+
+- Attributes are `obj(...)` of `xml.attr` reads, in the document's
+  order, namespace declarations included.
+- An element with text gets `{ xml.text(element) }`; an empty one no
+  children.
+- A child element that appears once is read into a `local` and written
+  as `customer and xml.element(...)`, so a body without it leaves it out
+  rather than raising an error.
+- Same-named elements side by side are a `map` over
+  `xml.findall`, covering every attribute and child any of them has. The
+  array `map` returns is spliced into the children where it stands, and
+  a `nil` child is left out.
+- An element whose children cannot be rebuilt in their order, text among
+  its elements, or a name repeated apart (`<a/><b/><a/>`), copies them as
+  they are (`p.children`), with a comment saying why.
+- `{declaration = true}` is passed when the input starts with an XML
+  declaration.
+
+As written, the script returns the input as `xml.encode` writes it (see
+[the normalisations](#xml-in-a-script)), with the whitespace between the
+elements it rebuilds dropped: indentation goes, text inside an element
+stays, and an element whose children are copied keeps its whitespace.
+Elements one `map` rebuilds share one attribute list, so their
+attributes come in the order first seen. A document whose script would
+be over the 64 KiB a step takes gets `local output = input` instead,
+which returns the tree as it is. An input that is not XML, or has a
+`DOCTYPE`, gets `return body`. For any other input (text, a form,
+bytes that are not text, JSON with no object in it) the script is
+`return body`, which sends it on as it is, and so it is when there is
+no input body at all.
 
 **Generate from step input**, beside the language, builds that script
 again from the step's input as the steps before it are now; it asks
 first when the source holds something else, and says why under the
-button when there is no JSON input. Switching **Request body** and
+button when there is no input body (none recorded, empty, over the cap,
+or body transformations off). Switching **Request body** and
 **Response body** swaps the generated script for the other side's (or
-`return payload`, when that input is not JSON) as long as you have not
+`return body`, when that side has no body) as long as you have not
 edited it; an edited source stays.
 
-A Script step costs about twice what decoding and writing the JSON
-costs, most of it moving the data into Lua and back, so prefer a
-Transform step where its actions are enough.
+On a JSON body a Script step that decodes and encodes it costs about
+twice what decoding and writing the JSON costs, most of it moving the
+data into Lua and back, so prefer a Transform step where its actions
+are enough. A script that works on `body` as a string pays for no
+decoding.
 
 ## The Configuration plugin [pro]
 
@@ -689,6 +1001,17 @@ Exchange** (see [below](#linking-an-exchange)), **Name**
 ignored, the bin removes a label) and **Match Conditions**, added from
 **Add condition...**. On the right: **Steps**.
 
+Where the columns sit side by side (**Details**, the fields above;
+**Pipeline**, the steps; and **Preview**, the
+[preview](#previewing-against-the-recorded-exchange)), the double chevron
+in a column's header collapses it to a narrow strip with its name, giving
+the others its room; clicking the strip opens it again. The last open
+column cannot be collapsed. A collapsed column's fields are still saved,
+and your browser remembers which columns you collapsed. On a narrow
+screen, where the columns stack, all of them show. The editor's heading
+and each column's header row (with **Add step...** and **Preview
+against:**) stay in view while the content under them scrolls.
+
 ### Starting from a recorded exchange
 
 **Create Pipeline** in an exchange's **Actions** menu, on the
@@ -781,9 +1104,9 @@ every row of the list.
 
 ### Previewing against the recorded exchange
 
-A pipeline with a linked exchange or a match in the last hour opens the
-editor with **Preview against the recorded exchange** beside the form
-(below it on a narrow screen), with **View Exchange** and **Refresh**.
+A pipeline with a linked exchange or a match in the last hour shows
+**Preview against the recorded exchange** in the editor's **Preview**
+column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
@@ -797,7 +1120,10 @@ the ones there are:
   recorded execution in the last hour; hovering shows the time in full.
 
 It starts on the linked exchange when there is one, else on the last
-match; a pipeline with neither has no preview. Your choice is kept in
+match. With neither, the **Preview** column says so: link an exchange in
+**Details**, or send a request the pipeline matches, and a match from
+the last hour is used automatically (a new pipeline asks you to link an
+exchange). Your choice is kept in
 the page address (`preview=source` or `preview=last`), so a reload keeps
 it. The last match is looked up once, when the editor opens, and kept
 while you edit, so the preview does not move to a newer match under you;
@@ -824,12 +1150,19 @@ last match: the pipeline you are editing already changed that exchange,
 and the preview shows its effect once, not twice. An exchange recorded before
 this was kept starts from the request as forwarded.
 
+**Match**, **Request**, **Directives**, **Request steps** and
+**Response** each open and close from their title, and your browser
+remembers which you closed. The headers are listed as on an exchange,
+one line per value, in a box that scrolls; the copy button beside them
+copies the headers after the steps, as shown.
+
 - **Match**: whether the pipeline matches, and the host pattern and each
   condition with a tick or a cross, so a pipeline that does not match
   shows which condition fails. Body conditions see the recorded request
   body.
 - **Request**: the method, URL and headers before and after the steps,
-  each header marked added, removed or changed. The steps run even when
+  each header that is not unchanged marked added, removed, changed or set
+  with a coloured edge, its value before struck through. The steps run even when
   the pipeline does not match, so their effect shows while you write it.
 - **Directives**: what Configuration steps would set, such as a timeout.
 - **Request steps**: each step's outcome, as on an
@@ -865,7 +1198,7 @@ appends a step with empty settings: a Rewrite step on the request, a
 Transform or Script step on the response when the pipeline was made
 from an exchange without a request body and on the request otherwise,
 and a Script step with a script that returns the body as it is
-([generated from its input](#the-script-plugin) when that is JSON). Each step is headed with its position, its [step id](#step-ids)
+([generated from its input](#the-script-plugin) when it has one). Each step is headed with its position, its [step id](#step-ids)
 and its plugin name (**1. transform-1 · Transform**), followed
 for a Rewrite, Transform or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up

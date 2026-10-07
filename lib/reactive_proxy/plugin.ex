@@ -50,7 +50,18 @@ defmodule ReactiveProxy.Plugin do
   plugin that works on either side runs on the one its settings pick. The
   default `requirements/1` names `:request` when the plugin exports
   `request/3`, and nothing otherwise. Body phases get the decoded body, and
-  only when the forwarder could hold it within the tenant's caps.
+  only when the forwarder could hold it within the tenant's caps. Their
+  context also carries `content_type`: the `Content-Type` header value of
+  the message the body belongs to, or nil (as an earlier body step left
+  it). A body phase changes no other header, but it may set that one: it
+  returns `{:ok, body, summary, %{content_type: value}}`, and the
+  forwarder sends the message with `Content-Type: value` in place of the
+  one it had (the header's name keeps its case; without one, it is
+  added). The runner checks the value (`check_content_type/1`): one that
+  is not a valid single header value fails the step and leaves the body
+  as it was. Of several steps, the last one to set it wins, and each
+  later step's context sees it. `%{}` or a nil `content_type` changes
+  nothing.
 
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
   catches around each call, so a plugin may raise, throw or exit; the
@@ -81,11 +92,12 @@ defmodule ReactiveProxy.Plugin do
   @type phase :: :request | :response | :request_body | :response_body
 
   @type context :: %{
-          tenant_id: String.t() | nil,
-          pipeline_id: String.t() | nil,
-          pipeline_name: String.t() | nil,
-          step: non_neg_integer(),
-          phase: phase()
+          required(:tenant_id) => String.t() | nil,
+          required(:pipeline_id) => String.t() | nil,
+          required(:pipeline_name) => String.t() | nil,
+          required(:step) => non_neg_integer(),
+          required(:phase) => phase(),
+          optional(:content_type) => String.t() | nil
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
@@ -98,7 +110,13 @@ defmodule ReactiveProxy.Plugin do
   @type extras :: %{optional(:directives) => directives(), optional(:summary) => map()}
 
   @type head_result :: {:cont, map()} | {:cont, map(), extras()}
-  @type body_result :: {:ok, binary(), map()} | {:skip, atom() | String.t()}
+  @typedoc "What a body phase may change besides the body."
+  @type body_extras :: %{optional(:content_type) => String.t() | nil}
+
+  @type body_result ::
+          {:ok, binary(), map()}
+          | {:ok, binary(), map(), body_extras()}
+          | {:skip, atom() | String.t()}
 
   @type metadata :: %{
           id: String.t(),
@@ -188,6 +206,37 @@ defmodule ReactiveProxy.Plugin do
       end
     end
   end
+
+  @max_content_type_bytes 256
+
+  @doc """
+  Checks a `Content-Type` value a body phase sets: a non-empty string of
+  at most #{@max_content_type_bytes} bytes, one header value, so no CR, LF,
+  NUL or other control character (a tab included), and no leading or
+  trailing space. `:ok`, or `{:error, reason}` naming what is wrong (never
+  the value: it is the plugin's output).
+  """
+  @spec check_content_type(term()) :: :ok | {:error, String.t()}
+  def check_content_type(value) when is_binary(value) do
+    cond do
+      value == "" ->
+        {:error, "the content type is empty"}
+
+      byte_size(value) > @max_content_type_bytes ->
+        {:error, "the content type is #{byte_size(value)} bytes, over #{@max_content_type_bytes}"}
+
+      String.match?(value, ~r/[\x00-\x1F\x7F]/) ->
+        {:error, "the content type holds a control character (CR, LF, NUL or another)"}
+
+      String.trim(value, " ") != value ->
+        {:error, "the content type starts or ends with a space"}
+
+      true ->
+        :ok
+    end
+  end
+
+  def check_content_type(_value), do: {:error, "the content type is not a string"}
 
   @doc """
   `load/1`'s default: the result of `init/1` with nothing skipped. The

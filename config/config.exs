@@ -721,6 +721,14 @@ config :esbuild,
       ~w(js/docs.js --bundle --format=esm --splitting --target=es2022 --outdir=../priv/static/assets/js/docs),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
+  # The Script step's Lua editor (CodeMirror 6, ~120 KB gzipped) as its own
+  # script, so app.js does not carry it: the LuaEditor hook injects
+  # lua_editor.js the first time a Script step's editor mounts.
+  lua_editor: [
+    args: ~w(js/lua_editor.js --bundle --target=es2022 --outdir=../priv/static/assets/js),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
 
 # Configure tailwind (the version is required)

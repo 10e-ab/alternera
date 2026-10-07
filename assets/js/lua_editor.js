@@ -1,0 +1,270 @@
+// Separate esbuild entry (profile :lua_editor): the CodeMirror 6 editor
+// for the Script step's Lua source. CodeMirror is ~120 KB gzipped, so it
+// is not bundled into app.js; the LuaEditor hook (hooks/lua_editor.js)
+// injects this script the first time a Script step's editor mounts. It
+// publishes `window.ReactiveProxyLuaEditor.create` for the hook.
+//
+// The editor is a view of the hook's textarea, which stays the source of
+// truth for the form: see hooks/lua_editor.js for the sync model.
+import { EditorState, Compartment, Annotation } from "@codemirror/state";
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  drawSelection,
+} from "@codemirror/view";
+import {
+  StreamLanguage,
+  syntaxHighlighting,
+  HighlightStyle,
+  indentOnInput,
+  bracketMatching,
+  syntaxTree,
+} from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+  acceptCompletion,
+  snippetCompletion,
+} from "@codemirror/autocomplete";
+import { setDiagnostics, lintGutter } from "@codemirror/lint";
+import { tags } from "@lezer/highlight";
+import { lua } from "@codemirror/legacy-modes/mode/lua";
+import { luaCompletions, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
+
+// Marks a transaction that brings the textarea's value in, so the update
+// listener does not send it back to the server.
+const remote = Annotation.define();
+
+const light = HighlightStyle.define([
+  { tag: tags.keyword, color: "#7c3aed" },
+  { tag: tags.comment, color: "#6b7280", fontStyle: "italic" },
+  { tag: tags.string, color: "#047857" },
+  { tag: tags.number, color: "#b45309" },
+  { tag: tags.standard(tags.variableName), color: "#1d4ed8" },
+]);
+
+const dark = HighlightStyle.define([
+  { tag: tags.keyword, color: "#c4b5fd" },
+  { tag: tags.comment, color: "#9ca3af", fontStyle: "italic" },
+  { tag: tags.string, color: "#6ee7b7" },
+  { tag: tags.number, color: "#fcd34d" },
+  { tag: tags.standard(tags.variableName), color: "#93c5fd" },
+]);
+
+// The app's input look (border, rounded, gray-700 in dark), xs monospace,
+// at least ~12 rows and at most ~30 before it scrolls.
+const base = EditorView.theme({
+  "&": {
+    fontSize: "0.75rem",
+    border: "1px solid var(--lua-editor-border)",
+    borderRadius: "0.25rem",
+    backgroundColor: "var(--lua-editor-bg)",
+    color: "var(--lua-editor-fg)",
+  },
+  "&.cm-focused": { outline: "2px solid #3b82f6", outlineOffset: "0" },
+  ".cm-scroller": {
+    fontFamily:
+      'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+    lineHeight: "1.25rem",
+    minHeight: "15.5rem",
+    maxHeight: "38rem",
+    overflow: "auto",
+  },
+  ".cm-content": { caretColor: "var(--lua-editor-fg)" },
+  ".cm-gutters": {
+    backgroundColor: "var(--lua-editor-gutter-bg)",
+    color: "var(--lua-editor-gutter-fg)",
+    borderRight: "1px solid var(--lua-editor-border)",
+  },
+});
+
+const lightChrome = EditorView.theme(
+  {
+    "&": {
+      "--lua-editor-bg": "#ffffff",
+      "--lua-editor-fg": "#111827",
+      "--lua-editor-border": "#d1d5db",
+      "--lua-editor-gutter-bg": "#f9fafb",
+      "--lua-editor-gutter-fg": "#6b7280",
+    },
+    // Translucent: the selection is drawn BEHIND the text
+    // (.cm-selectionLayer), so an opaque current-line background would hide
+    // a selection on that line.
+    ".cm-activeLine": { backgroundColor: "rgba(229, 231, 235, 0.45)" },
+    ".cm-activeLineGutter": { backgroundColor: "#e5e7eb" },
+    ".cm-selectionBackground": { backgroundColor: "#dbeafe" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+      backgroundColor: "#bfdbfe",
+    },
+  },
+  { dark: false },
+);
+
+const darkChrome = EditorView.theme(
+  {
+    "&": {
+      "--lua-editor-bg": "#374151",
+      "--lua-editor-fg": "#ffffff",
+      "--lua-editor-border": "#4b5563",
+      "--lua-editor-gutter-bg": "#1f2937",
+      "--lua-editor-gutter-fg": "#9ca3af",
+    },
+    ".cm-activeLine": { backgroundColor: "rgba(75, 85, 99, 0.35)" },
+    ".cm-activeLineGutter": { backgroundColor: "#4b5563" },
+    ".cm-selectionBackground": { backgroundColor: "rgba(30, 64, 175, 0.45)" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+      backgroundColor: "rgba(37, 99, 235, 0.6)",
+    },
+  },
+  { dark: true },
+);
+
+function themeExtension(isDark) {
+  return isDark ? [darkChrome, syntaxHighlighting(dark)] : [lightChrome, syntaxHighlighting(light)];
+}
+
+// The StreamLanguage tree names a token's node after its style, so a
+// "string" or "comment" node at the cursor means no completions.
+function inStringOrComment(state, pos) {
+  const node = syntaxTree(state).resolveInner(pos, -1);
+  return /string|comment/.test(node.name);
+}
+
+function completionSource(getFieldTree) {
+  const snippets = SNIPPETS.map(({ label, detail, template }) =>
+    snippetCompletion(template, { label, detail, type: "text" }),
+  );
+
+  return (context) => {
+    if (inStringOrComment(context.state, context.pos)) return null;
+
+    const line = context.state.doc.lineAt(context.pos);
+    const textBefore = line.text.slice(0, context.pos - line.from);
+    const result = luaCompletions(textBefore, getFieldTree());
+    if (!result) return null;
+    if (result.from === textBefore.length && !context.explicit && !/\.$/.test(textBefore)) {
+      return null;
+    }
+
+    return {
+      from: line.from + result.from,
+      options: result.snippets ? [...result.options, ...snippets] : result.options,
+      validFor: /^\w*$/,
+    };
+  };
+}
+
+// Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
+// change the user makes (not the ones `setDoc` brings in).
+function create({ parent, doc, readOnly, fields, isDark, onChange, labelledBy }) {
+  const readOnlyConf = new Compartment();
+  const themeConf = new Compartment();
+  let fieldTree = buildFieldTree(fields);
+
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc,
+      extensions: [
+        lineNumbers(),
+        lintGutter(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        history(),
+        drawSelection(),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        highlightActiveLine(),
+        EditorState.tabSize.of(2),
+        StreamLanguage.define(lua),
+        autocompletion({ override: [completionSource(() => fieldTree)] }),
+        keymap.of([
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+          ...completionKeymap,
+          // Tab accepts the highlighted completion, as Enter does; with no
+          // list open acceptCompletion does nothing and Tab indents.
+          { key: "Tab", run: acceptCompletion },
+          indentWithTab,
+        ]),
+        base,
+        themeConf.of(themeExtension(isDark)),
+        readOnlyConf.of(readOnlyExtension(readOnly)),
+        EditorView.contentAttributes.of(labelledBy ? { "aria-labelledby": labelledBy } : {}),
+
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged) return;
+          if (update.transactions.some((tr) => tr.annotation(remote))) return;
+          onChange(update.state.doc.toString());
+        }),
+      ],
+    }),
+  });
+
+  // Escape belongs to the editor: it closes the completion popup, and
+  // Escape then Tab moves focus on. The pipeline editor's dialog closes on
+  // an Escape that reaches the window (phx-window-keydown), which would
+  // throw away unsaved edits, so it goes no further than the editor's
+  // container. CodeMirror has handled it by then (its completion keymap
+  // takes the key without stopping it), so this runs whatever handled it.
+  const stopEscape = (event) => {
+    if (event.key === "Escape") event.stopPropagation();
+  };
+
+  parent.addEventListener("keydown", stopEscape);
+
+  return {
+    view,
+    getDoc: () => view.state.doc.toString(),
+    hasFocus: () => view.hasFocus,
+    // Replaces the document with `text` unless it already is that; the
+    // cursor stays where it was, clamped to the new length.
+    setDoc(text) {
+      const current = view.state.doc.toString();
+      if (current === text) return;
+      const head = Math.min(view.state.selection.main.head, text.length);
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: text },
+        selection: { anchor: head },
+        annotations: remote.of(true),
+      });
+    },
+    setReadOnly(flag) {
+      view.dispatch({ effects: readOnlyConf.reconfigure(readOnlyExtension(flag)) });
+    },
+    setDark(flag) {
+      view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });
+    },
+    setFields(paths) {
+      fieldTree = buildFieldTree(paths);
+    },
+    // One error marker on `line` (1-based) with `message`, or none.
+    setError(line, message) {
+      const diagnostics = [];
+      if (line && message && line >= 1 && line <= view.state.doc.lines) {
+        const { from, to } = view.state.doc.line(line);
+        diagnostics.push({ from, to, severity: "error", message });
+      }
+      view.dispatch(setDiagnostics(view.state, diagnostics));
+    },
+    destroy() {
+      parent.removeEventListener("keydown", stopEscape);
+      view.destroy();
+    },
+  };
+}
+
+function readOnlyExtension(flag) {
+  return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];
+}
+
+window.ReactiveProxyLuaEditor = { create };

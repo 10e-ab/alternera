@@ -639,7 +639,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       assert has_element?(view, "#pipeline-editor")
       refute has_element?(view, "#pipeline-preview")
       refute has_element?(view, "#pipeline-preview-run")
-      refute has_element?(view, "#pipeline-editor-with-preview")
+      assert has_element?(view, "#pipeline-editor-with-preview #pipeline-preview-empty")
 
       # Nor JSON path completions: there is no body to read them from. The
       # stored Rewrite step is step 0; a Transform step goes after it.
@@ -652,12 +652,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-step-1-request-0-field-suggestions")
     end
 
-    test "a blank new pipeline has no preview", ctx do
+    test "a blank new pipeline has no preview, only the empty Preview column", ctx do
       {:ok, view, _html} = live(ctx.conn, "/pipelines/new")
 
       assert has_element?(view, "#pipeline-editor")
       refute has_element?(view, "#pipeline-preview")
-      refute has_element?(view, "#pipeline-editor-with-preview")
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-with-preview #pipeline-preview-empty",
+               "Link an exchange in Details to preview the pipeline against it."
+             )
     end
   end
 

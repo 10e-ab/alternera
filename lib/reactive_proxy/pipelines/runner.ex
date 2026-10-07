@@ -353,23 +353,33 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   Runs one body phase over the steps that ask for it, pipeline then step
-  order, on the decoded body. Returns the body and, per pipeline, the
-  outcomes of the steps that asked.
+  order, on the decoded body. Returns the body, per pipeline the outcomes
+  of the steps that asked, and the content type after them.
+
+  `content_type` is the `Content-Type` header value of the message the
+  body belongs to (nil when it has none); each step's context carries it
+  as `:content_type`. A step may set a new one
+  (`{:ok, body, summary, %{content_type: value}}`, `ReactiveProxy.Plugin`):
+  a value `Plugin.check_content_type/1` accepts is what the later steps'
+  contexts carry and what comes back, so the last step to set one wins; a
+  value it refuses fails the step, which leaves body and content type as
+  they stood. The content type comes back as it came when no step set one.
   """
-  @spec run_body([pipeline()], :request_body | :response_body, binary()) ::
-          {binary(), [[outcome()]]}
-  def run_body(pipelines, phase, body) when phase in [:request_body, :response_body] do
-    {body, outcomes} =
-      Enum.reduce(pipelines, {body, []}, fn pipeline, {b, outs} ->
-        {b, pipeline_outs} =
-          reduce_asking(pipeline, phase, b, fn step, index, current ->
+  @spec run_body([pipeline()], :request_body | :response_body, binary(), String.t() | nil) ::
+          {binary(), [[outcome()]], String.t() | nil}
+  def run_body(pipelines, phase, body, content_type \\ nil)
+      when phase in [:request_body, :response_body] do
+    {{body, content_type}, outcomes} =
+      Enum.reduce(pipelines, {{body, content_type}, []}, fn pipeline, {current, outs} ->
+        {current, pipeline_outs} =
+          reduce_asking(pipeline, phase, current, fn step, index, current ->
             run_body_step(step, phase, current, pipeline, index)
           end)
 
-        {b, [pipeline_outs | outs]}
+        {current, [pipeline_outs | outs]}
       end)
 
-    {body, Enum.reverse(outcomes)}
+    {body, Enum.reverse(outcomes), content_type}
   end
 
   # Folds `fun` over the steps of `pipeline` that ask for `phase`, keeping
@@ -430,34 +440,84 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:skip, failed(step, context, failure, exchange_id(phase, message, pipeline))}
   end
 
-  defp run_body_step(%{error: [_ | _] = errors} = step, _phase, body, _pipeline, index),
-    do: {body, outcome(step, index, :unavailable, %{}, Enum.join(errors, "; "))}
+  # `current` is `{body, content_type}` as the earlier steps left them.
+  defp run_body_step(%{error: [_ | _] = errors} = step, _phase, current, _pipeline, index),
+    do: {current, outcome(step, index, :unavailable, %{}, Enum.join(errors, "; "))}
 
-  defp run_body_step(step, phase, body, pipeline, index) do
+  defp run_body_step(step, phase, {_body, content_type} = current, pipeline, index) do
     if licensed?(step) do
-      call_body(step, phase, body, step_context(step, phase, pipeline, index), pipeline)
+      # The prepared context is a literal shared by every exchange; the
+      # content type is this message's, as the earlier steps left it.
+      context =
+        step
+        |> step_context(phase, pipeline, index)
+        |> Map.put(:content_type, content_type)
+
+      call_body(step, phase, current, context, pipeline)
     else
-      {body, outcome(step, index, :unlicensed, %{}, nil)}
+      {current, outcome(step, index, :unlicensed, %{}, nil)}
     end
   end
 
-  defp call_body(step, phase, body, context, pipeline) do
+  defp call_body(step, phase, {body, content_type} = current, context, pipeline) do
     case apply(step.module, phase, [body, step.opts, context]) do
       {:ok, new_body, %{} = summary} when is_binary(new_body) ->
-        {new_body, outcome(step, context.step, :applied, summary, nil)}
+        {{new_body, content_type}, outcome(step, context.step, :applied, summary, nil)}
+
+      {:ok, new_body, %{} = summary, %{} = extras} when is_binary(new_body) ->
+        applied_with_extras(step, phase, current, new_body, summary, extras, context, pipeline)
 
       {:skip, reason} ->
-        {body, outcome(step, context.step, :skipped, %{reason: reason}, nil)}
+        {current, outcome(step, context.step, :skipped, %{reason: reason}, nil)}
 
       other ->
-        failure = "invalid result #{inspect(other, limit: 5)}"
-        {body, failed(step, context, failure, exchange_id(phase, body, pipeline))}
+        # The shape only: a result holds the body, which is never logged.
+        failure = "invalid result #{describe_result(other)}"
+        {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
     end
   catch
     kind, reason ->
       failure = caught_message(kind, reason, __STACKTRACE__)
-      {body, failed(step, context, failure, exchange_id(phase, body, pipeline))}
+      {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
   end
+
+  # A step that set a content type: kept when the value is one header
+  # value, the step's failure otherwise (body and type as they stood).
+  defp applied_with_extras(step, phase, current, new_body, summary, extras, context, pipeline) do
+    {body, content_type} = current
+
+    case Map.get(extras, :content_type) do
+      nil ->
+        {{new_body, content_type}, outcome(step, context.step, :applied, summary, nil)}
+
+      value ->
+        case ReactiveProxy.Plugin.check_content_type(value) do
+          :ok ->
+            {{new_body, value}, outcome(step, context.step, :applied, summary, nil)}
+
+          {:error, reason} ->
+            failure = "invalid content type: #{reason}"
+            {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
+        end
+    end
+  end
+
+  defp describe_result(result) when is_tuple(result) do
+    shape =
+      result
+      |> Tuple.to_list()
+      |> Enum.map_join(", ", fn
+        value when is_atom(value) -> inspect(value)
+        value when is_binary(value) -> "<#{byte_size(value)} bytes>"
+        value when is_map(value) -> "%{#{value |> Map.keys() |> Enum.map_join(", ", &inspect/1)}}"
+        _value -> "_"
+      end)
+
+    "{" <> shape <> "}"
+  end
+
+  defp describe_result(result) when is_atom(result), do: inspect(result)
+  defp describe_result(_result), do: "of another type"
 
   # A raise reads as its message, as it always has; a throw or an exit says
   # which it was.

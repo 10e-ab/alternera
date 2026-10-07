@@ -261,7 +261,7 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
 
     test "a disabled body step does not run in its body phase" do
       steps = Runner.prepare([disabled(@append)], %{})
-      assert {"body", [[]]} = Runner.run_body([%{steps: steps}], :request_body, "body")
+      assert {"body", [[]], nil} = Runner.run_body([%{steps: steps}], :request_body, "body")
 
       assert {_request, %{}, [%{outcome: :disabled, step: 0}]} =
                Runner.run_request(%{steps: steps}, %{headers: %{}, method: "GET"})

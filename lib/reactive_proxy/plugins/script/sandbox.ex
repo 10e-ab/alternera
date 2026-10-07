@@ -15,11 +15,12 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     * gets a `min_heap_size` scaled to the body (two words per byte, within
       a floor and half the maximum). A fresh process otherwise starts small
       and collects garbage again and again while the decoded JSON and the
-      Lua tables grow; sized up front, decoding alone takes about 40% less
-      time.
-    * decodes the body, fetches or prepares the script's state
-      (`Script.Cache`), runs it (`Script.Lua.run/3`) and encodes the result,
-      all inside the limits, and sends back one binary.
+      Lua tables of a `json.decode(body)` grow; sized up front, decoding
+      alone takes about 40% less time.
+    * fetches or prepares the script's state (`Script.Cache`), runs it on
+      the body (`Script.Lua.run/4`, which never decodes it; a script that
+      calls `json.decode` does that inside the limits too), and sends back
+      the one string the script returned, with the content type it set.
 
   The VM checks `max_heap_size` only when the process collects garbage,
   and a string that Luerl doubles with `..` can grow in place, without a
@@ -31,6 +32,15 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   links, so a call killed for its memory cannot take the request process
   with it. What one library call can allocate at once is capped before it
   happens (`Script.Limits`, a quarter of the limit).
+
+  The body itself is in the call as the `body` string. It is the binary
+  the request process holds, shared rather than copied, and counts toward
+  the limit through `include_shared_binaries`: one byte per byte against
+  a limit of 128 bytes per byte (16 words), so it never stops a call on
+  its own. The string cap is a quarter of the limit, at least 32 bytes
+  per body byte, so `body` and a result as large as it, or several times
+  larger, are always within it; the body phase's own cap
+  (`body_inspect_max_bytes`) is what bounds the body.
 
   The limits are module attributes, not tenant settings: 1 s, and a heap of
   16 words per body byte, at least 16 Mi words (128 MiB on a 64-bit VM).
@@ -49,8 +59,8 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   @poll_ms 10
 
   @type result ::
-          {:ok, binary()}
-          | {:skip, :not_json | :no_result}
+          {:ok, binary(), String.t() | nil}
+          | {:skip, :no_result}
           | {:error, {:lua | :result | :crash, String.t()}}
           | :timeout
           | :memory_limit
@@ -65,12 +75,13 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     do: max(@max_heap_floor_words, body_bytes * @max_heap_words_per_byte)
 
   @doc """
-  Runs the script `source` (hashed `hash`) on `body` in a limited process.
-  `limits` overrides `:timeout_ms` and `:max_heap_words` (tests use small
-  ones) and `:cache` (the `Script.Cache` to use).
+  Runs the script `source` (hashed `hash`) on `body`, whose `Content-Type`
+  is `content_type` (or nil), in a limited process. `limits` overrides
+  `:timeout_ms` and `:max_heap_words` (tests use small ones) and `:cache`
+  (the `Script.Cache` to use).
   """
-  @spec run(String.t(), String.t(), binary(), keyword()) :: result()
-  def run(source, hash, body, limits \\ []) do
+  @spec run(String.t(), String.t(), binary(), String.t() | nil, keyword()) :: result()
+  def run(source, hash, body, content_type, limits \\ []) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
 
     max_heap =
@@ -90,7 +101,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       min_heap_size: min_heap_words(byte_size(body), max_heap)
     ]
 
-    job = fn -> work(source, hash, body, cache, div(max_bytes, 4)) end
+    job = fn -> work(source, hash, {body, content_type}, cache, div(max_bytes, 4)) end
     caller = self()
     ref = make_ref()
     limits = %{timeout: timeout, max_bytes: max_bytes}
@@ -182,9 +193,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     end
   end
 
-  defp work(source, hash, body, cache, max_string_bytes) do
+  defp work(source, hash, {body, content_type}, cache, max_string_bytes) do
     case Cache.fetch(hash, source, cache) do
-      {:ok, prepared} -> Lua.run(prepared, body, max_string_bytes)
+      {:ok, prepared} -> Lua.run(prepared, body, content_type, max_string_bytes)
       {:error, message} -> {:error, {:lua, message}}
     end
   catch

@@ -1,12 +1,24 @@
 defmodule ReactiveProxy.Plugins.Script.Starter do
   @moduledoc """
-  Writes a starter script for a Script step from a sample JSON body: a Lua
-  chunk that rebuilds the body as it is, every key in its place and in its
-  order, so there is something to edit. The pipeline editor
-  (`PipelinesLive.Editor`) makes one from a Script step's input (the
-  preview exchange's body as the earlier steps leave it,
-  `Pipelines.Preview.step_input/4`) for a new Script step and for the step
-  editor's "Generate from step input".
+  Writes a starter script for a Script step from a sample body, so there is
+  something to edit. The pipeline editor (`PipelinesLive.Editor`) makes one
+  from a Script step's input (the preview exchange's body as the earlier
+  steps leave it, `Pipelines.Preview.step_input/4`) for a new Script step
+  and for the step editor's "Generate from step input" (`from_body/1`):
+
+    * a JSON object or array gets a Lua chunk that decodes the body into
+      `input` (`json.decode(body)`), rebuilds it as it is into `output`,
+      every key in its place and in its order, and returns
+      `json.encode(output)` with the incoming `content_type`, so the header
+      stays as it was and the place to change it is in view
+      (`from_json/1`);
+    * an XML document gets a chunk that decodes it into `input`
+      (`xml.decode(body)`), rebuilds its structure with `xml.element`
+      into `output` and returns `xml.encode(output)` with the incoming
+      `content_type` (`from_xml/1`, rules below);
+    * any other body that is not empty (text, a JSON scalar, bytes that
+      are not UTF-8, a JSON body whose starter would be over the size a
+      step takes) gets `return body`, which sends it on byte for byte.
 
   Only the shape goes into the script: key names, never values.
 
@@ -14,26 +26,29 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   becomes
 
-      local current_units = payload.current_units or {}
+      local input = json.decode(body)
+      local current_units = input.current_units or {}
 
-      return obj(
-        "latitude", payload.latitude,
+      local output = obj(
+        "latitude", input.latitude,
         "current_units", obj(
           "time", current_units.time
         ),
-        "items", map(payload.items or {}, function(item)
+        "items", map(input.items or {}, function(item)
           return obj(
             "id", item.id
           )
         end)
       )
 
+      return json.encode(output), content_type
+
   The rules:
 
     * An object is `obj(...)` with its keys in order (a key that appears
       twice is written once, as the script reads its first value).
-    * A key that is a Lua name is read with a dot (`payload.time`), any
-      other with brackets (`payload["temperature 2m"]`); key strings are
+    * A key that is a Lua name is read with a dot (`input.time`), any
+      other with brackets (`input["temperature 2m"]`); key strings are
       written as Lua string literals, escaped.
     * A nested object is read once into a local, `or {}`, at the top of its
       scope (the chunk, or the `map` function), so a body without it gives
@@ -44,19 +59,84 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       objects get `item_2`, `item_3`, ….
     * Anything else (a scalar, null, an array of scalars, a mixed array, an
       empty object or array) is read as it is.
-    * A root array of objects is `return map(payload, function(item) ...
-      end)`; a root that is empty or holds no objects is `return payload`.
+    * A root array of objects is `local output = map(input,
+      function(item) ... end)`; a root that is empty or holds no objects
+      is `return body`.
+
+  The XML starter spells out elements the way the JSON one spells out
+  keys, names only, never text or values:
+
+      <order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
+
+  becomes
+
+      local input = xml.decode(body)
+      local customer = xml.find(input, "customer")
+
+      local output = xml.element("order", obj("id", xml.attr(input, "id")), {
+        customer and xml.element("customer", nil, { xml.text(customer) }),
+        map(xml.findall(input, "item"), function(item)
+          return xml.element("item", obj("sku", xml.attr(item, "sku")), { xml.text(item) })
+        end)
+      })
+
+      return xml.encode(output), content_type
+
+  The rules:
+
+    * Attributes are `obj("name", xml.attr(element, "name"), ...)` in
+      document order, namespace declarations included as written; an
+      element without attributes passes `nil`.
+    * An element with text and no child elements gets
+      `{ xml.text(element) }`; one with neither, no children (`nil`).
+    * A child element that appears once is read into a local at the top of
+      its scope, `local x = xml.find(parent, "x")` (`parent and
+      xml.find(...)` when the parent is such a local too), and written as
+      `x and xml.element(...)`: in a body without it, it is left out (a
+      nil child is), never an error. One without attributes or children
+      needs no local: `xml.find(parent, "x") and xml.element("x")`.
+    * Same-named siblings are `map(xml.findall(parent, "name"),
+      function(item) ... end)`, over the union of their attributes and
+      child names, first seen first; nested ones get `item_2`, `item_3`,
+      …. `xml.encode` splices the array `map` returns into the children.
+      A `map` that is an element's only child is its children.
+    * An element whose children cannot be spelled out in their order
+      copies them as they are (`element.children`), with a comment
+      saying why: text among its elements (mixed content), a name
+      repeated apart (`a, b, a`), or, across the elements one `map`
+      spells, children in different orders, or text in some and elements
+      in others.
+    * Names are written as Lua string literals, escaped; locals are named
+      after their element, made a Lua name and unique.
+    * `{declaration = true}` when the body starts with an XML declaration.
+
+  What it returns as written is `xml.encode` of the input's tree with the
+  whitespace-only text dropped from every element it spells out (one with
+  element children only, its same-named children side by side); a copied
+  element keeps its children, whitespace included. Elements one `map`
+  spells are spelled alike, so their attributes come in the union's
+  order. Over the size a step takes, the XML starter is `local output =
+  input`, the tree as it is.
 
   `from_json/1` answers `:error` for a body that is not a JSON object or
   array, and for a script that would be larger than a step takes
-  (`Script.Settings.max_source_bytes/0`).
+  (`Script.Settings.max_source_bytes/0`); `from_xml/1` for a body that is
+  not XML; `from_body/1` only for an empty body.
+
+  A step without a sample starts with `default_source/0`, `return body`:
+  the body as it is, JSON or not, byte for byte.
   """
 
   alias Jason.OrderedObject
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script.Settings
+  alias ReactiveProxy.Plugins.Script.Xml
 
-  @default_source "return payload\n"
+  @default_source "return body\n"
+
+  @decode "local input = json.decode(body)\n"
+
+  @return "\nreturn json.encode(output), content_type\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
@@ -65,16 +145,36 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(payload obj arr map json string table math utf8 coroutine type pairs
+                ~w(body input output payload content_type obj arr map json xml string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
 
   @max_name_length 40
 
+  @xml_decode "local input = xml.decode(body)\n"
+
+  # A body that starts with an XML declaration (after a byte order mark).
+  @declaration ~r/\A(\x{FEFF})?<\?xml[ \t\r\n]/u
+
   @doc "The source a Script step starts with without a sample: the body as it is."
   @spec default_source() :: String.t()
   def default_source, do: @default_source
+
+  @doc """
+  The starter script for a step whose input is `body`: the JSON rebuild of
+  `from_json/1` when there is one, `return body` for any other body that
+  is not empty, `:error` for an empty one.
+  """
+  @spec from_body(binary() | nil) :: {:ok, String.t()} | :error
+  def from_body(body) when is_binary(body) and body != "" do
+    with :error <- from_json(body),
+         :error <- from_xml(body) do
+      {:ok, @default_source}
+    end
+  end
+
+  def from_body(_body), do: :error
 
   @doc "The starter script for `body`, or `:error` when there is none."
   @spec from_json(binary() | nil) :: {:ok, String.t()} | :error
@@ -91,6 +191,244 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   end
 
   def from_json(_body), do: :error
+
+  @doc """
+  The XML starter for `body`, or `:error` when it is not XML
+  (`Script.Xml.decode/1`: a DOCTYPE, not well-formed). The script
+  decodes the body into `input`, rebuilds the document's structure with
+  `xml.element` into `output` and returns `xml.encode(output)` with the
+  incoming `content_type` (and `{declaration = true}` when the body has
+  an XML declaration). Over the size a step takes, it is the tree as it
+  is: `local output = input`.
+  """
+  @spec from_xml(binary() | nil) :: {:ok, String.t()} | :error
+  def from_xml(body) when is_binary(body) do
+    case Xml.decode(body) do
+      {:ok, root} ->
+        options = if Regex.match?(@declaration, body), do: ", {declaration = true}", else: ""
+        source = render_xml(root, options)
+
+        if byte_size(source) <= Settings.max_source_bytes(),
+          do: {:ok, source},
+          else: {:ok, @xml_decode <> "\nlocal output = input\n" <> xml_return(options)}
+
+      {:error, _reason} ->
+        :error
+    end
+  end
+
+  def from_xml(_body), do: :error
+
+  defp xml_return(options), do: "\nreturn xml.encode(output" <> options <> "), content_type\n"
+
+  ## The XML shape
+
+  # The shape of the elements one expression spells: the root, or the
+  # children of one name across the elements of the parent's shape.
+  # `kind` is `:empty`, `:text`, `{:elements, groups}` (each group
+  # `{name, :one | :many, shape}`, in document order) or `{:copy, why}`.
+  defp xml_shape(elements) do
+    attrs =
+      elements
+      |> Enum.flat_map(&(&1 |> xml_attrs() |> Enum.map(fn {key, _} -> key end)))
+      |> Enum.uniq()
+
+    kind = elements |> Enum.map(&xml_kind/1) |> Enum.reduce(:empty, &merge_kind/2)
+    %{attrs: attrs, kind: xml_groups(kind, elements)}
+  end
+
+  # One element: its children as text, as runs of same-named elements, or
+  # to copy (text among the elements, or a name repeated apart).
+  defp xml_kind(element) do
+    {elements, texts} = element |> xml_children() |> Enum.split_with(&(not is_binary(&1)))
+
+    cond do
+      elements == [] and texts == [] ->
+        :empty
+
+      elements == [] ->
+        :text
+
+      Enum.any?(texts, &(String.trim(&1) != "")) ->
+        {:copy, :mixed}
+
+      true ->
+        runs = elements |> Enum.chunk_by(&xml_name/1) |> Enum.map(&{xml_name(hd(&1)), length(&1)})
+        names = Enum.map(runs, &elem(&1, 0))
+
+        if names == Enum.uniq(names), do: {:runs, [runs]}, else: {:copy, :apart}
+    end
+  end
+
+  defp merge_kind(kind, :empty), do: kind
+  defp merge_kind(:empty, kind), do: kind
+  defp merge_kind({:copy, _why} = copy, _kind), do: copy
+  defp merge_kind(_kind, {:copy, _why} = copy), do: copy
+  defp merge_kind(:text, :text), do: :text
+  defp merge_kind({:runs, a}, {:runs, b}), do: {:runs, b ++ a}
+  defp merge_kind(_kind, _other), do: {:copy, :text_and_elements}
+
+  # The union of the elements' child names, first seen first; a copy when
+  # an element's names do not come in that order, since the rebuild would
+  # reorder its children.
+  defp xml_groups({:runs, all_runs}, elements) do
+    union = all_runs |> Enum.flat_map(fn runs -> Enum.map(runs, &elem(&1, 0)) end) |> Enum.uniq()
+    position = union |> Enum.with_index() |> Map.new()
+
+    in_order? =
+      Enum.all?(all_runs, fn runs ->
+        indexes = Enum.map(runs, &Map.fetch!(position, elem(&1, 0)))
+        indexes == Enum.sort(indexes)
+      end)
+
+    if in_order? do
+      many = for runs <- all_runs, {name, count} <- runs, count > 1, into: MapSet.new(), do: name
+
+      {:elements,
+       Enum.map(union, fn name ->
+         children =
+           Enum.flat_map(elements, fn element ->
+             element |> xml_children() |> Enum.filter(&(is_map(&1) and xml_name(&1) == name))
+           end)
+
+         {name, if(MapSet.member?(many, name), do: :many, else: :one), xml_shape(children)}
+       end)}
+    else
+      {:copy, :order}
+    end
+  end
+
+  defp xml_groups(kind, _elements), do: kind
+
+  defp xml_name(%OrderedObject{values: values}), do: values |> List.keyfind("name", 0) |> elem(1)
+
+  defp xml_attrs(%OrderedObject{values: values}) do
+    {"attrs", %OrderedObject{values: attrs}} = List.keyfind(values, "attrs", 0)
+    attrs
+  end
+
+  defp xml_children(%OrderedObject{values: values}),
+    do: values |> List.keyfind("children", 0) |> elem(1)
+
+  ## The XML script
+
+  defp render_xml(root, options) do
+    {body, st} = xml_element(xml_name(root), xml_shape([root]), "input", 0, new_state())
+
+    locals =
+      case Enum.reverse(st.locals) do
+        [] -> ""
+        lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
+      end
+
+    @xml_decode <>
+      locals_block(locals) <> "local output = " <> body <> "\n" <> xml_return(options)
+  end
+
+  # `xml.element(name, attrs, children)` for the element in the variable
+  # `source`, which is not nil here.
+  defp xml_element(name, shape, source, indent, st) do
+    attrs = xml_attrs_expression(shape.attrs, source, indent)
+    {children, st} = xml_children_expression(shape.kind, name, source, indent, st)
+    {"xml.element(" <> literal(name) <> ", " <> attrs <> ", " <> children <> ")", st}
+  end
+
+  defp xml_attrs_expression([], _source, _indent), do: "nil"
+
+  defp xml_attrs_expression([key], source, _indent),
+    do: "obj(" <> attr_read(key, source) <> ")"
+
+  defp xml_attrs_expression(keys, source, indent) do
+    pad = spaces(indent + 2)
+
+    "obj(\n" <>
+      Enum.map_join(keys, ",\n", &(pad <> attr_read(&1, source))) <> "\n" <> spaces(indent) <> ")"
+  end
+
+  defp attr_read(key, source),
+    do: literal(key) <> ", xml.attr(" <> source <> ", " <> literal(key) <> ")"
+
+  defp xml_children_expression(:empty, _name, _source, _indent, st), do: {"nil", st}
+
+  defp xml_children_expression(:text, _name, source, _indent, st),
+    do: {"{ xml.text(#{source}) }", st}
+
+  defp xml_children_expression({:copy, why}, name, source, _indent, st) do
+    comment =
+      "-- <#{comment_name(name)}>: #{copy_reason(why)}, its children are copied as they are"
+
+    {source <> ".children", %{st | locals: [comment | st.locals]}}
+  end
+
+  # One `map` alone is the children; anything else is a table of the
+  # children, a `map`'s elements spliced in where it stands.
+  defp xml_children_expression({:elements, [{name, :many, shape}]}, _parent, source, indent, st),
+    do: xml_map(name, shape, source, indent, st)
+
+  defp xml_children_expression({:elements, groups}, _name, source, indent, st) do
+    pad = spaces(indent + 2)
+
+    {lines, st} =
+      Enum.map_reduce(groups, st, fn {name, count, shape}, st ->
+        {expression, st} = xml_child(name, count, shape, source, indent + 2, st)
+        {pad <> expression, st}
+      end)
+
+    {"{\n" <> Enum.join(lines, ",\n") <> "\n" <> spaces(indent) <> "}", st}
+  end
+
+  defp xml_child(name, :many, shape, source, indent, st),
+    do: xml_map(name, shape, source, indent, st)
+
+  # An element without attributes or children needs no local.
+  defp xml_child(name, :one, %{attrs: [], kind: :empty}, source, _indent, st),
+    do: {"xml.find(#{source}, #{literal(name)}) and xml.element(#{literal(name)})", st}
+
+  # A child read once into a local at the top of the scope; it may be
+  # missing from another body, so the local may be nil, and so may the
+  # ones read from it, and the element is written only when it is there.
+  defp xml_child(name, :one, shape, source, indent, st) do
+    {local, st} = fresh(name, st)
+    find = "xml.find(#{source}, #{literal(name)})"
+    read = if MapSet.member?(st.optional, source), do: "#{source} and #{find}", else: find
+
+    st = %{
+      st
+      | locals: ["local #{local} = #{read}" | st.locals],
+        optional: MapSet.put(st.optional, local)
+    }
+
+    {element, st} = xml_element(name, shape, local, indent, st)
+    {local <> " and " <> element, st}
+  end
+
+  # `map(xml.findall(source, name), function(item) ... end)`, the
+  # function's locals at its top.
+  defp xml_map(name, shape, source, indent, st) do
+    {item, st} = fresh("item", st)
+    outer = st.locals
+    {element, st} = xml_element(name, shape, item, indent + 2, %{st | locals: []})
+    pad = spaces(indent + 2)
+    locals = st.locals |> Enum.reverse() |> Enum.map_join("", &(pad <> &1 <> "\n"))
+
+    text =
+      "map(xml.findall(#{source}, #{literal(name)}), function(#{item})\n" <>
+        locals <> pad <> "return " <> element <> "\n" <> spaces(indent) <> "end)"
+
+    {text, %{st | locals: outer}}
+  end
+
+  defp copy_reason(:mixed), do: "text among the elements"
+  defp copy_reason(:apart), do: "a name repeated apart"
+  defp copy_reason(:text_and_elements), do: "text in some, elements in others"
+  defp copy_reason(:order), do: "the children's order differs between the elements"
+
+  # An XML name holds no line break; shortened, it stays one comment line.
+  defp comment_name(name) do
+    if String.length(name) > @max_name_length,
+      do: String.slice(name, 0, @max_name_length) <> "...",
+      else: name
+  end
 
   ## The shape
 
@@ -144,7 +482,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   ## The script
 
   defp render({:object, fields}) do
-    {body, st} = obj(fields, "payload", 0, new_state())
+    {body, st} = obj(fields, "input", 0, new_state())
 
     locals =
       case Enum.reverse(st.locals) do
@@ -152,17 +490,21 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    locals <> "return " <> body <> "\n"
+    @decode <> locals_block(locals) <> "local output = " <> body <> "\n" <> @return
   end
 
   defp render({:map, fields}) do
-    {body, _st} = map_call(fields, "payload", 0, new_state())
-    "return " <> body <> "\n"
+    {body, _st} = map_call(fields, "input", 0, new_state())
+    @decode <> "\nlocal output = " <> body <> "\n" <> @return
   end
 
   defp render(:value), do: @default_source
 
-  defp new_state, do: %{taken: @reserved, locals: []}
+  # The locals after the decode line, then a blank line before the encode.
+  defp locals_block(""), do: "\n"
+  defp locals_block(locals), do: locals
+
+  defp new_state, do: %{taken: @reserved, locals: [], optional: MapSet.new()}
 
   # `obj(` with one `"key", value` line per field, `)` at `indent`.
   defp obj(fields, source, indent, st) do

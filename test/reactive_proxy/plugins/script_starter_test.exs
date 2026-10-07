@@ -1,17 +1,24 @@
 defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   @moduledoc """
-  `Script.Starter`: the starter script written from a sample JSON body,
+  `Script.Starter`: the starter script written from a sample JSON body
+  (decode the body into `input`, rebuild it into `output`, return
+  `json.encode(output)` with the incoming content type),
   its rules (dot or bracket reads, locals for nested objects, `map` over
   arrays of objects, values read as they are) and, for each shape, that the
   script run through the plugin gives the sample back unchanged, key order
-  included.
+  included; the XML starter (`xml.decode`, the structure spelled out with
+  `xml.element`, `xml.encode`) and its round trip to the normalised
+  document; and `from_body/1`, which gives any other body
+  that is not empty `return body`, and the default source, `return body`.
   """
   use ExUnit.Case, async: true
 
+  alias Jason.OrderedObject
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script
   alias ReactiveProxy.Plugins.Script.Settings
   alias ReactiveProxy.Plugins.Script.Starter
+  alias ReactiveProxy.Plugins.Script.Xml
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -45,20 +52,23 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       ~s({"latitude": 1.5, "current_units": {"time": "x"}, "items": [{"id": 1, "name": "a"}]})
 
     assert starter!(body) == """
-           local current_units = payload.current_units or {}
+           local input = json.decode(body)
+           local current_units = input.current_units or {}
 
-           return obj(
-             "latitude", payload.latitude,
+           local output = obj(
+             "latitude", input.latitude,
              "current_units", obj(
                "time", current_units.time
              ),
-             "items", map(payload.items or {}, function(item)
+             "items", map(input.items or {}, function(item)
                return obj(
                  "id", item.id,
                  "name", item.name
                )
              end)
            )
+
+           return json.encode(output), content_type
            """
 
     assert_round_trip(body)
@@ -66,7 +76,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
   test "a flat object keeps its key order" do
     source = assert_round_trip(~s({"z": 1, "a": "two", "m": null, "b": true, "f": 2.25}))
-    assert source =~ ~s("z", payload.z,\n  "a", payload.a)
+    assert source =~ ~s("z", input.z,\n  "a", input.a)
   end
 
   test "deep nesting reads each object once into a local, parents first" do
@@ -74,10 +84,11 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(body)
 
     assert source =~
-             "local a = payload.a or {}\nlocal b = a.b or {}\nlocal c = b.c or {}\n\nreturn obj("
+             "local input = json.decode(body)\nlocal a = input.a or {}\n" <>
+               "local b = a.b or {}\nlocal c = b.c or {}\n\nlocal output = obj("
 
     # An empty object and an array of scalars are read as they are.
-    assert source =~ ~s("f", payload.f)
+    assert source =~ ~s("f", input.f)
     assert source =~ ~s("e", a.e)
   end
 
@@ -97,21 +108,25 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
         ~s( {"id": 2, "customer": {"name": "b"}, "lines": []}]})
 
     source = assert_round_trip(body)
-    assert source =~ "map(payload.orders or {}, function(item)\n"
+    assert source =~ "map(input.orders or {}, function(item)\n"
     assert source =~ "    local customer = item.customer or {}\n"
     assert source =~ "map(item.lines or {}, function(item_2)\n"
   end
 
-  test "a root array of objects maps over payload" do
+  test "a root array of objects maps over the decoded body" do
     source = assert_round_trip(~s([{"id": 1, "tags": ["a", "b"]}, {"id": 2, "tags": []}]))
 
     assert source == """
-           return map(payload, function(item)
+           local input = json.decode(body)
+
+           local output = map(input, function(item)
              return obj(
                "id", item.id,
                "tags", item.tags
              )
            end)
+
+           return json.encode(output), content_type
            """
   end
 
@@ -121,22 +136,22 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
         ~s( "tab\\u0001": 6, "é": 7, "9lives": {"x": 1}, "": 8, "ok_1": 9})
 
     source = assert_round_trip(body)
-    assert source =~ ~s("temperature 2m", payload["temperature 2m"])
-    assert source =~ ~s("end", payload["end"])
-    assert source =~ ~s("a\\"b", payload["a\\"b"])
-    assert source =~ ~s("back\\\\slash", payload["back\\\\slash"])
-    assert source =~ ~s("new\\nline", payload["new\\nline"])
-    assert source =~ ~s("tab\\001", payload["tab\\001"])
-    assert source =~ ~s("é", payload["é"])
-    assert source =~ ~s(local v_9lives = payload["9lives"] or {})
-    assert source =~ ~s("ok_1", payload.ok_1)
+    assert source =~ ~s("temperature 2m", input["temperature 2m"])
+    assert source =~ ~s("end", input["end"])
+    assert source =~ ~s("a\\"b", input["a\\"b"])
+    assert source =~ ~s("back\\\\slash", input["back\\\\slash"])
+    assert source =~ ~s("new\\nline", input["new\\nline"])
+    assert source =~ ~s("tab\\001", input["tab\\001"])
+    assert source =~ ~s("é", input["é"])
+    assert source =~ ~s(local v_9lives = input["9lives"] or {})
+    assert source =~ ~s("ok_1", input.ok_1)
   end
 
   test "local names never shadow the helpers or repeat" do
     body = ~s({"map": {"x": 1}, "json": {"x": 1}, "a": {"map": {"y": 2}}})
     source = assert_round_trip(body)
-    assert source =~ "local map_2 = payload.map or {}"
-    assert source =~ "local json_2 = payload.json or {}"
+    assert source =~ "local map_2 = input.map or {}"
+    assert source =~ "local json_2 = input.json or {}"
     assert source =~ "local map_3 = a.map or {}"
   end
 
@@ -147,12 +162,45 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert out == ~s({"a":{"b":null},"list":[]})
   end
 
-  test "a body with nothing to spell out returns payload" do
+  test "a body with nothing to spell out returns body" do
     for body <- [~s({}), ~s([]), ~s([1, 2]), ~s([{}]), ~s([{"a": 1}, 2])] do
-      assert Starter.from_json(body) == {:ok, "return payload\n"}
+      assert Starter.from_json(body) == {:ok, "return body\n"}
+    end
+  end
+
+  test "a starter decodes the body itself and returns the incoming content type" do
+    source = starter!(~s({"a": 1}))
+
+    assert source ==
+             "local input = json.decode(body)\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
+               "\nreturn json.encode(output), content_type\n"
+  end
+
+  test "a step without a sample starts with return body, which changes no byte" do
+    assert Starter.default_source() == "return body\n"
+
+    assert {:ok, opts} =
+             Script.init(%{"direction" => "response", "source" => Starter.default_source()})
+
+    for body <- [~s({ "b" : 1, "a" : [ 1 ] }), "plain text", <<0, 255, 1>>] do
+      assert {:ok, ^body, _meta} = Script.run(body, opts, @context)
+    end
+  end
+
+  test "from_body: the JSON starter for JSON, return body for any other body" do
+    json = ~s({"a": {"b": 1}})
+    assert Starter.from_body(json) == Starter.from_json(json)
+
+    for body <- ["not json", "a=1&b=2", "42", ~s("text"), "null", <<0, 255, 254>>] do
+      assert Starter.from_body(body) == {:ok, "return body\n"}
     end
 
-    assert Starter.default_source() == "return payload\n"
+    # A JSON body whose starter would be too large still gets a pass-through.
+    keys = Enum.map_join(1_000..4_999, ",", &~s("k#{&1}":0))
+    assert Starter.from_body("{" <> keys <> "}") == {:ok, "return body\n"}
+
+    assert Starter.from_body("") == :error
+    assert Starter.from_body(nil) == :error
   end
 
   test "no starter for a body that is not a JSON object or array" do
@@ -166,5 +214,192 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     body = "{" <> keys <> "}"
     assert byte_size(body) < Settings.max_source_bytes()
     assert Starter.from_json(body) == :error
+  end
+
+  describe "XML" do
+    # Runs `source` on `body` through the plugin and answers the new body.
+    defp run_starter(source, body) do
+      assert {:ok, opts} =
+               Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+
+      assert {:ok, out, _meta} = Script.run(body, opts, @context)
+      out
+    end
+
+    defp xml_starter!(body) do
+      assert {:ok, source} = Starter.from_xml(body)
+      assert Starter.from_body(body) == {:ok, source}
+      source
+    end
+
+    # The guarantee: the starter gives back `xml.encode` of the input's
+    # tree with the whitespace-only text dropped from every element whose
+    # children it spells out, an element with element children only and
+    # its same-named children side by side. Any other element (text among
+    # its elements, a name repeated apart) is copied as it is, whitespace
+    # included.
+    defp normalised(body, opts) do
+      {:ok, root} = Xml.decode(body)
+      {:ok, iodata} = root |> normalise() |> Xml.encode(opts)
+      IO.iodata_to_binary(iodata)
+    end
+
+    defp normalise(%OrderedObject{values: values} = element) do
+      {"children", children} = List.keyfind(values, "children", 0)
+      {elements, texts} = Enum.split_with(children, &is_struct(&1, OrderedObject))
+      names = elements |> Enum.chunk_by(&name/1) |> Enum.map(&name(hd(&1)))
+
+      if elements != [] and Enum.all?(texts, &(String.trim(&1) == "")) and
+           names == Enum.uniq(names) do
+        %{
+          element
+          | values:
+              List.keystore(values, "children", 0, {"children", Enum.map(elements, &normalise/1)})
+        }
+      else
+        element
+      end
+    end
+
+    defp name(%OrderedObject{values: values}), do: values |> List.keyfind("name", 0) |> elem(1)
+
+    defp assert_xml_round_trip(body, opts \\ []) do
+      source = xml_starter!(body)
+      assert run_starter(source, body) == normalised(body, opts)
+      source
+    end
+
+    test "spells out attributes, single children, repeats and text" do
+      body = """
+      <order id="7" status="new">
+        <customer><name>Ann</name><email/></customer>
+        <items>
+          <item sku="a" qty="1">x</item>
+          <item sku="b">y</item>
+        </items>
+        <flag/>
+      </order>
+      """
+
+      assert assert_xml_round_trip(body) == """
+             local input = xml.decode(body)
+             local customer = xml.find(input, "customer")
+             local name = customer and xml.find(customer, "name")
+             local items = xml.find(input, "items")
+
+             local output = xml.element("order", obj(
+               "id", xml.attr(input, "id"),
+               "status", xml.attr(input, "status")
+             ), {
+               customer and xml.element("customer", nil, {
+                 name and xml.element("name", nil, { xml.text(name) }),
+                 xml.find(customer, "email") and xml.element("email")
+               }),
+               items and xml.element("items", nil, map(xml.findall(items, "item"), function(item)
+                 return xml.element("item", obj(
+                   "sku", xml.attr(item, "sku"),
+                   "qty", xml.attr(item, "qty")
+                 ), { xml.text(item) })
+               end)),
+               xml.find(input, "flag") and xml.element("flag")
+             })
+
+             return xml.encode(output), content_type
+             """
+
+      assert run_starter(xml_starter!(body), body) ==
+               ~s(<order id="7" status="new"><customer><name>Ann</name><email/></customer>) <>
+                 ~s(<items><item sku="a" qty="1">x</item><item sku="b">y</item></items><flag/></order>)
+    end
+
+    test "repeats map over the union of their shapes; nested repeats get item_2" do
+      body =
+        ~s(<r><row id="1"><v>1</v></row><row id="2" k="x"><v>2</v><v>3</v><w>4</w></row></r>)
+
+      assert assert_xml_round_trip(body) == """
+             local input = xml.decode(body)
+
+             local output = xml.element("r", nil, map(xml.findall(input, "row"), function(item)
+               local w = xml.find(item, "w")
+               return xml.element("row", obj(
+                 "id", xml.attr(item, "id"),
+                 "k", xml.attr(item, "k")
+               ), {
+                 map(xml.findall(item, "v"), function(item_2)
+                   return xml.element("v", nil, { xml.text(item_2) })
+                 end),
+                 w and xml.element("w", nil, { xml.text(w) })
+               })
+             end))
+
+             return xml.encode(output), content_type
+             """
+    end
+
+    test "a child missing from a later body is left out, without an error" do
+      source = xml_starter!("<r><a><b>1</b></a><c x=\"1\"/></r>")
+      assert run_starter(source, "<r/>") == "<r/>"
+      assert run_starter(source, "<r><c/></r>") == "<r><c/></r>"
+    end
+
+    test "mixed content and a name repeated apart are copied as they are, with a comment" do
+      body = "<r>\n  <p>Hi <b>you</b> there</p>\n  <q><a/> <b/> <a/></q>\n</r>"
+      source = assert_xml_round_trip(body)
+      assert source =~ "-- <p>: text among the elements, its children are copied as they are\n"
+      assert source =~ "-- <q>: a name repeated apart, its children are copied as they are\n"
+      assert source =~ "p and xml.element(\"p\", nil, p.children)"
+      assert run_starter(source, body) == "<r><p>Hi <b>you</b> there</p><q><a/> <b/> <a/></q></r>"
+    end
+
+    test "repeats whose children come in different orders are copied" do
+      body = "<r><i><a/><b/></i><i><b/><a/></i></r>"
+      source = assert_xml_round_trip(body)
+      assert source =~ "the children's order differs between the elements"
+      assert source =~ "item.children"
+    end
+
+    test "round trips: namespaces, CDATA, escapes, a declaration" do
+      assert_xml_round_trip(
+        ~s(<soap:Envelope xmlns:soap="urn:s"><soap:Body><m:op xmlns:m="urn:m" a="&lt;&quot;&amp;">1 &amp; 2</m:op></soap:Body></soap:Envelope>)
+      )
+
+      assert_xml_round_trip("<a><b><![CDATA[<x> & y]]></b><c>\r\n</c></a>")
+
+      body = ~s(<?xml version="1.0" encoding="utf-8"?>\n<a k="1">\n  <b>t</b>\n</a>\n)
+      source = assert_xml_round_trip(body, declaration: true)
+      assert source =~ "return xml.encode(output, {declaration = true}), content_type\n"
+    end
+
+    test "names that are not Lua names make Lua names for locals and literals for strings" do
+      source =
+        assert_xml_round_trip(~s(<r><soap:Body x-y="1"><in>2</in></soap:Body><end>3</end></r>))
+
+      assert source =~ ~s|local soap_Body = xml.find(input, "soap:Body")|
+      assert source =~ ~s|local in_2 = soap_Body and xml.find(soap_Body, "in")|
+      assert source =~ ~s|local end_2 = xml.find(input, "end")|
+      assert source =~ ~s|"x-y", xml.attr(soap_Body, "x-y")|
+    end
+
+    test "over the size a step takes: the tree as it is" do
+      children = Enum.map_join(1..3_000, "", &~s(<e#{&1} a="1">x</e#{&1}>))
+      body = "<r>" <> children <> "</r>"
+
+      assert {:ok, source} = Starter.from_xml(body)
+
+      assert source ==
+               "local input = xml.decode(body)\n\nlocal output = input\n\n" <>
+                 "return xml.encode(output), content_type\n"
+
+      assert run_starter(source, body) == body
+    end
+
+    test "JSON first; a body that is not XML is return body" do
+      assert {:ok, "local input = json.decode(body)" <> _rest} = Starter.from_body(~s({"a": 1}))
+      assert Starter.from_xml("not xml") == :error
+      assert Starter.from_xml("<!DOCTYPE a><a/>") == :error
+      assert Starter.from_body("<!DOCTYPE a><a/>") == {:ok, "return body\n"}
+      assert Starter.from_body("<a>") == {:ok, "return body\n"}
+      assert Starter.from_xml(nil) == :error
+    end
   end
 end

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @moduledoc """
   Rewrites a held request or response body by running the body phase of
-  the applied pipelines' steps (`Pipelines.Runner.run_body/3`).
+  the applied pipelines' steps (`Pipelines.Runner.run_body/4`).
 
   The codec hands over the entity body: the bytes between the head and the
   end of the message with any chunked framing removed, still in its
@@ -63,31 +63,38 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   Rewrites `entity`, encoded with `content_encoding` (a header value, or
   nil), within `cap` decoded bytes, by running the body phase of the given
-  pipelines' steps (`Pipelines.Runner.run_body/3`) on the decoded body.
+  pipelines' steps (`Pipelines.Runner.run_body/4`) on the decoded body.
+  `content_type` is the message's `Content-Type` value (or nil), handed to
+  the steps in their context; a step may set a new one.
 
-  Returns `{:ok, new_entity, rewritten, outcomes}` with the encoded result
-  and the decoded one (what the recording shows as the body after the
-  pipelines), `{:unchanged, outcomes}` when the steps leave the body as it
-  was or would make it larger than the cap (forward the original bytes),
-  or `{:skip, reason}` when the steps did not run.
+  Returns `{:ok, new_entity, rewritten, outcomes, new_content_type}` with
+  the encoded result, the decoded one (what the recording shows as the
+  body after the pipelines), and the `Content-Type` value to send in place
+  of the message's (`put_content_type/2`), or nil when the steps left it
+  as it was. A step that set only the content type comes back here too,
+  with the original entity. `{:unchanged, outcomes}` when the steps leave
+  body and content type as they were or would make the body larger than
+  the cap (forward the original bytes and head), or `{:skip, reason}` when
+  the steps did not run.
   """
-  @spec rewrite(binary(), String.t() | nil, pos_integer(), [map()], side()) ::
-          {:ok, binary(), binary(), step_outcomes()}
+  @spec rewrite(binary(), String.t() | nil, pos_integer(), [map()], side(), String.t() | nil) ::
+          {:ok, binary(), binary(), step_outcomes(), String.t() | nil}
           | {:unchanged, step_outcomes()}
           | {:skip, String.t()}
-  def rewrite(entity, content_encoding, cap, pipelines, side) when is_binary(entity) do
+  def rewrite(entity, content_encoding, cap, pipelines, side, content_type \\ nil)
+      when is_binary(entity) do
     coding = Compression.normalize_encoding(content_encoding)
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, cap) do
-      case Runner.run_body(pipelines, phase(side), decoded) do
-        {^decoded, outcomes} ->
+      case Runner.run_body(pipelines, phase(side), decoded, content_type) do
+        {^decoded, outcomes, ^content_type} ->
           {:unchanged, outcomes}
 
         # The cap bounds what is held, so it bounds the result too: a
         # replace or an append can make the body larger than the one read.
         # The original goes on, so every change the steps made is undone.
-        {new_body, outcomes} when byte_size(new_body) > cap ->
+        {new_body, outcomes, _new_type} when byte_size(new_body) > cap ->
           Logger.info(
             "Body transformation skipped (#{side}): the rewritten body is " <>
               "#{byte_size(new_body)} bytes, over the #{cap}-byte cap"
@@ -95,13 +102,58 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
           {:unchanged, over_cap(outcomes)}
 
-        {new_body, outcomes} ->
+        # Only the content type changed: the entity goes as it came.
+        {^decoded, outcomes, new_type} ->
+          {:ok, entity, decoded, outcomes, new_type}
+
+        {new_body, outcomes, new_type} ->
           case encode(new_body, coding) do
-            {:ok, encoded} -> {:ok, encoded, new_body, outcomes}
-            {:skip, reason} -> {:skip, reason}
+            {:ok, encoded} ->
+              {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type)}
+
+            {:skip, reason} ->
+              {:skip, reason}
           end
       end
     end
+  end
+
+  defp changed_type(same, same), do: nil
+  defp changed_type(new_type, _content_type), do: new_type
+
+  @doc """
+  `headers` with `Content-Type: value` in place of the content type they
+  carry: the first such header keeps its place and its name's case, any
+  further one goes. Without one, the header is appended, named
+  `content-type` when every name in the list is lower case (HTTP/2, a
+  lower-cased list) and `Content-Type` otherwise. `nil` leaves the headers
+  as they are.
+  """
+  @spec put_content_type([{String.t(), String.t()}], String.t() | nil) ::
+          [{String.t(), String.t()}]
+  def put_content_type(headers, nil), do: headers
+
+  def put_content_type(headers, value) when is_list(headers) and is_binary(value) do
+    {headers, found?} =
+      Enum.flat_map_reduce(headers, false, fn {name, _old} = header, found? ->
+        cond do
+          String.downcase(to_string(name)) != "content-type" -> {[header], found?}
+          found? -> {[], true}
+          true -> {[{name, value}], true}
+        end
+      end)
+
+    if found?, do: headers, else: headers ++ [{content_type_name(headers), value}]
+  end
+
+  defp content_type_name(headers) do
+    lower? =
+      Enum.all?(headers, fn {name, _value} ->
+        name = to_string(name)
+        name == String.downcase(name)
+      end)
+
+    if lower?, do: "content-type", else: "Content-Type"
   end
 
   # Applied steps had their change undone; failed ones keep their error.
@@ -120,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   Records what became of one side's body in the execution data the
   recorder writes, for every pipeline in `pipelines` with a step that
-  asked for that side. `outcome` is what `rewrite/5` returned for
+  asked for that side. `outcome` is what `rewrite/6` returned for
   `pipelines_for(pipelines, side)`, in that order.
 
   `summary.body.<side>` says what became of the body. Each step that ran

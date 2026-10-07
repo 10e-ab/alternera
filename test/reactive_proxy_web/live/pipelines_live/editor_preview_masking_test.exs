@@ -142,6 +142,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
                @mask
              )
 
+      # The copy button copies the rows that carry data-kv-key/data-kv-value,
+      # as shown: masked, the value after the change only.
+      assert has_element?(view, "#pipeline-preview-request-headers[data-kv-list]")
+      assert has_element?(view, "#copy-all-pipeline-preview-request-headers[data-copy-kv]")
+
+      copied =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("#pipeline-preview-request-headers [data-kv-value]")
+        |> Enum.map(&LazyHTML.text/1)
+
+      assert @mask in copied
+      for secret <- @recorded ++ @written, value <- copied, do: refute(value =~ secret)
+
+      # The struck-through value before the change is not a copied row.
+      refute has_element?(
+               view,
+               "#pipeline-preview-request-headers [data-header='client-secret'] .line-through[data-kv-value]"
+             )
+
       # The URL changed only in a masked query value: shown masked, as changed.
       assert has_element?(view, "#pipeline-preview-request-url[data-changed='true']")
       assert has_element?(view, "#pipeline-preview-request-url", "token=#{@mask}")
@@ -175,6 +196,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
       assert has_element?(
                view,
                "#pipeline-preview-request-headers [data-header='client-secret'][data-status='changed']",
+               "step-secret"
+             )
+
+      # The value before is struck through; the value after is the copied one.
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-headers [data-header='client-secret'] .line-through",
+               "recorded-secret"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-headers [data-header='client-secret'] [data-kv-value]",
                "step-secret"
              )
 

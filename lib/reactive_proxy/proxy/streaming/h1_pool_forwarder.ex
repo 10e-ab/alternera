@@ -1045,16 +1045,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case read_request_entity(state, parsed, cap) do
       {:ok, state, parsed, entity} ->
         encoding = header_value(parsed.headers, "content-encoding")
+        content_type = header_value(parsed.headers, "content-type")
 
-        case BodyRewrite.rewrite(entity, encoding, cap, pipelines, :request) do
-          {:ok, new_entity, rewritten, skipped} ->
-            content_type = header_value(parsed.headers, "content-type")
-
+        case BodyRewrite.rewrite(entity, encoding, cap, pipelines, :request, content_type) do
+          {:ok, new_entity, rewritten, skipped, new_type} ->
             parsed =
               parsed
-              |> put_rewritten_request_body(entity, new_entity)
+              |> keep_original_request(state, new_type)
+              |> put_rewritten_request_body(entity, new_entity, new_type)
               |> record_request_body_outcome({:applied, skipped})
-              |> put_rewritten_meta(:request, rewritten, content_type)
+              |> put_rewritten_meta(:request, rewritten, new_type || content_type)
 
             {:ok, state, parsed}
 
@@ -1085,11 +1085,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     record_request_body_outcome(parsed, {:skipped, reason})
   end
 
+  # A body step that set the content type changed the head: the head as
+  # the client sent it goes to the recording (`Proxy.OriginalRequest`)
+  # unless a request step already put it there. The request head is not
+  # on the wire yet: the body is read and rewritten before `forward/2`.
+  defp keep_original_request(parsed, _state, nil), do: parsed
+
+  defp keep_original_request(%{pipeline_meta: %{original_request: %{}}} = parsed, _state, _type),
+    do: parsed
+
+  defp keep_original_request(%{pipeline_meta: %{} = pipeline_meta} = parsed, state, _type) do
+    original = state |> build_pipeline_request(parsed) |> OriginalRequest.from_pipeline_request()
+    %{parsed | pipeline_meta: Map.put(pipeline_meta, :original_request, original)}
+  end
+
+  defp keep_original_request(parsed, _state, _type), do: parsed
+
   # Forward `new_entity` in place of the body the client sent, framed by a
   # Content-Length: Transfer-Encoding goes, Content-Length is set (its name
-  # keeps the client's case when it sent one), and the parse fields the
-  # send path frames by follow. The recording keeps the client's own body.
-  defp put_rewritten_request_body(parsed, original_entity, new_entity) do
+  # keeps the client's case when it sent one), Content-Type is replaced when
+  # a step set one (`BodyRewrite.put_content_type/2`, the name in the
+  # client's case), and the parse fields the send path frames by follow.
+  # The recording keeps the client's own body.
+  defp put_rewritten_request_body(parsed, original_entity, new_entity, new_type) do
     case_map = original_header_case_map(parsed.headers_block)
     length = Integer.to_string(byte_size(new_entity))
 
@@ -1100,7 +1118,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end)
       |> Enum.map(fn {k, v} -> {Map.get(case_map, String.downcase(k), k), v} end)
 
-    headers = kept ++ [{Map.get(case_map, "content-length", "Content-Length"), length}]
+    headers =
+      BodyRewrite.put_content_type(
+        kept ++ [{Map.get(case_map, "content-length", "Content-Length"), length}],
+        new_type
+      )
 
     Map.merge(parsed, %{
       headers: headers,
@@ -2530,6 +2552,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, new_headers))}
     end
   end
+
+  # A body step's content type: the headers before it are the original
+  # unless a response step already kept the upstream's.
+  defp keep_original_response(
+         %{pipeline_meta: %{original_response: %{}}} = parsed,
+         _before_headers,
+         _after_headers
+       ),
+       do: parsed
+
+  defp keep_original_response(parsed, before_headers, after_headers),
+    do: put_original_response(parsed, before_headers, after_headers)
 
   # The upstream's headers, kept for the recording when a response step
   # changed them (`Proxy.OriginalResponse`), with the names in the
@@ -6497,15 +6531,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Buffered leg. The pipelines' response steps run before the spy: the spy
   # evaluates the response the client receives, the rewritten body framed by
   # its new Content-Length, or the body as forwarded when nothing rewrote it.
+  #
+  # A step that set the content type changes the head the client gets and
+  # the headers recorded, the ones before kept as `original_response`
+  # unless a response step already kept the upstream's.
   defp finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body) do
-    {parsed, sent_body, eval_headers} =
+    {parsed, acc, sent_body, eval_headers, resp_headers} =
       case rewrite_response_body(state, parsed, resp_headers, body) do
-        {:rewritten, parsed, new_body} ->
-          {parsed, {:rewritten, new_body},
-           SpyInjection.with_content_length(resp_headers, byte_size(new_body))}
+        {:rewritten, parsed, new_body, nil} ->
+          {parsed, acc, {:rewritten, new_body},
+           SpyInjection.with_content_length(resp_headers, byte_size(new_body)), resp_headers}
+
+        {:rewritten, parsed, new_body, new_type} ->
+          headers = BodyRewrite.put_content_type(resp_headers, new_type)
+          parsed = keep_original_response(parsed, resp_headers, headers)
+          acc = Recording.put_response_content_type(acc, new_type)
+
+          {parsed, acc, {:rewritten, new_body},
+           SpyInjection.with_content_length(headers, byte_size(new_body)), headers}
 
         {:as_is, parsed} ->
-          {parsed, {:as_is, body}, resp_headers}
+          {parsed, acc, {:as_is, body}, resp_headers, resp_headers}
       end
 
     {head_headers, acc, spied?} =
@@ -6590,7 +6636,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Rewrite a buffered response body: `{:rewritten, parsed, new_body}`, or
+  # Rewrite a buffered response body: `{:rewritten, parsed, new_body,
+  # new_content_type}` (nil when no step set one), or
   # `{:as_is, parsed}` when no transformation applies or the body cannot be
   # rewritten. `body` still carries its Content-Encoding.
   defp rewrite_response_body(state, parsed, resp_headers, body) do
@@ -6600,19 +6647,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       pipelines ->
         encoding = header_value(resp_headers, "content-encoding")
+        content_type = header_value(resp_headers, "content-type")
+        cap = inspection_buf_cap(state)
 
-        case BodyRewrite.rewrite(body, encoding, inspection_buf_cap(state), pipelines, :response) do
-          {:ok, new_body, rewritten, skipped} ->
+        case BodyRewrite.rewrite(body, encoding, cap, pipelines, :response, content_type) do
+          {:ok, new_body, rewritten, skipped, new_type} ->
             parsed =
               parsed
               |> record_body_outcome(:response, {:applied, skipped})
-              |> put_rewritten_meta(
-                :response,
-                rewritten,
-                header_value(resp_headers, "content-type")
-              )
+              |> put_rewritten_meta(:response, rewritten, new_type || content_type)
 
-            {:rewritten, parsed, new_body}
+            {:rewritten, parsed, new_body, new_type}
 
           {:unchanged, skipped} ->
             {:as_is, record_body_outcome(parsed, :response, {:unchanged, skipped})}

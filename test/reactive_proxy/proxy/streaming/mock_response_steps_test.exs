@@ -226,7 +226,43 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
   defp names(headers), do: headers |> Map.keys() |> Enum.map(&String.downcase/1)
 
+  defp script_steps(tenant, source) do
+    create_pipeline(tenant, %{
+      steps: [
+        %{
+          "plugin" => "script",
+          "settings" => %{"direction" => "response", "language" => "lua", "source" => source}
+        }
+      ]
+    })
+  end
+
+  defp content_type_of(headers) do
+    Enum.find_value(headers, fn {k, v} ->
+      if String.downcase(k) == "content-type", do: v
+    end)
+  end
+
+  @shout ~s|return string.upper(body), "text/x-shout"|
+
   describe "H1" do
+    test "a Script's second value replaces the mock's content type", ctx do
+      script_steps(ctx.tenant, @shout)
+      allow_transformations(ctx.tenant)
+      create_mock(ctx.tenant)
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert body == ~s({"A":1})
+      assert declared_length(head) == byte_size(body)
+      assert [_one] = Regex.scan(~r/\r\ncontent-type: /i, head)
+      assert head =~ ~r/\r\ncontent-type: text\/x-shout(\r\n|$)/i
+
+      recorded = await_exchange(ctx.tenant.id)
+      assert content_type_of(recorded.headers) == "text/x-shout"
+      assert %{"headers" => original} = recorded.original
+      assert content_type_of(original) == "application/json"
+    end
+
     test "a response header step changes the mock's answer", ctx do
       response_steps(ctx.tenant, [
         %{"type" => "headers", "set" => %{"X-Rewritten" => "yes"}, "remove" => ["X-Mock"]}
@@ -319,6 +355,22 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
   end
 
   describe "H2" do
+    test "a Script's second value replaces the mock's content type", ctx do
+      script_steps(ctx.tenant, @shout)
+      allow_transformations(ctx.tenant)
+      create_mock(ctx.tenant)
+
+      {"200", headers, body} = h2_fetch(ctx)
+      assert body == ~s({"A":1})
+      assert header(headers, "content-type") == "text/x-shout"
+      assert Enum.count(headers, fn {k, _v} -> k == "content-type" end) == 1
+
+      recorded = await_exchange(ctx.tenant.id)
+      assert content_type_of(recorded.headers) == "text/x-shout"
+      assert %{"headers" => original} = recorded.original
+      assert content_type_of(original) == "application/json"
+    end
+
     test "a response header step changes the mock's answer", ctx do
       response_steps(ctx.tenant, [
         %{"type" => "headers", "set" => %{"x-rewritten" => "yes"}, "remove" => ["x-mock"]}

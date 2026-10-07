@@ -400,8 +400,16 @@ the licence feature that gates the plugin, or `nil`, and defines
   and return `{:cont, message}` or `{:cont, message, extras}`, where
   `extras` may carry `directives`, handling instructions for the
   forwarder, and a `summary` for the execution row.
-* `request_body/3` and `response_body/3` take the decoded body and return
-  `{:ok, body, summary}` or `{:skip, reason}`.
+* `request_body/3` and `response_body/3` take the decoded body and a
+  context that also carries `content_type` (the message's `Content-Type`
+  value or nil, as an earlier body step left it), and return
+  `{:ok, body, summary}`, `{:ok, body, summary, %{content_type: value}}`
+  or `{:skip, reason}`. The four-element form is the one header a body
+  phase can change: the runner checks the value with
+  `Plugin.check_content_type/1` (a non-empty string of at most 256
+  bytes, no control character, CR, LF, NUL and tab included, no leading
+  or trailing space) and fails the step, body and type as they stood,
+  when it does not pass; a nil value changes nothing.
 * `requirements/1` names, from the prepared options, the phases the step
   runs in. A phase runs for a step only when the plugin exports it and
   `requirements/1` names it: a forwarder rebuilds a response head or
@@ -510,9 +518,10 @@ documents one.
   body plugins too: each takes a required `direction` and exports `request_body/3`
   and `response_body/3`, and its `requirements/1` names its side's body
   phase (a Script step without a source names none). Map maps a JSON body
-  with a declarative list of fields; Script runs a Lua chunk on it. Both
-  work on JSON only and leave the format as it was, because a body phase
-  cannot change `Content-Type`. <<map-and-script>> describes them.
+  with a declarative list of fields; Script runs a Lua chunk on any body,
+  JSON or not, as a string, and takes the string it returns, and the
+  `Content-Type` it returns as a second value. <<map-and-script>>
+  describes them.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
@@ -650,8 +659,13 @@ step per request.
 * `needs_phase?/2` answers whether any step of the applied pipelines asks
   for `:response`, `:request_body` or `:response_body`; it is how a codec
   decides to rebuild the response head or hold a body at all.
-* `run_body/3` runs one body phase over the steps that ask for it, pipeline
-  then step order, on the decoded body.
+* `run_body/4` runs one body phase over the steps that ask for it, pipeline
+  then step order, on the decoded body. Its fourth argument is the
+  message's `Content-Type` value (or nil); each step's context gets it as
+  `:content_type`, put on the prepared context at call time because the
+  prepared one is a literal shared by every exchange. A step's checked
+  content type replaces it for the later steps, and `run_body/4` returns
+  `{body, outcomes, content_type}`, the last one set winning.
 
 Every outcome carries its step's position. The response phase runs after
 the engine built the execution data, in the H1 pool forwarder's, the
@@ -813,11 +827,61 @@ does, so nothing happens unless the tenant's
 `body_transformations_enabled` is on (default `false`). With it off the
 body phase is skipped and the body streams. With it on, the codec holds
 the body up to `body_inspect_max_bytes` (default 1 MiB), and
-`Streaming.BodyRewrite.rewrite/5` decodes its `Content-Encoding`
+`Streaming.BodyRewrite.rewrite/6` decodes its `Content-Encoding`
 (identity, gzip, x-gzip, deflate, br, zstd), runs the body phase through
-`Runner.run_body/3`, pipeline then step order, and encodes the result
+`Runner.run_body/4`, pipeline then step order, with the `Content-Type`
+value the codec read from the same head, and encodes the result
 again with the same coding (brotli at quality 5). The codec sends it with
-a new `Content-Length` in place of the original framing.
+a new `Content-Length` in place of the original framing. `rewrite/6`
+returns the content type a step set as the fifth element of its
+`{:ok, …}` (nil when none did; a step that set only the type comes back
+`{:ok, …}` with the entity as it came), and each codec writes it into the
+head before that head is sent, with `BodyRewrite.put_content_type/2`:
+the first `Content-Type` keeps its place and its name's case, a further
+one goes, and one is appended, `content-type` in an all-lower-case list
+(HTTP/2) and `Content-Type` otherwise, when there was none. The value
+recorded beside the rewritten body is the new one.
+
+No request path sends the head upstream before the request body phase
+has run, so the request side needs no refusal: H1 reads and rewrites the
+body in `transform_request_body/2` before `forward/2` writes the head
+(and before the H1→H2 bridge gets the request); H2 holds the HEADERS of a
+stream whose request body a step takes (`body_match: :transform`) until
+`flush_deferred_to_upstream/5` has rewritten the body, and only then
+opens the upstream stream, on the holder or through the H2→H1 bridge.
+
+Where each codec applies it, and records it:
+
+* H1 request: `put_rewritten_request_body/4` rebuilds the head with the
+  new value (the client's name case from the head block); the recorded
+  request headers are the forwarded ones, and `keep_original_request/3`
+  stores the head as the client sent it as `original_request` unless a
+  request step already did.
+* H1 response: `finalize_spy_body/7` puts it into the head it sends and
+  into the recording's captured headers
+  (`Recording.put_response_content_type/2`), and keeps the headers before
+  it as `original_response` unless a response step already did. The
+  buffered head goes out with the names the forwarder's response header
+  list has, which are lower case.
+* H2 request: `rewrite_held_request_body/4` returns the held headers with
+  the new value; the stream records the headers it opens with, and
+  `keep_original_request/4` stores `original_request` as on H1.
+* H2 response: `rewrite_buffered_response/5` puts it into the HEADERS it
+  sends; `record_response_content_type/5` updates the captured headers and
+  `original_response`.
+* H1→H2 bridge response: `spy_flush_final/3` puts it into the H1 head;
+  the translator returns the head on its summary as `response_h1_headers`
+  and the headers before it as `response_original_h1_headers`, which the
+  H1 forwarder records.
+* Mock: `MockResponseSteps.apply/4` returns the headers with it; the
+  codec sends and records those, and `original_response` holds the mock's
+  own.
+
+As with a Rewrite step that sets the header, the recorded body is the one
+that came in, so the exchange's content type column describes the head
+sent, not that body. `Pipelines.Preview` therefore starts a side's body
+phase from the head after the head phase (the original head, run through
+the steps, as on traffic) rather than from the column.
 
 * Request, H1: `transform_request_body/2` runs after the mock check, on a
   request no mock answered. It reads the body off the socket unless
@@ -978,7 +1042,7 @@ the body was not rewritten at all; `BodyRewrite.record_outcome/3` writes
 it into the execution data the recorder reads. A skip for any reason
 other than the setting being off or the request having no body is also
 logged at info. When the steps ran but the result is over the cap,
-`rewrite/5` returns `{:unchanged, outcomes}` with each step that changed
+`rewrite/6` returns `{:unchanged, outcomes}` with each step that changed
 the body re-marked `:skipped` and the reason `rewritten body over the
 cap`, and the side's status is `skipped` with that reason. In every case
 where steps ran, each one's outcome also goes into its `summary.steps`
@@ -997,10 +1061,12 @@ step. Its implementation, described below, stays in the code base with
 its tests until it ships.
 
 Both run in a body phase on the decoded body the codec holds within
-`body_inspect_max_bytes` (<<body-transformations>>), and both decode it
-with `Jason.decode(body, objects: :ordered_objects)`: objects stay
-`Jason.OrderedObject`, which keeps key order and a key that appears twice
-(what XML will need), and decoding into ordered objects is faster than
+`body_inspect_max_bytes` (<<body-transformations>>). Map decodes it, and
+a Script's `json.decode` decodes what the script hands it, with
+`Jason.decode(body, objects: :ordered_objects)` (Map skips a body that
+does not decode; `json.decode` raises a Lua error): objects stay
+`Jason.OrderedObject`, which keeps key order and a key that appears twice,
+and decoding into ordered objects is faster than
 into maps. `Plugins.JsonPath` holds what they share with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
@@ -1054,34 +1120,66 @@ insert casts to the owner, which deletes the least recently used entries
 above the bound. A miss is prepared by the call that needs it, inside its
 limits. `Script.Lua.prepare/1` builds the state: `:luerl.init/0`; the
 globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
-`loadstring`, `dofile` (luerl_sandbox's list), `print`, `debug`,
+`loadstring`, `dofile` (luerl_sandbox's list), `print`, `eprint` (Luerl's
+own, which writes to the node's standard output), `debug`,
 `collectgarbage` and `string.dump` set to nil (`Script.Lua.removed_globals/0`;
 `string.dump` goes with the `string` table every string's metatable
 points at); `string.rep`, `string.format`, `string.gsub` and
 `table.concat` replaced by `Script.Limits`; the helpers `obj`, `arr`,
-`map` and the `json` table; and the chunk loaded. A Luerl state is an
+`map` and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
 immutable term. Every call copies the prepared one out of the table,
 runs on the copy and drops what it leaves, so a global one call sets is
 not there for the next, and one tenant's data is never in another's state.
 
-`Script.Lua` converts the body straight into Luerl tables, with no
-intermediate maps: an object becomes a table of `{key, value}` entries,
+`json.decode` (`Script.Lua.lua_json_decode/2`) converts the decoded JSON
+straight into Luerl tables, with no intermediate maps: an object becomes a table of `{key, value}` entries,
 an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
 each object's key order is kept beside the state with
 `:luerl.put_private/3`, keyed by the table reference. Luerl collects
 garbage only when asked, and `collectgarbage` is removed, so a reference
-names the same table for the whole call. The way back walks the result
-with `:luerl_heap.get_table/2`: a table marked as an array, or unmarked
+names the same table for the whole call. The way back, `json.encode`,
+walks its argument with `:luerl_heap.get_table/2`: a table marked as an array, or unmarked
 with keys exactly 1..n, is an array; anything else is an object, its
 recorded keys first and keys the script added after; `json.null` is
-null. A function, userdata or a boolean key cannot be JSON and makes the
-step fail; a table nested deeper than 512 levels is taken to contain
-itself. Runtime errors come back as `:lua_error`, and the message gets
+null. A function, userdata or a boolean key cannot be JSON and is a Lua
+error in `json.encode`; a table nested deeper than 512 levels is taken
+to contain itself. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`.
 
-`Script.Sandbox.run/4` runs each call in a process of its own, spawned
+`xml.decode` (`Script.Lua.lua_xml_decode/2`) parses with
+`Plugins.Script.Xml.decode/1`, which drives `:xmerl_sax_parser.stream/2`
+with an event function and builds the element tree from the events: an
+element is a `Jason.OrderedObject` of `name`, `attrs` (an ordered object)
+and `children` (a list of elements and strings), the shape
+`json.decode` hands `to_lua/3`, which turns it into marked, ordered Lua
+tables the same way. `:xmerl_scan` is not used: it makes every name an
+atom, and atoms are never collected. The SAX parser hands names and
+text over as character lists, which become UTF-8 binaries, so a
+document creates no atom whatever it holds. As in `ReactiveProxy.SafeXml`
+(<<body-matching>>), the parser gets `external_entities: :none` and
+`:disallow_entities`, and the event function throws `{:refused,
+:doctype}` on `startDTD` or `endDTD`, so nothing is fetched and no entity
+is declared or expanded; it also throws on an element 257 levels deep
+(the cap, 256, keeps a decoded tree inside the 512 levels `from_lua/4`
+reads). Character data, ignorable whitespace and CDATA between two tags
+are merged into one string, whitespace-only text included; comments and
+processing instructions are dropped; the namespace declarations, which
+the SAX parser reports as `startPrefixMapping` events rather than
+attributes, are put back as `xmlns` attributes ahead of the others.
+Anything but whitespace after the root is refused. An error message
+carries the parser's line, never its reason, which can quote the
+document. `xml.encode`, `xml.text` and `xml.totable` read their argument
+with `from_lua/4`, its string budget the string cap, and hand the ordered
+objects to `Script.Xml`, which checks names against the XML `Name`
+production and text for characters XML forbids, and escapes as it
+writes; `xml.encode` checks its result against the cap like
+`json.encode`. `xml.find` and `xml.findall` walk the Luerl tables with
+`:luerl_heap.raw_get_table_key/3`, lazily, so `find` stops at the first
+match and both return the tables themselves.
+
+`Script.Sandbox.run/5` runs each call in a process of its own, spawned
 with:
 
 * `max_heap_size` `%{size: limit, kill: true, error_logger: false,
@@ -1113,41 +1211,91 @@ results in one call: `string.rep("x", 1e12)`, or `table.concat` of a
 table holding one long string many times. `Script.Limits` works out the
 largest result from the arguments first and raises a Lua error above a
 cap of a quarter of the limit, counting a function or table `gsub`
-replacement as it is produced; `json.encode` and the encoding of the
-script's result count string bytes against the same cap. Both limits are
-module attributes, not tenant settings.
+replacement as it is produced; `json.encode` counts string bytes against
+the same cap, and the string the script returns is checked against it. Both limits are
+module attributes, not tenant settings. The body is in the call too, as
+the `body` string: the binary the request process holds, shared, not
+copied, and counted by `include_shared_binaries` once, one byte per
+byte against a limit of 128 bytes per byte. The cap is at least 32 bytes
+per body byte, so no body the codec holds is over it, and no input is
+exempted.
 
-The call process decodes the body, fetches or prepares the state, sets
-`payload`, calls the chunk, converts and encodes the result, and sends
-back one binary. `Plugins.Script.run/4` turns what comes back into the
-phase result: `{:ok, body, %{time_us: n}}`; `{:skip, :not_json}`,
+A script is string in, string out. The call process sets two globals
+(`Script.Lua.run/4`): `body`, the body as it is (a Luerl string is an
+Erlang binary, so any bytes pass), and `content_type`, the context's
+`:content_type` or nil. The plugin never decodes the body: a script that
+wants JSON calls `json.decode(body)` and returns `json.encode(…)`. The
+call fetches or prepares the state, calls the chunk, and sends back the
+string it returned, after the cap check, with its second value: a string
+is the new content type, nil or none is no change, anything else is
+`{:error, {:result, …}}`, and so is a content type with a nil body.
+`Plugins.Script.run/4` turns what comes back into the phase result:
+`{:ok, body, %{time_us: n}}`, or with a content type
+`{:ok, body, %{time_us: n, content_type: value}, %{content_type: value}}`;
 `{:skip, :no_result}` (the chunk returned nothing or nil),
 `{:skip, :timeout}`, `{:skip, :memory_limit}` (killed, or a result over
 the cap) and `{:skip, "error: line N: …"}` (a Lua error), each limit and
 error logged at warning with the tenant, the pipeline and the step, never
-the body; a result that cannot be JSON raises, which the runner records
-as the step's failure. Measured on a body of 1,700 items of 30 fields,
-the same mapping takes a Script about twice as long as a Map, and a Map
-little more than decoding and encoding the JSON; most of a Script's time
-is moving the data into Lua and back, which is why Map exists as a
-separate, code-free plugin.
+the body. Any other result (a table, a number, a boolean, `json.null`, a
+function) raises `ArgumentError` with `script must return a string (use
+json.encode(...) for JSON) or nil; got a table` (the kind named), which
+the runner logs at error and records as the step's failure; the exchange
+goes on with the body as it was. Measured on a body of 1,700 items of 30
+fields, the same mapping takes a Script about twice as long as a Map,
+and a Map little more than decoding and encoding the JSON; most of a
+Script's time is moving the data into Lua and back, which is why Map
+exists as a separate, code-free plugin.
 
-`Plugins.Script.Starter.from_json/1` writes the starter script the editor
-offers: a chunk that returns a sample body unchanged, built from its shape
-alone (key names, never values). An object is `obj(...)` with its keys in
+`Plugins.Script.Starter.from_body/1` writes the starter script the editor
+offers. For a JSON object or array it is `from_json/1`'s: a chunk that
+decodes the body into `local input = json.decode(body)`, rebuilds it into
+`local output` and returns `json.encode(output), content_type`, so a
+sample body comes back
+unchanged, built from its shape alone (key names, never values). An
+object is `obj(...)` with its keys in
 order; a key that is not a Lua name is read with brackets and every key is
 written as an escaped Lua string literal; a nested object is read once
 into a `local … = parent.key or {}` at the top of its scope, so a body
 without it gives nulls instead of a Lua error; an array of objects is
 `map(list or {}, function(item) … end)` over the union of its elements'
 keys, first seen first; anything else is read as it is, and a body with
-no object to spell out is `return payload`. It answers `:error` for a
-body that is not a JSON object or array, or a script over the 64 KiB
-source limit.
+no object to spell out is `return body`. `body`, `input`, `output`,
+`payload`, `content_type` and the helpers' names (`xml` included) are
+reserved, so no generated local takes them. `from_json/1` answers
+`:error` for a body that is not a JSON object or array, or a script over
+the 64 KiB source limit; `from_body/1` then tries `from_xml/1`. A body
+`Script.Xml.decode/1` parses gets a chunk that rebuilds its structure.
+`from_xml/1` first works out a shape for the root and, recursively, for
+the children of each name across all the elements one expression will
+spell: the union of their attribute names, first seen first, and a kind,
+`:empty`, `:text` (text, no child elements), `{:elements, groups}` (only
+whitespace text, each name's children side by side, `:one` or `:many`
+per name) or `{:copy, why}` (text among the elements, a name repeated
+apart, children in an order the union cannot keep, or text in some and
+elements in others). It then renders `xml.element(name, attrs,
+children)`: attributes as `obj` of `xml.attr` reads; `{ xml.text(x) }`
+for text; `x.children` under a comment for a copy; for elements a table
+of children, where a `:one` child is a local at the top of its scope,
+`local x = xml.find(parent, "x")` (`parent and …` when the parent is
+itself such a local), written as `x and xml.element(…)`, and a `:many`
+child is `map(xml.findall(parent, "x"), function(item) … end)`, its
+array spliced in by `Script.Xml.encode/2`, which also drops nil and
+empty children; `Script.Lua.lua_xml_element/2` marks an unmarked
+children table as an array, so the holes a nil child leaves in `{ a,
+nil, c }` read as nils rather than turning it into an object.
+`{declaration = true}` is added when the body starts with an XML
+declaration. As written the script returns `xml.encode` of the input's
+tree without the whitespace-only text of the elements it spells out
+(copied ones keep theirs), which the starter tests check through
+`Script.run/4`. A script over 64 KiB becomes `local output = input`,
+and a body that is not XML falls through to the next rule. Everything
+else that is not empty gets
+`return body`, the pass-through, and only an empty body is `:error`. `return body` is also `default_source/0`, the source of a step
+added without a sample: it leaves every byte as it was.
 
 The sample is the step's input: `Pipelines.Preview.step_input/4` runs
 the body phase of the steps before the Script step on the preview
-exchange, with the preview's own code (`Runner.run_body/3` under the
+exchange, with the preview's own code (`Runner.run_body/4` under the
 body transformations gate and the `body_inspect_max_bytes` cap), and
 answers the body as they leave it; disabled steps do not run, a step that
 fails or skips leaves the body as it stood, and a gate that is off or a
@@ -1237,9 +1385,13 @@ without sending or recording anything:
 * the response phase (`Runner.run_response/2`) on the recorded status and
   the exchange's `original_response` headers when a response step changed
   them, otherwise its recorded headers, when the exchange has a response;
-* each body phase a step asks for (`Runner.run_body/3`) on the recorded
-  body, under `body_transformations_enabled` and `body_inspect_max_bytes`
-  as the codecs apply them. A body the exchange did not store, stored
+* each body phase a step asks for (`Runner.run_body/4`) on the recorded
+  body, with the `Content-Type` of the side's head after the head phase
+  as the steps' `:content_type`, under `body_transformations_enabled` and
+  `body_inspect_max_bytes` as the codecs apply them. A content type a body
+  step sets is the body's `content_type_after` and goes into that head's
+  after view, so it shows as a changed header; `step_input/4` returns it
+  as `{:ok, body, content_type}`. A body the exchange did not store, stored
   still content-encoded, or over the cap is reported with the reason
   instead.
 
@@ -1593,7 +1745,7 @@ The header phase runs first, through
 body phase follows, for a pipeline with a step that asks for the response
 body, under the gates an upstream body passes: the tenant's
 `body_transformations_enabled`, a body at all (not `HEAD`, not `204` or
-`304`, not empty), not a `206`, not `text/event-stream`. `BodyRewrite.rewrite/5`
+`304`, not empty), not a `206`, not `text/event-stream`. `BodyRewrite.rewrite/6`
 then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
 runs the steps and encodes the result with the same coding, so a mock
 served gzip-compressed is rewritten and compressed again. The H1 door

@@ -81,6 +81,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
@@ -358,6 +359,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         first_byte_mono: acc.first_byte_mono || System.monotonic_time(:microsecond)
     }
     |> maybe_init_response_decompressor(decoded)
+  end
+
+  @doc """
+  Replaces the content type in the captured response headers with the
+  one a pipeline body step set (`Streaming.BodyRewrite.put_content_type/2`:
+  the name keeps its case, one is added when there was none), so the
+  exchange records the head the client got. As with a response step that
+  sets the header, the exchange's response content type is then the new
+  one, while its response body is the upstream's.
+  """
+  @spec put_response_content_type(Accumulator.t(), String.t()) :: Accumulator.t()
+  def put_response_content_type(%Accumulator{} = acc, content_type)
+      when is_binary(content_type) do
+    %{
+      acc
+      | response_headers: BodyRewrite.put_content_type(acc.response_headers, content_type)
+    }
   end
 
   # Store the DECODED response body (not the compressed wire bytes) when the

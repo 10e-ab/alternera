@@ -25,11 +25,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`Pipelines.Preview.step_input/4`, the preview's own body phase). A
   Script step added from the picker gets it at once (its input is the body
   after every current step), and so does one whose editor asks with
-  `request_step_input/1` ("Generate from step input"); a body that is not
-  JSON there gets a note back to the step editor instead. A direction
-  change while the source is still the starter generated for the step
-  swaps it for the starter of the other side (or `return payload`). A step
-  editor reports
+  `request_step_input/1` ("Generate from step input"). A JSON body gets a
+  script that rebuilds it, any other body `return body`; when there is no
+  body to build from (none recorded, empty, over the cap, or body
+  transformations off) the step editor gets a note back instead. A
+  direction change while the source is still the starter generated for
+  the step swaps it for the starter of the other side (or `return body`).
+  A step editor reports
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
   message, so it is handled before any event the page sends after it.
@@ -87,9 +89,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   `Testing.ExchangeSnapshot.as_exchange/2`), and the selector and panel say
   so. The exchange it runs against also gives the step editors
   their `json_paths` and `name_hints`, a new Rewrite or Transform step its
-  default side, and Script steps their starter. Whether the preview is shown is sent to the page as
-  `{:pipeline_editor_preview_shown, boolean}` (it widens the modal), a
-  choice in the selector as `{:pipeline_editor_preview, choice}`.
+  default side, and Script steps their starter. A choice in the selector
+  is sent to the page as `{:pipeline_editor_preview, choice}`.
 
   Under the header, a saved pipeline shows its linked exchange and its last
   match in the last hour (`PipelinesLive.ActivityLinks`).
@@ -112,6 +113,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ProxyUserCondition
+  alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
@@ -138,8 +140,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @doc """
   Called by a Script step editor for the starter of its step's input
   ("Generate from step input"). This editor puts it in the step's source,
-  or, when the input is not JSON, sends the step editor (`myself`) a
-  `generate_note` saying why.
+  or, when there is no input body to build from, sends the step editor
+  (`myself`) a `generate_note` saying why.
   """
   @spec request_step_input(map()) :: :ok
   def request_step_input(%{notify: notify, index: index, myself: myself}) do
@@ -216,7 +218,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
           {:none, why} ->
             Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
-            send_update(step_editor, %{generate_note: "No JSON body before this step: #{why}."})
+            send_update(step_editor, %{generate_note: "No body before this step: #{why}."})
             {:ok, socket}
         end
 
@@ -354,7 +356,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # Settles which exchange the preview runs against. The exchange is read
   # once per editor session (`:preview_exchange`, nil until the first run
   # reads it) and kept; it is read again only for another exchange or on
-  # Refresh. The page hears whether a preview is shown when that changes.
+  # Refresh.
   defp assign_preview_target(socket) do
     options = preview_options(socket.assigns)
     chosen = chosen_option(options, socket.assigns.preview_choice)
@@ -365,21 +367,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:preview_options, options)
       |> assign(:preview_kind, chosen && chosen.kind)
 
-    socket =
-      if Map.has_key?(socket.assigns, :preview_exchange_id) and
-           socket.assigns.preview_exchange_id == exchange_id do
-        socket
-      else
-        reset_preview_exchange(socket, exchange_id)
-      end
-
-    shown? = not is_nil(exchange_id)
-
-    if Map.get(socket.assigns, :preview_shown_sent) != shown? and connected?(socket) do
-      send(self(), {:pipeline_editor_preview_shown, shown?})
+    if Map.has_key?(socket.assigns, :preview_exchange_id) and
+         socket.assigns.preview_exchange_id == exchange_id do
+      socket
+    else
+      reset_preview_exchange(socket, exchange_id)
     end
-
-    assign(socket, :preview_shown_sent, shown?)
   end
 
   defp reset_preview_exchange(socket, exchange_id) do
@@ -407,8 +400,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The Script starter for the step at `index` on `direction`: the shape of
   # that side's body as the enabled steps before it leave it, run on the
   # preview exchange with the preview's own body phase
-  # (`Pipelines.Preview.step_input/4`). Key names only, never values: the
-  # body itself goes nowhere else. `{:ok, source}` or `{:none, why}`.
+  # (`Pipelines.Preview.step_input/4`), or `return body` when that body is
+  # not JSON. Key names only, never values: the body itself goes nowhere
+  # else. `{:ok, source}` or `{:none, why}`.
   defp step_input_starter(socket, index, direction) do
     side = if direction == "response", do: :response, else: :request
 
@@ -417,12 +411,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         pipeline = preview_pipeline(socket)
         pipeline = %{pipeline | steps: Enum.take(pipeline.steps, index)}
 
-        with {:ok, body} <- Pipelines.Preview.step_input(pipeline, exchange, side),
-             {:ok, source} <- Starter.from_json(body) do
+        with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
+             {:ok, source} <- Starter.from_body(body) do
           {:ok, source}
         else
           {:error, reason} -> {:none, reason}
-          :error -> {:none, "the #{side} body is not a JSON object or array"}
+          :error -> {:none, "the #{side} body is empty"}
         end
 
       _no_exchange ->
@@ -447,7 +441,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A Script step whose direction changed while its source is still the
   # starter generated for it gets the starter of the other side's input
-  # (or the default script, when that is not JSON). Any other change keeps
+  # (or the default script, when that side has no body). Any other change keeps
   # the step's starter for the next comparison.
   defp swap_starter(socket, index, %{plugin: "script", settings: old} = step, settings) do
     generated = Map.get(step, :generated)
@@ -526,7 +520,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # pipeline was made from sent an empty request body (a GET), and on the
   # request otherwise. A Script starts with a script that returns the body
   # as it is; `with_starter/4` then puts the starter of its input there
-  # when that is JSON.
+  # when it has one.
   defp initial_settings("rewrite", _exchange),
     do: %{"direction" => "request", "rewrites" => []}
 
@@ -1848,7 +1842,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <div id="pipeline-steps">
-      <div class={[column_header_class(), "justify-between mb-4"]}>
+      <div class={[column_header_class(), "mb-4"]} data-editor-header>
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
         <%!-- ResetPicker puts it back to "Add step..." after a choice: the
              server cannot, LiveView never patches a focused input. --%>
@@ -1859,7 +1853,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-change="add_step"
           phx-target={@myself}
           aria-label="Add step"
-          class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="ml-auto px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         >
           <option value="" selected>Add step...</option>
           <option
@@ -1870,6 +1864,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             {plugin.__plugin__().name}
           </option>
         </select>
+        <.column_collapse column="pipeline" label="Pipeline" icon="hero-chevron-double-right" />
       </div>
 
       <p :if={@steps == []} id="pipeline-steps-empty" class="text-sm text-gray-500 dark:text-gray-300">
@@ -2081,32 +2076,59 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp field_error(field_errors, index, field),
     do: field_errors |> Map.get(index, %{}) |> Map.get(field)
 
-  # A step's Id and Description fields, collapsed under a toggle so a step
-  # shows its header (which names the step id) and its settings. The
-  # toggle flips `data-open` on the section client-side (`JS`, no round
-  # trip; LiveView keeps the attribute through later patches); the server
-  # marks a section whose fields have an error `data-error`, which shows it
-  # whatever the toggle says, and a focused field keeps it shown while it
-  # is edited (`focus-within` on the fields, not the section: the toggle
-  # keeps focus after a click, and would hold the fields open), also once
-  # its error is fixed.
+  # A step's Id and Description fields, collapsed under a toggle
+  # (`disclosure/1`) so a step shows its header (which names the step id)
+  # and its settings; a section whose fields have an error is shown.
   attr :index, :integer, required: true
   attr :error?, :boolean, required: true
   slot :inner_block, required: true
 
   defp step_meta(assigns) do
-    assigns = assign(assigns, :section, "pipeline-step-#{assigns.index}-meta")
-
     ~H"""
-    <div id={@section} data-error={@error? && "true"} class="group/meta mb-2">
+    <.disclosure
+      id={"pipeline-step-#{@index}-meta"}
+      label="Id & description"
+      error?={@error?}
+      class="mb-2"
+    >
+      {render_slot(@inner_block)}
+    </.disclosure>
+    """
+  end
+
+  @doc """
+  A part of a step card behind a small chevron toggle, collapsed at first:
+  the step's Id & description (`step_meta/1`) and a step editor's help
+  (`Plugins.ScriptEditor`). The toggle flips `data-open` on the section
+  (`<id>`) and `aria-expanded` on the button (`<id>-toggle`) with `JS`, on
+  the client; LiveView keeps both through the re-render every edit brings.
+  `error?` (the server's) shows the content whatever the toggle says, and a
+  focused field inside keeps it shown while it is edited (`focus-within`
+  on the content, `<id>-fields`, not the section: the toggle keeps focus
+  after a click, and would hold it open). With `remember`, the
+  `RememberCollapse` hook keeps the open or closed state per browser under
+  that `localStorage` key and puts it back when the toggle is drawn.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :error?, :boolean, default: false
+  attr :remember, :string, default: nil
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  def disclosure(assigns) do
+    ~H"""
+    <div id={@id} data-error={@error? && "true"} class={["group/meta", @class]}>
       <div class="flex items-center justify-between gap-2">
         <button
           type="button"
-          id={"#{@section}-toggle"}
-          aria-controls={"#{@section}-fields"}
+          id={"#{@id}-toggle"}
+          aria-controls={"#{@id}-fields"}
           aria-expanded={to_string(@error?)}
+          phx-hook={@remember && "RememberCollapse"}
+          data-remember={@remember}
           phx-click={
-            JS.toggle_attribute({"data-open", "true"}, to: "##{@section}")
+            JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
             |> JS.toggle_attribute({"aria-expanded", "true", "false"})
           }
           class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
@@ -2114,11 +2136,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <.icon
             name="hero-chevron-right"
             class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
-          /> Id &amp; description
+          /> {@label}
         </button>
       </div>
       <div
-        id={"#{@section}-fields"}
+        id={"#{@id}-fields"}
         class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
       >
         {render_slot(@inner_block)}
@@ -2425,16 +2447,196 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The header row each editor column opens with: tall enough for the two
   # activity lines (linked exchange, last match), content at its foot, so
-  # the first box of every column starts at the same height.
-  defp column_header_class, do: "min-h-11 flex items-end gap-2"
+  # the first box of every column starts at the same height. It sticks to
+  # the top of what scrolls the column, opaque on the modal's background:
+  # under the editor heading (`top-12`, the heading's h-12) where the modal
+  # body scrolls, at the top of the column where the column scrolls on its
+  # own (xl with a preview; the colocated style sets `top: 0` there). z-10
+  # keeps it over the content scrolling under it; the editor heading is
+  # z-20, a select's list and CodeMirror's tooltips draw above both.
+  defp column_header_class,
+    do: "min-h-11 flex items-end gap-2 sticky top-12 z-10 bg-white dark:bg-gray-800"
+
+  # The editor heading: stays at the top of the modal body while it scrolls.
+  defp heading_row_class,
+    do: "sticky top-0 z-20 h-12 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800"
+
+  # Collapsible columns. The `EditorColumns` hook on `#pipeline-editor`
+  # keeps the collapsed set in its `data-collapsed` attribute (out of
+  # patches, remembered per browser); the rules in `render/1`'s colocated
+  # style decide, per breakpoint, which control shows and what the grids
+  # look like. Both controls are spans with role="button", not buttons:
+  # the Details and Pipeline columns sit inside the fieldset a read-only
+  # member gets disabled, and a disabled fieldset disables every button
+  # in it, so a <button> could not be pressed to collapse a column that
+  # is only being read. Each control has a fixed aria-expanded: only the
+  # one that matches the column's state is displayed.
+  attr :column, :string, required: true
+  attr :label, :string, required: true
+  attr :icon, :string, required: true
+  attr :class, :string, default: nil
+
+  defp column_collapse(assigns) do
+    ~H"""
+    <span
+      id={"pipeline-editor-collapse-#{@column}"}
+      role="button"
+      tabindex="0"
+      data-editor-toggle={@column}
+      data-editor-collapse={@column}
+      aria-expanded="true"
+      aria-controls={"pipeline-editor-#{@column}-content"}
+      aria-label={"Collapse #{@label}"}
+      title={"Collapse #{@label}"}
+      class={[
+        "shrink-0 items-center justify-center w-7 h-7 rounded cursor-pointer text-gray-500 hover:bg-gray-100 hover:text-gray-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100",
+        @class
+      ]}
+    >
+      <.icon name={@icon} class="w-4 h-4" />
+    </span>
+    """
+  end
+
+  attr :column, :string, required: true
+  attr :label, :string, required: true
+  attr :icon, :string, required: true
+
+  defp column_strip(assigns) do
+    ~H"""
+    <span
+      id={"pipeline-editor-expand-#{@column}"}
+      role="button"
+      tabindex="0"
+      data-editor-toggle={@column}
+      data-editor-strip={@column}
+      aria-expanded="false"
+      aria-controls={"pipeline-editor-#{@column}-content"}
+      aria-label={"Expand #{@label}"}
+      title={"Expand #{@label}"}
+      class="sticky top-12 z-10 w-9 h-[min(24rem,calc(100dvh-20rem))] min-h-32 flex-col items-center gap-3 py-3 rounded-md border cursor-pointer border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+    >
+      <.icon name={@icon} class="w-4 h-4 shrink-0" />
+      <span class="text-xs font-medium tracking-wide [writing-mode:vertical-rl]">{@label}</span>
+    </span>
+    """
+  end
+
+  # The collapsible columns' rules (`column_collapse/1`, `column_strip/1`,
+  # the EditorColumns hook). A component of its own so the <style> is the
+  # template's top level: nested in markup, the formatter re-indents a
+  # phx-no-format block on every run.
+  defp editor_columns_style(assigns) do
+    ~H"""
+    <style :type={ReactiveProxyWeb.ColocatedCSS} phx-no-format>/* Collapsible editor columns (`column_collapse/1`, `column_strip/1`).
+       * `data-collapsed` on #pipeline-editor is the EditorColumns hook's,
+       * never every column. A collapsed column applies only
+       * where it sits beside another one, so each rule below is bound to
+       * the breakpoints of that layout; stacked, every column shows.
+       * Columns: Details (settings and conditions), Pipeline (the steps),
+       * Preview.
+       * The Preview column is always there (empty without an exchange) and
+       * the modal is "full" wide whatever is collapsed.
+       *   Details | Pipeline (2fr | 3fr) above Preview from lg to xl, form | Preview
+       *   from xl (Details over Pipeline in the form, or beside each other
+       *   when Preview is collapsed), all three from 2xl.
+       * Not in a layer: these must beat the grid utilities on the same
+       * elements. 2.25rem is the strip's w-9; 6.5rem two strips, the
+       * fieldset's gap-6 and the form column's pr-2. */
+      [data-editor-collapse], [data-editor-strip] { display: none; }
+
+      @media (64rem <= width < 80rem), (width >= 96rem) {
+        #pipeline-editor [data-editor-collapse="details"],
+        #pipeline-editor [data-editor-collapse="pipeline"] { display: inline-flex; }
+      }
+
+      @media (80rem <= width < 96rem) {
+        #pipeline-editor[data-collapsed~="preview"] [data-editor-collapse="details"],
+        #pipeline-editor[data-collapsed~="preview"] [data-editor-collapse="pipeline"] { display: inline-flex; }
+        #pipeline-editor[data-collapsed~="preview"] #pipeline-editor-fields {
+          grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        }
+      }
+
+      /* Details and Pipeline, wherever they sit side by side. */
+      @media (64rem <= width < 80rem), (width >= 96rem) {
+        #pipeline-editor[data-collapsed~="details"] #pipeline-editor-fields {
+          grid-template-columns: 2.25rem minmax(0, 1fr);
+        }
+        #pipeline-editor[data-collapsed~="pipeline"] #pipeline-editor-fields {
+          grid-template-columns: minmax(0, 1fr) 2.25rem;
+        }
+        #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] #pipeline-editor-fields {
+          grid-template-columns: 2.25rem 2.25rem;
+        }
+        #pipeline-editor[data-collapsed~="details"] [data-editor-content="details"],
+        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        #pipeline-editor[data-collapsed~="details"] [data-editor-strip="details"],
+        #pipeline-editor[data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+      }
+
+      @media (80rem <= width < 96rem) {
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] #pipeline-editor-fields {
+          grid-template-columns: 2.25rem minmax(0, 1fr);
+        }
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] #pipeline-editor-fields {
+          grid-template-columns: minmax(0, 1fr) 2.25rem;
+        }
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] [data-editor-content="details"],
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-content="pipeline"] { display: none; }
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="details"] [data-editor-strip="details"],
+        #pipeline-editor[data-collapsed~="preview"][data-collapsed~="pipeline"] [data-editor-strip="pipeline"] { display: flex; }
+      }
+
+      /* Preview, beside the form from xl; the form column follows. */
+      @media (width >= 80rem) {
+        #pipeline-editor [data-editor-collapse="preview"] { display: inline-flex; }
+        #pipeline-editor[data-collapsed~="preview"] [data-editor-content="preview"] { display: none; }
+        #pipeline-editor[data-collapsed~="preview"] [data-editor-strip="preview"] { display: flex; }
+      }
+
+      @media (width >= 96rem) {
+        #pipeline-editor[data-collapsed~="details"] #pipeline-editor-with-preview,
+        #pipeline-editor[data-collapsed~="pipeline"] #pipeline-editor-with-preview {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] #pipeline-editor-with-preview {
+          grid-template-columns: 6.5rem minmax(0, 1fr);
+        }
+      }
+
+      /* After the 2xl rules: with the preview collapsed, the form takes the row. */
+      @media (width >= 80rem) {
+        #pipeline-editor[data-collapsed~="preview"] #pipeline-editor-with-preview {
+          grid-template-columns: minmax(0, 1fr) 2.25rem;
+        }
+      }
+
+      /* The last expanded column cannot be collapsed. */
+      #pipeline-editor[data-collapsed~="details"][data-collapsed~="preview"] [data-editor-collapse="pipeline"],
+      #pipeline-editor[data-collapsed~="pipeline"][data-collapsed~="preview"] [data-editor-collapse="details"],
+      #pipeline-editor[data-collapsed~="details"][data-collapsed~="pipeline"] [data-editor-collapse="preview"] { display: none; }
+
+    /* Where the form and the preview each scroll on their own, the
+       column header rows and the strips stick to the top of their own
+       column; below, under the editor heading (`top-12`). */
+    @media (width >= 80rem) {
+      #pipeline-editor [data-editor-header],
+      #pipeline-editor [data-editor-strip] { top: 0; }
+    }</style>
+    """
+  end
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :preview_shown?, not is_nil(assigns.preview_exchange_id))
-
     ~H"""
-    <div id="pipeline-editor" class="mt-3">
-      <div class="flex items-center gap-3 mb-4">
+    <div
+      id="pipeline-editor"
+      class="mt-3"
+      phx-hook="EditorColumns"
+    >
+      <.editor_columns_style />
+      <div id="pipeline-editor-heading" class={heading_row_class()}>
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
           {cond do
             @read_only -> "Pipeline"
@@ -2474,21 +2676,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         </div>
       <% end %>
 
-      <%!-- With a source exchange the preview sits to the right of the form
-           on wide screens, each column scrolling on its own so the preview
-           stays in view while the form scrolls; below xl it stacks under
-           the form. --%>
+      <%!-- The preview sits to the right of the form on wide screens, each
+           column scrolling on its own so the preview stays in view while
+           the form scrolls; below xl it stacks under the form. Without an
+           exchange to preview against it holds an empty state. --%>
       <div
-        id={@preview_shown? && "pipeline-editor-with-preview"}
-        class={[
-          @preview_shown? &&
-            "flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start"
-        ]}
+        id="pipeline-editor-with-preview"
+        class="flex flex-col gap-6 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start"
       >
-        <div class={[
-          "min-w-0",
-          @preview_shown? && "xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2"
-        ]}>
+        <div class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2">
           <%!-- The Linked Exchange box's own form, empty: its input sits in
             the pipeline form below and names this one, since forms cannot
             nest. --%>
@@ -2514,10 +2710,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               disabled={@read_only}
               class={[
                 "grid grid-cols-1 gap-6 min-w-0 border-0 p-0 m-0",
-                if(@preview_shown?,
-                  do: "lg:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2",
-                  else: "lg:grid-cols-2"
-                )
+                "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-cols-1 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
               ]}
             >
               <%!-- Left Column: Basic Fields + Conditions. Each column opens
@@ -2525,603 +2718,654 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     the source exchange and last match here, Steps beside
                     it, the preview selector in the third, so the boxes
                     under them start level. --%>
-              <div class="space-y-4">
-                <div class={column_header_class()}>
-                  <%!-- Read once the editor is connected. --%>
-                  <.live_component
-                    :if={@pipeline.id}
-                    module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
-                    id={"pipeline-editor-activity-#{@pipeline.id}"}
-                    id_prefix="pipeline-editor-activity"
-                    pipeline_id={@pipeline.id}
-                    source_exchange_id={@linked_exchange_id}
-                    copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
-                    tenant_id={@tenant_id}
-                    current_user={@current_user}
+              <div id="pipeline-editor-column-details" data-editor-column="details" class="min-w-0">
+                <.column_strip column="details" label="Details" icon="hero-chevron-double-right" />
+                <div
+                  id="pipeline-editor-details-content"
+                  data-editor-content="details"
+                  class="min-w-0 space-y-4"
+                >
+                  <div class={column_header_class()} data-editor-header>
+                    <%!-- Read once the editor is connected. --%>
+                    <.live_component
+                      :if={@pipeline.id}
+                      module={ReactiveProxyWeb.PipelinesLive.ActivityLinks}
+                      id={"pipeline-editor-activity-#{@pipeline.id}"}
+                      id_prefix="pipeline-editor-activity"
+                      pipeline_id={@pipeline.id}
+                      source_exchange_id={@linked_exchange_id}
+                      copy_at={linked_copy_at(@given_pipeline, @linked_exchange_id)}
+                      tenant_id={@tenant_id}
+                      current_user={@current_user}
+                    />
+                    <.column_collapse
+                      column="details"
+                      class="ml-auto"
+                      label="Details"
+                      icon="hero-chevron-double-left"
+                    />
+                  </div>
+                  <.linked_exchange_box
+                    linked_exchange_id={@linked_exchange_id}
+                    exchange_id_input={@exchange_id_input}
+                    saved?={not is_nil(@pipeline.id)}
+                    last_match_exchange_id={last_match_exchange_id(@last_match)}
+                    myself={@myself}
                   />
-                </div>
-                <.linked_exchange_box
-                  linked_exchange_id={@linked_exchange_id}
-                  exchange_id_input={@exchange_id_input}
-                  saved?={not is_nil(@pipeline.id)}
-                  last_match_exchange_id={last_match_exchange_id(@last_match)}
-                  myself={@myself}
-                />
-                <div>
-                  <label
-                    for="pipeline_name"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Name
-                  </label>
-                  <input
-                    type="text"
-                    id="pipeline_name"
-                    name="pipeline[name]"
-                    value={@form[:name].value}
-                    required
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                    placeholder="Enter pipeline name"
-                  />
-                </div>
+                  <div>
+                    <label
+                      for="pipeline_name"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Name
+                    </label>
+                    <input
+                      type="text"
+                      id="pipeline_name"
+                      name="pipeline[name]"
+                      value={@form[:name].value}
+                      required
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="Enter pipeline name"
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    for="pipeline_description"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Description (Optional)
-                  </label>
-                  <textarea
-                    id="pipeline_description"
-                    name="pipeline[description]"
-                    rows="2"
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                    placeholder="Enter pipeline description"
-                  >{@form[:description].value}</textarea>
-                </div>
+                  <div>
+                    <label
+                      for="pipeline_description"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Description (Optional)
+                    </label>
+                    <textarea
+                      id="pipeline_description"
+                      name="pipeline[description]"
+                      rows="2"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="Enter pipeline description"
+                    >{@form[:description].value}</textarea>
+                  </div>
 
-                <div>
-                  <label
-                    for="pipeline_host_pattern"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Host Pattern
-                  </label>
-                  <input
-                    type="text"
-                    id="pipeline_host_pattern"
-                    name="pipeline[host_pattern]"
-                    value={@form[:host_pattern].value}
-                    required
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                    placeholder="*.example.com or localhost:8082"
-                  />
-                </div>
+                  <div>
+                    <label
+                      for="pipeline_host_pattern"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Host Pattern
+                    </label>
+                    <input
+                      type="text"
+                      id="pipeline_host_pattern"
+                      name="pipeline[host_pattern]"
+                      value={@form[:host_pattern].value}
+                      required
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="*.example.com or localhost:8082"
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    for="pipeline_priority"
-                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                  >
-                    Priority (lower = higher priority)
-                  </label>
-                  <input
-                    type="number"
-                    id="pipeline_priority"
-                    name="pipeline[priority]"
-                    value={@form[:priority].value}
-                    min="1"
-                    max="1000"
-                    required
-                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                    placeholder="100"
-                  />
-                </div>
+                  <div>
+                    <label
+                      for="pipeline_priority"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Priority (lower = higher priority)
+                    </label>
+                    <input
+                      type="number"
+                      id="pipeline_priority"
+                      name="pipeline[priority]"
+                      value={@form[:priority].value}
+                      min="1"
+                      max="1000"
+                      required
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="100"
+                    />
+                  </div>
 
-                <.input
-                  field={@form[:enabled]}
-                  type="checkbox"
-                  label="Enabled"
-                />
-
-                <div>
                   <.input
-                    field={@form[:continue]}
+                    field={@form[:enabled]}
                     type="checkbox"
-                    label="Continue Processing"
+                    label="Enabled"
                   />
-                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-                    When enabled, matching pipelines with lower priority will also be evaluated and applied
-                  </p>
-                </div>
 
-                <%!-- Labels Section --%>
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-                  <div class="flex items-center justify-between mb-3">
-                    <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Labels
-                    </h4>
-                    <span class="text-xs text-gray-500 dark:text-gray-300">
-                      Key-value pairs to organize and filter pipelines
-                    </span>
+                  <div>
+                    <.input
+                      field={@form[:continue]}
+                      type="checkbox"
+                      label="Continue Processing"
+                    />
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+                      When enabled, matching pipelines with lower priority will also be evaluated and applied
+                    </p>
                   </div>
 
-                  <div class="space-y-2">
-                    <div
-                      :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
-                      class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
-                    >
-                      <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
-                        {key}:
+                  <%!-- Labels Section --%>
+                  <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                    <div class="flex items-center justify-between mb-3">
+                      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Labels
+                      </h4>
+                      <span class="text-xs text-gray-500 dark:text-gray-300">
+                        Key-value pairs to organize and filter pipelines
                       </span>
-                      <input
-                        type="text"
-                        name={"label_value_#{key}"}
-                        value={value}
-                        phx-blur="update_label_value"
-                        phx-value-key={key}
-                        phx-target={@myself}
-                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        phx-click="remove_label"
-                        phx-value-key={key}
-                        phx-target={@myself}
-                        class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
-                        aria-label={"Remove label #{key}"}
-                      >
-                        <.icon name="hero-trash" class="h-3 w-3" />
-                      </button>
                     </div>
 
-                    <%!-- Not a <form>: nesting forms is invalid HTML and would break
-                      the parent pipeline form's submit. Track field values via phx-blur
-                      and add the label with a phx-click button. --%>
-                    <div class="flex items-center gap-2">
-                      <input
-                        type="text"
-                        name="key"
-                        value={@new_label_key}
-                        phx-blur="update_new_label"
-                        phx-value-field="key"
-                        phx-target={@myself}
-                        placeholder="Key (e.g., env)"
-                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        name="value"
-                        value={@new_label_value}
-                        phx-blur="update_new_label"
-                        phx-value-field="value"
-                        phx-target={@myself}
-                        placeholder="Value (e.g., prod)"
-                        class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        phx-click="add_label"
-                        phx-target={@myself}
-                        class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    <div class="space-y-2">
+                      <div
+                        :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
+                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
                       >
-                        <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <%!-- Conditions Section --%>
-                <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
-                  <div class="flex items-center justify-between mb-3">
-                    <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      Match Conditions
-                    </h4>
-                    <select
-                      id="pipeline-add-condition-picker"
-                      phx-change="add_condition"
-                      phx-target={@myself}
-                      name="condition_type"
-                      aria-label="Add match condition"
-                      class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                    >
-                      <option value="">Add condition...</option>
-                      <option :for={{label, value} <- @condition_types} value={value}>
-                        {condition_picker_label(label, value)}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div class="space-y-2">
-                    <div
-                      :for={{key, condition} <- Map.get(@pipeline, :conditions, %{})}
-                      id={"pipeline-condition-#{key}"}
-                      data-condition-type={condition["type"]}
-                      class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
-                    >
-                      <div class="flex items-center justify-between mb-2">
-                        <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                          <%= case condition["type"] do %>
-                            <% "path" -> %>
-                              Path Pattern
-                            <% "method" -> %>
-                              Method
-                            <% "protocol" -> %>
-                              Protocol
-                            <% "headers" -> %>
-                              Headers
-                            <% "query" -> %>
-                              Query Parameters
-                            <% "port" -> %>
-                              Port
-                            <% "client_ip" -> %>
-                              Client IP
-                            <% "proxy_user" -> %>
-                              Proxy User
-                            <% "request_body" -> %>
-                              Request Body
-                            <% "request_body_json" -> %>
-                              Request Body JSON
-                            <% "request_body_xml" -> %>
-                              Request Body XML
-                            <% _ -> %>
-                              {condition["type"] || "Condition"}
-                          <% end %>
+                        <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
+                          {key}:
                         </span>
-                        <button
-                          aria-label="Remove condition"
-                          type="button"
-                          phx-click="remove_condition"
+                        <input
+                          type="text"
+                          name={"label_value_#{key}"}
+                          value={value}
+                          phx-blur="update_label_value"
                           phx-value-key={key}
                           phx-target={@myself}
-                          class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          phx-click="remove_label"
+                          phx-value-key={key}
+                          phx-target={@myself}
+                          class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+                          aria-label={"Remove label #{key}"}
                         >
                           <.icon name="hero-trash" class="h-3 w-3" />
                         </button>
                       </div>
 
-                      <%= case condition["type"] do %>
-                        <% "method" -> %>
-                          <div class="flex flex-wrap gap-2">
-                            <div
-                              :for={
-                                method <- ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
-                              }
-                              class="flex items-center"
-                            >
-                              <label class="flex items-center cursor-pointer">
+                      <%!-- Not a <form>: nesting forms is invalid HTML and would break
+                      the parent pipeline form's submit. Track field values via phx-blur
+                      and add the label with a phx-click button. --%>
+                      <div class="flex items-center gap-2">
+                        <input
+                          type="text"
+                          name="key"
+                          value={@new_label_key}
+                          phx-blur="update_new_label"
+                          phx-value-field="key"
+                          phx-target={@myself}
+                          placeholder="Key (e.g., env)"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          name="value"
+                          value={@new_label_value}
+                          phx-blur="update_new_label"
+                          phx-value-field="value"
+                          phx-target={@myself}
+                          placeholder="Value (e.g., prod)"
+                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          phx-click="add_label"
+                          phx-target={@myself}
+                          class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <%!-- Conditions Section --%>
+                  <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
+                    <div class="flex items-center justify-between mb-3">
+                      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        Match Conditions
+                      </h4>
+                      <select
+                        id="pipeline-add-condition-picker"
+                        phx-change="add_condition"
+                        phx-target={@myself}
+                        name="condition_type"
+                        aria-label="Add match condition"
+                        class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      >
+                        <option value="">Add condition...</option>
+                        <option :for={{label, value} <- @condition_types} value={value}>
+                          {condition_picker_label(label, value)}
+                        </option>
+                      </select>
+                    </div>
+
+                    <div class="space-y-2">
+                      <div
+                        :for={{key, condition} <- Map.get(@pipeline, :conditions, %{})}
+                        id={"pipeline-condition-#{key}"}
+                        data-condition-type={condition["type"]}
+                        class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                      >
+                        <div class="flex items-center justify-between mb-2">
+                          <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                            <%= case condition["type"] do %>
+                              <% "path" -> %>
+                                Path Pattern
+                              <% "method" -> %>
+                                Method
+                              <% "protocol" -> %>
+                                Protocol
+                              <% "headers" -> %>
+                                Headers
+                              <% "query" -> %>
+                                Query Parameters
+                              <% "port" -> %>
+                                Port
+                              <% "client_ip" -> %>
+                                Client IP
+                              <% "proxy_user" -> %>
+                                Proxy User
+                              <% "request_body" -> %>
+                                Request Body
+                              <% "request_body_json" -> %>
+                                Request Body JSON
+                              <% "request_body_xml" -> %>
+                                Request Body XML
+                              <% _ -> %>
+                                {condition["type"] || "Condition"}
+                            <% end %>
+                          </span>
+                          <button
+                            aria-label="Remove condition"
+                            type="button"
+                            phx-click="remove_condition"
+                            phx-value-key={key}
+                            phx-target={@myself}
+                            class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                          >
+                            <.icon name="hero-trash" class="h-3 w-3" />
+                          </button>
+                        </div>
+
+                        <%= case condition["type"] do %>
+                          <% "method" -> %>
+                            <div class="flex flex-wrap gap-2">
+                              <div
+                                :for={
+                                  method <- [
+                                    "GET",
+                                    "POST",
+                                    "PUT",
+                                    "PATCH",
+                                    "DELETE",
+                                    "HEAD",
+                                    "OPTIONS"
+                                  ]
+                                }
+                                class="flex items-center"
+                              >
+                                <label class="flex items-center cursor-pointer">
+                                  <input
+                                    type="radio"
+                                    name={"method_condition_#{key}"}
+                                    value={method}
+                                    checked={Map.get(condition, "value") == method}
+                                    phx-click="update_condition"
+                                    phx-value-key={key}
+                                    phx-value-field="value"
+                                    phx-value-value={method}
+                                    phx-target={@myself}
+                                    class="mr-1"
+                                  />
+                                  <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                                </label>
+                              </div>
+                            </div>
+                          <% "protocol" -> %>
+                            <div class="flex items-center space-x-2">
+                              <label class="flex items-center">
                                 <input
                                   type="radio"
-                                  name={"method_condition_#{key}"}
-                                  value={method}
-                                  checked={Map.get(condition, "value") == method}
+                                  name={"protocol_condition_#{key}"}
+                                  value="http"
+                                  checked={Map.get(condition, "value") == "http"}
                                   phx-click="update_condition"
                                   phx-value-key={key}
                                   phx-value-field="value"
-                                  phx-value-value={method}
+                                  phx-value-value="http"
                                   phx-target={@myself}
                                   class="mr-1"
-                                />
-                                <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
+                                /> HTTP
+                              </label>
+                              <label class="flex items-center">
+                                <input
+                                  type="radio"
+                                  name={"protocol_condition_#{key}"}
+                                  value="https"
+                                  checked={Map.get(condition, "value") == "https"}
+                                  phx-click="update_condition"
+                                  phx-value-key={key}
+                                  phx-value-field="value"
+                                  phx-value-value="https"
+                                  phx-target={@myself}
+                                  class="mr-1"
+                                /> HTTPS
                               </label>
                             </div>
-                          </div>
-                        <% "protocol" -> %>
-                          <div class="flex items-center space-x-2">
-                            <label class="flex items-center">
-                              <input
-                                type="radio"
-                                name={"protocol_condition_#{key}"}
-                                value="http"
-                                checked={Map.get(condition, "value") == "http"}
-                                phx-click="update_condition"
-                                phx-value-key={key}
-                                phx-value-field="value"
-                                phx-value-value="http"
-                                phx-target={@myself}
-                                class="mr-1"
-                              /> HTTP
-                            </label>
-                            <label class="flex items-center">
-                              <input
-                                type="radio"
-                                name={"protocol_condition_#{key}"}
-                                value="https"
-                                checked={Map.get(condition, "value") == "https"}
-                                phx-click="update_condition"
-                                phx-value-key={key}
-                                phx-value-field="value"
-                                phx-value-value="https"
-                                phx-target={@myself}
-                                class="mr-1"
-                              /> HTTPS
-                            </label>
-                          </div>
-                        <% "path" -> %>
-                          <div>
-                            <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
-                              Pattern & Operator
+                          <% "path" -> %>
+                            <div>
+                              <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
+                                Pattern & Operator
+                              </div>
+                              <div class="flex space-x-2">
+                                <input
+                                  type="text"
+                                  id={"pipeline-condition-#{key}-pattern"}
+                                  phx-blur="update_condition"
+                                  phx-value-key={key}
+                                  phx-value-field="pattern"
+                                  phx-target={@myself}
+                                  value={Map.get(condition, "pattern", "")}
+                                  placeholder="e.g., /api/* or /orders-sapi/v1/ping"
+                                  class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                />
+                                <select
+                                  id={"pipeline-condition-#{key}-operator"}
+                                  name={"operator_#{key}"}
+                                  aria-label="Path match operator"
+                                  phx-change="update_condition_operator"
+                                  phx-target={@myself}
+                                  value={Map.get(condition, "operator", "equals")}
+                                  class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                >
+                                  <option
+                                    value="equals"
+                                    selected={Map.get(condition, "operator") == "equals"}
+                                  >
+                                    Equals
+                                  </option>
+                                  <option
+                                    value="starts_with"
+                                    selected={Map.get(condition, "operator") == "starts_with"}
+                                  >
+                                    Starts with
+                                  </option>
+                                  <option
+                                    value="contains"
+                                    selected={Map.get(condition, "operator") == "contains"}
+                                  >
+                                    Contains
+                                  </option>
+                                  <option
+                                    value="regex"
+                                    selected={Map.get(condition, "operator") == "regex"}
+                                  >
+                                    Regex
+                                  </option>
+                                </select>
+                              </div>
                             </div>
-                            <div class="flex space-x-2">
-                              <input
-                                type="text"
-                                id={"pipeline-condition-#{key}-pattern"}
-                                phx-blur="update_condition"
-                                phx-value-key={key}
-                                phx-value-field="pattern"
-                                phx-target={@myself}
-                                value={Map.get(condition, "pattern", "")}
-                                placeholder="e.g., /api/* or /orders-sapi/v1/ping"
-                                class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                              />
-                              <select
-                                id={"pipeline-condition-#{key}-operator"}
-                                name={"operator_#{key}"}
-                                aria-label="Path match operator"
-                                phx-change="update_condition_operator"
-                                phx-target={@myself}
-                                value={Map.get(condition, "operator", "equals")}
-                                class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                              >
-                                <option
-                                  value="equals"
-                                  selected={Map.get(condition, "operator") == "equals"}
-                                >
-                                  Equals
-                                </option>
-                                <option
-                                  value="starts_with"
-                                  selected={Map.get(condition, "operator") == "starts_with"}
-                                >
-                                  Starts with
-                                </option>
-                                <option
-                                  value="contains"
-                                  selected={Map.get(condition, "operator") == "contains"}
-                                >
-                                  Contains
-                                </option>
-                                <option
-                                  value="regex"
-                                  selected={Map.get(condition, "operator") == "regex"}
-                                >
-                                  Regex
-                                </option>
-                              </select>
-                            </div>
-                          </div>
-                        <% "port" -> %>
-                          <input
-                            type="number"
-                            phx-blur="update_condition"
-                            phx-value-key={key}
-                            phx-value-field="value"
-                            phx-target={@myself}
-                            value={Map.get(condition, "value", "")}
-                            placeholder="e.g., 8080, 443"
-                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                          />
-                        <% "client_ip" -> %>
-                          <div class="space-y-2">
-                            <div class="grid grid-cols-2 gap-2">
-                              <select
-                                aria-label="Client IP match operator"
-                                phx-change="update_condition"
-                                phx-value-key={key}
-                                phx-value-field="operator"
-                                phx-target={@myself}
-                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                              >
-                                <option
-                                  value="equals"
-                                  selected={Map.get(condition, "operator") == "equals"}
-                                >
-                                  Equals
-                                </option>
-                                <option
-                                  value="starts_with"
-                                  selected={Map.get(condition, "operator") == "starts_with"}
-                                >
-                                  Starts with
-                                </option>
-                                <option
-                                  value="contains"
-                                  selected={Map.get(condition, "operator") == "contains"}
-                                >
-                                  Contains
-                                </option>
-                                <option
-                                  value="regex"
-                                  selected={Map.get(condition, "operator") == "regex"}
-                                >
-                                  Regex
-                                </option>
-                                <option
-                                  value="in_list"
-                                  selected={Map.get(condition, "operator") == "in_list"}
-                                >
-                                  In List
-                                </option>
-                              </select>
-                              <input
-                                type="text"
-                                phx-blur="update_condition"
-                                phx-value-key={key}
-                                phx-value-field="pattern"
-                                phx-target={@myself}
-                                value={Map.get(condition, "pattern", "")}
-                                placeholder="e.g., 192.168.1.100"
-                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                              />
-                            </div>
-                          </div>
-                        <% "proxy_user" -> %>
-                          <ProxyUserCondition.select
-                            key={key}
-                            value={Map.get(condition, "value")}
-                            options={@proxy_user_options}
-                            target={@myself}
-                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                          />
-                        <% "request_body" -> %>
-                          <div class="flex space-x-2">
-                            <select
-                              id={"pipeline-condition-#{key}-operator"}
-                              name={"operator_#{key}"}
-                              aria-label="Request body match operator"
-                              phx-change="update_condition_operator"
-                              phx-target={@myself}
-                              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                            >
-                              <option
-                                value="contains"
-                                selected={Map.get(condition, "operator", "contains") == "contains"}
-                              >
-                                Contains
-                              </option>
-                              <option
-                                value="equals"
-                                selected={Map.get(condition, "operator") == "equals"}
-                              >
-                                Equals (exact match)
-                              </option>
-                              <option
-                                value="regex"
-                                selected={Map.get(condition, "operator") == "regex"}
-                              >
-                                Regex
-                              </option>
-                            </select>
+                          <% "port" -> %>
                             <input
-                              type="text"
-                              id={"pipeline-condition-#{key}-value"}
-                              aria-label="Text to match in the request body"
+                              type="number"
                               phx-blur="update_condition"
                               phx-value-key={key}
                               phx-value-field="value"
                               phx-target={@myself}
                               value={Map.get(condition, "value", "")}
-                              placeholder="Text to match in request body"
-                              class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              placeholder="e.g., 8080, 443"
+                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                             />
-                          </div>
-                        <% type when type in ["request_body_json", "request_body_xml"] -> %>
-                          <div class="space-y-2">
+                          <% "client_ip" -> %>
+                            <div class="space-y-2">
+                              <div class="grid grid-cols-2 gap-2">
+                                <select
+                                  aria-label="Client IP match operator"
+                                  phx-change="update_condition"
+                                  phx-value-key={key}
+                                  phx-value-field="operator"
+                                  phx-target={@myself}
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                >
+                                  <option
+                                    value="equals"
+                                    selected={Map.get(condition, "operator") == "equals"}
+                                  >
+                                    Equals
+                                  </option>
+                                  <option
+                                    value="starts_with"
+                                    selected={Map.get(condition, "operator") == "starts_with"}
+                                  >
+                                    Starts with
+                                  </option>
+                                  <option
+                                    value="contains"
+                                    selected={Map.get(condition, "operator") == "contains"}
+                                  >
+                                    Contains
+                                  </option>
+                                  <option
+                                    value="regex"
+                                    selected={Map.get(condition, "operator") == "regex"}
+                                  >
+                                    Regex
+                                  </option>
+                                  <option
+                                    value="in_list"
+                                    selected={Map.get(condition, "operator") == "in_list"}
+                                  >
+                                    In List
+                                  </option>
+                                </select>
+                                <input
+                                  type="text"
+                                  phx-blur="update_condition"
+                                  phx-value-key={key}
+                                  phx-value-field="pattern"
+                                  phx-target={@myself}
+                                  value={Map.get(condition, "pattern", "")}
+                                  placeholder="e.g., 192.168.1.100"
+                                  class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                                />
+                              </div>
+                            </div>
+                          <% "proxy_user" -> %>
+                            <ProxyUserCondition.select
+                              key={key}
+                              value={Map.get(condition, "value")}
+                              options={@proxy_user_options}
+                              target={@myself}
+                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            />
+                          <% "request_body" -> %>
+                            <div class="flex space-x-2">
+                              <select
+                                id={"pipeline-condition-#{key}-operator"}
+                                name={"operator_#{key}"}
+                                aria-label="Request body match operator"
+                                phx-change="update_condition_operator"
+                                phx-target={@myself}
+                                class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              >
+                                <option
+                                  value="contains"
+                                  selected={Map.get(condition, "operator", "contains") == "contains"}
+                                >
+                                  Contains
+                                </option>
+                                <option
+                                  value="equals"
+                                  selected={Map.get(condition, "operator") == "equals"}
+                                >
+                                  Equals (exact match)
+                                </option>
+                                <option
+                                  value="regex"
+                                  selected={Map.get(condition, "operator") == "regex"}
+                                >
+                                  Regex
+                                </option>
+                              </select>
+                              <input
+                                type="text"
+                                id={"pipeline-condition-#{key}-value"}
+                                aria-label="Text to match in the request body"
+                                phx-blur="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="value"
+                                phx-target={@myself}
+                                value={Map.get(condition, "value", "")}
+                                placeholder="Text to match in request body"
+                                class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              />
+                            </div>
+                          <% type when type in ["request_body_json", "request_body_xml"] -> %>
+                            <div class="space-y-2">
+                              <input
+                                type="text"
+                                id={"pipeline-condition-#{key}-#{body_path_field(type)}"}
+                                aria-label={
+                                  if type == "request_body_json",
+                                    do: "JSON path",
+                                    else: "XPath"
+                                }
+                                phx-blur="update_condition"
+                                phx-value-key={key}
+                                phx-value-field={body_path_field(type)}
+                                phx-target={@myself}
+                                value={Map.get(condition, body_path_field(type), "")}
+                                placeholder={
+                                  if type == "request_body_json",
+                                    do: "JSON path (e.g., $.user.role)",
+                                    else:
+                                      "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                                }
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                              />
+                              <input
+                                type="text"
+                                id={"pipeline-condition-#{key}-expected_value"}
+                                aria-label="Expected value"
+                                phx-blur="update_condition"
+                                phx-value-key={key}
+                                phx-value-field="expected_value"
+                                phx-target={@myself}
+                                value={Map.get(condition, "expected_value", "")}
+                                placeholder="Expected value (leave empty to check existence)"
+                                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
+                              />
+                            </div>
+                          <% _ -> %>
                             <input
                               type="text"
-                              id={"pipeline-condition-#{key}-#{body_path_field(type)}"}
-                              aria-label={
-                                if type == "request_body_json",
-                                  do: "JSON path",
-                                  else: "XPath"
-                              }
                               phx-blur="update_condition"
                               phx-value-key={key}
-                              phx-value-field={body_path_field(type)}
+                              phx-value-field={
+                                if Map.get(condition, "type") == "port", do: "value", else: "pattern"
+                              }
                               phx-target={@myself}
-                              value={Map.get(condition, body_path_field(type), "")}
+                              value={
+                                Map.get(
+                                  condition,
+                                  if(Map.get(condition, "type") == "port",
+                                    do: "value",
+                                    else: "pattern"
+                                  ),
+                                  ""
+                                )
+                              }
                               placeholder={
-                                if type == "request_body_json",
-                                  do: "JSON path (e.g., $.user.role)",
-                                  else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+                                case Map.get(condition, "type") do
+                                  "headers" -> "e.g., Authorization"
+                                  "query" -> "e.g., api_key"
+                                  _ -> "Pattern"
+                                end
                               }
                               class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                             />
-                            <input
-                              type="text"
-                              id={"pipeline-condition-#{key}-expected_value"}
-                              aria-label="Expected value"
-                              phx-blur="update_condition"
-                              phx-value-key={key}
-                              phx-value-field="expected_value"
-                              phx-target={@myself}
-                              value={Map.get(condition, "expected_value", "")}
-                              placeholder="Expected value (leave empty to check existence)"
-                              class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono"
-                            />
-                          </div>
-                        <% _ -> %>
-                          <input
-                            type="text"
-                            phx-blur="update_condition"
-                            phx-value-key={key}
-                            phx-value-field={
-                              if Map.get(condition, "type") == "port", do: "value", else: "pattern"
-                            }
-                            phx-target={@myself}
-                            value={
-                              Map.get(
-                                condition,
-                                if(Map.get(condition, "type") == "port",
-                                  do: "value",
-                                  else: "pattern"
-                                ),
-                                ""
-                              )
-                            }
-                            placeholder={
-                              case Map.get(condition, "type") do
-                                "headers" -> "e.g., Authorization"
-                                "query" -> "e.g., api_key"
-                                _ -> "Pattern"
-                              end
-                            }
-                            class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                          />
-                      <% end %>
+                        <% end %>
+                      </div>
                     </div>
+                    <.pipeline_body_matching_note
+                      conditions={Map.get(@pipeline, :conditions, %{})}
+                      enabled={@body_matching_enabled}
+                      max_bytes={@body_match_max_bytes}
+                      tenant_id={@tenant_id}
+                    />
                   </div>
-                  <.pipeline_body_matching_note
-                    conditions={Map.get(@pipeline, :conditions, %{})}
-                    enabled={@body_matching_enabled}
-                    max_bytes={@body_match_max_bytes}
-                    tenant_id={@tenant_id}
-                  />
                 </div>
               </div>
 
               <%!-- Right Column: the steps --%>
-              <div class="space-y-4">
-                <.pipeline_steps
-                  steps={@steps}
-                  stored_steps={Map.get(@pipeline, :steps) || []}
-                  step_errors={@step_errors}
-                  tenant_id={@tenant_id}
-                  read_only={@read_only}
-                  json_paths={@json_paths}
-                  name_hints={@name_hints}
-                  step_input?={not is_nil(@preview_exchange_id)}
-                  myself={@myself}
-                />
+              <div id="pipeline-editor-column-pipeline" data-editor-column="pipeline" class="min-w-0">
+                <.column_strip column="pipeline" label="Pipeline" icon="hero-chevron-double-left" />
+                <div
+                  id="pipeline-editor-pipeline-content"
+                  data-editor-content="pipeline"
+                  class="min-w-0 space-y-4"
+                >
+                  <.pipeline_steps
+                    steps={@steps}
+                    stored_steps={Map.get(@pipeline, :steps) || []}
+                    step_errors={@step_errors}
+                    tenant_id={@tenant_id}
+                    read_only={@read_only}
+                    json_paths={@json_paths}
+                    name_hints={@name_hints}
+                    step_input?={not is_nil(@preview_exchange_id)}
+                    myself={@myself}
+                  />
+                </div>
               </div>
             </fieldset>
           </form>
         </div>
 
         <aside
-          :if={@preview_shown?}
           id="pipeline-editor-preview-column"
+          data-editor-column="preview"
           class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto"
         >
-          <div class={[column_header_class(), "mb-4"]}>
-            <PreviewPanel.selector
-              :if={@pipeline.id}
-              options={@preview_options}
-              selected={@preview_kind}
+          <.column_strip column="preview" label="Preview" icon="hero-chevron-double-left" />
+          <div id="pipeline-editor-preview-content" data-editor-content="preview" class="min-w-0">
+            <div class={[column_header_class(), "mb-4"]} data-editor-header>
+              <PreviewPanel.selector
+                :if={@pipeline.id && @preview_exchange_id}
+                options={@preview_options}
+                selected={@preview_kind}
+                copy_at={@preview_copy_at}
+                current_user={@current_user}
+                target={@myself}
+              />
+              <.column_collapse
+                column="preview"
+                class="ml-auto"
+                label="Preview"
+                icon="hero-chevron-double-right"
+              />
+            </div>
+            <ReactiveDetailsView.details_empty
+              :if={is_nil(@preview_exchange_id)}
+              id="pipeline-preview-empty"
+              icon="hero-eye-slash"
+              message={
+                if @pipeline.id,
+                  do:
+                    "No exchange to preview against. Link an exchange in Details, or send a request this pipeline matches; a match from the last hour is used automatically.",
+                  else: "Link an exchange in Details to preview the pipeline against it."
+              }
+              class="rounded-md border border-dashed border-gray-300 dark:border-gray-600 px-4"
+            />
+            <PreviewPanel.panel
+              :if={@preview_exchange_id}
+              exchange_id={@preview_exchange_id}
+              preview={@preview}
               copy_at={@preview_copy_at}
               current_user={@current_user}
+              descriptions={step_descriptions(@steps, Map.get(@pipeline, :steps))}
               target={@myself}
             />
           </div>
-          <PreviewPanel.panel
-            exchange_id={@preview_exchange_id}
-            preview={@preview}
-            copy_at={@preview_copy_at}
-            current_user={@current_user}
-            descriptions={step_descriptions(@steps, Map.get(@pipeline, :steps))}
-            target={@myself}
-          />
         </aside>
       </div>
 

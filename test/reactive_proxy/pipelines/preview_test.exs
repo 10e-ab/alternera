@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Testing.ResponseDiffer
 
   setup do
     Licensing.put_test_override(:features, %{configuration_plugin: true})
@@ -160,6 +161,97 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
     assert %{before: ~s({"qty":1}), after: ~s({"qty":2})} = result.bodies.request
     assert %{before: ~s({"ok":true}), after: ~s({"ok":true}!)} = result.bodies.response
+  end
+
+  test "a Script step gets the side's content type and rewrites a text body as text" do
+    script = fn direction ->
+      %{
+        "plugin" => "script",
+        "settings" => %{
+          "direction" => direction,
+          "source" => "return string.upper(body) .. '|' .. tostring(content_type)"
+        }
+      }
+    end
+
+    text =
+      exchange(%{
+        request_headers: %{"Content-Type" => "application/x-www-form-urlencoded"},
+        request_text_body: "a=1",
+        response_headers: %{"content-type" => "text/plain"},
+        response_text_body: "hello"
+      })
+
+    result = run(pipeline([script.("request"), script.("response")]), text)
+
+    assert %{after: "A=1|application/x-www-form-urlencoded", changed?: true} =
+             result.bodies.request
+
+    assert %{
+             before: "hello",
+             after: "HELLO|text/plain",
+             content_type: "text/plain",
+             changed?: true
+           } = result.bodies.response
+
+    # The panel diffs it as text, line by line.
+    diff =
+      ResponseDiffer.diff_bodies(
+        result.bodies.response.before,
+        result.bodies.response.after,
+        "text/plain"
+      )
+
+    assert diff =~ "- hello"
+    assert diff =~ "+ HELLO|text/plain"
+
+    assert Preview.step_input(pipeline([script.("response")]), text, :response,
+             body_transformations_enabled: true,
+             body_cap: 1_000
+           ) == {:ok, "HELLO|text/plain", "text/plain"}
+  end
+
+  test "a content type a body step sets shows in the head after, and in step_input" do
+    script = fn direction, source ->
+      %{"plugin" => "script", "settings" => %{"direction" => direction, "source" => source}}
+    end
+
+    text =
+      exchange(%{
+        request_headers: %{"Content-Type" => "text/plain"},
+        request_text_body: "a",
+        response_headers: %{"content-type" => "text/csv"},
+        response_text_body: "x,1"
+      })
+
+    pipeline =
+      pipeline([
+        script.("request", ~s|return json.encode(arr(body)), "application/json"|),
+        script.("response", ~s|return body, "application/csv"|),
+        # The next step's context has the type the step before it set.
+        script.("response", ~s{return body .. "|" .. content_type})
+      ])
+
+    result = run(pipeline, text)
+
+    assert %{after: ~s(["a"]), content_type: "text/plain", content_type_after: "application/json"} =
+             result.bodies.request
+
+    assert result.request.after.headers["Content-Type"] == "application/json"
+    assert "Content-Type" in result.request.changed.headers
+
+    assert %{after: "x,1|application/csv", content_type_after: "application/csv"} =
+             result.bodies.response
+
+    assert result.response.after.headers["content-type"] == "application/csv"
+    assert "content-type" in result.response.changed.headers
+
+    opts = [body_transformations_enabled: true, body_cap: 1_000]
+
+    assert Preview.step_input(pipeline, text, :response, opts) ==
+             {:ok, "x,1|application/csv", "application/csv"}
+
+    assert Preview.step_input(pipeline([]), text, :response, opts) == {:ok, "x,1", "text/csv"}
   end
 
   test "no body step, no body preview; the tenant's gate and cap apply" do
