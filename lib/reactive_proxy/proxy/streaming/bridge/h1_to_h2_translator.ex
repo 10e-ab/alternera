@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     BodyRewrite,
     ExchangeHeads,
     H2ConnectionHolder,
+    LocalAnswer,
     ResponsePipelineTransforms,
     SpyInjection
   }
@@ -353,7 +354,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # `nil` → `:complete`; set to `{:send_error, _}`,
               # `{:inbound_closed, _}`, etc. by the error paths so the
               # owner's recording reflects the real outcome.
-              finalize_reason: nil
+              finalize_reason: nil,
+              # A response step's answer or failure that replaced the
+              # upstream's response (`Streaming.LocalAnswer`), with the
+              # upstream's status, for the owner's recording.
+              pipeline_stop: nil,
+              upstream_status: nil
             }
 
             run(state, request_body, request_end_stream?)
@@ -1190,9 +1196,105 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?) do
+    upstream_h1_headers = h1_headers
+    upstream_status = status
     {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
+    status = written_status(state, status)
     state = %{state | response_h2_headers: decoded_h2_headers}
 
+    case Runner.stop(state.exchange) do
+      nil ->
+        handle_transformed_response_headers(state, status, h1_headers, end_stream?)
+
+      stop ->
+        answer_in_place(state, upstream_status, upstream_h1_headers, stop)
+    end
+  end
+
+  # The status a response step wrote (`response_status` location), when
+  # the body the upstream announced can still follow it: a write that
+  # would turn a response with a body into one without (a 1xx, 204 or
+  # 304), or the reverse, keeps the upstream's.
+  defp written_status(state, status) do
+    written = ResponsePipelineTransforms.status(state.exchange, status)
+
+    cond do
+      written == status ->
+        status
+
+      bodiless_status?(written) == bodiless_status?(status) ->
+        written
+
+      true ->
+        Logger.warning(
+          "[H1ToH2Translator] a pipeline step set status #{written} on a #{status} " <>
+            "response; kept #{status}: the body framing cannot change"
+        )
+
+        status
+    end
+  end
+
+  defp bodiless_status?(status), do: status in 100..199 or status in [204, 304]
+
+  # A response step (head phase) or a response body step answered or
+  # failed before the head went to the client: the answer goes out in
+  # place of the upstream's response, the upstream stream is cancelled,
+  # and the inbound connection closes after it (the request side may still
+  # hold body bytes). The summary carries the stop and the upstream's
+  # status for the owner's recording.
+  defp answer_in_place(state, upstream_status, upstream_h1_headers, stop) do
+    {_kind, answer} = LocalAnswer.for_stop(stop)
+    {method, _target, _version} = state.request_line
+
+    body =
+      if String.upcase(method) == "HEAD" or answer.status in 100..199 or
+           answer.status in [204, 304],
+         do: <<>>,
+         else: answer.body
+
+    headers =
+      answer.headers
+      |> Enum.map(fn {k, v} -> {String.downcase(to_string(k)), to_string(v)} end)
+      |> Enum.reject(fn {k, _v} -> k in ["content-length", "transfer-encoding", "connection"] end)
+
+    sent_headers =
+      headers ++
+        [{"content-length", Integer.to_string(byte_size(body))}, {"connection", "close"}]
+
+    _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+
+    payload = [
+      "HTTP/1.1 #{answer.status} #{reason_phrase(answer.status)}\r\n",
+      serialize_h1_headers(sent_headers),
+      "\r\n",
+      body
+    ]
+
+    state = %{
+      state
+      | response_status: answer.status,
+        response_h1_headers: headers,
+        response_original_h1_headers: state.response_original_h1_headers || upstream_h1_headers,
+        response_body_size: byte_size(body),
+        recording_buffer: %{state.recording_buffer | bytes: [body], size: byte_size(body)},
+        spy_buffer: nil,
+        response_done?: true,
+        request_done?: true,
+        pipeline_stop: stop,
+        upstream_status: upstream_status
+    }
+
+    case log_inbound_send(state, IO.iodata_to_binary(payload), "pipeline answer") do
+      :ok ->
+        state
+
+      {:error, reason} ->
+        %{state | inbound_closed?: true, finalize_reason: {:inbound_closed, reason}}
+    end
+  end
+
+  defp handle_transformed_response_headers(state, status, h1_headers, end_stream?) do
     state = response_body_rewrite(state, status, h1_headers, end_stream?)
 
     if state.response_rewrite != [] or spy_needs_body_buffering?(state, status, end_stream?) do
@@ -1413,7 +1515,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers, state}
   end
 
-  defp maybe_apply_response_transformations(state, _status, h1_headers) do
+  defp maybe_apply_response_transformations(state, status, h1_headers) do
     # Duplicate- and casing-preserving application lives in
     # `ResponsePipelineTransforms` (extracted from here) so the H1→H1 path
     # and the holder codec share the exact same semantics — see that
@@ -1424,7 +1526,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       ResponsePipelineTransforms.apply_recorded(
         h1_headers,
         state.applied_pipelines,
-        state.exchange
+        state.exchange,
+        status
       )
 
     state = %{state | exchange: exchange}
@@ -1658,6 +1761,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {state, sb} = apply_response_head_changes(state, sb)
 
+    case Runner.stop(state.exchange) do
+      nil -> spy_flush_send(state, bytes, sb, body, rewritten)
+      stop -> answer_in_place(state, sb.status, sb.h1_headers, stop)
+    end
+  end
+
+  defp spy_flush_send(state, bytes, sb, body, rewritten) do
     {eval_headers, eval_body} =
       case rewritten do
         {:rewritten, new_body, new_type} ->
@@ -2218,8 +2328,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # `tee.total_size` for the remainder so the http_exchange row
       # shows the full upstream count with a truncated body content.
       response_body_recorded:
-        state.recording_buffer.bytes |> Enum.reverse() |> IO.iodata_to_binary()
+        state.recording_buffer.bytes |> Enum.reverse() |> IO.iodata_to_binary(),
+      # A pipeline's answer or failure in place of the upstream's response
+      # (`answer_in_place/4`), and the upstream's status; nil otherwise.
+      pipeline_stop: state.pipeline_stop,
+      upstream_status: state.upstream_status
     }
+
+    keep_alive_override =
+      if state.pipeline_stop, do: %{keep_alive?: false}, else: keep_alive_override
 
     send(
       state.owner_pid,

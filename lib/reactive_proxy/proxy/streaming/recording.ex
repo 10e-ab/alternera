@@ -516,6 +516,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     %{acc | response_trailers: acc.response_trailers ++ trailers}
   end
 
+  @doc """
+  Replaces the response captured so far with `status`, `headers` (a
+  decoded list, names in lower case) and `body`: what a codec does when a
+  pipeline answered in place of the upstream's response
+  (`Streaming.LocalAnswer`). The upstream's head is the pipeline meta's
+  `original_response`; its body captured so far is discarded (a spilled
+  file deleted).
+  """
+  @spec replace_response(Accumulator.t(), 100..599, [{String.t(), String.t()}], binary()) ::
+          Accumulator.t()
+  def replace_response(%Accumulator{} = acc, status, headers, body) do
+    if acc.response_body_tee, do: BodyTee.discard(acc.response_body_tee)
+
+    %{
+      acc
+      | response_status: nil,
+        response_headers: [],
+        response_body_tee: nil,
+        response_trailers: [],
+        response_decompressor: nil,
+        response_decompressed?: false,
+        response_wire_size: 0
+    }
+    |> capture_response_headers([{":status", Integer.to_string(status)} | headers])
+    |> capture_response_data(body)
+  end
+
   @doc "Capture a chunk of response body bytes via `BodyTee`. No-op for empty input."
   @spec capture_response_data(Accumulator.t(), binary()) :: Accumulator.t()
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
@@ -1213,6 +1240,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # (`Proxy.ForwardedTarget`).
       |> maybe_put(:forwarded_url, forwarded_url)
       |> maybe_put(:forwarded_host, forwarded_host)
+      # A pipeline answered the exchange itself (`Streaming.LocalAnswer`).
+      |> maybe_put(:answered_by, Map.get(pipeline_meta, :answered_by))
       # The head as the client sent it, when a pipeline changed it
       # (`Proxy.OriginalRequest`); its headers redacted as the forwarded
       # ones are above.

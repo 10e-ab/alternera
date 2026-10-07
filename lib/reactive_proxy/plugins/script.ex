@@ -20,8 +20,8 @@ defmodule ReactiveProxy.Plugins.Script do
   returns a string, sent byte for byte; for a variable, any value JSON
   holds. Nothing (or nil) leaves
   the target as it was (`{:skip, :no_result}`); anything the target cannot
-  take is the step's failure: the runner logs and records it, and the
-  exchange goes on unchanged. The plugin never decodes a body: JSON is the
+  take is the step's failure (`invalid_result`), handled by the step's
+  error policy (`Pipelines.Runner`). The plugin never decodes a body: JSON is the
   script's business, with `json.decode(req.body)` and `json.encode(value)`
   (key order kept).
 
@@ -53,12 +53,20 @@ defmodule ReactiveProxy.Plugins.Script do
   `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`
   (to a JSON-friendly table) work on it; `Script.Xml` parses and writes.
 
-  Every call runs in a process of its own with a heap limit and a 1 s
+  Every call runs in a process of its own with a heap limit and a
   wall-clock limit (`Script.Sandbox`), from a state prepared once per
-  script and cached (`Script.Cache`). What a limit or an error stops is a
-  skip, so the body goes on unchanged and the execution records why:
-  `:timeout`, `:memory_limit`, `"error: line N: …"`; each is logged with
-  the tenant, the pipeline and the step, never the body.
+  script and cached (`Script.Cache`). The wall-clock limit is the step's
+  time left (`time_left_ms` in its context: its `timeout_ms`, default
+  10 s, or the pipeline's budget left, whichever is less). What a limit or
+  an error stops is the step's failure: `timeout` for the wall clock,
+  `script_error` for the memory limit and an error in the script
+  (`"line N: …"`); each is logged with the tenant, the pipeline and the
+  step, never the body, and the step's error policy decides what follows
+  (a stored step migrated to `continue` goes on as it always did).
+
+  In a catch or On error the script reads the error it handles as `err`
+  (`err.type`, `err.message`, `err.status`, `err.step_id`,
+  `err.attempt`); `error` stays Lua's own function.
 
   Without a second value `Content-Type` stays what it was. The body is the
   decoded one the codec holds within the tenant's
@@ -106,6 +114,10 @@ defmodule ReactiveProxy.Plugins.Script do
            Enum.all?(fields, &(&1 in own_fields)))
   end
 
+  # The sandbox stops a script at its time limit.
+  @impl true
+  def stoppable?(_opts), do: true
+
   @impl true
   def keeps_request_body?(%{direction: :response, source: source} = opts) when is_binary(source),
     do: Reads.reads_body?(reads(opts), "req")
@@ -140,6 +152,7 @@ defmodule ReactiveProxy.Plugins.Script do
     case run(nil, opts, context) do
       {:ok, nil, summary, extras} -> {:cont, message, Map.put(extras, :summary, summary)}
       {:skip, reason} -> {:skip, reason}
+      {:error, _type, _message} = error -> error
     end
   end
 
@@ -172,7 +185,7 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and on a response step `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. Each call has a 1 s and a memory limit. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On response `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
       },
       Location.schema_field(
         "target",
@@ -198,6 +211,14 @@ defmodule ReactiveProxy.Plugins.Script do
     whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
     env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
 
+    # The step's time left is the sandbox's wall clock, unless a caller (a
+    # test) set its own.
+    limits =
+      case Map.get(context, :time_left_ms) do
+        ms when is_integer(ms) and ms > 0 -> Keyword.put_new(limits, :timeout_ms, ms)
+        _none -> limits
+      end
+
     started = System.monotonic_time(:microsecond)
     result = Sandbox.run(source, hash, env, limits)
     elapsed = System.monotonic_time(:microsecond) - started
@@ -220,23 +241,20 @@ defmodule ReactiveProxy.Plugins.Script do
         {:skip, reason}
 
       :timeout ->
-        warn(
-          context,
-          "ran past its #{Keyword.get(limits, :timeout_ms, Sandbox.timeout_ms())} ms limit and was stopped"
-        )
-
-        {:skip, :timeout}
+        limit = Keyword.get(limits, :timeout_ms, Sandbox.timeout_ms())
+        warn(context, "ran past its #{limit} ms limit and was stopped")
+        {:error, :timeout, "the script ran past its #{limit} ms limit and was stopped"}
 
       :memory_limit ->
         warn(context, "went over its memory limit and was stopped")
-        {:skip, :memory_limit}
+        {:error, :script_error, "the script went over its memory limit and was stopped"}
 
       {:error, {kind, message}} when kind in [:lua, :crash] ->
         warn(context, "failed: #{message}")
-        {:skip, "error: #{message}"}
+        {:error, :script_error, message}
 
       {:error, {:result, message}} ->
-        raise ArgumentError, message
+        {:error, :invalid_result, message}
     end
   end
 
@@ -260,8 +278,20 @@ defmodule ReactiveProxy.Plugins.Script do
         :response -> {other_message(view), own}
       end
 
-    %{req: req, res: res, vars: (view && view.vars) || %{}, mode: mode}
+    %{
+      req: req,
+      res: res,
+      vars: (view && view.vars) || %{},
+      mode: mode,
+      error: error_table(Map.get(context, :error))
+    }
   end
+
+  # The error a catch or On error handles, as the script reads it (`err`).
+  defp error_table(nil), do: nil
+
+  defp error_table(error),
+    do: error |> ReactiveProxy.Pipelines.Runner.Error.to_map() |> Map.delete("pipeline_id")
 
   defp own_head(view, :request), do: view.request
   defp own_head(view, :response), do: view.response

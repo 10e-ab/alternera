@@ -23,7 +23,12 @@ defmodule ReactiveProxy.Plugins.Location do
       without regard to case, or, without a name, all of them;
     * `request_body` / `response_body` — the whole body, or the value at a
       JSON path in it (`Plugins.JsonPath`);
-    * `vars` — a variable of the exchange, by name.
+    * `vars` — a variable of the exchange, by name;
+    * `response_status` — the response's status, an integer: read in the
+      response phases, written by an On response head step (100..599);
+    * `error` — the error a catch or On error handles, read only, by
+      `name`: `type`, `message`, `step_id`, `status` or `attempt`.
+      Outside a catch or On error there is none: it reads as missing.
 
   ## Directions
 
@@ -61,7 +66,16 @@ defmodule ReactiveProxy.Plugins.Location do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
 
-  @kinds [:query, :request_headers, :request_body, :response_headers, :response_body, :vars]
+  @kinds [
+    :query,
+    :request_headers,
+    :request_body,
+    :response_headers,
+    :response_body,
+    :vars,
+    :response_status,
+    :error
+  ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
 
@@ -70,10 +84,18 @@ defmodule ReactiveProxy.Plugins.Location do
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @max_vars 64
   @max_var_bytes 65_536
+  @error_names ~w(type message step_id status attempt)
 
   @typedoc "A kind of location."
   @type kind ::
-          :query | :request_headers | :request_body | :response_headers | :response_body | :vars
+          :query
+          | :request_headers
+          | :request_body
+          | :response_headers
+          | :response_body
+          | :vars
+          | :response_status
+          | :error
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -83,6 +105,8 @@ defmodule ReactiveProxy.Plugins.Location do
           %{in: :query | :request_headers | :response_headers, name: String.t() | nil}
           | %{in: :vars, name: String.t()}
           | %{in: :request_body | :response_body, path: JsonPath.segments() | nil}
+          | %{in: :response_status}
+          | %{in: :error, name: String.t()}
 
   @typedoc "What a step sees of its exchange; see the module doc."
   @type view :: %{
@@ -90,7 +114,8 @@ defmodule ReactiveProxy.Plugins.Location do
           required(:response) => map() | nil,
           required(:request_body) => binary() | nil,
           required(:response_body) => binary() | nil,
-          required(:vars) => map()
+          required(:vars) => map(),
+          optional(:error) => map() | nil
         }
 
   @doc "The kinds, as stored."
@@ -108,13 +133,40 @@ defmodule ReactiveProxy.Plugins.Location do
   @doc "An empty view, for a phase that has nothing yet."
   @spec empty_view() :: view()
   def empty_view,
-    do: %{request: nil, response: nil, request_body: nil, response_body: nil, vars: %{}}
+    do: %{
+      request: nil,
+      response: nil,
+      request_body: nil,
+      response_body: nil,
+      vars: %{},
+      error: nil
+    }
 
   @doc """
   Parses a stored location. Strict: an unknown kind, a missing or invalid
   name, a path on a kind that takes none, or any other key is refused.
   """
   @spec parse(term()) :: {:ok, t()} | {:error, String.t()}
+  def parse(%{"in" => "response_status"} = settings) do
+    case Map.keys(settings) -- ["in"] do
+      [] -> {:ok, %{in: :response_status}}
+      extra -> {:error, "response_status takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => "error"} = settings) do
+    case {Map.keys(settings) -- ["in", "name"], Map.get(settings, "name")} do
+      {[], name} when name in @error_names ->
+        {:ok, %{in: :error, name: name}}
+
+      {[], name} ->
+        {:error, "error reads one of #{Enum.join(@error_names, ", ")}, not #{inspect(name)}"}
+
+      {extra, _name} ->
+        {:error, "error takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
   def parse(%{"in" => kind} = settings) when kind in @kind_names do
     kind = String.to_existing_atom(kind)
     allowed_keys = if kind in @bodies, do: ["in", "path"], else: ["in", "name"]
@@ -183,6 +235,8 @@ defmodule ReactiveProxy.Plugins.Location do
 
   @doc "A parsed location back in its stored form."
   @spec to_settings(t()) :: map()
+  def to_settings(%{in: :response_status}), do: %{"in" => "response_status"}
+  def to_settings(%{in: :error, name: name}), do: %{"in" => "error", "name" => name}
   def to_settings(%{in: kind, path: nil}), do: %{"in" => Atom.to_string(kind)}
 
   def to_settings(%{in: kind, path: segments}),
@@ -197,8 +251,11 @@ defmodule ReactiveProxy.Plugins.Location do
   """
   @spec side(t()) :: :request | :response | :exchange
   def side(%{in: kind}) when kind in [:query, :request_headers, :request_body], do: :request
-  def side(%{in: kind}) when kind in [:response_headers, :response_body], do: :response
-  def side(%{in: :vars}), do: :exchange
+
+  def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
+    do: :response
+
+  def side(%{in: kind}) when kind in [:vars, :error], do: :exchange
 
   @doc "The body a location names, or nil."
   @spec body(t()) :: :request_body | :response_body | nil
@@ -210,6 +267,9 @@ defmodule ReactiveProxy.Plugins.Location do
   location; see "Directions" in the module doc.
   """
   @spec allowed(t(), :request | :response, :read | :write) :: :ok | {:error, String.t()}
+  def allowed(%{in: :error} = location, _direction, :write),
+    do: {:error, "the #{describe(location)} is read only"}
+
   def allowed(%{name: nil} = location, _direction, :write) do
     {:error, "the #{describe(location)} cannot be written at once: name one"}
   end
@@ -247,6 +307,8 @@ defmodule ReactiveProxy.Plugins.Location do
   def describe(%{in: :request_headers, name: name}), do: "request header #{name}"
   def describe(%{in: :response_headers, name: name}), do: "response header #{name}"
   def describe(%{in: :vars, name: name}), do: "variable #{name}"
+  def describe(%{in: :response_status}), do: "response status"
+  def describe(%{in: :error, name: name}), do: "error #{name}"
   def describe(%{in: :request_body, path: nil}), do: "request body"
   def describe(%{in: :response_body, path: nil}), do: "response body"
 
@@ -280,6 +342,27 @@ defmodule ReactiveProxy.Plugins.Location do
   into a body that is not JSON).
   """
   @spec read(t(), view()) :: {:ok, term()} | :missing | {:error, String.t()}
+  def read(%{in: :response_status}, view) do
+    case view.response do
+      nil ->
+        {:error, "the response is not available"}
+
+      response ->
+        if is_integer(status_of(response)), do: {:ok, status_of(response)}, else: :missing
+    end
+  end
+
+  def read(%{in: :error, name: name}, view) do
+    case Map.get(view, :error) do
+      nil ->
+        :missing
+
+      error ->
+        value = error |> error_map() |> Map.get(name)
+        if is_nil(value), do: :missing, else: {:ok, value}
+    end
+  end
+
   # The query or a head's headers as a whole: an object of name to value
   # (`query/1`, `headers/1`), keys sorted.
   def read(%{in: :query, name: nil}, view) do
@@ -435,6 +518,18 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
 
+  def write(%{in: :error} = location, _value, _view),
+    do: {:error, "the #{describe(location)} is read only"}
+
+  def write(%{in: :response_status}, value, view) do
+    with {:ok, status} <- status_value(value) do
+      case view.response do
+        nil -> {:error, "the response is not available"}
+        response -> {:ok, %{view | response: Map.put(response, :status, status)}}
+      end
+    end
+  end
+
   def write(%{name: nil} = location, _value, _view),
     do: {:error, "the #{describe(location)} cannot be written at once: name one"}
 
@@ -478,6 +573,24 @@ defmodule ReactiveProxy.Plugins.Location do
       {:ok, %{view | vars: Map.put(view.vars, name, value)}}
     end
   end
+
+  defp status_of(%{status: status}), do: status
+  defp status_of(_response), do: nil
+
+  defp error_map(%{__struct__: _} = error), do: error |> Map.from_struct() |> error_map()
+  defp error_map(%{} = error), do: Map.new(error, fn {key, value} -> {to_string(key), value} end)
+
+  defp status_value(status) when is_integer(status) and status in 100..599, do: {:ok, status}
+
+  defp status_value(status) when is_binary(status) do
+    case Integer.parse(String.trim(status)) do
+      {number, ""} -> status_value(number)
+      _ -> {:error, "a status is a number of 100..599, not #{inspect(status)}"}
+    end
+  end
+
+  defp status_value(status),
+    do: {:error, "a status is a number of 100..599, not #{inspect(status)}"}
 
   defp held(view, %{in: kind} = location) do
     case Map.get(view, kind) do

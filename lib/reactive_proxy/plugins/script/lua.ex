@@ -156,10 +156,11 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   JSON value (`:value`).
   """
   @type env :: %{
-          req: message(),
-          res: message() | nil,
-          vars: map(),
-          mode: :string | :value
+          required(:req) => message(),
+          required(:res) => message() | nil,
+          required(:vars) => map(),
+          required(:mode) => :string | :value,
+          optional(:error) => map() | nil
         }
 
   @doc "The global paths a script's state does not have."
@@ -275,6 +276,15 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+
+    # The error a catch or On error handles; `error` is Lua's own function.
+    {err, st} =
+      case Map.get(env, :error) do
+        nil -> {nil, st}
+        error -> to_lua(json_object(error), st, markers)
+      end
+
+    {:ok, st} = :luerl.set_table_keys(["err"], err, st)
     call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
   end
 

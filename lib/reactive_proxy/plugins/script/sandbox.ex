@@ -45,8 +45,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   larger, are always within it; the body phase's own cap
   (`body_inspect_max_bytes`) is what bounds the body.
 
-  The limits are module attributes, not tenant settings: 1 s, and a heap of
-  16 words per body byte, at least 16 Mi words (128 MiB on a 64-bit VM).
+  The limits are module attributes, not tenant settings: 10 s (a Script
+  step passes its own time left, `timeout_ms` or the pipeline's budget,
+  `Plugins.Script.run/4`), and a heap of 16 words per body byte, at least
+  16 Mi words (128 MiB on a 64-bit VM).
   Measured, a 1.8 MB body of 1,700 objects of 30 fields mapped by a script
   peaks between 15 and 16 Mi words.
   """
@@ -54,7 +56,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   alias ReactiveProxy.Plugins.Script.Cache
   alias ReactiveProxy.Plugins.Script.Lua
 
-  @timeout_ms 1_000
+  @timeout_ms 10_000
   @max_heap_floor_words 16 * 1024 * 1024
   @max_heap_words_per_byte 16
   @min_heap_floor_words 4_096

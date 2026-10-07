@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :forwarded_url,
       :forwarded_host,
       :status_code,
+      :answered_by,
       :request_headers,
       :response_headers,
       :query_params,
@@ -133,6 +134,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :auth_ip,
         # Response fields
         :status_code,
+        :answered_by,
         :response_headers,
         :response_text_body,
         :response_binary_body,
@@ -842,6 +844,16 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? true
 
       description ~s{The Host header (HTTP/2: :authority) the request was sent with, when a pipeline changed the request's target or Host and the value sent is not the client's. Nil otherwise. The Host recorded in request_headers is the client's.}
+    end
+
+    # A pipeline's own answer (a Respond step, or On error answering a
+    # failure) served in place of the upstream's, or in place of a request
+    # to it. Mock-served rows keep their own flag and test id.
+    attribute :answered_by, :string do
+      allow_nil? true
+      public? true
+
+      description ~s{"pipeline" when a pipeline answered the exchange itself (a Respond step, or its On error answering a failure) instead of the upstream, or replaced the upstream's response; nil otherwise. The pipeline execution says which pipeline and step.}
     end
 
     attribute :client_ip, :string do

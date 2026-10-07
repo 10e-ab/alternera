@@ -80,19 +80,29 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
   upstream's response, or fails closed (`Streaming.LocalAnswer`). The
   headers returned are then the ones the steps left before stopping.
   """
-  @spec apply_recorded(h1_headers(), [map()], Runner.exchange()) ::
+  #
+  # `status` is the response's status: the steps read it (a
+  # `response_status` condition, the `response_status` location) and may
+  # write it; `status/2` reads the one to send from the exchange.
+  @spec apply_recorded(h1_headers(), [map()], Runner.exchange(), integer() | nil) ::
           {h1_headers(), %{optional(term()) => [map()]}, Runner.exchange()}
-  def apply_recorded(h1_headers, applied_pipelines, exchange) when applied_pipelines == [],
-    do: {h1_headers, %{}, exchange}
+  def apply_recorded(h1_headers, applied_pipelines, exchange, status \\ nil)
 
-  def apply_recorded(h1_headers, applied_pipelines, exchange) when is_list(applied_pipelines) do
+  def apply_recorded(h1_headers, applied_pipelines, exchange, _status)
+      when applied_pipelines == [],
+      do: {h1_headers, %{}, exchange}
+
+  def apply_recorded(h1_headers, applied_pipelines, exchange, status)
+      when is_list(applied_pipelines) do
     cond do
       Runner.needs_phase?(applied_pipelines, :response) ->
-        run(h1_headers, applied_pipelines, exchange)
+        run(h1_headers, applied_pipelines, exchange, status)
 
       Runner.uses_exchange?(applied_pipelines) ->
         {_pairs, orig_map} = header_views(h1_headers)
-        {h1_headers, %{}, %{exchange | response: %{headers: orig_map, status: nil, body: <<>>}}}
+
+        {h1_headers, %{},
+         %{exchange | response: %{headers: orig_map, status: status, body: <<>>}}}
 
       true ->
         {h1_headers, %{}, exchange}
@@ -113,13 +123,19 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
     {orig_pairs, orig_map}
   end
 
-  defp run(h1_headers, applied_pipelines, exchange) do
+  @doc """
+  The status to send after the response steps: the one a step wrote
+  (`response_status` location) in the exchange's response, or `status`.
+  """
+  @spec status(Runner.exchange() | nil, integer()) :: integer()
+  def status(%{response: %{status: written}}, _status) when is_integer(written), do: written
+  def status(_exchange, status), do: status
+
+  defp run(h1_headers, applied_pipelines, exchange, status) do
     {orig_pairs, orig_map} = header_views(h1_headers)
 
-    # `:status` / `:body` are never consulted by header transformations
-    # (variable resolution reads neither), so the map carries inert
-    # placeholders.
-    response_map = %{headers: orig_map, status: nil, body: <<>>}
+    # The body is not in memory in the head phase.
+    response_map = %{headers: orig_map, status: status, body: <<>>}
 
     {transformed, outcomes, exchange} =
       try do

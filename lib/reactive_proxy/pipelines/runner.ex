@@ -733,8 +733,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   The exchange the later phases share, from the request as the request
   phase left it: the variables its steps set (the request's
   `:pipeline_vars`), the runner's state (`:pipeline_state`: decisions and
-  budgets), the cascade's outcome (`:pipeline_result`, as `stop`) and the
-  request without them. `nil` gives an empty exchange.
+  budgets) and the request without them (and without the cascade's
+  `:pipeline_result`, which the codec acts on itself). `nil` gives an
+  empty exchange. `stop` is set by the phase that ends the exchange's
+  steps, and cleared by the next phase run.
   """
   @spec exchange(map() | nil) :: exchange()
   def exchange(nil) do
@@ -763,12 +765,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       budgets: Map.get(state, :budgets, %{}),
       call_depth: 0,
       error: nil,
-      stop: stop_of(Map.get(request, :pipeline_result))
+      stop: nil
     }
   end
-
-  defp stop_of(%{status: status} = result) when status in [:respond, :error], do: result
-  defp stop_of(_result), do: nil
 
   @doc """
   The outcome that ended the exchange's steps, or nil: `%{status:
@@ -960,7 +959,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   """
   @spec run_response([pipeline()], map(), exchange()) :: Result.t()
   def run_response(pipelines, response, exchange \\ nil) do
-    exchange = normalize_exchange(exchange)
+    exchange = fresh_phase(exchange)
 
     run_phase(pipelines, :response, exchange, fn frame -> Map.put(frame, :msg, response) end)
   end
@@ -984,7 +983,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           Result.t()
   def run_body(pipelines, phase, body, content_type \\ nil, exchange \\ nil)
       when phase in [:request_body, :response_body] do
-    exchange = normalize_exchange(exchange)
+    exchange = fresh_phase(exchange)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1001,6 +1000,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp normalize_exchange(nil), do: exchange(nil)
   defp normalize_exchange(exchange), do: Map.merge(exchange(nil), exchange)
+
+  # A phase starts with no stop: the one in the exchange is the last
+  # phase's, which the codec has acted on.
+  defp fresh_phase(exchange), do: %{normalize_exchange(exchange) | stop: nil}
 
   # The phases after the request head run over every applied pipeline in
   # cascade order, sharing the exchange.

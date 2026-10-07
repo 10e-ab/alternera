@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
   test "an error is logged with tenant, pipeline, step and line, not the body" do
     log =
       capture_log(fn ->
-        assert {:skip, "error: line 2: " <> _} =
+        assert {:error, :script_error, "line 2: " <> _} =
                  run("local t = nil\nreturn t.x", ~s({"secret": "s3cr3t"}))
       end)
 
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
   test "a timeout and a memory kill are logged" do
     log =
       capture_log(fn ->
-        assert {:skip, :timeout} =
+        assert {:error, :timeout, _} =
                  run("while true do end", ~s({"secret": "s3cr3t"}), timeout_ms: 100)
       end)
 
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
 
     log =
       capture_log(fn ->
-        assert {:skip, :memory_limit} =
+        assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
                  run("local s = 'x' while true do s = s .. s end", "{}",
                    max_heap_words: 4 * 1024 * 1024,
                    timeout_ms: 30_000

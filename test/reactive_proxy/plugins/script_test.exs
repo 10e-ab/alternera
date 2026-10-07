@@ -300,7 +300,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       # 3 MiB against a 2 MiB cap (a quarter of 8 MiB).
       source = "local s = string.rep('x', 2^20) return s .. s .. s"
 
-      assert {:skip, :memory_limit} =
+      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
                capture(fn -> run(source, "{}", max_heap_words: 1024 * 1024) end)
     end
 
@@ -432,10 +432,10 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "obj refuses an odd number of arguments and a table key" do
-      assert {:skip, "error: line 1: obj: keys and values must come in pairs" <> _} =
+      assert {:error, :script_error, "line 1: obj: keys and values must come in pairs" <> _} =
                capture(fn -> run(~s{return obj("a", 1, "b")}) end)
 
-      assert {:skip, "error: line 1: obj: a key must be a string"} =
+      assert {:error, :script_error, "line 1: obj: a key must be a string"} =
                capture(fn -> run("return obj({}, 1)") end)
     end
 
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "map refuses what is not a table and a function" do
-      assert {:skip, "error: line 1: map: expects a table and a function"} =
+      assert {:error, :script_error, "line 1: map: expects a table and a function"} =
                capture(fn -> run("return map(1, 2)") end)
     end
 
@@ -471,17 +471,17 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert encode("json.decode(payload.inner)", body) == ~s({"b":[1,{}],"a":null})
       assert encode("arr(json.encode(payload))", ~s({"a":[]})) == ~s(["{\\"a\\":[]}"])
 
-      assert {:skip, "error: line 1: json.decode: " <> _} =
+      assert {:error, :script_error, "line 1: json.decode: " <> _} =
                capture(fn -> run("return json.decode('{nope')") end)
 
-      assert {:skip, "error: line 1: json.decode: " <> _} =
+      assert {:error, :script_error, "line 1: json.decode: " <> _} =
                capture(fn -> run("return json.encode(json.decode(res.body))", "<xml/>") end)
     end
   end
 
   describe "errors" do
     test "a runtime error skips with its line" do
-      assert {:skip, "error: line 3: " <> message} =
+      assert {:error, :script_error, "line 3: " <> message} =
                capture(fn -> run("local a = 1\nlocal t = nil\nreturn t.field") end)
 
       assert message =~ "field"
@@ -491,7 +491,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       source =
         "local function check(x)\n  if not x then\n    error('no x')\n  end\nend\ncheck(nil)"
 
-      assert {:skip, "error: line 3: no x"} = capture(fn -> run(source) end)
+      assert {:error, :script_error, "line 3: no x"} = capture(fn -> run(source) end)
     end
 
     test "a table json.encode cannot write is an error in the script" do
@@ -500,7 +500,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
             {"(function() local t = {} t.self = t return t end)()", "nesting deeper than 512"},
             {"{[true] = 1}", "boolean cannot be a JSON object key"}
           ] do
-        assert {:skip, "error: line 1: json.encode: " <> got} =
+        assert {:error, :script_error, "line 1: json.encode: " <> got} =
                  capture(fn -> run("return json.encode(#{expression})") end)
 
         assert got =~ message
@@ -528,13 +528,30 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                ~s(["A",2,"1-2"])
     end
 
-    test "while true do end skips with :timeout near the limit" do
+    test "the step's time left in its context is the sandbox's limit" do
+      opts = init!("while true do end")
+
+      {elapsed, result} =
+        :timer.tc(fn ->
+          capture(fn -> Script.run("{}", opts, Map.put(@context, :time_left_ms, 500)) end)
+        end)
+
+      assert {:error, :timeout, message} = result
+      assert message =~ "500 ms"
+      assert elapsed >= 500_000 and elapsed < 1_500_000
+    end
+
+    test "a Script step can be stopped" do
+      assert Script.stoppable?(init!("return 1"))
+    end
+
+    test "while true do end fails with timeout near the limit" do
       {elapsed, result} =
         :timer.tc(fn -> capture(fn -> run("while true do end", "{}", timeout_ms: 300) end) end)
 
-      assert result == {:skip, :timeout}
+      assert {:error, :timeout, _} = result
       assert elapsed >= 300_000 and elapsed < 1_000_000
-      assert Sandbox.timeout_ms() == 1_000
+      assert Sandbox.timeout_ms() == 10_000
     end
 
     # A small heap and a long timeout, so the memory limit is what stops
@@ -542,7 +559,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     @bomb_limits [max_heap_words: 4 * 1024 * 1024, timeout_ms: 30_000]
 
     test "a string bomb is killed by the memory limit" do
-      assert {:skip, :memory_limit} =
+      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
                capture(fn ->
                  run("local s = 'x' while true do s = s .. s end", "{}", @bomb_limits)
                end)
@@ -550,7 +567,9 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "a table bomb is killed by the memory limit" do
       source = "local t = {} local i = 0 while true do i = i + 1 t[i] = {i, i, i} end"
-      assert {:skip, :memory_limit} = capture(fn -> run(source, "{}", @bomb_limits) end)
+
+      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
+               capture(fn -> run(source, "{}", @bomb_limits) end)
     end
 
     test "library calls that would build one huge string are refused before they do" do
@@ -568,7 +587,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
             {"local s = string.rep('x', 2^20) local t = {} for i = 1, 100 do t[i] = s end " <>
                "return json.encode(t)", "json.encode"}
           ] do
-        assert {:skip, "error: " <> message} =
+        assert {:error, :script_error, "" <> message} =
                  capture(fn -> run(source, "{}", max_heap_words: 4 * 1024 * 1024) end)
 
         assert message =~ name, "#{source}: #{message}"
