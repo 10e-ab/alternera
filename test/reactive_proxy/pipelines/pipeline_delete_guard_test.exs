@@ -1,0 +1,81 @@
+defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
+  @moduledoc """
+  A pipeline another pipeline of the tenant calls (a `call` step in any
+  section, at any depth) cannot be deleted while it is called: the refusal
+  names the callers. Disabling it is allowed. Saving a call to a pipeline
+  the tenant does not have is refused.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  setup do
+    {:ok, tenant_id: ReactiveProxy.TestHelpers.create_tenant().id}
+  end
+
+  defp create(tenant_id, name, sections \\ %{}) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(%{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}, sections)
+    )
+    |> Ash.create(authorize?: false, tenant: tenant_id)
+  end
+
+  defp call(id), do: %{"plugin" => "call", "settings" => %{"pipeline_id" => id}}
+
+  defp destroy(pipeline),
+    do: pipeline |> Ash.Changeset.for_destroy(:destroy) |> Ash.destroy(authorize?: false)
+
+  test "a called pipeline is not deleted; the refusal names the callers", %{tenant_id: t} do
+    {:ok, tax} = create(t, "tax")
+    {:ok, _} = create(t, "checkout", %{on_request: [call(tax.id)]})
+
+    # At any depth, in any section.
+    {:ok, _} =
+      create(t, "refunds", %{
+        on_response: [
+          %{
+            "type" => "choice",
+            "branches" => [
+              %{
+                "when" => [%{"type" => "method", "value" => "POST"}],
+                "steps" => [call(tax.id)]
+              }
+            ]
+          }
+        ]
+      })
+
+    assert {:error, error} = destroy(tax)
+    message = Exception.message(error)
+    assert message =~ "tax is called by checkout, refunds"
+  end
+
+  test "a called pipeline can be disabled", %{tenant_id: t} do
+    {:ok, tax} = create(t, "tax")
+    {:ok, _} = create(t, "checkout", %{on_request: [call(tax.id)]})
+
+    assert {:ok, %{enabled: false}} =
+             tax
+             |> Ash.Changeset.for_update(:update, %{enabled: false})
+             |> Ash.update(authorize?: false)
+  end
+
+  test "once nothing calls it, it is deleted", %{tenant_id: t} do
+    {:ok, tax} = create(t, "tax")
+    {:ok, checkout} = create(t, "checkout", %{on_request: [call(tax.id)]})
+
+    {:ok, _} =
+      checkout
+      |> Ash.Changeset.for_update(:update, %{on_request: []})
+      |> Ash.update(authorize?: false)
+
+    assert :ok = destroy(tax)
+  end
+
+  test "a call to a pipeline the tenant does not have is refused", %{tenant_id: t} do
+    assert {:error, error} = create(t, "checkout", %{on_request: [call(Ecto.UUID.generate())]})
+    assert Exception.message(error) =~ "on_request step"
+  end
+end

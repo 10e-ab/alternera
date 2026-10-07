@@ -57,32 +57,32 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
       pipeline_name: @context.pipeline_name
     }
 
-    steps =
-      Runner.prepare(
-        [
+    pipeline =
+      Map.merge(
+        %{id: identity.pipeline_id, name: "logging", tenant_id: identity.tenant_id},
+        Runner.prepare(
           %{
-            "plugin" => "script",
-            "settings" => %{"direction" => "request", "source" => "return json.decode(req.body)"}
-          }
-        ],
-        identity
+            on_request: [
+              %{
+                "plugin" => "script",
+                "on_error" => "continue",
+                "settings" => %{"source" => "return json.decode(req.body)"}
+              }
+            ]
+          },
+          identity
+        )
       )
-
-    pipeline = %{
-      id: identity.pipeline_id,
-      name: "logging",
-      tenant_id: identity.tenant_id,
-      steps: steps
-    }
 
     body = ~s({"secret": "s3cr3t"})
 
     log =
       capture_log(fn ->
-        assert {^body, [[%{outcome: :failed, error: error}]], "application/json"} =
-                 Runner.run_body([pipeline], :request_body, body, "application/json")
+        result = Runner.run_body([pipeline], :request_body, body, "application/json")
+        assert %{body: ^body, content_type: "application/json"} = result
+        assert [[%{outcome: :failed, error: error}]] = result.outcomes
 
-        assert error ==
+        assert error =~
                  "script must return a string (use json.encode(...) for JSON) or nil; got a table"
       end)
 

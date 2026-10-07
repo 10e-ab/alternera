@@ -230,10 +230,9 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
             {"return function() end", "a function"},
             {"return string.upper", "a function"}
           ] do
-        assert_raise ArgumentError,
-                     "script must return a string (use json.encode(...) for JSON) or nil; " <>
-                       "got #{kind}",
-                     fn -> run(source) end
+        assert {:error, :invalid_result,
+                "script must return a string (use json.encode(...) for JSON) or nil; " <>
+                  "got " <> ^kind} = run(source)
       end
     end
 
@@ -275,9 +274,9 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "a content type without a body, or that is not a string, fails the step" do
-      assert_raise ArgumentError,
-                   "a content type needs a body string: the script returned nil and a content type",
-                   fn -> run(~s|return nil, "text/plain"|) end
+      assert {:error, :invalid_result,
+              "a content type needs a body string: the script returned nil and a content type"} =
+               run(~s|return nil, "text/plain"|)
 
       for {source, kind} <- [
             {"return res.body, 5", "a number"},
@@ -285,15 +284,14 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
             {"return res.body, true", "a boolean"},
             {"return res.body, json.null", "json.null"}
           ] do
-        assert_raise ArgumentError,
-                     "the content type (the second value) must be a string or nil; got #{kind}",
-                     fn -> run(source) end
+        assert {:error, :invalid_result,
+                "the content type (the second value) must be a string or nil; got " <> ^kind} =
+                 run(source)
       end
 
       # A table body with a content type is a body failure first.
-      assert_raise ArgumentError, ~r/script must return a string/, fn ->
-        run(~s|return {}, "application/json"|)
-      end
+      assert {:error, :invalid_result, "script must return a string" <> _} =
+               run(~s|return {}, "application/json"|)
     end
 
     test "a string result over the cap is refused" do

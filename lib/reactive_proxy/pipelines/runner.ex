@@ -1526,15 +1526,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
         |> Map.merge(%{
           time_left_ms: time_left_ms,
           call_depth: Map.get(frame.ex, :call_depth, 0),
-          error: frame.ex.error
+          error: frame.ex.error,
+          call_pipeline: call_handler(step, frame)
         })
 
       started = System.monotonic_time(:microsecond)
-      outcome = call_step(step, context, frame)
+      {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()
       elapsed_us = System.monotonic_time(:microsecond) - started
 
-      # A call step's callee charged its own steps to the same budget.
-      charged_us = if Map.get(step, :call?) == true, do: 0, else: elapsed_us
+      # A call step's callee charged its own steps to the same budget, and
+      # so did the pipelines a script called (`pipeline.call`).
+      charged_us = if Map.get(step, :call?) == true, do: 0, else: elapsed_us - called_us
       frame = charge(frame, charged_us)
 
       outcome
@@ -1543,6 +1545,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> settle(step, frame, time_left_ms < timeout_ms)
     end
   end
+
+  defp pop_called_us({:applied, frame, %{called_us: us} = out}),
+    do: {{:applied, frame, Map.delete(out, :called_us)}, us}
+
+  defp pop_called_us(outcome), do: {outcome, 0}
 
   defp charge_outcome({:applied, frame, out}, us), do: {:applied, charge(frame, us), out}
   defp charge_outcome({:skip, frame, out}, us), do: {:skip, charge(frame, us), out}
@@ -1662,6 +1669,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp applied_head(step, frame, new_message, extras) do
+    {frame, calls} = adopt_calls(frame, extras)
+
+    step
+    |> applied_head_writes(frame, new_message, extras)
+    |> put_calls(calls)
+  end
+
+  defp applied_head_writes(step, frame, new_message, extras) do
     summary = Map.get(extras, :summary, %{})
     directives = merge_step_directives(extras, frame.directives, frame.phase)
 
@@ -1809,6 +1824,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # one is allowed and succeeds; otherwise the step fails, leaving body,
   # type and exchange as they stood.
   defp applied_body(step, frame, new_body, summary, extras) do
+    {frame, calls} = adopt_calls(frame, extras)
+
+    step
+    |> applied_body_writes(frame, new_body, summary, extras)
+    |> put_calls(calls)
+  end
+
+  defp applied_body_writes(step, frame, new_body, summary, extras) do
     with {:ok, new_type} <- extra_content_type(Map.get(extras, :content_type), frame.content_type),
          {:ok, frame, outcome} <-
            body_writes(step, frame, new_body, new_type, Map.get(extras, :writes, []), summary) do
@@ -2016,9 +2039,99 @@ defmodule ReactiveProxy.Pipelines.Runner do
             outcome(step, frame, :called, summary, value.message) |> Map.put(:calls, calls)
           )
 
-        {:failed, value, frame}
+        # Its type, message and status stay; it is the calling step's.
+        error = %{value | step_id: Map.get(step, :id), pipeline_id: pipeline_id(frame.pipeline)}
+        {:failed, error, frame}
     end
   end
+
+  # ── pipeline.call from a script ────────────────────────────────────────
+
+  # What a step's context offers for `pipeline.call` (`Plugins.Script`):
+  # `run.(target, state, time_left_ms)` runs pipeline `target` (an id or a
+  # name of the tenant) as a call step would, on the frame the step started
+  # with plus what earlier calls wrote (`state`), within the step's time
+  # left (the callee's steps see no more budget than that), and returns
+  # `{reply, state}`; the
+  # reply is `{:ok, %{view: view, current: current}}` (the exchange view
+  # after the call and the phase's message or body) or `{:error, type,
+  # message}`. The plugin hands the final state back as `:calls_state` in
+  # its result's extras, and the step goes on from that frame.
+  defp call_handler(%{call?: true}, _frame), do: nil
+
+  defp call_handler(step, frame) do
+    %{
+      state: %{frame: frame, outs: [], called_us: 0},
+      run: fn target, state, time_left_ms -> lua_call(step, target, state, time_left_ms) end
+    }
+  end
+
+  defp lua_call(step, target, %{frame: frame} = state, time_left_ms) do
+    started = System.monotonic_time(:microsecond)
+    calling = Map.put(step, :opts, %{pipeline_id: target})
+    budget = budget_left(frame)
+    cap = min(budget, time_left_ms * 1000)
+
+    result =
+      calling
+      |> call_pipeline(nil, put_budget(%{frame | outcomes: []}, cap))
+      |> restore_budget(budget, cap)
+
+    us = System.monotonic_time(:microsecond) - started
+    state = %{state | called_us: state.called_us + us}
+
+    case result do
+      {:applied, sub, out} ->
+        sub = %{sub | outcomes: frame.outcomes}
+        {{:ok, call_view(sub)}, %{state | frame: sub, outs: [out | state.outs]}}
+
+      {:respond, _answer, sub, out} ->
+        sub = %{sub | outcomes: frame.outcomes}
+
+        {{:error, "invalid_result",
+          "pipeline #{inspect(target)} answered the request; a script's pipeline.call " <>
+            "cannot answer (use a Call step)"}, %{state | frame: sub, outs: [out | state.outs]}}
+
+      {:failed, error, sub} ->
+        outs = Enum.reverse(sub.outcomes) ++ state.outs
+        sub = %{sub | outcomes: frame.outcomes}
+        {{:error, error.type, error.message}, %{state | frame: sub, outs: outs}}
+    end
+  end
+
+  defp put_budget(frame, us),
+    do: %{frame | ex: %{frame.ex | budgets: Map.put(frame.ex.budgets, frame.budget_key, us)}}
+
+  # The budget after a call made under a cap: what the callee used comes
+  # off the budget the step had.
+  defp restore_budget(result, budget, cap) do
+    restore = fn frame -> put_budget(frame, budget - (cap - budget_left(frame))) end
+
+    case result do
+      {:applied, frame, out} -> {:applied, restore.(frame), out}
+      {:respond, answer, frame, out} -> {:respond, answer, restore.(frame), out}
+      {:failed, error, frame} -> {:failed, error, restore.(frame)}
+    end
+  end
+
+  defp call_view(%{phase: phase} = frame) when phase in [:request, :response],
+    do: %{view: head_view(frame, frame.msg), current: frame.msg}
+
+  defp call_view(frame), do: %{view: body_view(frame, frame.body || <<>>), current: frame.body}
+
+  # The frame after the pipelines a script called, the step's own result
+  # applied on it; their outcomes nest under the step.
+  defp adopt_calls(_frame, %{calls_state: %{frame: called, outs: outs, called_us: us}}),
+    do: {called, {Enum.reverse(outs), us}}
+
+  defp adopt_calls(frame, _extras), do: {frame, nil}
+
+  defp put_calls(result, nil), do: result
+
+  defp put_calls({:applied, frame, out}, {outs, us}),
+    do: {:applied, frame, out |> Map.put(:calls, outs) |> Map.put(:called_us, us)}
+
+  defp put_calls(result, _calls), do: result
 
   @doc """
   Runs pipeline `target` (an id, or a name of the tenant) of the

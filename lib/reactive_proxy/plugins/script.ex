@@ -150,9 +150,16 @@ defmodule ReactiveProxy.Plugins.Script do
   # to the target.
   defp run_head(message, opts, context) do
     case run(nil, opts, context) do
-      {:ok, nil, summary, extras} -> {:cont, message, Map.put(extras, :summary, summary)}
-      {:skip, reason} -> {:skip, reason}
-      {:error, _type, _message} = error -> error
+      {:ok, nil, summary, extras} ->
+        # After a `pipeline.call` the message is the one the call left.
+        {message, extras} = Map.pop(extras, :called_message, message)
+        {:cont, message, Map.put(extras, :summary, summary)}
+
+      {:skip, reason} ->
+        {:skip, reason}
+
+      {:error, _type, _message} = error ->
+        error
     end
   end
 
@@ -219,10 +226,17 @@ defmodule ReactiveProxy.Plugins.Script do
         _none -> limits
       end
 
+    calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
-    result = Sandbox.run(source, hash, env, limits)
+    {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
+    result
+    |> settle(body, target, whole_body?, elapsed, limits, context)
+    |> after_calls(calls, whole_body?, body)
+  end
+
+  defp settle(result, body, target, whole_body?, elapsed, limits, context) do
     case result do
       {:ok, new_body, nil} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed}}
@@ -256,6 +270,87 @@ defmodule ReactiveProxy.Plugins.Script do
       {:error, {:result, message}} ->
         {:error, :invalid_result, message}
     end
+  end
+
+  # `pipeline.call` (`Script.Sandbox.run_with_calls/5`): the runner's
+  # handler (`call_pipeline` in the context) runs the pipeline on the
+  # exchange as the step started it plus what earlier calls wrote, never
+  # on the script's own edits to its tables; the script then reads what
+  # the call left. Nil when the runner offers none (a test, a preview).
+  defp calls(%{call_pipeline: %{run: run, state: state}} = context, opts, mode) do
+    %{
+      state: %{inner: state, called?: false, current: nil, error: nil},
+      run: fn name, acc, time_left_ms ->
+        case run.(name, acc.inner, time_left_ms) do
+          {{:ok, %{view: view, current: current}}, inner} ->
+            body = if is_map(current), do: nil, else: current
+            env = env(body, opts, Map.put(context, :view, view), mode)
+
+            {{:ok, Map.take(env, [:req, :res, :vars])},
+             %{acc | inner: inner, called?: true, current: current, error: nil}}
+
+          {{:error, type, message}, inner} ->
+            {{:error, message}, %{acc | inner: inner, called?: true, error: {type, message}}}
+        end
+      end
+    }
+  end
+
+  defp calls(_context, _opts, _mode), do: nil
+
+  # What the calls left joins the step's result: the runner goes on from
+  # the exchange after them (`:calls_state`), with the step's own write on
+  # top; a body or a message the step did not replace is the one the calls
+  # left. A script that stopped on a call's failure fails with the called
+  # pipeline's error.
+  defp after_calls(result, %{called?: true} = calls, whole_body?, body) do
+    # The step's own body when it wrote the whole body; otherwise the one
+    # the calls left.
+    own = fn new_body -> if whole_body?, do: new_body end
+
+    case result do
+      # The script stopped on the call's failure (a Lua error it did not
+      # catch); a limit that stopped it is its own.
+      {:error, :script_error, _message} when calls.error != nil ->
+        {type, message} = calls.error
+        {:error, type, message}
+
+      {:error, _type, _message} = error ->
+        error
+
+      {:skip, _reason} = skip when calls.current == nil ->
+        skip
+
+      {:skip, _reason} ->
+        called_result(calls, nil, body, %{}, %{})
+
+      {:ok, new_body, summary} ->
+        called_result(calls, own.(new_body), body, summary, %{})
+
+      {:ok, new_body, summary, extras} ->
+        called_result(calls, own.(new_body), body, summary, extras)
+    end
+  end
+
+  defp after_calls(result, _calls, _whole_body?, _body), do: result
+
+  defp called_result(%{current: current} = calls, _own, body, summary, extras)
+       when is_map(current) do
+    extras = extras |> Map.put(:calls_state, calls.inner) |> Map.put(:called_message, current)
+    {:ok, body, summary, extras}
+  end
+
+  # A body phase: the step's own whole body, else the one the last
+  # successful call left, else the one the step got. A head phase: nil.
+  defp called_result(calls, own, body, summary, extras) do
+    new_body =
+      cond do
+        is_binary(own) -> own
+        is_binary(calls.current) -> calls.current
+        true -> body
+      end
+
+    {:ok, new_body, summary, Map.put(extras, :calls_state, calls.inner)}
   end
 
   # A body, a header or a query parameter takes a string; a variable any

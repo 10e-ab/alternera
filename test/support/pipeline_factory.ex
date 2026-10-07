@@ -4,11 +4,19 @@ defmodule ReactiveProxy.PipelineFactory do
 
   Builders accept the pre-pipeline attributes `request_transformations`,
   `response_transformations` and `metadata` (the three configuration
-  override keys) and turn them into `steps` with `steps_from/1`, so a test
+  override keys) and turn them into steps with `steps_from/1`, so a test
   written for pipelines keeps its intent. `steps` given directly wins.
+
+  Steps given as one flat list, each with its `settings.direction`, the
+  shape before sections, become the pipeline's `on_request` and
+  `on_response` (`Pipelines.Sections.split_flat/2`, `sections_from/1`).
+  Sections given directly (`on_request`, `on_response`, `on_error`) win.
   """
 
+  alias ReactiveProxy.Pipelines.Sections
+
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
+  @section_keys [:on_request, :on_response, :on_error]
 
   @doc """
   The steps a pipeline with these attributes becomes: for the request, a
@@ -39,32 +47,57 @@ defmodule ReactiveProxy.PipelineFactory do
   end
 
   @doc """
+  The sections a flat step list becomes: `%{on_request:, on_response:}`,
+  each step in the section of its `settings.direction` (a step without one
+  in `on_request`), the direction dropped.
+  """
+  def sections_from(steps) do
+    sections = Sections.split_flat(steps)
+    %{on_request: sections["on_request"], on_response: sections["on_response"]}
+  end
+
+  @doc """
   `attrs` with any `request_transformations`, `response_transformations`
-  and `metadata` (atom or string keys) replaced by the `steps` they become
-  (`steps_from/1`). Attributes that are already steps-only pass through.
+  and `metadata` (atom or string keys), and any flat `steps`, replaced by
+  the sections they become (`steps_from/1`, `sections_from/1`). Attributes
+  that are already sections pass through.
   """
   def with_steps(attrs) when is_map(attrs) do
-    old_keys = [:request_transformations, :response_transformations, :metadata]
+    old_keys = [:request_transformations, :response_transformations, :metadata, :steps]
     string_keys = Enum.map(old_keys, &Atom.to_string/1)
 
     if Enum.any?(old_keys ++ string_keys, &Map.has_key?(attrs, &1)) do
       fetch = fn key -> Map.get(attrs, key, Map.get(attrs, Atom.to_string(key))) end
 
       steps =
-        steps_from(%{
-          request_transformations: fetch.(:request_transformations),
-          response_transformations: fetch.(:response_transformations),
-          metadata: fetch.(:metadata)
-        })
+        fetch.(:steps) ||
+          steps_from(%{
+            request_transformations: fetch.(:request_transformations),
+            response_transformations: fetch.(:response_transformations),
+            metadata: fetch.(:metadata)
+          })
 
-      steps_key = if Enum.any?(Map.keys(attrs), &is_binary/1), do: "steps", else: :steps
+      string? = Enum.any?(Map.keys(attrs), &is_binary/1)
 
-      attrs
-      |> Map.drop(old_keys ++ string_keys)
-      |> Map.put_new(steps_key, steps)
+      steps
+      |> sections_from()
+      |> Enum.reduce(Map.drop(attrs, old_keys ++ string_keys), fn {key, nodes}, acc ->
+        Map.put_new(acc, if(string?, do: Atom.to_string(key), else: key), nodes)
+      end)
     else
       attrs
     end
+  end
+
+  @doc "A pipeline's steps as one flat list, each with its section's direction."
+  def flat_steps(pipeline) do
+    {steps, _dropped} =
+      Sections.flatten(%{
+        on_request: Map.get(pipeline, :on_request) || [],
+        on_response: Map.get(pipeline, :on_response) || []
+      })
+
+    steps
   end
 
   @doc """
@@ -82,7 +115,7 @@ defmodule ReactiveProxy.PipelineFactory do
 
   @doc "The settings of a pipeline's Configuration step (`%{}` without one)."
   def configuration_settings(pipeline) do
-    case Enum.find(pipeline.steps || [], &(&1["plugin"] == "configuration")) do
+    case Enum.find(flat_steps(pipeline), &(&1["plugin"] == "configuration")) do
       nil -> %{}
       step -> step["settings"] || %{}
     end
@@ -113,7 +146,7 @@ defmodule ReactiveProxy.PipelineFactory do
     do: [%{"plugin" => plugin, "settings" => %{"direction" => direction, key => entries}}]
 
   defp side_transformations(pipeline, direction) do
-    Enum.flat_map(pipeline.steps || [], fn step ->
+    Enum.flat_map(flat_steps(pipeline), fn step ->
       settings = step["settings"] || %{}
 
       cond do
@@ -146,9 +179,10 @@ defmodule ReactiveProxy.PipelineFactory do
       # Without this, `continue: true` passed by a caller was silently dropped
       # and every factory pipeline terminated the cascade.
       continue: Map.get(attrs, :continue, false),
-      conditions: attrs[:conditions] || [],
-      steps: attrs[:steps] || steps_from(attrs)
+      conditions: attrs[:conditions] || []
     }
+    |> Map.merge(sections_from(attrs[:steps] || steps_from(attrs)))
+    |> Map.merge(Map.take(attrs, @section_keys ++ [:deadline_ms]))
   end
 
   @doc """
