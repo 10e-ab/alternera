@@ -31,6 +31,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   formatted and coloured by `ReactiveDetailsView.body_display/1`. The
   diffs and the body views are `Components.BeforeAfterComponents`, shared
   with the Pipeline Executions modal's Changes view.
+
+  Each part is a collapsible section (each body a section of its own inside
+  its side's), and a collapsed section sums up in its heading what happened
+  inside: what changed and how many steps ended in each outcome.
   """
   use Phoenix.Component
 
@@ -288,6 +292,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <.match match={@result.match} host_pattern={@result.host_pattern} />
 
       <.section id="pipeline-preview-request-section" title="Request" remember="request">
+        <:summary>
+          <.change_note
+            id="pipeline-preview-request-section-changes"
+            notes={request_changes(@result.request, @result.bodies.request)}
+          />
+          <PipelineExecutionComponents.outcome_counts
+            id="pipeline-preview-request-section-counts"
+            steps={body_outcomes(@result.bodies.request)}
+          />
+        </:summary>
         <div id="pipeline-preview-request" class="space-y-2">
           <BeforeAfterComponents.line_diff
             id="pipeline-preview-request-method"
@@ -311,6 +325,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             region_label="Request headers"
           />
         </div>
+        <.body_section
+          id="pipeline-preview-body-request"
+          side={:request}
+          label="Request body"
+          body={@result.bodies.request}
+          descriptions={@descriptions}
+        />
       </.section>
 
       <.section
@@ -338,6 +359,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         title="Request steps"
         remember="request_steps"
       >
+        <:summary>
+          <PipelineExecutionComponents.outcome_counts
+            id="pipeline-preview-request-steps-section-counts"
+            steps={@result.request_outcomes}
+          />
+        </:summary>
         <PipelineExecutionComponents.step_outcomes
           id="pipeline-preview-request-steps"
           steps={@result.request_outcomes}
@@ -346,6 +373,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </.section>
 
       <.section id="pipeline-preview-response-section" title="Response" remember="response">
+        <:summary>
+          <.change_note
+            id="pipeline-preview-response-section-changes"
+            notes={response_changes(@result.response, @result.bodies.response)}
+          />
+          <PipelineExecutionComponents.outcome_counts
+            id="pipeline-preview-response-section-counts"
+            steps={response_outcomes(@result.response) ++ body_outcomes(@result.bodies.response)}
+          />
+        </:summary>
         <div id="pipeline-preview-response" class="space-y-2">
           <%= if @result.response do %>
             <BeforeAfterComponents.line_diff
@@ -374,22 +411,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             </p>
           <% end %>
         </div>
+        <.body_section
+          id="pipeline-preview-body-response"
+          side={:response}
+          label="Response body"
+          body={@result.bodies.response}
+          descriptions={@descriptions}
+        />
       </.section>
-
-      <.body_preview
-        id="pipeline-preview-body-request"
-        side={:request}
-        label="Request body"
-        body={@result.bodies.request}
-        descriptions={@descriptions}
-      />
-      <.body_preview
-        id="pipeline-preview-body-response"
-        side={:response}
-        label="Response body"
-        body={@result.bodies.response}
-        descriptions={@descriptions}
-      />
     </div>
     """
   end
@@ -437,12 +466,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   # A section of the result: the expanded exchange's collapsible
   # subsection, toggled on the client (sticky across the re-render every
-  # editor change brings) and remembered per browser.
+  # editor change brings) and remembered per browser. `aside` shows next to
+  # the title always; `summary` (what happened inside: changes, step
+  # outcome counts) only while the section is collapsed, since the open
+  # section shows the same in full. CSS decides, off the `aria-expanded`
+  # the toggle's own command flips on the button before it, so the summary
+  # follows the client-side toggle and the remembered state with no round
+  # trip.
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :remember, :string, required: true
   slot :inner_block, required: true
   slot :aside
+  slot :summary
 
   defp section(assigns) do
     ~H"""
@@ -452,9 +488,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       remember={"pipelinePreview." <> @remember}
       class=""
     >
-      <:aside>{render_slot(@aside)}</:aside>
+      <:aside>
+        {render_slot(@aside)}
+        <span
+          :if={@summary != []}
+          id={"#{@id}-summary"}
+          class="hidden [[aria-expanded=false]~&]:inline-flex flex-wrap items-center gap-2 font-normal"
+        >
+          {render_slot(@summary)}
+        </span>
+      </:aside>
       {render_slot(@inner_block)}
     </ReactiveDetailsView.details_subsection>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :notes, :list, required: true
+
+  defp change_note(assigns) do
+    ~H"""
+    <span :if={@notes != []} id={@id} class="text-xs text-gray-500 dark:text-gray-300">
+      {Enum.join(@notes, " · ")}
+    </span>
     """
   end
 
@@ -475,26 +531,60 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # One side's body as a collapsible section of its own, inside that
+  # side's section: the line diff, the full bodies and the outcomes of the
+  # body steps, or why the body was not previewed.
   attr :id, :string, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :label, :string, required: true
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
 
-  defp body_preview(%{body: nil} = assigns), do: ~H""
+  defp body_section(assigns) do
+    ~H"""
+    <.section
+      :if={body_shown?(@body)}
+      id={"#{@id}-section"}
+      title={@label}
+      remember={"#{@side}_body"}
+    >
+      <:summary>
+        <span id={"#{@id}-section-status"} class="text-xs text-gray-500 dark:text-gray-300">
+          {body_status(@body)}
+        </span>
+        <PipelineExecutionComponents.outcome_counts
+          id={"#{@id}-section-counts"}
+          steps={body_outcomes(@body)}
+        />
+      </:summary>
+      <.body_preview id={@id} side={@side} label={@label} body={@body} descriptions={@descriptions} />
+    </.section>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :side, :atom, required: true, values: [:request, :response]
+  attr :label, :string, required: true
+  attr :body, :any, required: true
+  attr :descriptions, :map, default: %{}
 
   defp body_preview(%{body: {:skipped, _reason}} = assigns) do
     ~H"""
     <div id={@id} class="space-y-1 text-xs">
-      <h5 class={heading_class()}>{@label}</h5>
       <p class="text-amber-700 dark:text-amber-400">Not previewed: {elem(@body, 1)}.</p>
     </div>
     """
   end
 
-  defp body_preview(%{body: %{before: _, after: _}} = assigns) do
+  defp body_preview(assigns) do
     ~H"""
-    <BeforeAfterComponents.body_change id={@id} side={@side} label={@label} body={@body}>
+    <BeforeAfterComponents.body_change
+      id={@id}
+      side={@side}
+      label={@label}
+      body={@body}
+      show_label={false}
+    >
       <PipelineExecutionComponents.step_outcomes
         :if={Map.get(@body, :outcomes, []) != []}
         id={"#{@id}-steps"}
@@ -505,13 +595,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
-  defp body_preview(assigns), do: ~H""
+  defp body_shown?({:skipped, _reason}), do: true
+  defp body_shown?(%{before: _, after: _}), do: true
+  defp body_shown?(_body), do: false
+
+  defp body_status({:skipped, _reason}), do: "not previewed"
+  defp body_status(body), do: if(body_changed?(body), do: "changed", else: "unchanged")
+
+  defp body_changed?(%{before: before, after: after_body} = body),
+    do: Map.get(body, :changed?, before != after_body)
+
+  defp body_changed?(_body), do: false
+
+  defp body_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
+  defp body_outcomes(_body), do: []
+
+  defp response_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
+  defp response_outcomes(_response), do: []
+
+  # What the steps changed on a side, for its collapsed section's summary.
+  defp request_changes(request, body) do
+    change_notes([
+      {changed(request, :method) == true, "method changed"},
+      {changed(request, :url) == true, "URL changed"},
+      {true, headers_changed(changed(request, :headers))},
+      {body_changed?(body), "body changed"}
+    ])
+  end
+
+  defp response_changes(nil, _body), do: []
+
+  defp response_changes(response, body) do
+    change_notes([
+      {changed(response, :status) == true, "status changed"},
+      {true, headers_changed(changed(response, :headers))},
+      {body_changed?(body), "body changed"}
+    ])
+  end
+
+  defp change_notes(notes), do: for({true, note} <- notes, is_binary(note), do: note)
+
+  defp headers_changed([_ | _] = names),
+    do: "#{length(names)} #{if length(names) == 1, do: "header", else: "headers"} changed"
+
+  defp headers_changed(_names), do: nil
 
   @doc false
   # Every header of either side, with what the steps did to it.
   defdelegate header_rows(before, after_headers), to: BeforeAfterComponents
-
-  defp heading_class, do: BeforeAfterComponents.heading_class()
 
   # What `Preview.run/3` judged changed on the raw values, before masking;
   # nil (the components then compare what they show) for a result without it.

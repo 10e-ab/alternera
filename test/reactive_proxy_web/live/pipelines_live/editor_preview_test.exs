@@ -563,6 +563,85 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       assert has_element?(view, "#pipeline-preview-body-response-diff", ~s(+ "ok": false))
     end
 
+    test "a collapsed section sums up its changes and step outcomes; a body sits inside its side",
+         ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          steps: [
+            %{
+              "id" => "append-1",
+              "plugin" => "transform",
+              "settings" => %{
+                "direction" => "response",
+                "actions" => [%{"action" => "append", "value" => "!"}]
+              }
+            },
+            %{
+              "id" => "script-1",
+              "plugin" => "script",
+              "settings" => %{
+                "direction" => "response",
+                "language" => "lua",
+                "source" => "return 42\n"
+              }
+            }
+          ]
+        })
+
+      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
+
+      # A script that returns a number fails its step, which is logged.
+      {{:ok, view, _html}, _log} =
+        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+
+      # Shown by CSS only while the section's toggle reads collapsed.
+      summary = "#pipeline-preview-response-section-summary.hidden"
+
+      assert has_element?(
+               view,
+               summary <> " #pipeline-preview-response-section-changes",
+               "body changed"
+             )
+
+      assert has_element?(
+               view,
+               summary <> " [data-outcome-count='applied']",
+               "1 applied"
+             )
+
+      assert has_element?(view, summary <> " [data-outcome-count='failed']", "1 failed")
+      refute has_element?(view, summary <> " [data-outcome-count='skipped']")
+
+      # The body, its diff and its steps' outcomes are inside the Response
+      # section's content, in a collapsible section of their own.
+      content = "#pipeline-preview-response-section-content "
+      assert has_element?(view, content <> "#pipeline-preview-body-response-section-content")
+      assert has_element?(view, content <> "#pipeline-preview-body-response-diff")
+      assert has_element?(view, content <> "#pipeline-preview-body-response-toggle")
+
+      assert has_element?(
+               view,
+               content <> "#pipeline-preview-body-response-steps [data-step-outcome='failed']"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-section-toggle[data-remember='pipelinePreview.response_body']"
+             )
+
+      assert has_element?(view, "#pipeline-preview-body-response-section-status", "changed")
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-section-counts [data-outcome-count='failed']"
+             )
+
+      # No request body steps: no request body section and no counts.
+      refute has_element?(view, "#pipeline-preview-body-request-section-toggle")
+      refute has_element?(view, "#pipeline-preview-request-section-counts")
+    end
+
     test "a body transformation that leaves the body as it was says it is unchanged", ctx do
       pipeline =
         insert_pipeline(ctx.tenant, %{

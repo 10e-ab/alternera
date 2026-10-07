@@ -65,6 +65,7 @@ repositories"). Do them right after the visibility flip.
 
 ## Proxy/Backend
 ### Features
+- [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
 
 ## Code Quality & Refactoring
@@ -110,6 +111,7 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Create rule form exchange, similar to create test from exchange
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Should we support http/2 for our outbound connections in Probes and Tests?
+- [ ] Add support to render a diagram of a pipeline
 
 ## Recording & Storage
 

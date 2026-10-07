@@ -53,7 +53,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Check that the test dialog is displayed
-      assert html =~ "Test Pipeline: #{pipeline.name}"
+      assert html =~ "Match tester: #{pipeline.name}"
+      assert html =~ "Nothing is sent."
+      assert view |> element("#pipeline-test-run") |> render() =~ "Check match"
       assert html =~ "test_protocol"
       assert html =~ "test_method"
       assert html =~ "test_host"
@@ -67,7 +69,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Test dialog should be closed
-      refute html =~ "Test Pipeline: #{pipeline.name}"
+      refute html =~ "Match tester: #{pipeline.name}"
     end
 
     test "runs test and displays results", %{conn: conn, pipeline: pipeline} do
@@ -94,7 +96,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       open_test_dialog(view, pipeline.id)
 
       html = render(view)
-      assert html =~ "Test Pipeline: #{pipeline.name}"
+      assert html =~ "Match tester: #{pipeline.name}"
 
       # The escape key is handled by phx-window-keydown="close_test" on the modal div
       # We can close it with the close_test event instead
@@ -105,7 +107,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Test dialog should be closed
-      refute html =~ "Test Pipeline: #{pipeline.name}"
+      refute html =~ "Match tester: #{pipeline.name}"
     end
 
     test "test component renders with default values", %{conn: conn, pipeline: pipeline} do
@@ -153,7 +155,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Should show the second pipeline's name
-      assert html =~ "Test Pipeline: Second Test Pipeline"
+      assert html =~ "Match tester: Second Test Pipeline"
       assert html =~ "api.example.com"
     end
 
@@ -534,12 +536,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       html = render(view)
 
       # Should open test dialog for the new pipeline
-      assert html =~ "Test Pipeline: Brand New Pipeline"
+      assert html =~ "Match tester: Brand New Pipeline"
       assert html =~ "new.example.com"
     end
   end
 
-  # Test Pipeline sits in a row's Actions menu, so the row has to be expanded first:
+  # Match tester sits in a row's Actions menu, so the row has to be expanded first:
   # a collapsed row renders no details at all. Expansion is mirrored into the
   # URL, so the patch has to be consumed before the row can be read.
   defp open_test_dialog(view, pipeline_id) do

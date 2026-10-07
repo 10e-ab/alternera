@@ -50,6 +50,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`set_step_id`, `set_step_description`) keeps the typed value on the
   step; the preview shows each step's description under it.
 
+  A chevron before each step's title (`toggle_step_collapsed`,
+  `pipeline-step-N-collapse`) collapses the card to its header and, when it
+  has one, its description. The flag lives on the step (`:collapsed`), so
+  it moves with it, and save never stores it; the body is hidden, not
+  dropped, so the step editor keeps its state. A step with an error shows
+  its body whatever the flag says.
+
   Each step's header has an Enabled switch (`toggle_step_enabled`,
   `pipeline-step-N-enabled`). A disabled step (`"enabled" => false` on
   save, `Pipelines.Step`) keeps its card, muted and badged "Disabled", and
@@ -837,6 +844,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
        socket |> assign(:steps, steps) |> assign(:step_errors, %{}) |> refresh_preview()}
     else
       Logger.warning("PipelinesLive.Editor ignored toggle_step_enabled #{inspect(key)}")
+      {:noreply, socket}
+    end
+  end
+
+  # Collapsing is the editor's own state, on the step (`:collapsed`), so it
+  # moves with the step; save never stores it.
+  def handle_event("toggle_step_collapsed", %{"key" => key}, socket) do
+    if Enum.any?(socket.assigns.steps, &(&1.key == key)) do
+      steps =
+        Enum.map(socket.assigns.steps, fn
+          %{key: ^key} = step -> Map.put(step, :collapsed, not Map.get(step, :collapsed, false))
+          step -> step
+        end)
+
+      {:noreply, assign(socket, :steps, steps)}
+    else
+      Logger.warning("PipelinesLive.Editor ignored toggle_step_collapsed #{inspect(key)}")
       {:noreply, socket}
     end
   end
@@ -1878,6 +1902,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           data-pipeline-step
           data-plugin={step.plugin}
           data-disabled={not step_enabled?(step) && "true"}
+          data-collapsed={step_collapsed?(step, index, @step_errors, @field_errors) && "true"}
           class={[
             "p-3 border rounded-md",
             if(step_enabled?(step),
@@ -1887,8 +1912,37 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             )
           ]}
         >
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <span class="flex items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+          <div class={[
+            "flex items-center justify-between gap-2",
+            not step_collapsed?(step, index, @step_errors, @field_errors) && "mb-2"
+          ]}>
+            <span class="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+              <button
+                type="button"
+                id={"pipeline-step-#{index}-collapse"}
+                phx-click="toggle_step_collapsed"
+                phx-value-key={step.key}
+                phx-target={@myself}
+                aria-controls={"pipeline-step-#{index}-body"}
+                aria-expanded={
+                  to_string(not step_collapsed?(step, index, @step_errors, @field_errors))
+                }
+                aria-label={"Step #{index + 1} details"}
+                title={
+                  if step_collapsed?(step, index, @step_errors, @field_errors),
+                    do: "Expand this step",
+                    else: "Collapse this step"
+                }
+                class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+              >
+                <.icon
+                  name="hero-chevron-right"
+                  class={[
+                    "w-3.5 h-3.5 transition-transform",
+                    not step_collapsed?(step, index, @step_errors, @field_errors) && "rotate-90"
+                  ]}
+                />
+              </button>
               <span id={"pipeline-step-#{index}-title"}>
                 {index + 1}. {Enum.at(@effective_ids, index)} · {plugin_name(step.plugin)}
               </span>
@@ -1951,62 +2005,92 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </div>
           </div>
 
-          <.step_meta index={index} error?={Map.has_key?(@field_errors, index)}>
-            <.step_id_field
-              index={index}
-              step={step}
-              placeholder={Enum.at(@effective_ids, index)}
-              error={field_error(@field_errors, index, :id)}
-              myself={@myself}
-            />
-            <.step_description_field
-              index={index}
-              step={step}
-              error={field_error(@field_errors, index, :description)}
-              myself={@myself}
-            />
-          </.step_meta>
+          <p
+            :if={step_collapsed?(step, index, @step_errors, @field_errors) and step_description(step)}
+            id={"pipeline-step-#{index}-summary"}
+            class="mt-1 ml-5 truncate text-xs text-gray-500 dark:text-gray-300"
+          >
+            {step_description(step)}
+          </p>
 
-          <%= case step_state(step.plugin) do %>
-            <% {:ok, plugin} -> %>
-              <.live_component
-                module={plugin.editor()}
-                id={"pipeline-step-editor-#{step.key}"}
+          <%!-- Collapsed, the body is hidden, not dropped: the step editor
+               (a live component, with the Lua editor's hook) keeps its state. --%>
+          <div
+            id={"pipeline-step-#{index}-body"}
+            class={step_collapsed?(step, index, @step_errors, @field_errors) && "hidden"}
+          >
+            <.step_meta index={index} error?={Map.has_key?(@field_errors, index)}>
+              <.step_id_field
                 index={index}
-                plugin={step.plugin}
-                settings={step.settings}
-                errors={settings_errors(@step_errors, index)}
-                tenant_id={@tenant_id}
-                read_only={@read_only}
-                json_paths={@json_paths}
-                name_hints={@name_hints}
-                step_input?={@step_input?}
-                starter={Map.get(step, :generated)}
-                body_note={index == @body_note_index}
-                notify={@myself}
+                step={step}
+                placeholder={Enum.at(@effective_ids, index)}
+                error={field_error(@field_errors, index, :id)}
+                myself={@myself}
               />
-              <.skipped_entries index={index} skipped={step_skipped(step)} />
-            <% {:unlicensed, plugin} -> %>
-              <div id={"pipeline-step-#{index}-unlicensed"} class="text-sm space-y-1">
-                <p class="text-gray-700 dark:text-gray-300">{plugin.describe(step.settings)}</p>
-                <p class="text-xs text-gray-500 dark:text-gray-300">
-                  This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
+              <.step_description_field
+                index={index}
+                step={step}
+                error={field_error(@field_errors, index, :description)}
+                myself={@myself}
+              />
+            </.step_meta>
+
+            <%= case step_state(step.plugin) do %>
+              <% {:ok, plugin} -> %>
+                <.live_component
+                  module={plugin.editor()}
+                  id={"pipeline-step-editor-#{step.key}"}
+                  index={index}
+                  plugin={step.plugin}
+                  settings={step.settings}
+                  errors={settings_errors(@step_errors, index)}
+                  tenant_id={@tenant_id}
+                  read_only={@read_only}
+                  json_paths={@json_paths}
+                  name_hints={@name_hints}
+                  step_input?={@step_input?}
+                  starter={Map.get(step, :generated)}
+                  body_note={index == @body_note_index}
+                  notify={@myself}
+                />
+                <.skipped_entries index={index} skipped={step_skipped(step)} />
+              <% {:unlicensed, plugin} -> %>
+                <div id={"pipeline-step-#{index}-unlicensed"} class="text-sm space-y-1">
+                  <p class="text-gray-700 dark:text-gray-300">{plugin.describe(step.settings)}</p>
+                  <p class="text-xs text-gray-500 dark:text-gray-300">
+                    This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
+                  </p>
+                </div>
+                <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
+              <% :unavailable -> %>
+                <p
+                  id={"pipeline-step-#{index}-unavailable"}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  The plugin "{step.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
                 </p>
-              </div>
-              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
-            <% :unavailable -> %>
-              <p
-                id={"pipeline-step-#{index}-unavailable"}
-                class="text-xs text-gray-500 dark:text-gray-300"
-              >
-                The plugin "{step.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
-              </p>
-              <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
-          <% end %>
+                <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
+            <% end %>
+          </div>
         </div>
       </div>
     </div>
     """
+  end
+
+  # A collapsed step shows only its header, unless it has an error to show:
+  # a field's (the live check) or the last save's.
+  defp step_collapsed?(step, index, step_errors, field_errors) do
+    Map.get(step, :collapsed, false) and not Map.has_key?(step_errors, index) and
+      not Map.has_key?(field_errors, index)
+  end
+
+  # The description a collapsed step shows under its header, nil for none.
+  defp step_description(step) do
+    case step |> Map.get(:description) |> to_string() |> String.trim() do
+      "" -> nil
+      description -> description
+    end
   end
 
   # A step's Enabled switch: a button with the switch role (not a checkbox:

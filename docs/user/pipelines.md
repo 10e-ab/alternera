@@ -40,8 +40,8 @@ assertions see the response the client receives.
 4. On a tenant with a compiled version active, compile and activate a
    new version; interpreted tenants pick the pipeline up on the next
    request ([compilation status](#compilation-status)).
-5. Press **Test Pipeline** and **Run Test**: **Request Changes** should
-   read `Headers added: X-Env` ([the pipeline tester](#the-pipeline-tester)).
+5. Press **Match tester** and **Check match**: **Request Changes** should
+   read `Headers added: X-Env` ([the match tester](#the-match-tester)).
    The tester runs in the tenant's current mode, which is why it comes
    after the compile.
 6. Send a real request through the proxy. The exchange's badge in the
@@ -910,7 +910,7 @@ buttons; the delete asks for confirmation, and a toast reports the
 outcome. A leaf shows the priority as `P100`, a green or grey status dot,
 the name, the host pattern, a **Continue** badge when set, and inline
 buttons: pause or play to toggle it, a beaker to open the
-[pipeline tester](#the-pipeline-tester), a pencil to edit and a bin to
+[match tester](#the-match-tester), a pencil to edit and a bin to
 delete. The tree always shows every matching pipeline.
 
 Clicking a label in a pipeline's expanded details, in either view, adds a
@@ -944,7 +944,7 @@ overrides
 name looks like a credential — it contains `auth`, `token`, `secret`,
 `passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
 expanded row also has the **Actions** menu: **Enable**/**Disable**,
-**Test Pipeline**, **Edit**, **Delete**.
+**Match tester**, **Edit**, **Delete**.
 
 ### Enabling, disabling and deleting pipelines
 
@@ -955,7 +955,7 @@ in the expanded row's **Actions** menu. Many pipelines: **Enable all**,
 confirmation. Creating, changing and deleting pipelines needs the
 `tenant_admin` role, in the application, over the JSON:API and through
 the MCP tools. Other members read: they see the list and the
-executions, **Test Pipeline** and **Export** work, the row's action is
+executions, **Match tester** and **Export** work, the row's action is
 **View** and opens the pipeline with every field disabled, and **New
 Pipeline**, **Import** and the enable, disable and delete controls are
 not shown. Deleting a pipeline deletes its rows on the
@@ -967,14 +967,15 @@ list the same way; a page past the end opens the last one. A disabled
 pipeline is skipped by the interpreted engine at once; a compiled
 version keeps it until recompiled.
 
-## The pipeline tester
+## The match tester
 
-**Test Pipeline** opens a modal with a request to run through the engine:
+**Match tester** checks whether a pipeline matches a request, without
+sending anything. It opens a modal with a request to run through the engine:
 **Protocol** (HTTP or HTTPS), **Method** (GET, POST, PUT, PATCH or
 DELETE), **Host** (pre-filled with the host pattern), **Path** (the
 pipeline's first path condition, or `/test`), **Query Parameters** and
 **Headers**, one `Name: value` per line, pre-filled with the Host header.
-The client address is always `127.0.0.1`. **Run Test** uses every enabled
+The client address is always `127.0.0.1`. **Check match** uses every enabled
 pipeline of the tenant in the tenant's current mode, so an active
 compiled version answers for its compiled pipelines, not for an edit you
 have not recompiled. Nothing is sent upstream.
@@ -1151,8 +1152,12 @@ and the preview shows its effect once, not twice. An exchange recorded before
 this was kept starts from the request as forwarded.
 
 **Match**, **Request**, **Directives**, **Request steps** and
-**Response** each open and close from their title, and your browser
-remembers which you closed. The headers are listed as on an exchange,
+**Response** each open and close from their title, and so does each
+body, inside its side's section; your browser remembers which you
+closed. A closed section sums up in its title what happened inside: what
+the steps changed (`URL changed · 2 headers changed · body changed`) and
+how many steps ended in each outcome (`2 applied`, `1 failed`), in the
+outcome colours. The headers are listed as on an exchange,
 one line per value, in a box that scrolls; the copy button beside them
 copies the headers after the steps, as shown.
 
@@ -1169,7 +1174,8 @@ copies the headers after the steps, as shown.
   [execution](#step-outcomes).
 - **Response**: the recorded status and headers before and after the
   response steps, or that the exchange has no response.
-- **Bodies**: for a side a body step works on, a line diff of the recorded
+- **Request body** and **Response body**, inside **Request** and
+  **Response**: for a side a body step works on, a line diff of the recorded
   body before and after the steps, as the
   [staleness review](staleness.md#body-drift) shows one: JSON pretty-printed first,
   removed lines in red, added lines in blue, three lines of context around
@@ -1202,7 +1208,10 @@ and a Script step with a script that returns the body as it is
 and its plugin name (**1. transform-1 · Transform**), followed
 for a Rewrite, Transform or Script step by its direction, **Request** or
 **Response**, which follows the step's direction select; it has up
-and down arrows to move it and a bin to remove it. Below the header,
+and down arrows to move it and a bin to remove it. The chevron before
+the title collapses the step to its header and its description; the step
+keeps it while you move it, a step with an error stays open, and nothing
+of it is saved. Below the header,
 **Id & description** opens the step's id and description fields; they
 are closed until you open them, and open on their own while one of them
 has an error. The header's **Enabled** switch [disables the

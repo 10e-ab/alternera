@@ -1278,6 +1278,43 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  @doc """
+  How many of `steps` ended in each outcome, one badge per outcome with
+  the colour `step_outcomes/1` gives it (`2 applied`, `1 failed`), applied
+  and failed first. Renders nothing for no steps. `steps` are outcome
+  entries as `step_outcomes/1` takes them; only their `outcome` is read,
+  so a step counts once, under the outcome of the phase it belongs to.
+  """
+  attr :id, :string, required: true
+  attr :steps, :list, required: true
+
+  def outcome_counts(assigns) do
+    assigns = assign(assigns, :counts, count_outcomes(assigns.steps))
+
+    ~H"""
+    <span :if={@counts != []} id={@id} class="inline-flex flex-wrap items-center gap-1">
+      <span
+        :for={{outcome, count} <- @counts}
+        data-outcome-count={outcome}
+        class={["px-1.5 py-0.5 rounded text-xs font-medium", outcome_class(outcome)]}
+      >
+        {count} {outcome}
+      </span>
+    </span>
+    """
+  end
+
+  @outcome_order ~w(applied failed unlicensed unavailable skipped disabled)
+
+  defp count_outcomes(steps) do
+    steps
+    |> Enum.filter(&is_map/1)
+    |> Enum.frequencies_by(&to_string(detail(&1, :outcome) || "unknown"))
+    |> Enum.sort_by(fn {outcome, _count} ->
+      {Enum.find_index(@outcome_order, &(&1 == outcome)) || length(@outcome_order), outcome}
+    end)
+  end
+
   # What a plugin recorded, without empty entries: a body step that skipped
   # nothing records `skipped: []`, which says nothing worth a line.
   defp shown_summary(%{} = summary),

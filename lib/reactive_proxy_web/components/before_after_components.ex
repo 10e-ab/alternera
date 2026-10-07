@@ -310,13 +310,16 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   says so in place of a diff with nothing in it. The inner block renders
   last, inside the container. `full_bodies={false}` leaves out the toggle
   and the full bodies, for a surface that shows them already (the expanded
-  exchange's After/Before pipelines switch).
+  exchange's After/Before pipelines switch). `show_label={false}` leaves
+  out the heading, for a surface whose own heading names the body (the
+  pipeline editor's preview, which puts it in a collapsible section).
   """
   attr :id, :string, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :label, :string, required: true
   attr :body, :map, required: true
   attr :full_bodies, :boolean, default: true
+  attr :show_label, :boolean, default: true
   slot :inner_block
 
   def body_change(assigns) do
@@ -342,8 +345,14 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
     ~H"""
     <div id={@id} data-changed={to_string(@changed?)} class="space-y-1 text-xs">
-      <div class="flex items-center justify-between gap-2">
-        <h5 class={heading_class()}>{@label}</h5>
+      <div
+        :if={@show_label or @full_bodies}
+        class={[
+          "flex items-center gap-2",
+          if(@show_label, do: "justify-between", else: "justify-end")
+        ]}
+      >
+        <h5 :if={@show_label} class={heading_class()}>{@label}</h5>
         <button
           :if={@full_bodies}
           type="button"

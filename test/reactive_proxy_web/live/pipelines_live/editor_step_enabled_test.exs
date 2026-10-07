@@ -121,6 +121,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     refute Enum.any?(stored_steps(tenant, pipeline), &Map.has_key?(&1, "enabled"))
   end
 
+  test "a step collapses to its header and description; the flag moves with it and is not saved",
+       %{conn: conn, tenant: tenant} do
+    pipeline =
+      create_pipeline(tenant, [
+        Map.put(@header, "description", "Adds X-A"),
+        Map.put(@header, "id", "second")
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert has_element?(view, "#pipeline-step-0-collapse[aria-expanded='true']")
+    refute has_element?(view, "#pipeline-step-0-body.hidden")
+    refute has_element?(view, "#pipeline-step-0-summary")
+
+    view |> element("#pipeline-step-0-collapse") |> render_click()
+
+    assert has_element?(view, "#pipeline-step-0[data-collapsed='true']")
+    assert has_element?(view, "#pipeline-step-0-collapse[aria-expanded='false']")
+    assert has_element?(view, "#pipeline-step-0-body.hidden")
+    assert view |> element("#pipeline-step-0-summary") |> render() =~ "Adds X-A"
+    refute has_element?(view, "#pipeline-step-1[data-collapsed]")
+
+    view |> element("#pipeline-step-0-move-down") |> render_click()
+    assert has_element?(view, "#pipeline-step-1[data-collapsed='true']")
+    refute has_element?(view, "#pipeline-step-0[data-collapsed]")
+
+    view |> element("#pipeline-step-1-collapse") |> render_click()
+    refute has_element?(view, "#pipeline-step-1-body.hidden")
+    view |> element("#pipeline-step-1-collapse") |> render_click()
+
+    save(view, pipeline)
+    refute Enum.any?(stored_steps(tenant, pipeline), &Map.has_key?(&1, "collapsed"))
+  end
+
   test "a new step can be added disabled", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [])
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

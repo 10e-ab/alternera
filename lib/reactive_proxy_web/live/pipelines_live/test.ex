@@ -3,7 +3,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
   require Logger
 
   @moduledoc """
-  The pipeline tester: runs a request built from the form through the
+  The match tester: runs a request built from the form through the
   tenant's pipelines (`Pipelines.Engine.apply_pipelines/2`) and reports
   whether the pipeline under test matched, the request before and after,
   and every pipeline that matched with each of its steps' outcomes
@@ -274,9 +274,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
   def render(assigns) do
     ~H"""
     <div id="pipeline-test" class="mt-3">
-      <h3 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
-        Test Pipeline: {@pipeline.name}
-      </h3>
+      <p id="pipeline-test-intro" class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+        Describe a request to see whether this pipeline matches it, which other
+        pipelines match too, and what their steps change. Nothing is sent.
+      </p>
 
       <form id="pipeline-test-form" phx-change="update_test" phx-target={@myself} class="space-y-4">
         <div class="grid grid-cols-2 gap-4">

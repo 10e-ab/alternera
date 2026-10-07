@@ -474,7 +474,7 @@
                           name="hero-beaker"
                           class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
                         />
-                        <span>Test Pipeline</span>
+                        <span>Match tester</span>
                       </button>
                       <.link
                         id={"pipeline-menu-edit-#{pipeline.id}"}
@@ -584,7 +584,7 @@
         <.reactive_modal
           id="pipeline-test-modal"
           show={@show_test}
-          title="Test Pipeline"
+          title={"Match tester: #{@selected_pipeline && @selected_pipeline.name}"}
           on_cancel="close_test"
           size="lg"
         >
@@ -598,7 +598,7 @@
               />
             <% end %>
           </:body>
-          <%!-- Run Test is handled by the Test component: the selector names
+          <%!-- Check match is handled by the Test component: the selector names
                the component's root element. --%>
           <:actions :if={@show_test}>
             <button
@@ -608,7 +608,7 @@
               phx-target="#pipeline-test"
               class="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md flex items-center gap-2"
             >
-              <.icon name="hero-play" class="w-4 h-4" /> Run Test
+              <.icon name="hero-play" class="w-4 h-4" /> Check match
             </button>
             <button
               type="button"

@@ -2321,8 +2321,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           phx-click="test_pipeline"
           phx-value-id={@item.id}
           class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 p-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title="Test Pipeline"
-          aria-label={"Test pipeline: #{@item.name}"}
+          title="Match tester"
+          aria-label={"Match tester: #{@item.name}"}
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
