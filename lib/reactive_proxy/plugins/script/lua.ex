@@ -17,14 +17,26 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   ## What a call gets and gives back
 
-  `run/4` sets two globals before the chunk runs: `body`, the body as a
-  Lua string (Luerl strings are Erlang binaries, so any bytes go through
-  unchanged), and `content_type`, the body's `Content-Type` header value,
-  or nil. The chunk must return a string, the new body byte for byte, or
+  `run/3` sets three globals before the chunk runs, from the exchange the
+  step sees (`t:env/0`): `req`, the request, and `res`, the response (nil
+  in a request step), each a table of `headers` (names in lower case, a
+  repeated header's values joined with ", "), `body` (a Lua string, nil
+  when the body is not held), `content_type` (or nil) and, for `req`,
+  `query` (parameters by name, repeated ones joined); and `vars`, the
+  exchange's variables as JSON values. Luerl strings are Erlang binaries,
+  so a body's bytes go through unchanged, and it is never decoded for the
+  script: JSON is the script's own business, through `json.decode` and
+  `json.encode`, and XML through the `xml` table. A script changes none of
+  them: what it returns is what is written.
+
+  For a string target (`:string`: a whole body, a header, a query
+  parameter) the chunk must return a string, written byte for byte, or
   nothing; a second value, a string, is the message's new `Content-Type`
-  (`return json.encode(v), "application/json"`). The body is never decoded for the script: JSON is the
-  script's own business, through `json.decode` and `json.encode`, and XML
-  through the `xml` table.
+  (`return json.encode(v), "application/json"`). For a value target
+  (`:value`: a variable) it may return any value JSON holds,
+  read back with `from_lua/4`. Either way a second value, a string, is
+  handed back as a content type; `Plugins.Script` uses it for a body
+  target and ignores it for any other.
 
   ## JSON in Lua
 
@@ -127,6 +139,29 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   @type markers :: %{null: tuple(), object_mt: tuple(), array_mt: tuple()}
 
+  @typedoc """
+  A message a script reads: headers and query parameters by name (strings),
+  the body and its content type, each nil when there is none.
+  """
+  @type message :: %{
+          optional(:headers) => %{String.t() => String.t()},
+          optional(:query) => %{String.t() => String.t()},
+          optional(:body) => binary() | nil,
+          optional(:content_type) => String.t() | nil
+        }
+
+  @typedoc """
+  What a call gets: the request, the response (nil before there is one),
+  the variables, and whether the result is a string (`:string`) or any
+  JSON value (`:value`).
+  """
+  @type env :: %{
+          req: message(),
+          res: message() | nil,
+          vars: map(),
+          mode: :string | :value
+        }
+
   @doc "The global paths a script's state does not have."
   @spec removed_globals() :: [[String.t()]]
   def removed_globals, do: @removed_globals
@@ -210,37 +245,85 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   @doc """
-  Runs a prepared script on a body, building no string larger than
-  `max_string_bytes` (`Script.Limits`). The script gets two globals:
-  `body`, the body as a Lua string (bytes, whatever they hold), and
-  `content_type`, the body's `Content-Type` value or nil. The body is
-  never decoded here; a script that wants JSON calls `json.decode(body)`.
+  Runs a prepared script within `env` (see the module doc), building no
+  string larger than `max_string_bytes` (`Script.Limits`).
 
-  `{:ok, binary, content_type}`: the string the script returned, as it is,
-  and its second value, a new `Content-Type` (a string), or nil when it
-  returned none; `{:skip, :no_result}` when it returned nothing or nil;
-  `:memory_limit` when the string is larger than the cap;
+  `{:ok, value, content_type}`: what the script returned (a string for a
+  `:string` env, as it is; any JSON value for a `:value` env) and its
+  second value, a new `Content-Type` (a string), or nil when it returned
+  none; `{:skip, :no_result}` when it returned nothing or nil;
+  `:memory_limit` when a string is larger than the cap;
   `{:error, {:lua, message}}` for an error in the script, with its line;
-  `{:error, {:result, message}}` when it returned anything else as the
-  body (a table, a number, a boolean, `json.null`, a function), a second
-  value that is neither a string nor nil, or a content type without a
-  body. Whether the content type is a valid header value is the runner's
-  check (`ReactiveProxy.Plugin.check_content_type/1`).
+  `{:error, {:result, message}}` when it returned what the target cannot
+  take (for a string target anything but a string: a table, a number, a
+  boolean, `json.null`, a function; for a value target a function or
+  userdata), a second value that is neither a string nor nil, or a
+  content type without a value. Whether the content type is a valid
+  header value is the runner's check
+  (`ReactiveProxy.Plugin.check_content_type/1`).
   """
-  @spec run(prepared(), binary(), String.t() | nil, pos_integer()) ::
-          {:ok, binary(), String.t() | nil}
+  @spec run(prepared(), env(), pos_integer()) ::
+          {:ok, term(), String.t() | nil}
           | {:skip, :no_result}
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
-  def run(%{state: st, chunk: chunk, markers: markers}, body, content_type, max_string_bytes)
-      when is_binary(body) and (is_binary(content_type) or is_nil(content_type)) do
+  def run(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
     st = Limits.put_cap(st, max_string_bytes)
-    {:ok, st} = :luerl.set_table_keys(["body"], body, st)
-    {:ok, st} = :luerl.set_table_keys(["content_type"], content_type, st)
-    call(chunk, st, markers)
+    {req, st} = message_table(env.req, st, markers)
+    {:ok, st} = :luerl.set_table_keys(["req"], req, st)
+    {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
+    {:ok, st} = :luerl.set_table_keys(["res"], res, st)
+    {vars, st} = to_lua(json_object(env.vars), st, markers)
+    {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+    call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
   end
 
-  defp call(chunk, st, markers) do
+  # A message as a Lua table: an object of `headers`, `query`, `body` and
+  # `content_type`, a key left out when its value is nil (so a script's
+  # `if req.body then` reads as it should; `json.null` would be true).
+  defp message_table(message, st, markers) do
+    values =
+      for key <- [:headers, :query, :body, :content_type],
+          value = Map.get(message, key),
+          value != nil,
+          do: {Atom.to_string(key), if(is_map(value), do: json_object(value), else: value)}
+
+    to_lua(%OrderedObject{values: values}, st, markers)
+  end
+
+  # A map as an ordered object, keys sorted; an ordered object as it is.
+  defp json_object(%OrderedObject{} = object), do: object
+
+  defp json_object(map) when is_map(map),
+    do: %OrderedObject{values: map |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort()}
+
+  defp call(chunk, st, markers, :value, max_string_bytes) do
+    case :luerl.call_function(chunk, [], st) do
+      {:ok, [], _st} ->
+        {:skip, :no_result}
+
+      {:ok, [nil | _rest], _st} ->
+        {:skip, :no_result}
+
+      {:ok, [value], st} ->
+        value_result(value, nil, st, markers, max_string_bytes)
+
+      {:ok, [value, content_type | _rest], st}
+      when is_binary(content_type) or is_nil(content_type) ->
+        value_result(value, content_type, st, markers, max_string_bytes)
+
+      {:ok, [_value, content_type | _rest], _st} ->
+        {:error,
+         {:result,
+          "the content type (the second value) must be a string or nil; got " <>
+            result_kind(content_type, markers)}}
+
+      {:lua_error, error, st} ->
+        {:error, {:lua, error_message(error, st)}}
+    end
+  end
+
+  defp call(chunk, st, markers, :string, _max_string_bytes) do
     case :luerl.call_function(chunk, [], st) do
       {:ok, [], _st} ->
         {:skip, :no_result}
@@ -265,6 +348,18 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
+  end
+
+  # A value target takes what JSON holds: the value read back as JSON
+  # terms, within the string cap.
+  defp value_result(value, content_type, st, markers, max_string_bytes) do
+    {:ok, from_lua(value, st, markers, max_string_bytes), content_type}
+  rescue
+    error in ArgumentError ->
+      {:error,
+       {:result, "the script returned what JSON cannot hold: #{Exception.message(error)}"}}
+  catch
+    {:too_large, _cap} -> :memory_limit
   end
 
   # The body is the string as it is: its bytes, no JSON quoting. Anything
@@ -389,6 +484,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {tref, st} = :luerl_heap.alloc_table(entries, st)
     {tref, :luerl_heap.set_metatable(tref, markers.array_mt, st), orders}
   end
+
+  # A plain map (a variable written from Elixir) is an object, keys sorted.
+  defp encode(map, st, orders, markers) when is_map(map) and not is_struct(map),
+    do: encode(json_object(map), st, orders, markers)
 
   defp encode(nil, st, orders, markers), do: {markers.null, st, orders}
   defp encode(value, st, orders, _markers), do: {value, st, orders}

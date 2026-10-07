@@ -60,18 +60,44 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
   The outcomes are `%{}` when no step ran or the phase crashed.
   """
   @spec apply_recorded(h1_headers(), [map()]) :: {h1_headers(), %{optional(term()) => [map()]}}
-  def apply_recorded(h1_headers, applied_pipelines) when applied_pipelines == [],
-    do: {h1_headers, %{}}
+  def apply_recorded(h1_headers, applied_pipelines) do
+    {headers, outcomes, _exchange} =
+      apply_recorded(h1_headers, applied_pipelines, Runner.exchange(nil))
 
-  def apply_recorded(h1_headers, applied_pipelines) when is_list(applied_pipelines) do
-    if Runner.needs_phase?(applied_pipelines, :response),
-      do: run(h1_headers, applied_pipelines),
-      else: {h1_headers, %{}}
+    {headers, outcomes}
   end
 
-  defp run(h1_headers, applied_pipelines) do
-    # Pairs with stringified values, plus a first-wins downcased-key scalar
-    # map — the only view the transformer can consume.
+  @doc """
+  `apply_recorded/2` within the exchange (`Pipelines.Runner.exchange/1`)
+  the codec holds for the request: the steps see it and may set its
+  variables. Returns the exchange too, with the variables after the phase
+  and, when a step of the pipelines uses the exchange
+  (`Runner.uses_exchange?/1`), the response head after it (its headers as
+  the steps saw them, first value wins, names in lower case), for the
+  response body phase.
+  """
+  @spec apply_recorded(h1_headers(), [map()], Runner.exchange()) ::
+          {h1_headers(), %{optional(term()) => [map()]}, Runner.exchange()}
+  def apply_recorded(h1_headers, applied_pipelines, exchange) when applied_pipelines == [],
+    do: {h1_headers, %{}, exchange}
+
+  def apply_recorded(h1_headers, applied_pipelines, exchange) when is_list(applied_pipelines) do
+    cond do
+      Runner.needs_phase?(applied_pipelines, :response) ->
+        run(h1_headers, applied_pipelines, exchange)
+
+      Runner.uses_exchange?(applied_pipelines) ->
+        {_pairs, orig_map} = header_views(h1_headers)
+        {h1_headers, %{}, %{exchange | response: %{headers: orig_map, status: nil, body: <<>>}}}
+
+      true ->
+        {h1_headers, %{}, exchange}
+    end
+  end
+
+  # Pairs with stringified values, plus a first-wins downcased-key scalar
+  # map — the only view the transformer can consume.
+  defp header_views(h1_headers) do
     orig_pairs =
       Enum.map(h1_headers, fn {k, v} -> {to_string(k), header_value_to_string(v)} end)
 
@@ -80,14 +106,21 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
         Map.put_new(acc, String.downcase(k), v)
       end)
 
+    {orig_pairs, orig_map}
+  end
+
+  defp run(h1_headers, applied_pipelines, exchange) do
+    {orig_pairs, orig_map} = header_views(h1_headers)
+
     # `:status` / `:body` are never consulted by header transformations
     # (variable resolution reads neither), so the map carries inert
     # placeholders.
     response_map = %{headers: orig_map, status: nil, body: <<>>}
 
-    {transformed, outcomes} =
+    {transformed, outcomes, exchange} =
       try do
-        {transformed, per_pipeline} = Runner.run_response(applied_pipelines, response_map)
+        {transformed, per_pipeline, exchange} =
+          Runner.run_response(applied_pipelines, response_map, exchange)
 
         outcomes =
           applied_pipelines
@@ -95,7 +128,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
           |> Enum.reject(fn {_pipeline, outs} -> outs == [] end)
           |> Map.new(fn {pipeline, outs} -> {StepOutcomes.key(pipeline), outs} end)
 
-        {transformed, outcomes}
+        {transformed, outcomes, exchange}
       rescue
         e ->
           Logger.warning(
@@ -103,7 +136,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
               Exception.format(:error, e, __STACKTRACE__)
           )
 
-          {response_map, %{}}
+          {response_map, %{}, exchange}
       end
 
     tmap =
@@ -145,7 +178,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
       end)
 
     added_pairs = Enum.map(added_keys, fn k -> {k, Map.fetch!(changed, k)} end)
-    {rebuilt ++ added_pairs, outcomes}
+    {rebuilt ++ added_pairs, outcomes, exchange}
   end
 
   # The body is relayed with the framing the upstream's head announced. A

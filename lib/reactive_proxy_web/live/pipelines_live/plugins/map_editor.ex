@@ -608,8 +608,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
           </p>
         </div>
       </details>
-
-      <Editor.step_errors index={@index} errors={@errors} />
     </div>
     """
   end

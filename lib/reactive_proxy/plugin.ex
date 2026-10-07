@@ -43,7 +43,8 @@ defmodule ReactiveProxy.Plugin do
 
   The four phases are optional. `request/3` and `response/3` see the message
   head and return it, changed or not, with optional `directives` (handling
-  instructions for the forwarder) and a `summary` for the execution record.
+  instructions for the forwarder) and a `summary` for the execution record,
+  or `{:skip, reason}` to leave it and be recorded as skipped.
   A phase runs for a step only when the plugin exports it and
   `requirements/1` names it for the step's settings: a forwarder rebuilds a
   response head or holds a body only when some step asks it to, and a
@@ -69,6 +70,29 @@ defmodule ReactiveProxy.Plugin do
   is recorded as failed and the exchange continues. A `load/1` that
   raises, throws or exits makes its step unavailable: logged, never run,
   and the pipeline's other steps still run and compile.
+
+  ## The exchange
+
+  A step that reads or writes other places of the exchange than the
+  message its phase hands it (a source and a target, `Plugins.Location`)
+  says so with `exchange?/1` for its prepared settings; the default is
+  false. Only then does its context carry `:view`, the
+  `t:ReactiveProxy.Plugins.Location.view/0` of the exchange as the earlier
+  steps left it: the request (as forwarded, in the later phases), the
+  response head, the bodies the forwarder holds and the exchange's
+  variables. The step reads its source with `Location.read/2` and returns
+  what it writes as `writes` in its extras, `[{location, value}]`, in
+  order. The runner writes them (`Location.write/3`) after the phase's own
+  result, and refuses a location the phase's direction may not write
+  (`Location.allowed/3`): any refused or failing write fails the step and
+  undoes its whole result. A `nil` value writes nothing. Variables are the
+  exchange's: set in one phase, they are in every later step's view.
+
+  A response step that reads the request body says so with the optional
+  `keeps_request_body?/1`: the forwarder then keeps the request body, as
+  forwarded, until the response (`Pipelines.Runner.keep_request_body?/1`),
+  and the view of the response phases carries it. Without one, the
+  response phases' view has no request body.
 
   `settings_schema/0` describes the settings `init/1` takes, as plain data
   (`t:schema_field/0`): the `reference-plugins` page of the user guide is
@@ -97,7 +121,8 @@ defmodule ReactiveProxy.Plugin do
           required(:pipeline_name) => String.t() | nil,
           required(:step) => non_neg_integer(),
           required(:phase) => phase(),
-          optional(:content_type) => String.t() | nil
+          optional(:content_type) => String.t() | nil,
+          optional(:view) => ReactiveProxy.Plugins.Location.view()
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
@@ -107,11 +132,21 @@ defmodule ReactiveProxy.Plugin do
           optional(:protocol_preference) => :http1 | :http2
         }
 
-  @type extras :: %{optional(:directives) => directives(), optional(:summary) => map()}
+  @typedoc "Locations a step writes besides its phase's message (see \"The exchange\")."
+  @type writes :: [{ReactiveProxy.Plugins.Location.t(), term()}]
 
-  @type head_result :: {:cont, map()} | {:cont, map(), extras()}
+  @type extras :: %{
+          optional(:directives) => directives(),
+          optional(:summary) => map(),
+          optional(:writes) => writes()
+        }
+
+  @type head_result :: {:cont, map()} | {:cont, map(), extras()} | {:skip, atom() | String.t()}
   @typedoc "What a body phase may change besides the body."
-  @type body_extras :: %{optional(:content_type) => String.t() | nil}
+  @type body_extras :: %{
+          optional(:content_type) => String.t() | nil,
+          optional(:writes) => writes()
+        }
 
   @type body_result ::
           {:ok, binary(), map()}
@@ -182,8 +217,14 @@ defmodule ReactiveProxy.Plugin do
   @callback editor() :: module()
   @callback describe(settings()) :: String.t()
   @callback settings_schema() :: [schema_field()]
+  @callback exchange?(opts()) :: boolean()
+  @callback keeps_request_body?(opts()) :: boolean()
 
-  @optional_callbacks request: 3, response: 3, request_body: 3, response_body: 3
+  @optional_callbacks request: 3,
+                      response: 3,
+                      request_body: 3,
+                      response_body: 3,
+                      keeps_request_body?: 1
 
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)
@@ -274,6 +315,14 @@ defmodule ReactiveProxy.Plugin do
         end
       end
 
+    exchange =
+      unless Module.defines?(env.module, {:exchange?, 1}) do
+        quote do
+          @impl ReactiveProxy.Plugin
+          def exchange?(_opts), do: false
+        end
+      end
+
     schema =
       unless Module.defines?(env.module, {:settings_schema, 0}) do
         quote do
@@ -284,6 +333,7 @@ defmodule ReactiveProxy.Plugin do
 
     quote do
       unquote(requirements)
+      unquote(exchange)
       unquote(schema)
       unquote(load)
     end

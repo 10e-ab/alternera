@@ -1,0 +1,602 @@
+defmodule ReactiveProxy.Plugins.Location do
+  @moduledoc """
+  The places of an exchange a pipeline step reads from (its source) and
+  writes to (its target), shared by every plugin that has one, so each
+  addresses, validates, describes, reads and writes them the same way.
+
+  A location is stored as an object with an `in` key and, where the kind
+  needs one, a `name` or a `path`:
+
+      {"in": "request_headers", "name": "X-User-Id"}
+      {"in": "query", "name": "page"}
+      {"in": "request_body"}                      (the whole body)
+      {"in": "response_body", "path": "$.user.id"}
+      {"in": "vars", "name": "order_id"}
+
+  `parse/1` turns that into a `t:t/0`, plain data the compiler can embed.
+
+  ## Kinds
+
+    * `query` — a query parameter of the request, by name, or, without a
+      name, all of them;
+    * `request_headers` / `response_headers` — a header, by name, matched
+      without regard to case, or, without a name, all of them;
+    * `request_body` / `response_body` — the whole body, or the value at a
+      JSON path in it (`Plugins.JsonPath`);
+    * `vars` — a variable of the exchange, by name.
+
+  ## Directions
+
+  A request step reads and writes the request's locations and the
+  variables. A response step reads every location (the request as it was
+  forwarded) and writes the response's locations and the variables: the
+  request has already gone upstream (`allowed/3`).
+
+  ## Values
+
+  A header, a query parameter and a whole body read as a string. A body
+  path reads the JSON value there, and a variable whatever was stored in
+  it. A header or query parameter sent more than once reads as its values
+  joined with `", "`. All the query parameters, or all of a head's
+  headers, read as one JSON object of name to value (header names in
+  lower case), keys sorted; they are read only, never written at once. Written where a string is needed (a header, a query
+  parameter, a whole body), a value that is not a string is written as JSON
+  text; a body path or a variable takes the value as it is. Header names
+  keep their case: a header that is there keeps its spelling, a new one
+  gets the one typed. `Content-Length` and `Transfer-Encoding` are not
+  written: the forwarder frames the body it sends.
+
+  ## The exchange view
+
+  `read/2` and `write/3` work on a `t:view/0`: the request head, the
+  response head (nil in the request phase), the bodies the forwarder holds
+  (nil for one it does not), and the variables. A request head carries
+  `:headers` (a map of names to a string or a list of strings),
+  `:query_string` and `:url`; a response head is a
+  `ReactiveProxy.Proxy.Response` (header values are lists) or a map. A
+  write keeps the shape it finds.
+  """
+
+  alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
+  @kinds [:query, :request_headers, :request_body, :response_headers, :response_body, :vars]
+  @kind_names Enum.map(@kinds, &Atom.to_string/1)
+  @bodies [:request_body, :response_body]
+
+  @framing_headers ["content-length", "transfer-encoding"]
+  @max_name_bytes 256
+  @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
+  @max_vars 64
+  @max_var_bytes 65_536
+
+  @typedoc "A kind of location."
+  @type kind ::
+          :query | :request_headers | :request_body | :response_headers | :response_body | :vars
+
+  @typedoc """
+  A parsed location: `name` for a query parameter, a header or a variable,
+  `path` (JSON path segments, or nil for the whole body) for a body.
+  """
+  @type t ::
+          %{in: :query | :request_headers | :response_headers, name: String.t() | nil}
+          | %{in: :vars, name: String.t()}
+          | %{in: :request_body | :response_body, path: JsonPath.segments() | nil}
+
+  @typedoc "What a step sees of its exchange; see the module doc."
+  @type view :: %{
+          required(:request) => map() | nil,
+          required(:response) => map() | nil,
+          required(:request_body) => binary() | nil,
+          required(:response_body) => binary() | nil,
+          required(:vars) => map()
+        }
+
+  @doc "The kinds, as stored."
+  @spec kinds() :: [String.t()]
+  def kinds, do: @kind_names
+
+  @doc "The most variables an exchange holds."
+  @spec max_vars() :: pos_integer()
+  def max_vars, do: @max_vars
+
+  @doc "The most bytes a variable's value takes, as JSON."
+  @spec max_var_bytes() :: pos_integer()
+  def max_var_bytes, do: @max_var_bytes
+
+  @doc "An empty view, for a phase that has nothing yet."
+  @spec empty_view() :: view()
+  def empty_view,
+    do: %{request: nil, response: nil, request_body: nil, response_body: nil, vars: %{}}
+
+  @doc """
+  Parses a stored location. Strict: an unknown kind, a missing or invalid
+  name, a path on a kind that takes none, or any other key is refused.
+  """
+  @spec parse(term()) :: {:ok, t()} | {:error, String.t()}
+  def parse(%{"in" => kind} = settings) when kind in @kind_names do
+    kind = String.to_existing_atom(kind)
+    allowed_keys = if kind in @bodies, do: ["in", "path"], else: ["in", "name"]
+
+    case Map.keys(settings) -- allowed_keys do
+      [] -> parse_address(kind, settings)
+      extra -> {:error, "#{kind} takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => kind}) when is_binary(kind),
+    do: {:error, "unknown location #{inspect(kind)} (one of #{Enum.join(@kind_names, ", ")})"}
+
+  def parse(%{}), do: {:error, "no location (in)"}
+  def parse(_settings), do: {:error, "a location is an object with an \"in\" key"}
+
+  defp parse_address(kind, settings) when kind in @bodies do
+    case Map.get(settings, "path") do
+      nil ->
+        {:ok, %{in: kind, path: nil}}
+
+      path when is_binary(path) ->
+        case JsonPath.segments(path) do
+          [] -> {:ok, %{in: kind, path: nil}}
+          segments -> {:ok, %{in: kind, path: segments}}
+        end
+
+      _other ->
+        {:error, "the path of #{kind} is not text"}
+    end
+  end
+
+  # The query or a head's headers without a name is all of them; a
+  # variable always needs one.
+  defp parse_address(kind, settings) do
+    case Map.get(settings, "name") do
+      name when is_binary(name) -> check_name(kind, String.trim(name))
+      nil when kind != :vars -> {:ok, %{in: kind, name: nil}}
+      nil -> {:error, "a variable needs a name"}
+      _other -> {:error, "the name of #{kind} is not text"}
+    end
+  end
+
+  defp check_name(:vars, ""), do: {:error, "a variable needs a name"}
+  defp check_name(kind, ""), do: {:ok, %{in: kind, name: nil}}
+
+  defp check_name(kind, name) when byte_size(name) > @max_name_bytes,
+    do: {:error, "the name of #{kind} is over #{@max_name_bytes} bytes"}
+
+  defp check_name(:vars, name) do
+    if Regex.match?(@var_name, name),
+      do: {:ok, %{in: :vars, name: name}},
+      else:
+        {:error,
+         "variable name #{inspect(name)} must start with a letter or _ and hold only " <>
+           "letters, digits and _ (at most 64)"}
+  end
+
+  defp check_name(kind, name) when kind in [:request_headers, :response_headers] do
+    if H1Grammar.token?(name),
+      do: {:ok, %{in: kind, name: name}},
+      else: {:error, "#{inspect(name)} is not a valid header name"}
+  end
+
+  defp check_name(:query, name), do: {:ok, %{in: :query, name: name}}
+
+  @doc "A parsed location back in its stored form."
+  @spec to_settings(t()) :: map()
+  def to_settings(%{in: kind, path: nil}), do: %{"in" => Atom.to_string(kind)}
+
+  def to_settings(%{in: kind, path: segments}),
+    do: %{"in" => Atom.to_string(kind), "path" => Enum.join(segments, ".")}
+
+  def to_settings(%{in: kind, name: nil}), do: %{"in" => Atom.to_string(kind)}
+  def to_settings(%{in: kind, name: name}), do: %{"in" => Atom.to_string(kind), "name" => name}
+
+  @doc """
+  The side of the exchange a location belongs to: `:request`, `:response`,
+  or `:exchange` for a variable.
+  """
+  @spec side(t()) :: :request | :response | :exchange
+  def side(%{in: kind}) when kind in [:query, :request_headers, :request_body], do: :request
+  def side(%{in: kind}) when kind in [:response_headers, :response_body], do: :response
+  def side(%{in: :vars}), do: :exchange
+
+  @doc "The body a location names, or nil."
+  @spec body(t()) :: :request_body | :response_body | nil
+  def body(%{in: kind}) when kind in @bodies, do: kind
+  def body(_location), do: nil
+
+  @doc """
+  Whether a step of `direction` may read (`:read`) or write (`:write`) the
+  location; see "Directions" in the module doc.
+  """
+  @spec allowed(t(), :request | :response, :read | :write) :: :ok | {:error, String.t()}
+  def allowed(%{name: nil} = location, _direction, :write) do
+    {:error, "the #{describe(location)} cannot be written at once: name one"}
+  end
+
+  def allowed(location, direction, access) do
+    case {direction, access, side(location)} do
+      {_direction, _access, :exchange} ->
+        :ok
+
+      {:request, _access, :request} ->
+        :ok
+
+      {:response, :read, _side} ->
+        :ok
+
+      {:response, :write, :response} ->
+        :ok
+
+      {:request, access, :response} ->
+        {:error,
+         "a request step cannot #{access} the #{describe(location)}: there is no response yet"}
+
+      {:response, :write, :request} ->
+        {:error,
+         "a response step cannot write the #{describe(location)}: the request has already been forwarded"}
+    end
+  end
+
+  @doc "A location in words, for summaries and messages."
+  @spec describe(t()) :: String.t()
+  def describe(%{in: :query, name: nil}), do: "query parameters"
+  def describe(%{in: :request_headers, name: nil}), do: "request headers"
+  def describe(%{in: :response_headers, name: nil}), do: "response headers"
+  def describe(%{in: :query, name: name}), do: "query parameter #{name}"
+  def describe(%{in: :request_headers, name: name}), do: "request header #{name}"
+  def describe(%{in: :response_headers, name: name}), do: "response header #{name}"
+  def describe(%{in: :vars, name: name}), do: "variable #{name}"
+  def describe(%{in: :request_body, path: nil}), do: "request body"
+  def describe(%{in: :response_body, path: nil}), do: "response body"
+
+  def describe(%{in: kind, path: segments}),
+    do: "#{describe(%{in: kind, path: nil})} at #{Enum.join(segments, ".")}"
+
+  @doc """
+  The settings field a plugin's `settings_schema/0` lists for a location,
+  under `key` (`"source"`, `"target"`).
+  """
+  @spec schema_field(String.t(), String.t(), boolean()) :: ReactiveProxy.Plugin.schema_field()
+  def schema_field(key, description, required \\ true) do
+    %{
+      key: key,
+      type: :map,
+      required: required,
+      description:
+        description <>
+          " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
+          "`name` for a query parameter, a header or a variable; for a body, " <>
+          "an optional JSON `path` (the whole body without one)."
+    }
+  end
+
+  ## Reading
+
+  @doc """
+  Reads a location: `{:ok, value}`, `:missing` when there is nothing there
+  (no such header, parameter, field or variable), or `{:error, reason}`
+  when it cannot be read (a body the forwarder does not hold, a body path
+  into a body that is not JSON).
+  """
+  @spec read(t(), view()) :: {:ok, term()} | :missing | {:error, String.t()}
+  # The query or a head's headers as a whole: an object of name to value
+  # (`query/1`, `headers/1`), keys sorted.
+  def read(%{in: :query, name: nil}, view) do
+    case view.request do
+      nil -> {:error, "the request is not available"}
+      request -> {:ok, sorted_object(query(request))}
+    end
+  end
+
+  def read(%{in: kind, name: nil}, view) when kind in [:request_headers, :response_headers] do
+    case head(view, kind) do
+      nil -> {:error, "the #{side_word(kind)} is not available"}
+      head -> {:ok, sorted_object(headers(head))}
+    end
+  end
+
+  def read(%{in: :query, name: name}, view) do
+    case view.request do
+      nil -> {:error, "the request is not available"}
+      request -> request |> query_string() |> query_values(name) |> joined()
+    end
+  end
+
+  def read(%{in: kind, name: name}, view) when kind in [:request_headers, :response_headers] do
+    case head(view, kind) do
+      nil -> {:error, "the #{side_word(kind)} is not available"}
+      head -> head |> Map.get(:headers) |> header_values(name) |> joined()
+    end
+  end
+
+  def read(%{in: kind, path: path} = location, view) when kind in @bodies do
+    case Map.get(view, kind) do
+      nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
+      body when path == nil -> {:ok, body}
+      body -> read_path(body, path)
+    end
+  end
+
+  def read(%{in: :vars, name: name}, view) do
+    case Map.fetch(view.vars, name) do
+      {:ok, value} -> {:ok, value}
+      :error -> :missing
+    end
+  end
+
+  defp read_path(body, path) do
+    case JsonPath.decode(body) do
+      {:ok, json} ->
+        case JsonPath.fetch(json, path) do
+          {:ok, value} -> {:ok, value}
+          :error -> :missing
+        end
+
+      {:error, _reason} ->
+        {:error, "the body is not JSON"}
+    end
+  end
+
+  @doc """
+  A head's headers as one map: names in lower case, a header sent more
+  than once (or under several spellings) as its values joined with `", "`,
+  as `read/2` reads one.
+  """
+  @spec headers(map() | nil) :: %{String.t() => String.t()}
+  def headers(nil), do: %{}
+
+  def headers(head) do
+    (Map.get(head, :headers) || %{})
+    |> Enum.reduce(%{}, fn {name, value}, acc ->
+      Map.update(
+        acc,
+        String.downcase(to_string(name)),
+        List.wrap(value),
+        &(&1 ++ List.wrap(value))
+      )
+    end)
+    |> Map.new(fn {name, values} -> {name, Enum.map_join(values, ", ", &to_string/1)} end)
+  end
+
+  @doc """
+  A request's query parameters as one map, decoded, a parameter sent more
+  than once as its values joined with `", "`, as `read/2` reads one.
+  """
+  @spec query(map() | nil) :: %{String.t() => String.t()}
+  def query(nil), do: %{}
+
+  def query(request) do
+    request
+    |> query_string()
+    |> String.split("&", trim: true)
+    |> Enum.reduce([], fn pair, acc -> [split_pair(pair) | acc] end)
+    |> Enum.reverse()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {name, values} -> {name, Enum.join(values, ", ")} end)
+  end
+
+  defp sorted_object(map),
+    do: %Jason.OrderedObject{values: map |> Enum.sort_by(&elem(&1, 0)) |> Enum.to_list()}
+
+  defp joined([]), do: :missing
+  defp joined(values), do: {:ok, Enum.join(values, ", ")}
+
+  defp header_values(nil, _name), do: []
+
+  defp header_values(headers, name) do
+    wanted = String.downcase(name)
+
+    Enum.flat_map(headers, fn {key, value} ->
+      if String.downcase(to_string(key)) == wanted, do: List.wrap(value), else: []
+    end)
+  end
+
+  defp query_string(request) do
+    case Map.get(request, :query_string) do
+      query when is_binary(query) ->
+        query
+
+      _none ->
+        case Map.get(request, :url) do
+          url when is_binary(url) -> URI.parse(url).query || ""
+          _none -> ""
+        end
+    end
+  end
+
+  defp query_values(query, name) do
+    for pair <- String.split(query, "&", trim: true),
+        {^name, value} <- [split_pair(pair)],
+        do: value
+  end
+
+  defp split_pair(pair) do
+    case String.split(pair, "=", parts: 2) do
+      [key, value] -> {decode_component(key), decode_component(value)}
+      [key] -> {decode_component(key), ""}
+    end
+  end
+
+  defp decode_component(text) do
+    URI.decode_www_form(text)
+  rescue
+    ArgumentError -> text
+  end
+
+  ## Writing
+
+  @doc """
+  Writes `value` to a location: `{:ok, view}` with the view changed, or
+  `{:error, reason}` (a body that is not held or not JSON, a header value
+  with a line break, a variable over its limits). `nil` is not a value:
+  the caller leaves the location as it is.
+  """
+  @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
+  def write(_location, nil, _view), do: {:error, "no value to write"}
+
+  def write(%{name: nil} = location, _value, _view),
+    do: {:error, "the #{describe(location)} cannot be written at once: name one"}
+
+  def write(%{in: :query, name: name}, value, view) do
+    with {:ok, request} <- head_for_write(view, :query),
+         {:ok, text} <- text(value) do
+      {:ok, %{view | request: put_query(request, name, text)}}
+    end
+  end
+
+  def write(%{in: kind, name: name}, value, view)
+      when kind in [:request_headers, :response_headers] do
+    with :ok <- check_not_framing(name),
+         {:ok, head} <- head_for_write(view, kind),
+         {:ok, text} <- text(value),
+         :ok <- check_header_value(text) do
+      head = %{head | headers: put_header(head, name, text)}
+      {:ok, put_head(view, kind, head)}
+    end
+  end
+
+  def write(%{in: kind, path: nil} = location, value, view) when kind in @bodies do
+    with {:ok, _body} <- held(view, location),
+         {:ok, text} <- text(value) do
+      {:ok, Map.put(view, kind, text)}
+    end
+  end
+
+  def write(%{in: kind, path: path} = location, value, view) when kind in @bodies do
+    with {:ok, body} <- held(view, location),
+         {:ok, json} <- body_json(body),
+         {:ok, json} <- JsonPath.put(json, path, value),
+         {:ok, text} <- encode(json) do
+      {:ok, Map.put(view, kind, text)}
+    end
+  end
+
+  def write(%{in: :vars, name: name}, value, view) do
+    with {:ok, encoded} <- encode(value),
+         :ok <- check_var(view.vars, name, encoded) do
+      {:ok, %{view | vars: Map.put(view.vars, name, value)}}
+    end
+  end
+
+  defp held(view, %{in: kind} = location) do
+    case Map.get(view, kind) do
+      nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
+      body -> {:ok, body}
+    end
+  end
+
+  # An empty body takes a field as the first key of a new object.
+  defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}
+
+  defp body_json(body) do
+    case JsonPath.decode(body) do
+      {:ok, json} -> {:ok, json}
+      {:error, _reason} -> {:error, "the body is not JSON"}
+    end
+  end
+
+  defp check_var(vars, name, encoded) do
+    cond do
+      byte_size(encoded) > @max_var_bytes ->
+        {:error,
+         "variable #{name} would hold #{byte_size(encoded)} bytes, over #{@max_var_bytes}"}
+
+      not Map.has_key?(vars, name) and map_size(vars) >= @max_vars ->
+        {:error, "an exchange holds at most #{@max_vars} variables"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp head(view, :request_headers), do: view.request
+  defp head(view, :response_headers), do: view.response
+
+  defp head_for_write(view, kind) do
+    head = if kind == :query, do: view.request, else: head(view, kind)
+
+    case head do
+      nil -> {:error, "the #{side_word(kind)} is not available"}
+      head -> {:ok, Map.put_new(head, :headers, %{})}
+    end
+  end
+
+  defp put_head(view, :request_headers, head), do: %{view | request: head}
+  defp put_head(view, :response_headers, head), do: %{view | response: head}
+
+  defp side_word(kind) when kind in [:query, :request_headers], do: "request"
+  defp side_word(:response_headers), do: "response"
+
+  # A header that is there keeps its spelling and its value's shape (a list
+  # for a Response's headers); several spellings of it become the first.
+  defp put_header(head, name, text) do
+    headers = head.headers || %{}
+    wanted = String.downcase(name)
+    existing = for {key, _value} <- headers, String.downcase(to_string(key)) == wanted, do: key
+
+    list? =
+      match?(%Response{}, head) or
+        Enum.any?(existing, &is_list(Map.fetch!(headers, &1)))
+
+    headers
+    |> Map.drop(existing)
+    |> Map.put(List.first(existing) || name, if(list?, do: [text], else: text))
+  end
+
+  # The parameter is replaced where it first stands, its other occurrences
+  # dropped, the rest of the query left as it was sent; a new one is
+  # appended. The URL follows, as a Rewrite query change does.
+  defp put_query(request, name, text) do
+    pair = URI.encode_www_form(name) <> "=" <> URI.encode_www_form(text)
+
+    {pairs, found?} =
+      request
+      |> query_string()
+      |> String.split("&", trim: true)
+      |> Enum.flat_map_reduce(false, fn raw, found? ->
+        case split_pair(raw) do
+          {^name, _value} when found? -> {[], true}
+          {^name, _value} -> {[pair], true}
+          _other -> {[raw], found?}
+        end
+      end)
+
+    query = Enum.join(if(found?, do: pairs, else: pairs ++ [pair]), "&")
+    request = Map.put(request, :query_string, query)
+
+    case Map.get(request, :url) do
+      url when is_binary(url) ->
+        uri = URI.parse(url)
+        Map.put(request, :url, URI.to_string(%{uri | query: query}))
+
+      _none ->
+        request
+    end
+  end
+
+  # The forwarder frames the body it sends itself.
+  defp check_not_framing(name) do
+    if String.downcase(name) in @framing_headers,
+      do: {:error, "#{name} frames the body and is set by the proxy"},
+      else: :ok
+  end
+
+  # A header value is one line: no CR, LF, NUL or other control character
+  # but a tab.
+  defp check_header_value(text) do
+    if String.match?(text, ~r/[\x00-\x08\x0A-\x1F\x7F]/),
+      do: {:error, "a header value cannot hold a line break or a control character"},
+      else: :ok
+  end
+
+  defp text(value) when is_binary(value), do: {:ok, value}
+  defp text(value), do: encode(value)
+
+  defp encode(value) do
+    case Jason.encode(value) do
+      {:ok, text} -> {:ok, text}
+      {:error, error} -> {:error, "the value is not JSON (#{Exception.message(error)})"}
+    end
+  end
+end

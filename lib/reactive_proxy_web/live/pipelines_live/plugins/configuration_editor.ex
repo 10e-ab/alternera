@@ -202,8 +202,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           </div>
         </div>
       </div>
-
-      <Editor.step_errors index={@index} errors={@errors} />
     </div>
     """
   end

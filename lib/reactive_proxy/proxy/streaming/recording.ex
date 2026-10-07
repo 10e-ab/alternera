@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
+  alias ReactiveProxy.Proxy.Streaming.ExchangeHeads
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
@@ -377,6 +378,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       | response_headers: BodyRewrite.put_content_type(acc.response_headers, content_type)
     }
   end
+
+  @doc """
+  The recorded response headers with the header writes of response body
+  steps applied (`ExchangeHeads.apply/2`), so the recording shows the head
+  the client received.
+  """
+  @spec put_response_header_changes(Accumulator.t(), ExchangeHeads.changes()) :: Accumulator.t()
+  def put_response_header_changes(%Accumulator{} = acc, []), do: acc
+
+  def put_response_header_changes(%Accumulator{} = acc, changes),
+    do: %{acc | response_headers: ExchangeHeads.apply(acc.response_headers, changes)}
 
   # Store the DECODED response body (not the compressed wire bytes) when the
   # upstream sent a supported `content-encoding` and the tenant has response

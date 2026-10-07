@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
   # The JSON form a script takes, spelled out: decode the body into the
   # local `payload`, encode `expression` as the new body.
   defp encode(expression, body \\ "{}"),
-    do: result("local payload = json.decode(body)\nreturn json.encode(#{expression})", body)
+    do: result("local payload = json.decode(res.body)\nreturn json.encode(#{expression})", body)
 
   describe "settings" do
     test "is registered under the id script, free" do
@@ -56,18 +56,20 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert %{id: "script", name: "Script", feature: nil} = Script.__plugin__()
     end
 
-    test "prepare into plain data: direction, source and its hash" do
-      source = "return body"
+    test "prepare into plain data: direction, source, its hash, target and reads" do
+      source = "return req.body"
       opts = init!(source, "request")
 
       assert opts == %{
                direction: :request,
                source: source,
-               hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower)
+               hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower),
+               target: %{in: :request_body, path: nil},
+               reads: %{fields: ["req.body"], unknown: false}
              }
 
       assert Script.requirements(opts) == [:request_body]
-      assert Script.requirements(init!(source, "response")) == [:response_body]
+      assert Script.requirements(init!("return res.body", "response")) == [:response_body]
     end
 
     test "a step without a source asks for no phase and skips" do
@@ -112,7 +114,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "settings_schema/0 lists the keys init/1 takes, with its values" do
       schema = Script.settings_schema()
-      assert Enum.map(schema, & &1.key) == ~w(direction language source)
+      assert Enum.map(schema, & &1.key) == ~w(direction language source target)
       by_key = Map.new(schema, &{&1.key, &1})
 
       for direction <- by_key["direction"].values, language <- by_key["language"].values do
@@ -120,7 +122,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                  Script.init(%{
                    "direction" => direction,
                    "language" => language,
-                   "source" => "return body"
+                   "source" => "return res.body"
                  })
       end
 
@@ -138,10 +140,10 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
   describe "inputs and results" do
     test "body is the body as a string, JSON or not" do
-      assert result("return body", "plain text") == "plain text"
-      assert result("return string.upper(body)", "plain text") == "PLAIN TEXT"
-      assert result("return body", ~s({"a": 1})) == ~s({"a": 1})
-      assert result("return tostring(#body)", "") == "0"
+      assert result("return res.body", "plain text") == "plain text"
+      assert result("return string.upper(res.body)", "plain text") == "PLAIN TEXT"
+      assert result("return res.body", ~s({"a": 1})) == ~s({"a": 1})
+      assert result("return tostring(#res.body)", "") == "0"
     end
 
     test "a returned string is sent byte for byte, never quoted or re-encoded" do
@@ -153,38 +155,38 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       # A JSON body passed through as a string keeps its spacing; decoded
       # and encoded it is written again.
       body = ~s({ "z" : 1,\n  "a" : [ 1, 2 ] })
-      assert result("return body", body) == body
+      assert result("return res.body", body) == body
       assert encode("payload", body) == ~s({"z":1,"a":[1,2]})
     end
 
     test "bytes that are not UTF-8 round-trip unchanged" do
       bytes = <<0, 1, 2, 255, 254, 0xC3, 0x28, ?a, 0>>
-      assert result("return body", bytes) == bytes
-      assert result("return body .. '!'", bytes) == bytes <> "!"
-      assert result("return tostring(#body)", bytes) == "#{byte_size(bytes)}"
-      assert result("return tostring(string.byte(body, 4))", bytes) == "255"
+      assert result("return res.body", bytes) == bytes
+      assert result("return res.body .. '!'", bytes) == bytes <> "!"
+      assert result("return tostring(#res.body)", bytes) == "#{byte_size(bytes)}"
+      assert result("return tostring(string.byte(res.body, 4))", bytes) == "255"
     end
 
     test "there is no payload global: the body is never decoded for the script" do
       assert result("return tostring(payload == nil)", ~s({"a": 1})) == "true"
       assert result("return tostring(rawget(_G, 'payload') == nil)", ~s({"a": 1})) == "true"
       # A body that is not JSON runs like any other.
-      assert result("return body", "<xml/>") == "<xml/>"
+      assert result("return res.body", "<xml/>") == "<xml/>"
     end
 
     test "a text body can be turned into JSON, and JSON into text" do
-      assert result("return json.encode(obj('length', #body))", "abc") == ~s({"length":3})
-      assert result("return json.decode(body).name", ~s({"name": "Ada"})) == "Ada"
+      assert result("return json.encode(obj('length', #res.body))", "abc") == ~s({"length":3})
+      assert result("return json.decode(res.body).name", ~s({"name": "Ada"})) == "Ada"
     end
 
     test "a form body is edited as text" do
-      source = ~s{return (string.gsub(body, "qty=%d+", "qty=5"))}
+      source = ~s{return (string.gsub(res.body, "qty=%d+", "qty=5"))}
       assert result(source, "sku=a&qty=2&note=x") == "sku=a&qty=5&note=x"
     end
 
     test "a CSV body is edited line by line" do
       source = ~S"""
-      return (string.gsub(body, "([^,\n]*),(%d+)", function(name, n)
+      return (string.gsub(res.body, "([^,\n]*),(%d+)", function(name, n)
         return name .. "," .. string.format("%d", tonumber(n) * 2)
       end))
       """
@@ -192,8 +194,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert result(source, "name,n\na,1\nb,2\n") == "name,n\na,2\nb,4\n"
     end
 
-    test "content_type is the context's Content-Type, or nil" do
-      opts = init!("return json.encode(arr(content_type == nil, content_type))")
+    test "res.content_type is the context's Content-Type, or nil" do
+      opts = init!("return json.encode(arr(res.content_type == nil, res.content_type))")
 
       context = Map.put(@context, :content_type, "text/csv; charset=utf-8")
       assert {:ok, ~s([false,"text/csv; charset=utf-8"]), _} = Script.run("x", opts, context)
@@ -203,8 +205,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                Script.run("x", opts, Map.put(@context, :content_type, nil))
     end
 
-    test "changing content_type in the script changes only the script's variable" do
-      opts = init!("content_type = 'application/json'; return content_type")
+    test "changing res.content_type in the script changes only the script's table" do
+      opts = init!("res.content_type = 'application/json'; return res.content_type")
       context = Map.put(@context, :content_type, "text/plain")
       assert {:ok, "application/json", _} = Script.run("x", opts, context)
       assert context.content_type == "text/plain"
@@ -213,13 +215,13 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "nothing or nil leaves any body unchanged" do
       assert {:skip, :no_result} = run("local x = 1")
       assert {:skip, :no_result} = run("return nil", "plain text")
-      assert {:skip, :no_result} = run("local x = #body", <<255, 0>>)
+      assert {:skip, :no_result} = run("local x = #res.body", <<255, 0>>)
     end
 
     test "any other result is the step's failure, with what it was" do
       for {source, kind} <- [
             {"return {}", "a table"},
-            {"return json.decode(body)", "a table"},
+            {"return json.decode(res.body)", "a table"},
             {"return obj('a', 1)", "a table"},
             {"return 42", "a number"},
             {"return 1.5", "a number"},
@@ -242,7 +244,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       # nil, or no second value: no change, the three-element result.
       assert {:ok, "x", %{time_us: _} = summary} =
-               Script.run("x", init!("return body, nil"), @context)
+               Script.run("x", init!("return res.body, nil"), @context)
 
       refute Map.has_key?(summary, :content_type)
     end
@@ -250,7 +252,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "the guide's CSV and XML to JSON examples" do
       csv = ~S"""
       local rows = {}
-      string.gsub(body, "([^,\n]+),(%d+)", function(name, count)
+      string.gsub(res.body, "([^,\n]+),(%d+)", function(name, count)
         rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
       end)
       return json.encode(rows), "application/json"
@@ -262,7 +264,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       xml = ~S"""
       local prices = {}
-      string.gsub(body, "<price>([^<]*)</price>", function(price)
+      string.gsub(res.body, "<price>([^<]*)</price>", function(price)
         prices[#prices + 1] = price
       end)
       return json.encode(obj("prices", prices)), "application/json"
@@ -278,10 +280,10 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                    fn -> run(~s|return nil, "text/plain"|) end
 
       for {source, kind} <- [
-            {"return body, 5", "a number"},
-            {"return body, {}", "a table"},
-            {"return body, true", "a boolean"},
-            {"return body, json.null", "json.null"}
+            {"return res.body, 5", "a number"},
+            {"return res.body, {}", "a table"},
+            {"return res.body, true", "a boolean"},
+            {"return res.body, json.null", "json.null"}
           ] do
         assert_raise ArgumentError,
                      "the content type (the second value) must be a string or nil; got #{kind}",
@@ -306,8 +308,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       # 2 MiB of text, the heap limit at its floor: body and a copy of it
       # are far under the string cap (a quarter of the heap limit).
       body = String.duplicate("abcdefgh", 256 * 1024)
-      assert result("return body .. body", body) == body <> body
-      assert result("return string.upper(body)", body) == String.upcase(body)
+      assert result("return res.body .. res.body", body) == body <> body
+      assert result("return string.upper(res.body)", body) == String.upcase(body)
     end
   end
 
@@ -317,7 +319,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
         ~s({"z":1,"a":{"y":[],"b":{},"c":[{"k":null}]},"m":-9223372036854775808,) <>
           ~s("M":9223372036854775807,"f":1.5,"e":1.0e300,"s":"åäö – ✓ 😀","t":true,"F":false})
 
-      assert result("return json.encode(json.decode(body))", body) == body
+      assert result("return json.encode(json.decode(res.body))", body) == body
     end
 
     test "objects, arrays and null have their Lua shapes" do
@@ -352,7 +354,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "keys a script adds come after the body's own" do
       source = """
-      local payload = json.decode(body)
+      local payload = json.decode(res.body)
       payload.new = 1
       payload.a = nil
       return json.encode(payload)
@@ -381,7 +383,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "the guide's examples: a weather reduction, and pcall around json.decode" do
       weather = """
-      local payload = json.decode(body)
+      local payload = json.decode(res.body)
       local hourly = payload.hourly or {}
 
       return json.encode(obj(
@@ -400,8 +402,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                ~s({"latitude":59.3,"longitude":18.1,"times":["t0","t1"],"temperatures":[1.5,2]})
 
       either = """
-      local ok, payload = pcall(json.decode, body)
-      if not ok then return body end
+      local ok, payload = pcall(json.decode, res.body)
+      if not ok then return res.body end
       payload.seen = true
       return json.encode(payload)
       """
@@ -473,7 +475,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                capture(fn -> run("return json.decode('{nope')") end)
 
       assert {:skip, "error: line 1: json.decode: " <> _} =
-               capture(fn -> run("return json.encode(json.decode(body))", "<xml/>") end)
+               capture(fn -> run("return json.encode(json.decode(res.body))", "<xml/>") end)
     end
   end
 
@@ -581,7 +583,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "a global one call sets is gone in the next" do
       source =
-        "counter = (counter or 0) + 1\nseen = seen or json.decode(body).v\n" <>
+        "counter = (counter or 0) + 1\nseen = seen or json.decode(res.body).v\n" <>
           "return json.encode(arr(counter, seen))"
 
       opts = init!(source)
@@ -595,7 +597,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "a script cannot change what the next call's helpers or library do" do
       opts =
         init!("""
-        if json.decode(body).poison then string.upper = nil; obj = nil; return 'poisoned' end
+        if json.decode(res.body).poison then string.upper = nil; obj = nil; return 'poisoned' end
         return json.encode(obj('upper', string.upper('a')))
         """)
 
@@ -606,7 +608,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     test "many calls at once each get their own answer" do
       opts =
         init!(
-          "local payload = json.decode(body)\n" <>
+          "local payload = json.decode(res.body)\n" <>
             "return json.encode(map(payload.items, function(x) " <>
             "return obj('n', x * 2, 'who', payload.who) end))"
         )
@@ -647,7 +649,13 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     defp sandbox(source, body, cache),
-      do: Sandbox.run(source, Settings.hash(source), body, nil, cache: cache)
+      do:
+        Sandbox.run(
+          source,
+          Settings.hash(source),
+          %{req: %{}, res: %{body: body}, vars: %{}, mode: :string},
+          cache: cache
+        )
 
     test "a script is prepared once and its state reused", %{cache: cache} do
       source = "return 'prepared'"

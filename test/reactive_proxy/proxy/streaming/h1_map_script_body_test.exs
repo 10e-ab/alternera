@@ -51,11 +51,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
   defp map_step(direction, settings),
     do: %{"plugin" => "map", "settings" => Map.put(settings, "direction", direction)}
 
-  defp script_step(direction, source),
-    do: %{
+  # The snippets read the body as `body` and its type as `content_type`,
+  # locals the first line binds from the step's side (`req` or `res`), as
+  # the migration of stored scripts does.
+  defp script_step(direction, source) do
+    side = if direction == "request", do: "req", else: "res"
+
+    %{
       "plugin" => "script",
-      "settings" => %{"direction" => direction, "language" => "lua", "source" => source}
+      "settings" => %{
+        "direction" => direction,
+        "language" => "lua",
+        "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
+      }
     }
+  end
 
   # An upstream that records the request it got and answers `response`.
   defp start_upstream(response) do
@@ -478,7 +488,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "skipped", "summary" => %{"reason" => "error: line 2: " <> _}} =
+      assert %{"outcome" => "skipped", "summary" => %{"reason" => "error: line 3: " <> _}} =
                step["response_body"]
     end
   end

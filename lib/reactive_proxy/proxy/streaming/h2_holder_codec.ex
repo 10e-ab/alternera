@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   alias ReactiveProxy.Proxy.Streaming.{
     BodyRewrite,
+    ExchangeHeads,
     H1Grammar,
     H2ConnectionHolder,
     H2FlowControl,
@@ -53,6 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -1468,6 +1470,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
           encoding = h2_header_value(headers, "content-encoding")
           content_type = h2_header_value(headers, "content-type")
+          exchange = pending_exchange(state, sid)
 
           case BodyRewrite.rewrite(
                  buffered,
@@ -1475,24 +1478,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                  inspection_cap_bytes(state),
                  transformations,
                  :request,
-                 content_type
+                 content_type,
+                 exchange
                ) do
-            {:ok, new_body, rewritten, skipped, new_type} ->
+            {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
+              changes = head_changes(exchange, new_exchange, :request)
+
               new_headers =
                 headers
                 |> put_content_length(byte_size(new_body))
                 |> BodyRewrite.put_content_type(new_type)
+                |> ExchangeHeads.apply(changes, lowercase_names: true)
 
               state =
                 state
                 |> record_request_body_outcome(sid, {:applied, skipped})
                 |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
-                |> keep_original_request(sid, headers, new_type)
+                |> keep_original_request(
+                  sid,
+                  headers,
+                  if(changes == [], do: new_type, else: :head)
+                )
+                |> put_pending_exchange(sid, new_exchange)
 
               {state, new_headers, new_body}
 
-            {:unchanged, skipped} ->
-              {record_request_body_outcome(state, sid, {:unchanged, skipped}), headers, buffered}
+            {:unchanged, skipped, new_exchange} ->
+              changes = head_changes(exchange, new_exchange, :request)
+
+              state =
+                state
+                |> record_request_body_outcome(sid, {:unchanged, skipped})
+                |> keep_original_request(sid, headers, if(changes == [], do: nil, else: :head))
+                |> put_pending_exchange(sid, new_exchange)
+
+              {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), buffered}
 
             {:skip, reason} ->
               {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
@@ -1572,6 +1592,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         rec = if entry.rec, do: Recording.put_response_content_type(entry.rec, new_type)
         entry = %{entry | pipeline_meta: pipeline_meta, rec: rec || entry.rec}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _ ->
+        state
+    end
+  end
+
+  # Header writes of the response body steps: the recorded headers get
+  # them, and the ones before are kept as `original_response` unless an
+  # earlier step kept the upstream's.
+  defp record_response_head_changes(state, _sid, _before, []), do: state
+
+  defp record_response_head_changes(state, sid, before_headers, changes) do
+    case Map.get(state.streams, sid) do
+      %{pipeline_meta: %{} = pipeline_meta} = entry ->
+        after_headers = ExchangeHeads.apply(before_headers, changes, lowercase_names: true)
+
+        pipeline_meta =
+          if Map.has_key?(pipeline_meta, :original_response),
+            do: pipeline_meta,
+            else: put_original_response(pipeline_meta, before_headers, after_headers)
+
+        rec =
+          if entry.rec,
+            do: Recording.put_response_header_changes(entry.rec, changes),
+            else: entry.rec
+
+        entry = %{entry | pipeline_meta: pipeline_meta, rec: rec}
         %{state | streams: Map.put(state.streams, sid, entry)}
 
       _ ->
@@ -2315,8 +2363,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp apply_response_steps_to_head(state, sid, entry, pipeline_meta, decoded, applied) do
-    {transformed, outcomes} = apply_response_transformations_to_decoded(decoded, applied)
+  defp apply_response_steps_to_head(state, sid, _entry, _pipeline_meta, decoded, applied) do
+    {transformed, outcomes, exchange} =
+      apply_response_transformations_to_decoded(decoded, applied, stream_exchange(state, sid))
+
+    state = put_stream_exchange(state, sid, exchange)
+    %{pipeline_meta: pipeline_meta} = entry = Map.fetch!(state.streams, sid)
 
     if outcomes == %{} do
       {state, transformed}
@@ -2349,12 +2401,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # collapsed duplicate response headers last-wins — dropping every repeated
   # `Set-Cookie` after the first whenever any rule carried
   # response_transformations.
-  defp apply_response_transformations_to_decoded(decoded, applied_pipelines) do
+  defp apply_response_transformations_to_decoded(decoded, applied_pipelines, exchange) do
     {pseudo, regular} =
       Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
 
-    {regular, outcomes} = ResponsePipelineTransforms.apply_recorded(regular, applied_pipelines)
-    {pseudo ++ regular, outcomes}
+    {regular, outcomes, exchange} =
+      ResponsePipelineTransforms.apply_recorded(regular, applied_pipelines, exchange)
+
+    {pseudo ++ regular, outcomes, exchange}
   end
 
   # If a spy matched on this stream, evaluate assertions against the
@@ -2547,6 +2601,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       transformations ->
         encoding = h2_header_value(headers, "content-encoding")
         content_type = h2_header_value(headers, "content-type")
+        exchange = stream_exchange(state, sid)
 
         case BodyRewrite.rewrite(
                body,
@@ -2554,21 +2609,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                inspection_cap_bytes(state),
                transformations,
                :response,
-               content_type
+               content_type,
+               exchange
              ) do
-          {:ok, new_body, rewritten, skipped, new_type} ->
+          {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
             typed = BodyRewrite.put_content_type(headers, new_type)
+            changes = head_changes(exchange, new_exchange, :response)
 
             state =
               state
               |> record_response_body_outcome(sid, {:applied, skipped})
               |> put_rewritten_response_meta(sid, rewritten, new_type || content_type)
               |> record_response_content_type(sid, headers, typed, new_type)
+              |> put_stream_exchange(sid, new_exchange)
+              |> record_response_head_changes(sid, typed, changes)
 
-            {state, put_content_length(typed, byte_size(new_body)), new_body}
+            sent = typed |> ExchangeHeads.apply(changes, lowercase_names: true)
+            {state, put_content_length(sent, byte_size(new_body)), new_body}
 
-          {:unchanged, skipped} ->
-            {record_response_body_outcome(state, sid, {:unchanged, skipped}), headers, body}
+          {:unchanged, skipped, new_exchange} ->
+            changes = head_changes(exchange, new_exchange, :response)
+
+            state =
+              state
+              |> record_response_body_outcome(sid, {:unchanged, skipped})
+              |> put_stream_exchange(sid, new_exchange)
+              |> record_response_head_changes(sid, headers, changes)
+
+            {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), body}
 
           {:skip, reason} ->
             {skip_response_body_rewrite(state, sid, reason), headers, body}
@@ -2897,8 +2965,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # The directives of the matched pipelines' Configuration steps, merged
       # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
       # step sets one AND the plugin's feature is licensed.
-      overrides: Map.get(tracked || %{}, :directives) || %{}
+      overrides: Map.get(tracked || %{}, :directives) || %{},
+      # What the later phases share (`Pipelines.Runner.exchange/1`): only
+      # held when a step uses it.
+      exchange: if(Runner.uses_exchange?(applied_pipelines), do: Runner.exchange(tracked))
     }
+  end
+
+  # The exchange the later phases share: in the pending meta until the
+  # stream opens upstream (the request body phase), in the stream entry
+  # after. An empty one when no step uses it; the `put_` functions keep it
+  # only where one is held.
+  defp pending_exchange(state, sid),
+    do: get_in(pending_meta_for(state, sid), [:pipeline_meta, :exchange]) || Runner.exchange(nil)
+
+  defp put_pending_exchange(state, sid, exchange) do
+    case pending_meta_for(state, sid) do
+      %{pipeline_meta: %{exchange: %{}} = pipeline_meta} = entry ->
+        entry = %{entry | pipeline_meta: %{pipeline_meta | exchange: exchange}}
+        %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
+
+      _entry ->
+        state
+    end
+  end
+
+  defp stream_exchange(state, sid),
+    do: get_in(state.streams, [sid, :pipeline_meta, :exchange]) || Runner.exchange(nil)
+
+  defp put_stream_exchange(state, sid, exchange) do
+    case Map.get(state.streams, sid) do
+      %{pipeline_meta: %{exchange: %{}} = pipeline_meta} = entry ->
+        entry = %{entry | pipeline_meta: %{pipeline_meta | exchange: exchange}}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _entry ->
+        state
+    end
+  end
+
+  # Header writes of a body step (`Plugins.Location`) on a side's head,
+  # as changes to the H2 header list (`ExchangeHeads`).
+  defp head_changes(before, after_phase, side) do
+    case {Map.get(before, side), Map.get(after_phase, side)} do
+      {%{} = old, %{} = new} ->
+        ExchangeHeads.changes(Map.get(old, :headers), Map.get(new, :headers))
+
+      _ ->
+        []
+    end
   end
 
   # Rebuild the H2 decoded-headers list from a (possibly mutated) pipeline_request.
@@ -3324,7 +3439,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         status: status,
         method: h2_header_value(request_headers, ":method"),
         cap: inspection_cap_bytes(state),
-        label: "H2HolderCodec"
+        label: "H2HolderCodec",
+        lowercase_names: true
       )
 
     h2_response_headers = [{":status", Integer.to_string(status)} | regular_headers]

@@ -153,11 +153,14 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
 
   defp apply_one("json_set", body, t) do
     with_json_object(body, fn json ->
-      set_path(
-        json,
-        JsonPath.segments(Map.get(t, "field")),
-        JsonPath.literal(Map.get(t, "value"))
-      )
+      case JsonPath.put(
+             json,
+             JsonPath.segments(Map.get(t, "field")),
+             JsonPath.literal(Map.get(t, "value"))
+           ) do
+        {:ok, json} -> {:ok, json}
+        {:error, reason} -> {:skip, reason}
+      end
     end)
   end
 
@@ -200,42 +203,6 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
       {:error, error} -> {:skip, "result is not encodable as JSON (#{Exception.message(error)})"}
     end
   end
-
-  defp set_path(_json, [], _value), do: {:skip, "no field"}
-
-  defp set_path(%OrderedObject{} = object, [key], value), do: {:ok, put_key(object, key, value)}
-
-  defp set_path(%OrderedObject{} = object, [key | rest], value) do
-    # A missing or null key gets an object to set into. A key holding any
-    # other value is walked into as it is, so a string or a number in the
-    # way skips the action (the scalar clause below) instead of being
-    # replaced, the same as an array index that does not exist.
-    child =
-      case get_key(object, key) do
-        {:ok, nil} -> %OrderedObject{values: []}
-        {:ok, nested} -> nested
-        :error -> %OrderedObject{values: []}
-      end
-
-    with {:ok, child} <- set_path(child, rest, value), do: {:ok, put_key(object, key, child)}
-  end
-
-  defp set_path(list, [segment | rest], value) when is_list(list) do
-    case JsonPath.index(segment, list) do
-      {:ok, i} when rest == [] ->
-        {:ok, List.replace_at(list, i, value)}
-
-      {:ok, i} ->
-        with {:ok, child} <- set_path(Enum.at(list, i), rest, value),
-             do: {:ok, List.replace_at(list, i, child)}
-
-      :error ->
-        {:skip, "no array element #{segment}"}
-    end
-  end
-
-  defp set_path(_scalar, [segment | _rest], _value),
-    do: {:skip, "#{segment} is not inside an object or array"}
 
   defp remove_path(%OrderedObject{values: values} = object, [key]),
     do: %{object | values: Enum.reject(values, fn {k, _v} -> k == key end)}

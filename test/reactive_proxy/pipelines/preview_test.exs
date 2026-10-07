@@ -169,7 +169,9 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
         "plugin" => "script",
         "settings" => %{
           "direction" => direction,
-          "source" => "return string.upper(body) .. '|' .. tostring(content_type)"
+          "source" =>
+            "local m = #{if direction == "request", do: "req", else: "res"}\n" <>
+              "return string.upper(m.body) .. '|' .. tostring(m.content_type)"
         }
       }
     end
@@ -226,10 +228,10 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
     pipeline =
       pipeline([
-        script.("request", ~s|return json.encode(arr(body)), "application/json"|),
-        script.("response", ~s|return body, "application/csv"|),
+        script.("request", ~s|return json.encode(arr(req.body)), "application/json"|),
+        script.("response", ~s|return res.body, "application/csv"|),
         # The next step's context has the type the step before it set.
-        script.("response", ~s{return body .. "|" .. content_type})
+        script.("response", ~s{return res.body .. "|" .. res.content_type})
       ])
 
     result = run(pipeline, text)

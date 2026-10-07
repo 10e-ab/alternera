@@ -10,23 +10,31 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   `lua` when absent; `source` is the script, at most 64 KiB. The source is
   parsed, not run, so a syntax error refuses the write with its line. A
   step without a source (absent or blank) is kept and does nothing, as a
-  Transform step without actions does. The prepared form is plain data,
-  `%{direction, source, hash}` (`source` and `hash` nil without a
+  Transform step without actions does. `target` (`Plugins.Location`) is
+  where the returned value goes, the direction's whole body when absent;
+  the direction bounds it (`Location.allowed/3`), and a body target is
+  the whole body, never a path in it. The prepared form is
+  plain data, `%{direction, source, hash, target, reads}` (`source` and
+  `hash` nil without a source; `reads` is `Script.Reads.analyse/1` of the
   source): no Luerl state, which is built once per hash by `Script.Cache`
   where it runs.
   """
 
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Lua
+  alias ReactiveProxy.Plugins.Script.Reads
 
   @directions ~w(request response)
   @languages ~w(lua)
-  @keys ~w(direction language source)
+  @keys ~w(direction language source target)
   @max_source_bytes 64 * 1024
 
   @type opts :: %{
           direction: :request | :response,
           source: String.t() | nil,
-          hash: String.t() | nil
+          hash: String.t() | nil,
+          target: Location.t(),
+          reads: Reads.t()
         }
 
   @doc "The directions and languages a step can have."
@@ -43,8 +51,16 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
     with :ok <- known_keys(settings),
          {:ok, direction} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
-         {:ok, source} <- source(settings["source"]) do
-      {:ok, %{direction: direction, source: source, hash: source && hash(source)}}
+         {:ok, source} <- source(settings["source"]),
+         {:ok, target} <- target(settings["target"], direction) do
+      {:ok,
+       %{
+         direction: direction,
+         source: source,
+         hash: source && hash(source),
+         target: target,
+         reads: if(source, do: Reads.analyse(source), else: %{fields: [], unknown: false})
+       }}
     else
       {:error, message} -> {:error, [message]}
     end
@@ -95,6 +111,33 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   defp direction(other),
     do: {:error, "Script direction must be request or response, got #{inspect(other)}"}
+
+  defp target(nil, direction), do: {:ok, %{in: own_body(direction), path: nil}}
+
+  defp target(settings, direction) do
+    with {:ok, target} <- prefixed(Location.parse(settings), "Script target: "),
+         :ok <- whole_body(target),
+         :ok <- prefixed(Location.allowed(target, direction, :write), "Script: ") do
+      {:ok, target}
+    end
+  end
+
+  # A script that changes one field of a body decodes and encodes the body
+  # itself: a body target is the whole body.
+  defp whole_body(%{path: [_ | _]}),
+    do:
+      {:error,
+       "Script target: a script writes a whole body; to change one field, decode and encode the body in the script"}
+
+  defp whole_body(_target), do: :ok
+
+  defp prefixed({:error, message}, prefix), do: {:error, prefix <> message}
+  defp prefixed(ok, _prefix), do: ok
+
+  @doc "The body of a direction: `:request_body` or `:response_body`."
+  @spec own_body(:request | :response) :: :request_body | :response_body
+  def own_body(:request), do: :request_body
+  def own_body(:response), do: :response_body
 
   defp language(language) when language in @languages, do: :ok
   defp language(nil), do: :ok

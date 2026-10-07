@@ -272,9 +272,12 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @doc """
   Resolves variable placeholders in strings with request data:
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
-  `${path}`. A value without `${` is returned as it came: most rewritten
-  header values are literals, and the five replacement passes cost more than
-  the rest of a header rewrite together.
+  `${path}`, and `${var.<name>}`, the exchange variable `name` from
+  `data[:pipeline_vars]` (`Pipelines.Runner`): a string as it is, any
+  other JSON value as JSON text, nothing for a variable no step set. A
+  value without `${` is returned as it came: most rewritten header values
+  are literals, and the replacement passes cost more than the rest of a
+  header rewrite together.
   """
   def resolve_variables(value, data) when is_binary(value) do
     case :binary.match(value, "${") do
@@ -287,10 +290,27 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   defp substitute_variables(value, data) do
     value
+    |> substitute_exchange_variables(data[:pipeline_vars])
     |> String.replace("${client_ip}", fn _ -> data[:client_ip] || "unknown" end)
     |> String.replace("${request_id}", fn _ -> data[:request_id] || generate_request_id() end)
     |> String.replace("${timestamp}", fn _ -> to_string(System.system_time(:second)) end)
     |> String.replace("${method}", fn _ -> data[:method] || "GET" end)
     |> String.replace("${path}", fn _ -> data[:path] || "/" end)
+  end
+
+  @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
+
+  defp substitute_exchange_variables(value, vars) do
+    if String.contains?(value, "${var.") do
+      Regex.replace(@exchange_variable, value, fn _whole, name ->
+        case Map.get(vars || %{}, name) do
+          nil -> ""
+          text when is_binary(text) -> text
+          other -> Jason.encode!(other)
+        end
+      end)
+    else
+      value
+    end
   end
 end

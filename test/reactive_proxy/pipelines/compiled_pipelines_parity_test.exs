@@ -1080,4 +1080,73 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       assert tracked.directives == %{}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # source, target and variables (042)
+  # ---------------------------------------------------------------------------
+
+  describe "source, target and variables parity" do
+    defp step(plugin, settings), do: %{"plugin" => plugin, "settings" => settings}
+
+    defp exchange_pipelines do
+      [
+        pipeline(%{
+          "priority" => 10,
+          "continue" => true,
+          "steps" => [
+            step("transform", %{
+              "direction" => "request",
+              "source" => %{"in" => "request_headers", "name" => "x-token"},
+              "target" => %{"in" => "vars", "name" => "token"},
+              "actions" => [%{"action" => "prepend", "value" => "t-"}]
+            }),
+            step("script", %{
+              "direction" => "request",
+              "language" => "lua",
+              "source" => "return req.query.a .. '/' .. vars.token",
+              "target" => %{"in" => "query", "name" => "joined"}
+            })
+          ]
+        }),
+        pipeline(%{
+          "priority" => 20,
+          "steps" => [
+            step("rewrite", %{
+              "direction" => "request",
+              "rewrites" => [%{"type" => "headers", "set" => %{"X-Joined" => "${var.token}"}}]
+            })
+          ]
+        })
+      ]
+    end
+
+    test "variables, a query written from a script and ${var.…} agree" do
+      pipelines = exchange_pipelines()
+      request = base_request()
+
+      assert_parity(pipelines, [{request, :match}])
+
+      {interpreted_request, _ids} = interpreted(pipelines, request)
+      {compiled_request, _ids} = compiled(pipelines, request)
+
+      assert interpreted_request.pipeline_vars == %{"token" => "t-secret"}
+      assert compiled_request.pipeline_vars == interpreted_request.pipeline_vars
+      assert compiled_request.query_string == "a=1&b=2&joined=1%2Ft-secret"
+      assert compiled_request.headers["X-Joined"] == "t-secret"
+    end
+
+    test "the compiled steps carry what the later phases need" do
+      tenant = Ecto.UUID.generate()
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(tenant, exchange_pipelines(), version: 1)
+
+      {_request, [first | _]} = result.module_name.evaluate_cascade(base_request())
+      [transform, script] = first.steps
+
+      assert transform.exchange? and script.exchange?
+      assert script.needs == [:request]
+      assert script.opts.reads == %{fields: ["req.query", "vars"], unknown: false}
+    end
+  end
 end

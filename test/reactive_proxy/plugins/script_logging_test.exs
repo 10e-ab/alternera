@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
         [
           %{
             "plugin" => "script",
-            "settings" => %{"direction" => "request", "source" => "return json.decode(body)"}
+            "settings" => %{"direction" => "request", "source" => "return json.decode(req.body)"}
           }
         ],
         identity

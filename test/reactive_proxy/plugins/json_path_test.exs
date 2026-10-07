@@ -34,4 +34,26 @@ defmodule ReactiveProxy.Plugins.JsonPathTest do
     assert JsonPath.fetch(json, ["a", "b", "0", "deeper"]) == :error
     assert JsonPath.fetch(json, []) == {:ok, json}
   end
+
+  test "put/3 sets in place, appends new keys, makes objects on the way, refuses scalars" do
+    {:ok, json} = JsonPath.decode(~s({"a":{"b":1},"z":null,"list":[1,2]}))
+
+    assert {:ok, set} = JsonPath.put(json, ["a", "b"], 2)
+    assert Jason.encode!(set) == ~s({"a":{"b":2},"z":null,"list":[1,2]})
+
+    assert {:ok, set} = JsonPath.put(json, ["z", "y"], true)
+    assert Jason.encode!(set) == ~s({"a":{"b":1},"z":{"y":true},"list":[1,2]})
+
+    assert {:ok, set} = JsonPath.put(json, ["new", "deep"], "x")
+    assert Jason.encode!(set) == ~s({"a":{"b":1},"z":null,"list":[1,2],"new":{"deep":"x"}})
+
+    assert {:ok, set} = JsonPath.put(json, ["list", "1"], 9)
+    assert Jason.encode!(set) == ~s({"a":{"b":1},"z":null,"list":[1,9]})
+
+    assert JsonPath.put(json, [], 1) == {:error, "no field"}
+    assert JsonPath.put(json, ["list", "5"], 1) == {:error, "no array element 5"}
+
+    assert JsonPath.put(json, ["a", "b", "c"], 1) ==
+             {:error, "c is not inside an object or array"}
+  end
 end

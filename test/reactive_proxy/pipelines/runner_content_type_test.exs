@@ -33,18 +33,18 @@ defmodule ReactiveProxy.Pipelines.RunnerContentTypeTest do
   test "a step's content type comes back, and the next step's context has it" do
     assert {"text/csv|text/csv", [[%{outcome: :applied}, %{outcome: :applied}]], "text/csv"} =
              run([
-               ~s|return body, "text/csv"|,
-               ~s{return content_type .. "|" .. content_type}
+               ~s|return req.body, "text/csv"|,
+               ~s{return req.content_type .. "|" .. req.content_type}
              ])
   end
 
   test "the last step to set one wins" do
     assert {"x", _outcomes, "application/xml"} =
-             run([~s|return body, "text/csv"|, ~s|return body, "application/xml"|])
+             run([~s|return req.body, "text/csv"|, ~s|return req.body, "application/xml"|])
   end
 
   test "no second value, or nil, keeps the content type" do
-    assert {"y", _outcomes, "text/plain"} = run(["return 'y'", "return body, nil"])
+    assert {"y", _outcomes, "text/plain"} = run(["return 'y'", "return req.body, nil"])
     assert {"x", [[%{outcome: :skipped}]], nil} = run(["return nil"], "x", nil)
   end
 
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Pipelines.RunnerContentTypeTest do
       log =
         capture_log(fn ->
           assert {"x!", [[%{outcome: :failed, error: error}, %{outcome: :applied}]], "text/plain"} =
-                   run(["return 'changed', #{value}", "return body .. '!'"])
+                   run(["return 'changed', #{value}", "return req.body .. '!'"])
 
           assert error =~ "invalid content type: "
           assert error =~ reason

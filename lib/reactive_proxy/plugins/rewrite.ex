@@ -84,11 +84,24 @@ defmodule ReactiveProxy.Plugins.Rewrite do
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 
+  # A value may name an exchange variable (`${var.<name>}`). On the request
+  # the variables ride on the request itself; on the response they come
+  # from the exchange view, which the step asks for only then.
   @impl true
-  def response(response, %{rewrites: rewrites} = opts, _context) do
-    transformed = Head.apply_response(response, prepared(opts))
+  def response(response, %{rewrites: rewrites} = opts, context) do
+    vars = context |> Map.get(:view, %{}) |> Map.get(:vars, %{})
+    transformed = Head.apply_response(response, prepared(opts), vars)
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
+
+  @impl true
+  def exchange?(%{direction: :response, rewrites: rewrites}), do: names_variable?(rewrites)
+  def exchange?(_opts), do: false
+
+  defp names_variable?(text) when is_binary(text), do: String.contains?(text, "${var.")
+  defp names_variable?(list) when is_list(list), do: Enum.any?(list, &names_variable?/1)
+  defp names_variable?(map) when is_map(map), do: map |> Map.values() |> names_variable?()
+  defp names_variable?(_other), do: false
 
   # Settings prepared before `:prepared` existed (a pipelines module compiled
   # then embeds them as a literal) are prepared here, per request, until the

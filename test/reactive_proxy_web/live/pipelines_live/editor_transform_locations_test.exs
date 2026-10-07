@@ -1,0 +1,146 @@
+defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
+  @moduledoc """
+  A Transform step's From and To in the editor (`TransformEditor`'s
+  location pickers): they show the direction's whole body by default,
+  offer only the kinds the direction allows, store a picked location as
+  `source` / `target`, drop one that is the default, and a save refuses a
+  location the direction does not allow.
+  """
+
+  # async: false — the editor reads the body transformations setting from
+  # the application-wide settings cache.
+  use ReactiveProxyWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Locations Tenant #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "locations_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+  end
+
+  defp create_pipeline(tenant, settings) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Locations #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        priority: 50,
+        steps: [%{"plugin" => "transform", "settings" => settings}]
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp stored(pipeline, tenant) do
+    [%{"settings" => settings}] =
+      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).steps
+
+    settings
+  end
+
+  defp save(view, pipeline) do
+    view
+    |> form("#pipeline-editor-form", %{
+      "pipeline" => %{
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
+        "priority" => "50"
+      }
+    })
+    |> render_submit()
+  end
+
+  defp pick(view, role, kind, address) do
+    kind_name = "pipeline-step-0-loc-#{role}-in"
+    address_name = "pipeline-step-0-loc-#{role}-address"
+
+    view
+    |> element("##{kind_name}")
+    |> render_change(%{"_target" => [kind_name], kind_name => kind, address_name => ""})
+
+    view
+    |> element("##{address_name}")
+    |> render_change(%{"_target" => [address_name], address_name => address})
+  end
+
+  defp kind_options(view, role) do
+    view
+    |> element("#pipeline-step-0-loc-#{role}-in")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("option")
+    |> Enum.map(&LazyHTML.attribute(&1, "value"))
+    |> List.flatten()
+  end
+
+  test "From and To default to the whole body and offer the direction's kinds", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert has_element?(
+             view,
+             "#pipeline-step-0-loc-source-in option[selected][value='request_body']"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-step-0-loc-target-in option[selected][value='request_body']"
+           )
+
+    assert kind_options(view, "source") == ~w(query request_headers request_body vars)
+    assert kind_options(view, "target") == ~w(query request_headers request_body vars)
+  end
+
+  test "a picked source and target are stored; the default is not", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    pick(view, "source", "request_headers", "X-User-Id")
+    pick(view, "target", "request_body", "user.id")
+    save(view, pipeline)
+
+    assert %{
+             "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+             "target" => %{"in" => "request_body", "path" => "user.id"}
+           } = stored(pipeline, tenant)
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    assert has_element?(view, "#pipeline-step-0-loc-source-address[value='X-User-Id']")
+
+    pick(view, "target", "request_body", "")
+    save(view, pipeline)
+    refute Map.has_key?(stored(pipeline, tenant), "target")
+  end
+
+  test "a response step offers every kind to read and the response to write", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{"direction" => "response", "actions" => []})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    assert length(kind_options(view, "source")) == 6
+    assert kind_options(view, "target") == ~w(response_headers response_body vars)
+  end
+end

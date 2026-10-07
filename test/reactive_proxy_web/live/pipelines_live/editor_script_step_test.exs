@@ -113,7 +113,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert has_element?(view, "#pipeline-step-0 [data-step-editor='script']")
     assert has_element?(view, "#pipeline-step-0-direction")
     assert has_element?(view, "#pipeline-step-0-language", "Lua")
-    assert view |> element("#pipeline-step-0-source") |> render() =~ "return body"
+    assert view |> element("#pipeline-step-0-source") |> render() =~ "return req.body"
 
     # The copy button reads the field's current value (CopyContent).
     assert has_element?(
@@ -154,7 +154,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert has_element?(
              view,
              "#pipeline-step-0-help-section-fields.hidden #pipeline-step-0-help",
-             "json.decode(body)"
+             "json.decode(req.body)"
            )
   end
 
@@ -223,7 +223,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   } do
     view = open(conn, pipeline)
 
-    assert source(view) == "return body\n"
+    assert source(view) == "return req.body\n"
     refute has_element?(view, "#pipeline-step-0-generate")
   end
 
@@ -256,7 +256,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
        conn: log_in_user(build_conn(), admin),
        pipeline: with_steps(pipeline, tenant, exchange, []),
        exchange: exchange,
-       starter: elem(Starter.from_json(@request_body), 1)}
+       starter: elem(Starter.from_json(@request_body, :request), 1)}
     end
 
     defp with_steps(pipeline, tenant, exchange, steps) do
@@ -290,9 +290,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(input.lines or {}, function(item)"
-      assert source(view) =~ ~r/\Alocal input = json.decode\(body\)\n/
+      assert source(view) =~ ~r/\Alocal input = json.decode\(req.body\)\n/
       assert source(view) =~ "local output = obj(\n"
-      assert source(view) =~ ~r/\nreturn json.encode\(output\), content_type\n\z/
+      assert source(view) =~ ~r/\nreturn json.encode\(output\), req.content_type\n\z/
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
       assert has_element?(view, "#pipeline-step-0-generate", "Generate from step input")
@@ -327,7 +327,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename_step("request")])
 
       view = open(ctx.conn, pipeline)
-      assert source(view, 1) == "return body\n"
+      assert source(view, 1) == "return req.body\n"
 
       view |> element("#pipeline-step-1-generate") |> render_click()
 
@@ -340,7 +340,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
       # The response body is text: the pass-through.
       type_into(view, "pipeline-step-0-direction", "response")
-      assert source(view) == "return body\n"
+      assert source(view) == "return res.body\n"
 
       # Still unedited: back on the request, the request starter.
       type_into(view, "pipeline-step-0-direction", "request")
@@ -360,7 +360,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert has_element?(view, "#pipeline-step-0-generate[data-confirm]")
       view |> element("#pipeline-step-0-generate") |> render_click()
 
-      assert source(view) == "return body\n"
+      assert source(view) == "return res.body\n"
       refute has_element?(view, "#pipeline-step-0-generate-note")
     end
 

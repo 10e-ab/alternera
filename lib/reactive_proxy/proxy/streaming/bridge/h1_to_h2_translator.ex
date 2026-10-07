@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   alias ReactiveProxy.Proxy.Streaming.{
     BodyRewrite,
+    ExchangeHeads,
     H2ConnectionHolder,
     ResponsePipelineTransforms,
     SpyInjection
@@ -125,6 +126,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     spy_info = Keyword.get(opts, :spy_info)
     request_seq = Keyword.get(opts, :request_seq)
     applied_pipelines = Keyword.get(opts, :applied_pipelines, [])
+    exchange = Keyword.get(opts, :exchange) || Runner.exchange(nil)
     # Feature 026: skip the client-SSRF guard on a reverse site's fixed upstream
     # (key-isolated in H2ConnectionHolder). false on the forward path.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
@@ -292,6 +294,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               spy_result: nil,
               tenant_id: tenant_id,
               applied_pipelines: applied_pipelines,
+              # What the response phases share with the request's
+              # (`Pipelines.Runner.exchange/1`), and the header writes of
+              # the response body steps waiting to go on the head.
+              exchange: exchange,
+              response_head_changes: [],
               # Set on the `{:headers, ...}` event when
               # `applied_pipelines` carries response transformations;
               # ridden back to the owner via `:exchange_done` so the
@@ -1407,15 +1414,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp maybe_apply_response_transformations(state, _status, h1_headers) do
-    if Runner.needs_phase?(state.applied_pipelines, :response) do
-      # Duplicate- and casing-preserving application lives in
-      # `ResponsePipelineTransforms` (extracted from here) so the H1→H1 path
-      # and the holder codec share the exact same semantics — see that
-      # module for the first-wins map + adopt-only-changed-keys rationale
-      # (`Set-Cookie` is the victim of a naive list→map→list collapse).
-      {new_headers, outcomes} =
-        ResponsePipelineTransforms.apply_recorded(h1_headers, state.applied_pipelines)
+    # Duplicate- and casing-preserving application lives in
+    # `ResponsePipelineTransforms` (extracted from here) so the H1→H1 path
+    # and the holder codec share the exact same semantics — see that
+    # module for the first-wins map + adopt-only-changed-keys rationale
+    # (`Set-Cookie` is the victim of a naive list→map→list collapse). It
+    # also keeps the response head for the exchange when a step uses one.
+    {new_headers, outcomes, exchange} =
+      ResponsePipelineTransforms.apply_recorded(
+        h1_headers,
+        state.applied_pipelines,
+        state.exchange
+      )
 
+    state = %{state | exchange: exchange}
+
+    if Runner.needs_phase?(state.applied_pipelines, :response) do
       state = %{state | response_h1_headers: new_headers, response_step_outcomes: outcomes}
 
       # The upstream's headers ride home for the recording when a step
@@ -1642,6 +1656,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         {:as_is, state} -> {state, :as_is}
       end
 
+    {state, sb} = apply_response_head_changes(state, sb)
+
     {eval_headers, eval_body} =
       case rewritten do
         {:rewritten, new_body, new_type} ->
@@ -1777,22 +1793,69 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     cap = SpyInjection.body_cap(state.tenant_id)
 
-    case BodyRewrite.rewrite(body, encoding, cap, state.response_rewrite, :response, content_type) do
-      {:ok, new_body, rewritten, skipped, new_type} ->
+    case BodyRewrite.rewrite(
+           body,
+           encoding,
+           cap,
+           state.response_rewrite,
+           :response,
+           content_type,
+           state.exchange
+         ) do
+      {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
         state = %{
           state
           | response_rewrite_outcome: {:applied, skipped},
             response_rewritten_body: %{body: rewritten, content_type: new_type || content_type}
         }
 
-        {:rewritten, record_content_type(state, h1_headers, new_type), new_body, new_type}
+        state =
+          state
+          |> record_content_type(h1_headers, new_type)
+          |> put_exchange_after_body(new_exchange)
 
-      {:unchanged, skipped} ->
-        {:as_is, %{state | response_rewrite_outcome: {:unchanged, skipped}}}
+        {:rewritten, state, new_body, new_type}
+
+      {:unchanged, skipped, new_exchange} ->
+        state = %{state | response_rewrite_outcome: {:unchanged, skipped}}
+        {:as_is, put_exchange_after_body(state, new_exchange)}
 
       {:skip, reason} ->
         {:as_is, skip_response_rewrite(state, reason)}
     end
+  end
+
+  # The exchange after the response body steps, and the response headers
+  # they wrote (`Plugins.Location`), for `apply_response_head_changes/2`.
+  defp put_exchange_after_body(state, new_exchange) do
+    changes =
+      case {state.exchange.response, new_exchange.response} do
+        {%{} = before, %{} = after_phase} ->
+          ExchangeHeads.changes(Map.get(before, :headers), Map.get(after_phase, :headers))
+
+        _ ->
+          []
+      end
+
+    %{state | exchange: new_exchange, response_head_changes: changes}
+  end
+
+  # The header writes of the response body steps go on the head the client
+  # gets and on the recorded headers; the ones before are kept as the
+  # original unless a step already kept the upstream's.
+  defp apply_response_head_changes(%{response_head_changes: []} = state, sb), do: {state, sb}
+
+  defp apply_response_head_changes(%{response_head_changes: changes} = state, sb) do
+    recorded = state.response_h1_headers || sb.h1_headers
+
+    state = %{
+      state
+      | response_head_changes: [],
+        response_h1_headers: ExchangeHeads.apply(recorded, changes),
+        response_original_h1_headers: state.response_original_h1_headers || sb.h1_headers
+    }
+
+    {state, %{sb | h1_headers: ExchangeHeads.apply(sb.h1_headers, changes)}}
   end
 
   # A body step that set the content type: the headers the client gets go

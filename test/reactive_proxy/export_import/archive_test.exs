@@ -4,6 +4,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Archive
+  alias ReactiveProxy.ExportImport.Format
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -40,7 +41,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       {:ok, zip_binary} = Archive.create_archive([test1, test2], [pipeline], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
-      assert contents.meta["format_version"] == 1
+      assert contents.meta["format_version"] ==
+               Format.current_version()
+
       assert contents.meta["source_tenant"] == tenant.name
       assert contents.meta["resource_counts"]["tests"] == 2
       assert contents.meta["resource_counts"]["pipelines"] == 1
@@ -75,7 +78,9 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
       {:ok, zip_binary} = Archive.create_archive([], [], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
-      assert contents.settings["format_version"] == 1
+      assert contents.settings["format_version"] ==
+               Format.current_version()
+
       assert contents.settings["resource_type"] == "tenant_settings"
       assert is_map(contents.settings["recording"])
       assert is_map(contents.settings["protocol"])

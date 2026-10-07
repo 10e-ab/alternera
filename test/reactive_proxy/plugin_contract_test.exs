@@ -23,7 +23,11 @@ defmodule ReactiveProxy.PluginContractTest do
   defp call(plugin, fun, args), do: apply(plugin, fun, args)
 
   defp cont?({:cont, %{}}), do: true
-  defp cont?({:cont, %{}, %{} = extras}), do: Map.keys(extras) -- [:directives, :summary] == []
+
+  defp cont?({:cont, %{}, %{} = extras}),
+    do: Map.keys(extras) -- [:directives, :summary, :writes] == []
+
+  defp cont?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
   defp cont?(_other), do: false
 
   # Settings without content: no keys, or only a direction. Every plugin
@@ -170,7 +174,10 @@ defmodule ReactiveProxy.PluginContractTest do
     for {phase, fun} <- [request_body: :request_body, response_body: :response_body],
         function_exported?(plugin, fun, 3) do
       result = apply(plugin, fun, ["body", opts, %{@context | phase: phase}])
-      assert match?({:ok, b, %{}} when is_binary(b), result) or match?({:skip, _}, result)
+
+      assert match?({:ok, b, %{}} when is_binary(b), result) or
+               match?({:ok, b, %{}, %{}} when is_binary(b), result) or
+               match?({:skip, _}, result)
     end
   end
 end

@@ -17,16 +17,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   of the step's input in the source: a script that returns the body this
   step gets (the exchange's body on its side as the earlier steps leave
   it) unchanged: for JSON one that decodes it, rebuilds it from its key
-  names and encodes it again, and `return body` otherwise
+  names and encodes it again, and `return req.body` / `return res.body`
+  otherwise
   (`Plugins.Script.Starter`). It asks first (`data-confirm`)
   when the source is neither empty nor that starter. When there is no
   input body the pipeline editor sends back a `generate_note`, shown under
   the button until the source or the direction changes.
 
   The help above the controls (collapsed under a **Help** toggle,
-  `Editor.disclosure/1`, its state remembered per browser) names the two globals (`body`,
-  `content_type`), what the script must return (and the second value that
-  sets the content type), and the JSON helpers. The pipeline editor also swaps the starter on a
+  `Editor.disclosure/1`, its state remembered per browser) names what the
+  script reads (`req`, `res`, `vars`), what it must return for its target
+  (and the second value that sets the content type), and the JSON and XML
+  helpers.
+
+  **To** (`LocationPicker`, reported through `location`) picks where the
+  returned value goes, stored as `settings["target"]` and left out when it
+  is the side's whole body. Under the code, **Reads** says what the step
+  reads of the exchange (`Plugins.Script.Reads`), and so which bodies it
+  holds. The pipeline editor also swaps the starter on a
   direction change while the source is still unedited.
 
   The source is edited in a code editor (the `LuaEditor` hook,
@@ -48,7 +56,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   source last generated for the step, or nil) and `notify` (it ignores the others the
   pipeline editor passes every step editor). The new settings go to the pipeline
   editor with `PipelinesLive.Editor.notify_step_settings_changed/2` as
-  `%{"direction" => …, "language" => "lua", "source" => …}`. A read-only
+  `%{"direction" => …, "language" => "lua", "source" => …}`, with
+  `"target"` when one is picked. A read-only
   editor refuses every event, Generate included, as the other step editors
   do (the pipeline editor's fieldset disables its buttons).
   """
@@ -56,7 +65,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   require Logger
 
   alias ReactiveProxy.Plugins.Script
+  alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
   @impl true
   def update(assigns, socket) do
@@ -76,6 +87,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign_new(:generate_note, fn -> nil end)
       |> assign_new(:check, fn -> nil end)
       |> assign_new(:json_paths, fn -> %{} end)
+      |> assign_new(:name_hints, fn -> %{} end)
       |> then(&if(replaced?, do: assign(&1, check: nil, generate_note: nil), else: &1))
       |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
 
@@ -112,6 +124,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     else
       _ ->
         Logger.warning("ScriptEditor ignored a field change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # The To picker (`LocationPicker`).
+  def handle_event("location", params, socket) do
+    %{prefix: prefix, settings: settings} = socket.assigns
+    settings = settings(settings)
+
+    case LocationPicker.changed(params, prefix, settings, settings["direction"]) do
+      {:ok, settings} ->
+        put_settings(socket, settings)
+
+      :error ->
+        Logger.warning("ScriptEditor ignored a location change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
     end
   end
@@ -191,15 +218,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
-  # Only the keys the plugin reads, string keys, the language always lua.
+  # Only the keys the plugin reads, string keys, the language always lua;
+  # the target when there is one.
   defp settings(settings) when is_map(settings) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
-    %{
+    base = %{
       "direction" => Map.get(settings, "direction", "request"),
       "language" => "lua",
       "source" => Map.get(settings, "source", "")
     }
+
+    case Map.get(settings, "target") do
+      %{} = target -> Map.put(base, "target", target)
+      _none -> base
+    end
   end
 
   defp settings(_settings), do: settings(%{})
@@ -253,6 +286,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         input_class: @input_class,
         max_kib: div(Script.Settings.max_source_bytes(), 1024),
         fields_json: fields_json(assigns.json_paths, settings["direction"]),
+        settings: settings,
+        location_hints:
+          LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        reads: Reads.analyse(settings["source"] || ""),
         error_line: error_line,
         error_message: error_message
       )
@@ -266,16 +303,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       >
         <div id={"#{@prefix}-help"} class="text-xs text-gray-500 dark:text-gray-300 space-y-1">
           <p>
-            The script gets <code class="font-mono">body</code>
-            (the body as a string) and <code class="font-mono">content_type</code>
-            (its Content-Type, or nil). It returns the new body as a string, or nothing to leave the body unchanged; any other result fails the step.
+            The script reads <code class="font-mono">req</code>, the request, and on the response <code class="font-mono">res</code>, the response: each has
+            <code class="font-mono">headers</code>
+            (lower-case names), <code class="font-mono">body</code>
+            (a string, or nil when it is not held) and <code class="font-mono">content_type</code>;
+            <code class="font-mono">req.query</code>
+            has the query parameters. <code class="font-mono">vars</code>
+            holds the exchange's variables.
           </p>
           <p>
-            For JSON, decode with <code class="font-mono">json.decode(body)</code>
-            and return <code class="font-mono">json.encode(...)</code>. A second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was.
+            What it returns goes to <strong>To</strong>: a string for the whole body, a header or a query parameter, any JSON value for a variable. Nothing (or nil) leaves it unchanged; anything else fails the step.
           </p>
           <p>
-            For XML, <code class="font-mono">xml.decode(body)</code>
+            For JSON, decode with <code class="font-mono">json.decode(req.body)</code>
+            and return <code class="font-mono">json.encode(...)</code>. For a body, a second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was. For any other target it is ignored.
+          </p>
+          <p>
+            For XML, <code class="font-mono">xml.decode(res.body)</code>
             gives an element tree (<code class="font-mono">name</code>, <code class="font-mono">attrs</code>, <code class="font-mono">children</code>) and
             <code class="font-mono">xml.encode(tree)</code>
             writes it back; <code class="font-mono">xml.find</code>, <code class="font-mono">xml.findall</code>, <code class="font-mono">xml.text</code>, <code class="font-mono">xml.attr</code>,
@@ -290,17 +334,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         <Editor.section_toggle id={"#{@prefix}-code"}>Configuration</Editor.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div class="flex flex-wrap items-center gap-3">
-            <select
-              id={"#{@prefix}-direction"}
-              name={"#{@prefix}-direction"}
-              phx-change="change"
-              phx-target={@myself}
-              aria-label="Direction"
-              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              <option value="request" selected={@direction == "request"}>Request body</option>
-              <option value="response" selected={@direction == "response"}>Response body</option>
-            </select>
+            <Editor.direction_field
+              prefix={@prefix}
+              value={@direction}
+              event="change"
+              target={@myself}
+            />
             <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
               Language: <span class="font-mono">Lua</span>
             </span>
@@ -324,6 +363,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
           >
             {@generate_note}
           </p>
+
+          <LocationPicker.grid id={"#{@prefix}-locations"}>
+            <LocationPicker.picker
+              prefix={@prefix}
+              role="target"
+              label="To"
+              paths={false}
+              error={LocationPicker.error_for(@errors, "target")}
+              side={@direction}
+              settings={@settings}
+              hints={@location_hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </LocationPicker.grid>
 
           <div>
             <div class="flex items-center justify-between mb-1">
@@ -379,11 +433,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             >
               <li :for={message <- @check}>{message}</li>
             </ul>
+            <p
+              :if={@source != ""}
+              id={"#{@prefix}-reads"}
+              class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+              title="Found in the script before it runs: the bodies it reads are the ones held for it"
+            >
+              Reads: <span class="font-mono">{Reads.describe(@reads)}</span>
+            </p>
           </div>
         </div>
       </div>
-
-      <Editor.step_errors index={@index} errors={@errors} />
     </div>
     """
   end

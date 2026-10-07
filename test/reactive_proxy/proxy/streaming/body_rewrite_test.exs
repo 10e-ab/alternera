@@ -81,7 +81,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                  "hi",
                  nil,
                  100,
-                 script.(~s|return string.upper(body), "text/csv"|),
+                 script.(~s|return string.upper(req.body), "text/csv"|),
                  :request,
                  "text/plain"
                )
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                  gzipped,
                  "gzip",
                  100,
-                 script.(~s|return body, "text/csv"|),
+                 script.(~s|return req.body, "text/csv"|),
                  :request,
                  "text/plain"
                )
@@ -106,7 +106,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                  "hi",
                  nil,
                  100,
-                 script.(~s|return body, "text/plain"|),
+                 script.(~s|return req.body, "text/plain"|),
                  :request,
                  "text/plain"
                )

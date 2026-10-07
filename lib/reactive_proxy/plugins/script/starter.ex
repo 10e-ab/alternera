@@ -4,21 +4,23 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   something to edit. The pipeline editor (`PipelinesLive.Editor`) makes one
   from a Script step's input (the preview exchange's body as the earlier
   steps leave it, `Pipelines.Preview.step_input/4`) for a new Script step
-  and for the step editor's "Generate from step input" (`from_body/1`):
+  and for the step editor's "Generate from step input" (`from_body/2`), on the step's side: a request step reads `req`, a
+  response step `res` (`Script.Lua`); the examples here are a response
+  step's:
 
     * a JSON object or array gets a Lua chunk that decodes the body into
-      `input` (`json.decode(body)`), rebuilds it as it is into `output`,
+      `input` (`json.decode(res.body)`), rebuilds it as it is into `output`,
       every key in its place and in its order, and returns
-      `json.encode(output)` with the incoming `content_type`, so the header
+      `json.encode(output)` with the incoming `res.content_type`, so the header
       stays as it was and the place to change it is in view
-      (`from_json/1`);
+      (`from_json/2`);
     * an XML document gets a chunk that decodes it into `input`
-      (`xml.decode(body)`), rebuilds its structure with `xml.element`
+      (`xml.decode(res.body)`), rebuilds its structure with `xml.element`
       into `output` and returns `xml.encode(output)` with the incoming
-      `content_type` (`from_xml/1`, rules below);
+      `res.content_type` (`from_xml/2`, rules below);
     * any other body that is not empty (text, a JSON scalar, bytes that
       are not UTF-8, a JSON body whose starter would be over the size a
-      step takes) gets `return body`, which sends it on byte for byte.
+      step takes) gets `return res.body`, which sends it on byte for byte.
 
   Only the shape goes into the script: key names, never values.
 
@@ -26,7 +28,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   becomes
 
-      local input = json.decode(body)
+      local input = json.decode(res.body)
       local current_units = input.current_units or {}
 
       local output = obj(
@@ -41,7 +43,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         end)
       )
 
-      return json.encode(output), content_type
+      return json.encode(output), res.content_type
 
   The rules:
 
@@ -61,7 +63,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       empty object or array) is read as it is.
     * A root array of objects is `local output = map(input,
       function(item) ... end)`; a root that is empty or holds no objects
-      is `return body`.
+      is `return res.body`.
 
   The XML starter spells out elements the way the JSON one spells out
   keys, names only, never text or values:
@@ -70,7 +72,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   becomes
 
-      local input = xml.decode(body)
+      local input = xml.decode(res.body)
       local customer = xml.find(input, "customer")
 
       local output = xml.element("order", obj("id", xml.attr(input, "id")), {
@@ -80,7 +82,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         end)
       })
 
-      return xml.encode(output), content_type
+      return xml.encode(output), res.content_type
 
   The rules:
 
@@ -118,12 +120,12 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   order. Over the size a step takes, the XML starter is `local output =
   input`, the tree as it is.
 
-  `from_json/1` answers `:error` for a body that is not a JSON object or
+  `from_json/2` answers `:error` for a body that is not a JSON object or
   array, and for a script that would be larger than a step takes
-  (`Script.Settings.max_source_bytes/0`); `from_xml/1` for a body that is
-  not XML; `from_body/1` only for an empty body.
+  (`Script.Settings.max_source_bytes/0`); `from_xml/2` for a body that is
+  not XML; `from_body/2` only for an empty body.
 
-  A step without a sample starts with `default_source/0`, `return body`:
+  A step without a sample starts with `default_source/1`, `return res.body`:
   the body as it is, JSON or not, byte for byte.
   """
 
@@ -132,11 +134,14 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   alias ReactiveProxy.Plugins.Script.Settings
   alias ReactiveProxy.Plugins.Script.Xml
 
-  @default_source "return body\n"
+  # The script reads its own side's message: `req` on a request step,
+  # `res` on a response step (`Script.Lua`).
+  defp base(:request), do: "req"
+  defp base(:response), do: "res"
 
-  @decode "local input = json.decode(body)\n"
-
-  @return "\nreturn json.encode(output), content_type\n"
+  defp decode(side), do: "local input = json.decode(#{base(side)}.body)\n"
+  defp return(side), do: "\nreturn json.encode(output), #{base(side)}.content_type\n"
+  defp xml_decode(side), do: "local input = xml.decode(#{base(side)}.body)\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
@@ -145,43 +150,49 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(body input output payload content_type obj arr map json xml string table math utf8 coroutine type pairs
+                ~w(req res vars body input output payload content_type obj arr map json xml string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
 
   @max_name_length 40
 
-  @xml_decode "local input = xml.decode(body)\n"
-
   # A body that starts with an XML declaration (after a byte order mark).
   @declaration ~r/\A(\x{FEFF})?<\?xml[ \t\r\n]/u
 
-  @doc "The source a Script step starts with without a sample: the body as it is."
-  @spec default_source() :: String.t()
-  def default_source, do: @default_source
+  @doc """
+  The source a Script step on `side` starts with without a sample: its
+  body as it is (`return req.body` / `return res.body`).
+  """
+  @spec default_source(:request | :response) :: String.t()
+  def default_source(side \\ :response), do: "return #{base(side)}.body\n"
 
   @doc """
-  The starter script for a step whose input is `body`: the JSON rebuild of
-  `from_json/1` when there is one, `return body` for any other body that
-  is not empty, `:error` for an empty one.
+  The starter script for a step on `side` whose input is `body`: the JSON
+  rebuild of `from_json/2` when there is one, the XML one of `from_xml/2`,
+  `default_source/1` for any other body that is not empty, `:error` for an
+  empty one.
   """
-  @spec from_body(binary() | nil) :: {:ok, String.t()} | :error
-  def from_body(body) when is_binary(body) and body != "" do
-    with :error <- from_json(body),
-         :error <- from_xml(body) do
-      {:ok, @default_source}
+  @spec from_body(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
+  def from_body(body, side \\ :response)
+
+  def from_body(body, side) when is_binary(body) and body != "" do
+    with :error <- from_json(body, side),
+         :error <- from_xml(body, side) do
+      {:ok, default_source(side)}
     end
   end
 
-  def from_body(_body), do: :error
+  def from_body(_body, _side), do: :error
 
-  @doc "The starter script for `body`, or `:error` when there is none."
-  @spec from_json(binary() | nil) :: {:ok, String.t()} | :error
-  def from_json(body) when is_binary(body) do
+  @doc "The starter script for `body` on `side`, or `:error` when there is none."
+  @spec from_json(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
+  def from_json(body, side \\ :response)
+
+  def from_json(body, side) when is_binary(body) do
     case JsonPath.decode(body) do
       {:ok, json} when is_list(json) or is_struct(json, OrderedObject) ->
-        source = [json] |> merge() |> render()
+        source = [json] |> merge() |> render(side)
 
         if byte_size(source) <= Settings.max_source_bytes(), do: {:ok, source}, else: :error
 
@@ -190,7 +201,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
     end
   end
 
-  def from_json(_body), do: :error
+  def from_json(_body, _side), do: :error
 
   @doc """
   The XML starter for `body`, or `:error` when it is not XML
@@ -201,25 +212,28 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   an XML declaration). Over the size a step takes, it is the tree as it
   is: `local output = input`.
   """
-  @spec from_xml(binary() | nil) :: {:ok, String.t()} | :error
-  def from_xml(body) when is_binary(body) do
+  @spec from_xml(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
+  def from_xml(body, side \\ :response)
+
+  def from_xml(body, side) when is_binary(body) do
     case Xml.decode(body) do
       {:ok, root} ->
         options = if Regex.match?(@declaration, body), do: ", {declaration = true}", else: ""
-        source = render_xml(root, options)
+        source = render_xml(root, options, side)
 
         if byte_size(source) <= Settings.max_source_bytes(),
           do: {:ok, source},
-          else: {:ok, @xml_decode <> "\nlocal output = input\n" <> xml_return(options)}
+          else: {:ok, xml_decode(side) <> "\nlocal output = input\n" <> xml_return(options, side)}
 
       {:error, _reason} ->
         :error
     end
   end
 
-  def from_xml(_body), do: :error
+  def from_xml(_body, _side), do: :error
 
-  defp xml_return(options), do: "\nreturn xml.encode(output" <> options <> "), content_type\n"
+  defp xml_return(options, side),
+    do: "\nreturn xml.encode(output" <> options <> "), #{base(side)}.content_type\n"
 
   ## The XML shape
 
@@ -312,7 +326,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   ## The XML script
 
-  defp render_xml(root, options) do
+  defp render_xml(root, options, side) do
     {body, st} = xml_element(xml_name(root), xml_shape([root]), "input", 0, new_state())
 
     locals =
@@ -321,8 +335,8 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    @xml_decode <>
-      locals_block(locals) <> "local output = " <> body <> "\n" <> xml_return(options)
+    xml_decode(side) <>
+      locals_block(locals) <> "local output = " <> body <> "\n" <> xml_return(options, side)
   end
 
   # `xml.element(name, attrs, children)` for the element in the variable
@@ -481,7 +495,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   ## The script
 
-  defp render({:object, fields}) do
+  defp render({:object, fields}, side) do
     {body, st} = obj(fields, "input", 0, new_state())
 
     locals =
@@ -490,15 +504,15 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    @decode <> locals_block(locals) <> "local output = " <> body <> "\n" <> @return
+    decode(side) <> locals_block(locals) <> "local output = " <> body <> "\n" <> return(side)
   end
 
-  defp render({:map, fields}) do
+  defp render({:map, fields}, side) do
     {body, _st} = map_call(fields, "input", 0, new_state())
-    @decode <> "\nlocal output = " <> body <> "\n" <> @return
+    decode(side) <> "\nlocal output = " <> body <> "\n" <> return(side)
   end
 
-  defp render(:value), do: @default_source
+  defp render(:value, side), do: default_source(side)
 
   # The locals after the decode line, then a blank line before the encode.
   defp locals_block(""), do: "\n"

@@ -15,12 +15,13 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     * gets a `min_heap_size` scaled to the body (two words per byte, within
       a floor and half the maximum). A fresh process otherwise starts small
       and collects garbage again and again while the decoded JSON and the
-      Lua tables of a `json.decode(body)` grow; sized up front, decoding
+      Lua tables of a `json.decode(req.body)` grow; sized up front, decoding
       alone takes about 40% less time.
     * fetches or prepares the script's state (`Script.Cache`), runs it on
-      the body (`Script.Lua.run/4`, which never decodes it; a script that
-      calls `json.decode` does that inside the limits too), and sends back
-      the one string the script returned, with the content type it set.
+      the exchange it gets (`Script.Lua.run/3`, which never decodes a body;
+      a script that calls `json.decode` does that inside the limits too),
+      and sends back what the script returned, with the content type it
+      set.
 
   The VM checks `max_heap_size` only when the process collects garbage,
   and a string that Luerl doubles with `..` can grow in place, without a
@@ -33,8 +34,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   with it. What one library call can allocate at once is capped before it
   happens (`Script.Limits`, a quarter of the limit).
 
-  The body itself is in the call as the `body` string. It is the binary
-  the request process holds, shared rather than copied, and counts toward
+  A body is in the call as the `req.body` or `res.body` string; the limits
+  count the bodies the call gets together ("body bytes" below). Each is
+  the binary the request process holds, shared rather than copied, and
+  counts toward
   the limit through `include_shared_binaries`: one byte per byte against
   a limit of 128 bytes per byte (16 words), so it never stops a call on
   its own. The string cap is a quarter of the limit, at least 32 bytes
@@ -59,7 +62,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   @poll_ms 10
 
   @type result ::
-          {:ok, binary(), String.t() | nil}
+          {:ok, term(), String.t() | nil}
           | {:skip, :no_result}
           | {:error, {:lua | :result | :crash, String.t()}}
           | :timeout
@@ -75,17 +78,19 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     do: max(@max_heap_floor_words, body_bytes * @max_heap_words_per_byte)
 
   @doc """
-  Runs the script `source` (hashed `hash`) on `body`, whose `Content-Type`
-  is `content_type` (or nil), in a limited process. `limits` overrides
-  `:timeout_ms` and `:max_heap_words` (tests use small ones) and `:cache`
-  (the `Script.Cache` to use).
+  Runs the script `source` (hashed `hash`) within `env` (`Script.Lua.env/0`:
+  the request and response it reads, the variables, the kind of result),
+  in a limited process. `limits` overrides `:timeout_ms` and
+  `:max_heap_words` (tests use small ones) and `:cache` (the
+  `Script.Cache` to use).
   """
-  @spec run(String.t(), String.t(), binary(), String.t() | nil, keyword()) :: result()
-  def run(source, hash, body, content_type, limits \\ []) do
+  @spec run(String.t(), String.t(), Lua.env(), keyword()) :: result()
+  def run(source, hash, env, limits \\ []) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
+    body_bytes = body_bytes(env)
 
     max_heap =
-      Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(byte_size(body)) end)
+      Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(body_bytes) end)
 
     cache = Keyword.get(limits, :cache, Cache)
     max_bytes = max_heap * :erlang.system_info(:wordsize)
@@ -98,10 +103,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
         error_logger: false,
         include_shared_binaries: true
       },
-      min_heap_size: min_heap_words(byte_size(body), max_heap)
+      min_heap_size: min_heap_words(body_bytes, max_heap)
     ]
 
-    job = fn -> work(source, hash, {body, content_type}, cache, div(max_bytes, 4)) end
+    job = fn -> work(source, hash, env, cache, div(max_bytes, 4)) end
     caller = self()
     ref = make_ref()
     limits = %{timeout: timeout, max_bytes: max_bytes}
@@ -117,6 +122,16 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       {:DOWN, ^watchdog_monitor, :process, ^watchdog, reason} ->
         {:error, {:crash, "the script's watchdog stopped: #{inspect(reason, limit: 5)}"}}
     end
+  end
+
+  # The bytes of the bodies a call gets.
+  defp body_bytes(env) do
+    for message <- [Map.get(env, :req), Map.get(env, :res)],
+        is_map(message),
+        body = Map.get(message, :body),
+        is_binary(body),
+        reduce: 0,
+        do: (sum -> sum + byte_size(body))
   end
 
   @doc false
@@ -193,9 +208,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     end
   end
 
-  defp work(source, hash, {body, content_type}, cache, max_string_bytes) do
+  defp work(source, hash, env, cache, max_string_bytes) do
     case Cache.fetch(hash, source, cache) do
-      {:ok, prepared} -> Lua.run(prepared, body, content_type, max_string_bytes)
+      {:ok, prepared} -> Lua.run(prepared, env, max_string_bytes)
       {:error, message} -> {:error, {:lua, message}}
     end
   catch

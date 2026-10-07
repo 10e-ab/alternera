@@ -76,6 +76,35 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
   defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
 
+  # Transform steps with a source and a target (`Plugins.Location`): a
+  # request header into a variable, the variable into a response header,
+  # and a field of the mock's body into another response header.
+  defp exchange_steps(tenant) do
+    transform = fn direction, source, target ->
+      %{
+        "plugin" => "transform",
+        "settings" => %{"direction" => direction, "source" => source, "target" => target}
+      }
+    end
+
+    create_pipeline(tenant, %{
+      steps: [
+        transform.("request", %{"in" => "request_headers", "name" => "x-trace"}, %{
+          "in" => "vars",
+          "name" => "trace"
+        }),
+        transform.("response", %{"in" => "vars", "name" => "trace"}, %{
+          "in" => "response_headers",
+          "name" => "X-Trace-Echo"
+        }),
+        transform.("response", %{"in" => "response_body", "path" => "a"}, %{
+          "in" => "response_headers",
+          "name" => "X-A"
+        })
+      ]
+    })
+  end
+
   defp create_mock(tenant, attrs \\ %{}) do
     {:ok, mock} =
       Test
@@ -243,7 +272,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
     end)
   end
 
-  @shout ~s|return string.upper(body), "text/x-shout"|
+  @shout ~s|return string.upper(res.body), "text/x-shout"|
 
   describe "H1" do
     test "a Script's second value replaces the mock's content type", ctx do
@@ -285,6 +314,17 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       {%{"steps" => [step]}, success} = await_execution(ctx.tenant.id)
       assert %{"outcome" => "applied"} = step["response"]
       assert success
+    end
+
+    test "the response steps read the exchange and write the mock's head", ctx do
+      exchange_steps(ctx.tenant)
+      allow_transformations(ctx.tenant)
+      create_mock(ctx.tenant)
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority, "X-Trace: t-1\r\n")
+      assert head =~ ~r/\r\nx-trace-echo: t-1/i
+      assert head =~ ~r/\r\nx-a: 1/i
+      assert body == ~s({"a":1})
     end
 
     test "a body step rewrites the mock's body with a new Content-Length", ctx do
@@ -390,6 +430,17 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
       {%{"steps" => [step]}, true} = await_execution(ctx.tenant.id)
       assert %{"outcome" => "applied"} = step["response"]
+    end
+
+    test "the response steps read the exchange and write the mock's head", ctx do
+      exchange_steps(ctx.tenant)
+      allow_transformations(ctx.tenant)
+      create_mock(ctx.tenant)
+
+      {"200", headers, body} = h2_fetch(ctx, [{"x-trace", "t-1"}])
+      assert header(headers, "x-trace-echo") == "t-1"
+      assert header(headers, "x-a") == "1"
+      assert body == ~s({"a":1})
     end
 
     test "a body step rewrites the mock's body", ctx do

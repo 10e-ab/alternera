@@ -367,10 +367,53 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           request_end_stream?: true,
           owner_pid: self(),
           applied_pipelines: [pipeline],
-          spy_info: Keyword.get(opts, :spy_info)
+          spy_info: Keyword.get(opts, :spy_info),
+          exchange: Keyword.get(opts, :exchange)
         )
 
       {test_sock, handle.ref}
+    end
+
+    # The exchange the H1 forwarder hands over (`Pipelines.Runner.exchange/1`)
+    # reaches the response phases: a variable set on the request becomes a
+    # response header, and a body step's header write goes on the head.
+    test "the response steps read the exchange and write the head" do
+      tenant = transforming_tenant()
+
+      exchange = %{
+        Runner.exchange(%{headers: %{"host" => "h"}})
+        | vars: %{"trace" => "t-1"}
+      }
+
+      transform = fn source, target ->
+        %{
+          "plugin" => "transform",
+          "settings" => %{"direction" => "response", "source" => source, "target" => target}
+        }
+      end
+
+      steps = [
+        transform.(%{"in" => "vars", "name" => "trace"}, %{
+          "in" => "response_headers",
+          "name" => "X-Trace-Echo"
+        }),
+        transform.(%{"in" => "response_body"}, %{"in" => "response_headers", "name" => "X-Body"})
+      ]
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          steps: steps,
+          exchange: exchange
+        )
+
+      raw = recv_until(sock, "\r\n\r\nrewritten", 5_000)
+      [head, "rewritten"] = :binary.split(raw, "\r\n\r\n")
+
+      assert head =~ ~r/\r\nx-trace-echo: t-1\r\n/i
+      assert head =~ ~r/\r\nX-Body: h2-upstream-echoed:(\r\n|$)/
+
+      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{reason: :complete}}}, 5_000
+      :gen_tcp.close(sock)
     end
 
     test "the upstream body is rewritten and framed by its new length" do

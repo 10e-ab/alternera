@@ -495,11 +495,27 @@ documents one.
   existed, embedded in a module compiled then, are prepared per request
   until the tenant recompiles. A header value goes through
   `HttpUtils.resolve_variables/2` (`${client_ip}`, `${request_id}`,
-  `${timestamp}`, `${method}`, `${path}`), which returns a value without
-  `${` as it is. Transform exports `request_body/3` and
-  `response_body/3`, which run `Plugins.Transform.Body`
-  (<<body-transformations>>), and names its side's body phase only when
-  it has an action. `describe/1` reads `Rewrite (request): 1
+  `${timestamp}`, `${method}`, `${path}`, and `${var.<name>}`, the
+  exchange variable from the data's `:pipeline_vars`, a non-string value
+  as JSON text and an unset one as nothing), which returns a value
+  without `${` as it is. On the request the variables ride on the request
+  (<<the-exchange>>); on the response `Rewrite.response/3` passes the
+  view's variables to `Transform.Head.apply_response/3`, and
+  `exchange?/1` asks for the view only for a response step one of whose
+  values names `${var.`. Transform takes two more optional keys, `source`
+  and `target`, `Plugins.Location` objects that default to the
+  direction's whole body, and refuses one the direction may not read or
+  write (`Location.allowed/3`). With both defaults (`in_place?`) it is the
+  step it always was: `request_body/3` / `response_body/3` run
+  `Plugins.Transform.Body` on the body (<<body-transformations>>), the
+  step names its side's body phase only when it has an action, and
+  `exchange?/1` is false. Otherwise it reads the source from the view,
+  runs the actions on it (a non-string value as JSON text, decoded back
+  when it still is JSON) and returns the result as a write to the target;
+  it runs in its side's body phase when the source or the target is that
+  body, in its side's head phase (`request/3`, `response/3`) otherwise,
+  and `keeps_request_body?/1` is true for a response step whose source is
+  the request body. A source with nothing there is `{:skip, reason}`. `describe/1` reads `Rewrite (request): 1
   rewrite`, `Transform (response): 2 actions`. The ids
   `request_transform` and `response_transform` of the two direction-split
   plugins Rewrite and Transform replaced are not registered: a stored or
@@ -514,14 +530,15 @@ documents one.
   Transform plugin of the time (`transform`, settings `request` and
   `response`) into those two, one step per side.
 * *Map* (`map`, experimental, so installed only with
-  `:experimental_plugins` set) and *Script* (`script`), no feature, are
-  body plugins too: each takes a required `direction` and exports `request_body/3`
-  and `response_body/3`, and its `requirements/1` names its side's body
-  phase (a Script step without a source names none). Map maps a JSON body
-  with a declarative list of fields; Script runs a Lua chunk on any body,
-  JSON or not, as a string, and takes the string it returns, and the
-  `Content-Type` it returns as a second value. <<map-and-script>>
-  describes them.
+  `:experimental_plugins` set) and *Script* (`script`), no feature, each
+  take a required `direction`. Map is a body plugin: it exports
+  `request_body/3` and `response_body/3` and its `requirements/1` names
+  its side's body phase. Script exports the head phases too: its
+  `requirements/1` names its side's body phase when its text reads that
+  body or its `target` is it, the head phase otherwise, and nothing
+  without a source (<<script-plugin>>). Map maps a JSON body with a
+  declarative list of fields; Script runs a Lua chunk that reads the
+  exchange and writes one target. <<map-and-script>> describes them.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
@@ -689,6 +706,99 @@ describes what the client saw. The body phases are folded in the
 same way by `BodyRewrite.record_outcome/3`, under `request_body` and
 `response_body` (<<body-rewrite-outcomes>>).
 
+[[the-exchange]]
+==== The exchange
+
+A Transform or Script step can read and write other places of the
+exchange than the message its phase hands it, and a value set on the
+request can be read on the response. `Plugins.Location` names those
+places: a parsed location is `%{in: kind, name: n}` for `:query`,
+`:request_headers`, `:response_headers` and `:vars`, and `%{in: kind,
+path: segments | nil}` for `:request_body` and `:response_body` (nil is
+the whole body), stored as `{"in", "name" | "path"}` and checked by
+`Location.parse/1`: a header name must be a token (`H1Grammar.token?/1`),
+a variable name `[A-Za-z_][A-Za-z0-9_]{0,63}`, a name at most 256 bytes,
+and any other key is refused. `Location.allowed/3` bounds a location by
+the step's direction: a request step reads and writes the request's
+locations and `:vars`; a response step reads every location and writes
+the response's and `:vars`. `read/2` and `write/3` work on a view, `%{request, response,
+request_body, response_body, vars}`: a header reads case-insensitively
+with repeated values (a list, or several spellings) joined with `", "`,
+a query parameter likewise from `:query_string` (or the URL's query);
+a body path decodes the body (`JsonPath.decode/1`) and reads with
+`JsonPath.fetch/2`. A write keeps a header's existing spelling and value
+shape (a list on a `Proxy.Response` or where the value already is one),
+drops its other spellings, refuses `Content-Length` and
+`Transfer-Encoding` and a value with a control character but a tab; a
+query write replaces the parameter where it first stands, drops its
+repeats, appends a new one, and rewrites `:url` to match; a body path
+write goes through `JsonPath.put/3` (an empty body starts as an object);
+a variable write checks that the value encodes as JSON and that the
+exchange keeps at most 64 variables of at most 65,536 bytes each.
+
+A plugin opts in with `exchange?/1` (the default, from `use
+ReactiveProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
+`keeps_request_body?/1` when the plugin has one, on the prepared step as
+`exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
+a step with `exchange?: true` gets `:view` in its context, built per call.
+It returns what it writes as `writes: [{location, value}]` in its extras
+(`{:cont, message, extras}`, or a body phase's fourth element); the
+runner writes them in order after the phase's own result
+(`write_all/3`), each checked by `Location.allowed/3`, a `nil` value
+writing nothing, and a request body step's query write refused because
+the codecs do not rebuild the request line after the body phase. The
+first refusal or failed write fails the step and undoes its whole result,
+body and content type included. A step that wrote records the variables
+after it as `vars` on its outcome. A head phase may also return `{:skip,
+reason}`, recorded as `:skipped`.
+
+The exchange is carried as follows:
+
+* In the request phase the variables ride on the request as
+  `:pipeline_vars` (absent while there are none), so `run_request/2`,
+  `Pipelines.Evaluator` and the compiled cascade pass them from step to
+  step and pipeline to pipeline unchanged. `Pipelines.Engine` counts the
+  key among its bookkeeping fields, so a request whose only change is a
+  variable is `:unchanged`.
+* `Runner.exchange/1` turns the request after the request phase into
+  `%{vars, request, request_body: nil, response: nil}`. Each codec puts it
+  in its per-exchange `pipeline_meta` under `:exchange`, only when
+  `Runner.uses_exchange?/1` finds a step that uses it (nil otherwise, and
+  an empty exchange is used in its place): `H1PoolForwarder` on `parsed`,
+  `H2HolderCodec` in the pending meta until the stream opens upstream and
+  in the stream entry after, the H1→H2 bridge translator on its state
+  (handed over by the H1 forwarder at start), and `MockResponseSteps` in
+  the meta it is given.
+* `Runner.run_body/5` and `Runner.run_response/3` take and return it, and
+  `BodyRewrite.rewrite/7` and `ResponsePipelineTransforms.apply_recorded/3`
+  pass it through for the codecs; the four-, two- and six-argument
+  versions run with an empty exchange and drop it. After the request
+  body phase the exchange holds the request body when a step of the
+  pipelines keeps it (`Runner.keep_request_body?/1`), and
+  `BodyRewrite.pipelines_for/2` then holds the request body for such a
+  pipeline even without a request body step. After the response head
+  phase it holds the response head; `apply_recorded/3` sets it even
+  without a response step when a step uses the exchange.
+* A header a body step writes changes the exchange's copy of that head.
+  `Streaming.ExchangeHeads.changes/2` compares the copy before and after
+  the phase and `apply/3` puts the written headers on the codec's list:
+  the first header of the name takes the value and keeps its spelling,
+  its repeats go, a new one is appended under the step's spelling, in
+  lower case on HTTP/2 (`lowercase_names: true`). The request side
+  rebuilds the held head (`H1PoolForwarder.put_request_head_changes/2`,
+  the H2 request headers before the stream opens) and keeps the original
+  request; the response side changes the head it sends and the recorded
+  headers (`Recording.put_response_header_changes/2`) and keeps the
+  original response.
+
+`Pipelines.StepVars` treats a variable like a header of its name:
+`Pipelines.Engine.build_execution_record/4` redacts the `vars` of every
+step entry and phase entry with the tenant's header redaction
+(`redact_summary/2`), and `PipelineExecutionComponents.step_outcomes/1`
+shows the variables after a step's last phase that wrote them, masked by
+the tenant's header masking (`shown/3`, under `vars_scope`) or as the
+preview already masked them (`Preview.mask/2`).
+
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
@@ -821,21 +931,27 @@ transformation names changes.
 The body phases are plugin phases like the others, so the codecs do not
 know about transformations: they hold a body when
 `BodyRewrite.pipelines_for/2` finds an applied pipeline with a step whose
-`requirements/1` names that side's body phase (`Runner.needs_phase?/2`).
+`requirements/1` names that side's body phase (`Runner.needs_phase?/2`),
+or, for the request, a step that reads the request body in a response
+phase (`Runner.keep_request_body?/1`, <<the-exchange>>).
 Rewriting a body means holding it, which a streaming proxy otherwise never
 does, so nothing happens unless the tenant's
 `body_transformations_enabled` is on (default `false`). With it off the
 body phase is skipped and the body streams. With it on, the codec holds
 the body up to `body_inspect_max_bytes` (default 1 MiB), and
-`Streaming.BodyRewrite.rewrite/6` decodes its `Content-Encoding`
+`Streaming.BodyRewrite.rewrite/7` decodes its `Content-Encoding`
 (identity, gzip, x-gzip, deflate, br, zstd), runs the body phase through
-`Runner.run_body/4`, pipeline then step order, with the `Content-Type`
-value the codec read from the same head, and encodes the result
-again with the same coding (brotli at quality 5). The codec sends it with
-a new `Content-Length` in place of the original framing. `rewrite/6`
-returns the content type a step set as the fifth element of its
-`{:ok, …}` (nil when none did; a step that set only the type comes back
-`{:ok, …}` with the entity as it came), and each codec writes it into the
+`Runner.run_body/5`, pipeline then step order, with the `Content-Type`
+value the codec read from the same head and the exchange the codec holds,
+and encodes the result again with the same coding (brotli at quality 5).
+The codec sends it with a new `Content-Length` in place of the original
+framing. `rewrite/7` returns the content type a step set as the fifth
+element of its `{:ok, …}` (nil when none did; a step that set only the
+type comes back `{:ok, …}` with the entity as it came) and the exchange
+after the steps as the sixth (`{:unchanged, outcomes, exchange}` when the
+body stayed, which may still carry a header write or a variable;
+`rewrite/6`, with an empty exchange, drops it), and each codec writes the
+content type into the
 head before that head is sent, with `BodyRewrite.put_content_type/2`:
 the first `Content-Type` keeps its place and its name's case, a further
 one goes, and one is appended, `content-type` in an all-lower-case list
@@ -1103,11 +1219,34 @@ and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
 [[script-plugin]]
 ==== Script
 
-A Script step is `{"direction", "language": "lua", "source"}`; the
-source is at most 64 KiB. `Plugins.Script.Settings.init/1` parses it
-with `:luerl_comp.string/2` and refuses a syntax error with its line,
-and returns `%{direction, source, hash}`, the hash being the source's
-SHA-256: plain data, no Luerl state. The engine is Luerl, Lua 5.3 in pure
+A Script step is `{"direction", "language": "lua", "source",
+"target"}`; the source is at most 64 KiB and `target` a
+`Plugins.Location`, the direction's whole body when absent, refused when
+the direction may not write it. `Plugins.Script.Settings.init/1` parses
+the source with `:luerl_comp.string/2` and refuses a syntax error with
+its line, and returns `%{direction, source, hash, target, reads}`, the
+hash being the source's SHA-256 and `reads` `Script.Reads.analyse/1` of
+the source: plain data, no Luerl state.
+
+`Script.Reads.analyse/1` scans and parses the source
+(`:luerl_scan.string/1`, `:luerl_parse.chunk/1`) and walks the tree. A
+`.` node whose prefix is the name `req` or `res` and whose first field
+is a name or a literal string key records that field (`req.body`,
+`res.headers`); field names further along a chain are not variables;
+the name `vars` records `vars`. Any other use of `req` or `res` (a
+`local r = req`, `req[k]`, `req` as an argument or a result, a `req`
+the script declares) and any use of `_G`, `_ENV`, `rawget`, `rawset`,
+`rawequal`, `load`, `loadstring`, `dofile`, `require`, `getfenv`,
+`setfenv` or `debug` makes the result `unknown: true`, as does a source
+that does not parse. `requirements/1` names the side's body phase when
+`Reads.reads_body?/2` says the script reads its own side's body (an
+`unknown` result reads every body) or the target is that body, and the
+side's head phase otherwise; `keeps_request_body?/1` is true for a
+response step that reads `req.body`; `exchange?/1` is false only for a
+step whose target is its whole body and whose known reads are its own
+side's `body` and `content_type`. A step prepared before `reads` and
+`target` existed (embedded by an older compile) is read as `unknown`
+writing its whole body. The engine is Luerl, Lua 5.3 in pure
 Erlang, chosen over the Lua NIFs so that a script cannot take the VM
 down; Luerl's own sources compile with deprecation warnings, which do not
 fail the build because `--warnings-as-errors` applies to the project,
@@ -1179,11 +1318,12 @@ writes; `xml.encode` checks its result against the cap like
 `:luerl_heap.raw_get_table_key/3`, lazily, so `find` stops at the first
 match and both return the tables themselves.
 
-`Script.Sandbox.run/5` runs each call in a process of its own, spawned
+`Script.Sandbox.run/4` runs each call in a process of its own, spawned
 with:
 
 * `max_heap_size` `%{size: limit, kill: true, error_logger: false,
-  include_shared_binaries: true}`. The limit is 16 words per body byte,
+  include_shared_binaries: true}`. The limit is 16 words per byte of the
+  bodies the call gets (`req.body` and `res.body` together),
   at least 16 Mi words (128 MiB on a 64-bit VM); a 1.8 MB body of 1,700
   objects of 30 fields, mapped by a script, peaks between 15 and 16 Mi
   words. `include_shared_binaries` is what makes the limit count Lua
@@ -1213,25 +1353,43 @@ largest result from the arguments first and raises a Lua error above a
 cap of a quarter of the limit, counting a function or table `gsub`
 replacement as it is produced; `json.encode` counts string bytes against
 the same cap, and the string the script returns is checked against it. Both limits are
-module attributes, not tenant settings. The body is in the call too, as
-the `body` string: the binary the request process holds, shared, not
+module attributes, not tenant settings. A body is in the call too, as
+the `req.body` or `res.body` string: the binary the request process holds, shared, not
 copied, and counted by `include_shared_binaries` once, one byte per
 byte against a limit of 128 bytes per byte. The cap is at least 32 bytes
 per body byte, so no body the codec holds is over it, and no input is
 exempted.
 
-A script is string in, string out. The call process sets two globals
-(`Script.Lua.run/4`): `body`, the body as it is (a Luerl string is an
-Erlang binary, so any bytes pass), and `content_type`, the context's
-`:content_type` or nil. The plugin never decodes the body: a script that
-wants JSON calls `json.decode(body)` and returns `json.encode(…)`. The
-call fetches or prepares the state, calls the chunk, and sends back the
-string it returned, after the cap check, with its second value: a string
-is the new content type, nil or none is no change, anything else is
-`{:error, {:result, …}}`, and so is a content type with a nil body.
-`Plugins.Script.run/4` turns what comes back into the phase result:
+The call process sets three globals (`Script.Lua.run/3`, from the
+`Script.Lua.env/0` `Plugins.Script` builds): `req` and `res` (nil on a
+request step), each an object table of `headers` (`Location.headers/1`:
+lower-case names, repeats joined), `body` (a Luerl string is an Erlang
+binary, so any bytes pass; nil when the body is not held), `content_type`
+and, for `req`, `query` (`Location.query/1`), a key left out when its
+value is nil so `if req.body then` reads true only with a body; and
+`vars`, the exchange's variables through `to_lua/3`. The step's own
+side's body is the one its phase hands over, with the context's
+`:content_type`; the other side comes from the view, a response step
+seeing the request as forwarded and the request body when it was kept.
+Without a view (a step that reads only its own body) only its own side is
+set. The plugin never decodes a body: a script that wants JSON calls
+`json.decode(req.body)` and returns `json.encode(…)`. The env's `mode` is
+`:string` for a body, a header or a query target and `:value` for a
+variable (a body target is always the whole body:
+`Script.Settings.init/1` refuses a path). The call fetches or prepares the state, calls
+the chunk, and sends back what it returned: in `:string` mode a string,
+after the cap check, with its second value (a string is the new content
+type, nil or none no change, anything else `{:error, {:result, …}}`, and
+so is a content type with a nil value); in `:value` mode the value read
+back with `from_lua/4` (a function or userdata is `{:error, {:result,
+…}}`), with its second value checked the same way. `Plugins.Script.run/4` turns what comes
+back into the phase result: for a whole-body target
 `{:ok, body, %{time_us: n}}`, or with a content type
 `{:ok, body, %{time_us: n, content_type: value}, %{content_type: value}}`;
+for any other target the phase's message unchanged with
+`%{writes: [{target, value}]}` (a body phase returns the body as it came;
+a head phase, `run(nil, …)`, returns `{:cont, message, extras}`) and
+a content type ignored;
 `{:skip, :no_result}` (the chunk returned nothing or nil),
 `{:skip, :timeout}`, `{:skip, :memory_limit}` (killed, or a result over
 the cap) and `{:skip, "error: line N: …"}` (a Lua error), each limit and
@@ -1246,10 +1404,12 @@ and a Map little more than decoding and encoding the JSON; most of a
 Script's time is moving the data into Lua and back, which is why Map
 exists as a separate, code-free plugin.
 
-`Plugins.Script.Starter.from_body/1` writes the starter script the editor
-offers. For a JSON object or array it is `from_json/1`'s: a chunk that
-decodes the body into `local input = json.decode(body)`, rebuilds it into
-`local output` and returns `json.encode(output), content_type`, so a
+`Plugins.Script.Starter.from_body/2` writes the starter script the editor
+offers for a side, reading `req` on the request and `res` on the
+response (`:response` by default; below, a response step's). For a JSON
+object or array it is `from_json/2`'s: a chunk that decodes the body into
+`local input = json.decode(res.body)`, rebuilds it into `local output`
+and returns `json.encode(output), res.content_type`, so a
 sample body comes back
 unchanged, built from its shape alone (key names, never values). An
 object is `obj(...)` with its keys in
@@ -1259,13 +1419,14 @@ into a `local … = parent.key or {}` at the top of its scope, so a body
 without it gives nulls instead of a Lua error; an array of objects is
 `map(list or {}, function(item) … end)` over the union of its elements'
 keys, first seen first; anything else is read as it is, and a body with
-no object to spell out is `return body`. `body`, `input`, `output`,
-`payload`, `content_type` and the helpers' names (`xml` included) are
-reserved, so no generated local takes them. `from_json/1` answers
-`:error` for a body that is not a JSON object or array, or a script over
-the 64 KiB source limit; `from_body/1` then tries `from_xml/1`. A body
+no object to spell out is `return res.body`. `req`, `res`, `vars`,
+`body`, `input`, `output`, `payload`, `content_type` and the helpers'
+names (`xml` included) are reserved, so no generated local takes them.
+`from_json/2` answers `:error` for a body that is not a JSON object or
+array, or a script over the 64 KiB source limit; `from_body/2` then
+tries `from_xml/2`. A body
 `Script.Xml.decode/1` parses gets a chunk that rebuilds its structure.
-`from_xml/1` first works out a shape for the root and, recursively, for
+`from_xml/2` first works out a shape for the root and, recursively, for
 the children of each name across all the elements one expression will
 spell: the union of their attribute names, first seen first, and a kind,
 `:empty`, `:text` (text, no child elements), `{:elements, groups}` (only
@@ -1290,8 +1451,20 @@ tree without the whitespace-only text of the elements it spells out
 `Script.run/4`. A script over 64 KiB becomes `local output = input`,
 and a body that is not XML falls through to the next rule. Everything
 else that is not empty gets
-`return body`, the pass-through, and only an empty body is `:error`. `return body` is also `default_source/0`, the source of a step
-added without a sample: it leaves every byte as it was.
+`return res.body`, the pass-through, and only an empty body is `:error`.
+The pass-through is also `default_source/1`, the source of a step added
+without a sample: it leaves every byte as it was.
+
+Scripts written when the globals were `body` and `content_type` are
+bound to their side by migration `20261007120000`: every stored script,
+in `pipelines.steps` and in `pipelines_versions.changes -> 'steps'`, that
+names either as a bare name (a regular expression, not a parse) and
+does not already start with it gets the first line
+`local body, content_type = req.body, req.content_type` (`res.` on a
+response step); compiled versions are deleted with their status rows and
+proxy-user pins to one cleared. An export of format 1 gets the same line
+on import (`ExportImport.Format.migrate/2`, now called by the importer;
+the format is 2).
 
 The sample is the step's input: `Pipelines.Preview.step_input/4` runs
 the body phase of the steps before the Script step on the preview
@@ -1382,10 +1555,16 @@ without sending or recording anything:
 * the request phase (`Runner.run_request/2`) whether or not the pipeline
   matches, its directives and outcomes, and the URL rebuilt from the
   changed host, port, path, scheme and query;
-* the response phase (`Runner.run_response/2`) on the recorded status and
+* then the later phases in traffic order, the request body, the response
+  head, the response body, sharing one exchange (`Runner.exchange/1`) as
+  the codecs do (<<the-exchange>>): a variable set on the request reaches
+  the response, a header a body step writes is the head's after view,
+  and a response step that reads the request body gets the request body
+  as the request body steps left it (or as recorded);
+* the response phase (`Runner.run_response/3`) on the recorded status and
   the exchange's `original_response` headers when a response step changed
   them, otherwise its recorded headers, when the exchange has a response;
-* each body phase a step asks for (`Runner.run_body/4`) on the recorded
+* each body phase a step asks for (`Runner.run_body/5`) on the recorded
   body, with the `Content-Type` of the side's head after the head phase
   as the steps' `:content_type`, under `body_transformations_enabled` and
   `body_inspect_max_bytes` as the codecs apply them. A content type a body

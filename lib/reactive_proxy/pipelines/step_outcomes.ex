@@ -54,7 +54,13 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
 
   defp entry(outcome) do
     base = %{outcome: outcome.outcome, summary: outcome.summary}
-    if outcome.error, do: Map.put(base, :error, outcome.error), else: base
+    base = if outcome.error, do: Map.put(base, :error, outcome.error), else: base
+
+    # The variables after a step that wrote (`Pipelines.Runner`).
+    case outcome do
+      %{vars: vars} -> Map.put(base, :vars, vars)
+      _outcome -> base
+    end
   end
 
   # `transform-1 (transform, response)` (step id, plugin id, phase), or

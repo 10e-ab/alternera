@@ -98,7 +98,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
   end
 
   @renamed """
-  local input = json.decode(body)
+  local input = json.decode(req.body)
   local buyer = input.buyer or {}
 
   local output = obj(
@@ -108,7 +108,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     )
   )
 
-  return json.encode(output), content_type
+  return json.encode(output), req.content_type
   """
 
   test "the starter follows the body as the earlier steps on its side leave it", ctx do
@@ -142,8 +142,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => "response"})
 
     assert source(view, 1) ==
-             "local input = json.decode(body)\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
-               "\nreturn json.encode(output), content_type\n"
+             "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
+               "\nreturn json.encode(output), res.content_type\n"
   end
 
   test "a disabled earlier step does not change the starter", ctx do
@@ -178,7 +178,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     view = add_script(ctx.conn, pipeline(ctx.tenant, exchange, []))
 
     starter = """
-    local input = xml.decode(body)
+    local input = xml.decode(req.body)
     local item = xml.find(input, "item")
     local total = xml.find(input, "total")
 
@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
       total and xml.element("total", nil, { xml.text(total) })
     })
 
-    return xml.encode(output), content_type
+    return xml.encode(output), req.content_type
     """
 
     assert source(view, 0) == starter

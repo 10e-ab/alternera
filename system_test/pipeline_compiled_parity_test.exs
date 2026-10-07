@@ -516,6 +516,97 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
              "compiled:    #{inspect(c_steps)}"
   end
 
+  # 042: sources, targets and variables. A request header becomes a
+  # variable, a Script joins the query and the variable into a request
+  # header, a response body field becomes a response header, and a
+  # Rewrite reads the variable on the response.
+  test "11. sources, targets and variables across both phases", %{
+    tenant: tenant,
+    api_key: api_key
+  } do
+    original = SystemTestHelper.get_system_test_tenant().body_transformations_enabled
+
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(tenant.id, %{body_transformations_enabled: true})
+
+    on_exit(fn ->
+      case SystemTestHelper.update_tenant_via_api(tenant.id, %{
+             body_transformations_enabled: original
+           }) do
+        {:ok, _} ->
+          :ok
+
+        {:error, e} ->
+          Logger.error("Failed to restore body_transformations_enabled: #{inspect(e)}")
+      end
+    end)
+
+    Process.sleep(200)
+
+    ids =
+      create_pipelines!(tenant.id, api_key, [
+        pipeline("sources and targets", "/parity-locations", [
+          %{
+            "plugin" => "transform",
+            "settings" => %{
+              "direction" => "request",
+              "source" => %{"in" => "request_headers", "name" => "x-parity-user"},
+              "target" => %{"in" => "vars", "name" => "user"}
+            }
+          },
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "request",
+              "language" => "lua",
+              "source" => "return req.query.q .. ':' .. vars.user",
+              "target" => %{"in" => "request_headers", "name" => "X-Parity-Joined"}
+            }
+          },
+          %{
+            "plugin" => "transform",
+            "settings" => %{
+              "direction" => "response",
+              "source" => %{"in" => "response_body", "path" => "id"},
+              "target" => %{"in" => "response_headers", "name" => "X-Parity-Id"}
+            }
+          },
+          rewrite("response", [
+            %{"type" => "headers", "set" => %{"X-Parity-User" => "${var.user}"}}
+          ])
+        ])
+      ])
+
+    responder = fn conn ->
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(200, ~s({"id":"r-9"}))
+    end
+
+    request = fn ->
+      [
+        to: TestServer.url("/parity-locations?q=1"),
+        headers: [{"x-parity-user", "ann"}]
+      ]
+    end
+
+    {interpreted, compiled} =
+      run_both(tenant.id, request, fn -> [upstream("/parity-locations", responder)] end)
+
+    assert_parity(interpreted, compiled)
+
+    [up] = interpreted.upstream
+    assert header(up, "x-parity-joined") == "1:ann"
+
+    client = interpreted.client
+    assert client.status == 200
+    assert client.body == ~s({"id":"r-9"})
+    assert header(client, "x-parity-id") == "r-9"
+    assert header(client, "x-parity-user") == "ann"
+
+    assert_recorded(interpreted, compiled, ids)
+  end
+
   # ── runner ─────────────────────────────────────────────────────────────
 
   # Runs the request once interpreted, then compiles + activates and runs it

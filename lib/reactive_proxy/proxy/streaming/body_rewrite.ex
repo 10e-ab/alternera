@@ -49,13 +49,19 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           | {:skipped, String.t()}
 
   @doc """
-  The applied pipelines that have a step asking for this side's body. `[]`
-  means the body need not be held for them.
+  The applied pipelines that have a step asking for this side's body, or,
+  for the request, a step that reads the request body in a response phase
+  (`Runner.keep_request_body?/1`). `[]` means the body need not be held
+  for them.
   """
   @spec pipelines_for([map()], side()) :: [map()]
   def pipelines_for(pipelines, side) when is_list(pipelines) do
     phase = phase(side)
-    Enum.filter(pipelines, &Runner.needs_phase?([&1], phase))
+
+    Enum.filter(pipelines, fn pipeline ->
+      Runner.needs_phase?([pipeline], phase) or
+        (side == :request and Runner.keep_request_body?([pipeline]))
+    end)
   end
 
   def pipelines_for(_pipelines, _side), do: []
@@ -83,33 +89,77 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           | {:skip, String.t()}
   def rewrite(entity, content_encoding, cap, pipelines, side, content_type \\ nil)
       when is_binary(entity) do
+    case rewrite(
+           entity,
+           content_encoding,
+           cap,
+           pipelines,
+           side,
+           content_type,
+           Runner.exchange(nil)
+         ) do
+      {:ok, encoded, decoded, outcomes, new_type, _exchange} ->
+        {:ok, encoded, decoded, outcomes, new_type}
+
+      {:unchanged, outcomes, _exchange} ->
+        {:unchanged, outcomes}
+
+      {:skip, reason} ->
+        {:skip, reason}
+    end
+  end
+
+  @doc """
+  `rewrite/6` within the exchange (`Pipelines.Runner.exchange/1`) the codec
+  holds for the request: the steps see it and may write its variables and
+  the head of this side's message. Every result but `{:skip, reason}`
+  carries the exchange after the steps (`{:unchanged, outcomes, exchange}`
+  keeps what they wrote besides the body, unless the body went over the
+  cap, which undoes the steps). The codec applies a changed head
+  (`exchange.request` / `exchange.response`) to the message it forwards.
+  """
+  @spec rewrite(
+          binary(),
+          String.t() | nil,
+          pos_integer(),
+          [map()],
+          side(),
+          String.t() | nil,
+          Runner.exchange()
+        ) ::
+          {:ok, binary(), binary(), step_outcomes(), String.t() | nil, Runner.exchange()}
+          | {:unchanged, step_outcomes(), Runner.exchange()}
+          | {:skip, String.t()}
+  def rewrite(entity, content_encoding, cap, pipelines, side, content_type, exchange)
+      when is_binary(entity) do
     coding = Compression.normalize_encoding(content_encoding)
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, cap) do
-      case Runner.run_body(pipelines, phase(side), decoded, content_type) do
-        {^decoded, outcomes, ^content_type} ->
-          {:unchanged, outcomes}
+      case Runner.run_body(pipelines, phase(side), decoded, content_type, exchange) do
+        {^decoded, outcomes, ^content_type, new_exchange} ->
+          {:unchanged, outcomes, new_exchange}
 
         # The cap bounds what is held, so it bounds the result too: a
         # replace or an append can make the body larger than the one read.
         # The original goes on, so every change the steps made is undone.
-        {new_body, outcomes, _new_type} when byte_size(new_body) > cap ->
+        {new_body, outcomes, _new_type, _new_exchange} when byte_size(new_body) > cap ->
           Logger.info(
             "Body transformation skipped (#{side}): the rewritten body is " <>
               "#{byte_size(new_body)} bytes, over the #{cap}-byte cap"
           )
 
-          {:unchanged, over_cap(outcomes)}
+          {:unchanged, over_cap(outcomes), exchange}
 
         # Only the content type changed: the entity goes as it came.
-        {^decoded, outcomes, new_type} ->
-          {:ok, entity, decoded, outcomes, new_type}
+        {^decoded, outcomes, new_type, new_exchange} ->
+          {:ok, entity, decoded, outcomes, new_type, new_exchange}
 
-        {new_body, outcomes, new_type} ->
+        {new_body, outcomes, new_type, new_exchange} ->
           case encode(new_body, coding) do
             {:ok, encoded} ->
-              {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type)}
+              {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type),
+               new_exchange}
 
             {:skip, reason} ->
               {:skip, reason}

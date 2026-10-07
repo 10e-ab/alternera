@@ -65,13 +65,21 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   @doc """
   Applies prepared rewrites (`prepare/1`) to the response: a
   `ReactiveProxy.Proxy.Response` struct, whose header values are lists, or
-  a plain map.
+  a plain map. `vars` are the exchange's variables, for `${var.<name>}` in
+  a value (`HttpUtils.resolve_variables/2`).
   """
-  @spec apply_response(map(), [prepared()]) :: map()
-  def apply_response(%Response{} = response, prepared) do
+  @spec apply_response(map(), [prepared()], map()) :: map()
+  def apply_response(response, prepared, vars \\ %{})
+
+  def apply_response(%Response{} = response, prepared, vars) do
     transformed =
       apply_transformations(
-        %{headers: response.headers, status: response.status, body: response.body},
+        %{
+          headers: response.headers,
+          status: response.status,
+          body: response.body,
+          pipeline_vars: vars
+        },
         prepared,
         :response_struct
       )
@@ -79,8 +87,15 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     %{response | headers: transformed.headers}
   end
 
-  def apply_response(response, prepared),
+  def apply_response(response, prepared, vars) when map_size(vars) == 0,
     do: apply_transformations(response, prepared, :response)
+
+  def apply_response(response, prepared, vars) do
+    response
+    |> Map.put(:pipeline_vars, vars)
+    |> apply_transformations(prepared, :response)
+    |> Map.delete(:pipeline_vars)
+  end
 
   # Private Functions
 

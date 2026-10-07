@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -620,6 +621,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               <.step_outcomes
                 id={"steps-#{@execution.id}-list"}
                 steps={@steps}
+                vars_scope={Map.get(@execution, :tenant_id)}
               />
               <div :if={execution_body(@execution)} class="pt-2">
                 <.body_transformation
@@ -800,7 +802,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         No steps recorded.
       </p>
       <div class="divide-y divide-gray-200 dark:divide-gray-700">
-        <.step_outcomes id={"steps-#{@execution.id}-list"} steps={@steps} />
+        <.step_outcomes
+          id={"steps-#{@execution.id}-list"}
+          steps={@steps}
+          vars_scope={Map.get(@execution, :tenant_id)}
+        />
         <div :if={execution_body(@execution)} class="pt-2">
           <.body_transformation
             execution={@execution}
@@ -1137,7 +1143,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   `Pipelines.StepOutcomes`). Entries of the stored step its plugin could
   not use (`skipped_entries`, `ReactiveProxy.Plugin.load/1`) are listed
   under it with their reasons: the step's badge says how its other entries
-  went, so a skipped one is otherwise invisible.
+  went, so a skipped one is otherwise invisible. A step that wrote the
+  exchange's variables shows them as they stood after its last phase
+  (`vars` on its entries, `Pipelines.StepVars`): masked under
+  `vars_scope` when one is given (the tenant id, as the executions views
+  mask everything), or as they come when the caller masked them already
+  (the editor's preview, `Pipelines.Preview.mask/2`).
 
   `steps` are the `summary.steps` entries of a pipeline execution, or a
   tester's step outcomes. Keys and the outcome are atoms on a live record and
@@ -1151,6 +1162,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: %{},
     doc:
       "step id => description, from the pipeline's steps: an execution does not record descriptions"
+
+  attr :vars_scope, :any,
+    default: nil,
+    doc: "the masking scope for the variables, or nil when they come masked"
 
   def step_outcomes(assigns) do
     assigns =
@@ -1182,7 +1197,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             error: detail(step, :error),
             skipped: List.wrap(detail(step, :skipped_entries)),
             response: response,
-            bodies: bodies
+            bodies: bodies,
+            vars: shown_vars(step, assigns.vars_scope)
           }
         end)
       )
@@ -1234,6 +1250,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <div :for={{key, value} <- Enum.sort_by(row.summary, &to_string(elem(&1, 0)))}>
             {render_step_summary(to_string(key), value)}
           </div>
+        </div>
+        <div
+          :if={row.vars != []}
+          id={"#{@id}-#{row.position}-vars"}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">Variables</span>
+          <span
+            :for={{name, value} <- row.vars}
+            data-var={name}
+            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
+          >
+            {name} = {value}
+          </span>
         </div>
         <div
           :if={row.response}
@@ -1313,6 +1343,29 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     |> Enum.sort_by(fn {outcome, _count} ->
       {Enum.find_index(@outcome_order, &(&1 == outcome)) || length(@outcome_order), outcome}
     end)
+  end
+
+  # The variables after the step's last phase that wrote them, sorted by
+  # name, as text: masked under `scope` when one is given.
+  defp shown_vars(step, scope) do
+    vars =
+      [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&detail(&1, :vars))
+      |> Enum.filter(&is_map/1)
+      |> List.last()
+
+    case vars do
+      nil ->
+        []
+
+      vars when scope == nil ->
+        vars |> StepVars.shown(nil, :unmasked) |> Enum.sort()
+
+      vars ->
+        tenant_id = if is_binary(scope), do: scope
+        vars |> StepVars.shown(tenant_id, scope) |> Enum.sort()
+    end
   end
 
   # What a plugin recorded, without empty entries: a body step that skipped

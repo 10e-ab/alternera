@@ -1,0 +1,182 @@
+defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
+  @moduledoc """
+  A Transform step's source and target (`Plugins.Location`): both default
+  to its direction's whole body, so a step without them is the step it
+  always was; with them it reads one value, runs its actions on it and
+  writes the result, in the head phase when it names no body of its
+  direction and in the body phase when it does.
+  """
+  use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Transform
+
+  defp step(settings), do: %{"plugin" => "transform", "settings" => settings}
+
+  defp pipeline(settings_list) do
+    %{id: "p", name: "t", tenant_id: nil, steps: Runner.prepare(Enum.map(settings_list, &step/1))}
+  end
+
+  @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
+
+  describe "init/1" do
+    test "source and target default to the direction's whole body" do
+      {:ok, opts} = Transform.init(%{"direction" => "response", "actions" => []})
+      assert opts.source == %{in: :response_body, path: nil}
+      assert opts.target == opts.source
+      refute Transform.exchange?(opts)
+    end
+
+    test "the direction bounds them" do
+      assert {:error, ["Transform: a request step cannot read the response body" <> _]} =
+               Transform.init(%{
+                 "direction" => "request",
+                 "source" => %{"in" => "response_body"}
+               })
+
+      assert {:error, ["Transform: a response step cannot write the request header X-A" <> _]} =
+               Transform.init(%{
+                 "direction" => "response",
+                 "target" => %{"in" => "request_headers", "name" => "X-A"}
+               })
+
+      assert {:error, ["Transform: the query parameters cannot be written at once: name one"]} =
+               Transform.init(%{"direction" => "request", "target" => %{"in" => "query"}})
+    end
+
+    test "a response step reading the request body keeps it" do
+      {:ok, opts} =
+        Transform.init(%{
+          "direction" => "response",
+          "source" => %{"in" => "request_body", "path" => "id"},
+          "target" => %{"in" => "response_headers", "name" => "X-Id"}
+        })
+
+      assert Transform.keeps_request_body?(opts)
+      assert Transform.requirements(opts) == [:response]
+    end
+  end
+
+  test "all the query parameters into a body field, as an object" do
+    p =
+      pipeline([
+        %{
+          "direction" => "request",
+          "source" => %{"in" => "query"},
+          "target" => %{"in" => "request_body", "path" => "params"}
+        }
+      ])
+
+    {body, _, _, _} =
+      Runner.run_body([p], :request_body, "{}", nil, Runner.exchange(@request))
+
+    assert body == ~s({"params":{"page":"2"}})
+  end
+
+  test "a header into a body field: the body phase, no actions copies" do
+    p =
+      pipeline([
+        %{
+          "direction" => "request",
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "request_body", "path" => "user.id"}
+        }
+      ])
+
+    {body, [[outcome]], _type, _exchange} =
+      Runner.run_body(
+        [p],
+        :request_body,
+        ~s({"a":1}),
+        "application/json",
+        Runner.exchange(@request)
+      )
+
+    assert body == ~s({"a":1,"user":{"id":"42"}})
+    assert outcome.outcome == :applied
+    assert outcome.summary.source == "request header X-User-Id"
+    assert outcome.summary.target == "request body at user.id"
+  end
+
+  test "a header into a variable, in the head phase, through actions" do
+    p =
+      pipeline([
+        %{
+          "direction" => "request",
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "vars", "name" => "user"},
+          "actions" => [%{"action" => "prepend", "value" => "u-"}]
+        }
+      ])
+
+    assert {%{pipeline_vars: %{"user" => "u-42"}}, _directives, [%{outcome: :applied}]} =
+             Runner.run_request(p, @request)
+  end
+
+  test "a JSON value goes through the actions as JSON and comes back as JSON" do
+    p =
+      pipeline([
+        %{
+          "direction" => "response",
+          "source" => %{"in" => "response_body", "path" => "user"},
+          "target" => %{"in" => "vars", "name" => "user"},
+          "actions" => [%{"action" => "json_remove", "field" => "password"}]
+        }
+      ])
+
+    {_body, _outcomes, _type, exchange} =
+      Runner.run_body(
+        [p],
+        :response_body,
+        ~s({"user":{"name":"ann","password":"x"}}),
+        nil,
+        Runner.exchange(@request)
+      )
+
+    assert %Jason.OrderedObject{values: [{"name", "ann"}]} = exchange.vars["user"]
+  end
+
+  test "a source that is not there skips the step and says so" do
+    p =
+      pipeline([
+        %{
+          "direction" => "request",
+          "source" => %{"in" => "request_headers", "name" => "X-Missing"},
+          "target" => %{"in" => "vars", "name" => "m"}
+        }
+      ])
+
+    assert {request, _, [%{outcome: :skipped, summary: %{reason: reason}}]} =
+             Runner.run_request(p, @request)
+
+    assert reason == "the request header X-Missing is not there"
+    refute Map.has_key?(request, :pipeline_vars)
+  end
+
+  test "a step without source or target changes its body as it always has" do
+    p =
+      pipeline([
+        %{"direction" => "request", "actions" => [%{"action" => "append", "value" => "!"}]}
+      ])
+
+    assert {"x!", [[%{outcome: :applied}]], nil} = Runner.run_body([p], :request_body, "x")
+  end
+
+  test "writing a body by path into a body that is not JSON fails the step" do
+    p =
+      pipeline([
+        %{
+          "direction" => "request",
+          "source" => %{"in" => "query", "name" => "page"},
+          "target" => %{"in" => "request_body", "path" => "page"}
+        }
+      ])
+
+    capture_log(fn ->
+      assert {"plain", [[%{outcome: :failed}]], nil, _} =
+               Runner.run_body([p], :request_body, "plain", nil, Runner.exchange(@request))
+    end)
+  end
+end

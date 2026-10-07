@@ -297,30 +297,30 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
     @order ~s(<order id="7"><item sku="a">2</item><item sku="b">3</item><total>5</total></order>)
 
     test "xml.decode gives the tree, json.encode shows its shape" do
-      assert result("return json.encode(xml.decode(body))", "<a x=\"1\">t<b/></a>") ==
+      assert result("return json.encode(xml.decode(res.body))", "<a x=\"1\">t<b/></a>") ==
                ~s({"name":"a","attrs":{"x":"1"},"children":["t",{"name":"b","attrs":{},"children":[]}]})
     end
 
     test "xml.decode of a non-XML body is a Lua error without the body" do
-      message = error("return xml.encode(xml.decode(body))", "<a><secret></a>")
+      message = error("return xml.encode(xml.decode(res.body))", "<a><secret></a>")
       assert message == "line 1: xml.decode: not well-formed XML (line 1)"
 
-      assert error("return xml.decode(body)", "<!DOCTYPE a><a/>") =~
+      assert error("return xml.decode(res.body)", "<!DOCTYPE a><a/>") =~
                "xml.decode: a DOCTYPE is not allowed"
 
       assert error("return xml.decode(1)", "x") =~ "xml.decode: expects a string"
     end
 
     test "decode then encode gives the body back" do
-      assert result("return xml.encode(xml.decode(body))", @order) == @order
+      assert result("return xml.encode(xml.decode(res.body))", @order) == @order
 
-      assert result("return xml.encode(xml.decode(body), {declaration = true})", "<a/>") ==
+      assert result("return xml.encode(xml.decode(res.body), {declaration = true})", "<a/>") ==
                ~s(<?xml version="1.0" encoding="UTF-8"?>\n<a/>)
     end
 
     test "find, findall, text and attr" do
       source = """
-      local input = xml.decode(body)
+      local input = xml.decode(res.body)
       local first = xml.find(input, "item")
       local skus = map(xml.findall(input, "item"), function(item) return xml.attr(item, "sku") end)
       return json.encode(obj(
@@ -345,7 +345,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
       body = "<r><a><b><c>1</c></b></a><a><x><c>2</c></x></a></r>"
 
       source = """
-      local input = xml.decode(body)
+      local input = xml.decode(res.body)
       return json.encode(arr(
         xml.text(xml.find(input, "a/b/c")),
         #xml.findall(input, "a/*/c"),
@@ -354,12 +354,12 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
       """
 
       assert result(source, body) == ~s(["1",2,"2"])
-      assert error(~s{return xml.find(xml.decode(body), "a//b")}, body) =~ "empty step"
+      assert error(~s{return xml.find(xml.decode(res.body), "a//b")}, body) =~ "empty step"
     end
 
     test "edit an attribute, add an element, drop one" do
       source = """
-      local input = xml.decode(body)
+      local input = xml.decode(res.body)
       input.attrs.id = "8"
       input.attrs.status = "paid"
       local total = xml.find(input, "total")
@@ -394,7 +394,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
 
     test "xml.element children: nil and empty strings left out, a map spliced in" do
       source = """
-      local input = xml.decode(body)
+      local input = xml.decode(res.body)
       return xml.encode(xml.element("out", nil, {
         nil,
         "",
@@ -409,7 +409,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
     end
 
     test "xml.totable to JSON keeps document order" do
-      source = ~s{return json.encode(xml.totable(xml.decode(body))), "application/json"}
+      source = ~s{return json.encode(xml.totable(xml.decode(res.body))), "application/json"}
 
       assert {:ok, out, _summary, %{content_type: "application/json"}} = run(source, @order)
 
@@ -417,7 +417,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
                ~s({"order":{"@id":"7","item":[{"@sku":"a","#text":"2"},{"@sku":"b","#text":"3"}],"total":"5"}})
 
       assert result(
-               ~s|return json.encode(xml.totable(xml.decode(body), {arrays = {"b"}}))|,
+               ~s|return json.encode(xml.totable(xml.decode(res.body), {arrays = {"b"}}))|,
                "<a><b>1</b></a>"
              ) == ~s({"a":{"b":["1"]}})
     end
@@ -426,7 +426,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
       body = "<a>" <> String.duplicate("x", 13_000) <> "</a>"
 
       source = """
-      local node = xml.decode(body)
+      local node = xml.decode(res.body)
       for i = 1, 8 do node = xml.element("w", nil, { node, node }) end
       return xml.encode(node)
       """
