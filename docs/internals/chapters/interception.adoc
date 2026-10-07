@@ -1561,6 +1561,11 @@ A spy whose assertions reference the response body cannot be:
 `recv_spy_buffered_body/6` holds the head back, buffers the decoded body
 to the tenant's cap, evaluates against the real bytes, and then emits the
 response re-framed as chunked so an over-cap tail still streams.
+`H1Connection` hands the forwarder the upstream's header list with names
+lower-cased, so a head the H1 forwarder rebuilds (this one, a rewritten
+body's, or one a response step changed) takes each name the upstream sent
+back from its raw head (`restore_response_header_case/2`); the client gets
+the upstream's casing on every H1 path, as the verbatim head gives it.
 Decompression goes through the same `InspectionBuffer` the request side
 uses (<<streaming-path>>), and a body that cannot be decoded (unknown
 coding, corrupt stream, over cap) evaluates against an empty body rather
