@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Plugins.Map do
 
   use ReactiveProxy.Plugin,
     id: "map",
+    directional: true,
     name: "Map",
     description:
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",

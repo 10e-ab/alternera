@@ -71,10 +71,14 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
   `apply_recorded/2` within the exchange (`Pipelines.Runner.exchange/1`)
   the codec holds for the request: the steps see it and may set its
   variables. Returns the exchange too, with the variables after the phase
-  and, when a step of the pipelines uses the exchange
-  (`Runner.uses_exchange?/1`), the response head after it (its headers as
-  the steps saw them, first value wins, names in lower case), for the
-  response body phase.
+  and the response head after it (its headers as the steps saw them,
+  first value wins, names in lower case), for the response body phase.
+
+  When a step answered (a Respond step) or failed under the `fail` policy
+  and On error did not answer, the exchange comes back with a `stop`
+  (`Pipelines.Runner.stop/1`): the codec serves the answer in place of the
+  upstream's response, or fails closed (`Streaming.LocalAnswer`). The
+  headers returned are then the ones the steps left before stopping.
   """
   @spec apply_recorded(h1_headers(), [map()], Runner.exchange()) ::
           {h1_headers(), %{optional(term()) => [map()]}, Runner.exchange()}
@@ -119,7 +123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
 
     {transformed, outcomes, exchange} =
       try do
-        {transformed, per_pipeline, exchange} =
+        %{message: transformed, outcomes: per_pipeline, exchange: exchange} =
           Runner.run_response(applied_pipelines, response_map, exchange)
 
         outcomes =

@@ -1,0 +1,215 @@
+defmodule ReactiveProxy.Pipelines.ChoiceTest do
+  @moduledoc """
+  A `choice` runs the first branch whose conditions hold, or `otherwise`,
+  or nothing. The branch is decided when the choice is first reached and
+  recorded in the exchange (`decisions`), so the body phase of the same
+  section follows the head phase's branch.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.Runner
+
+  @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
+
+  defp pipeline(sections) do
+    Map.merge(%{id: "p", name: "p", tenant_id: "t"}, Runner.prepare(sections))
+  end
+
+  defp set(name, value),
+    do: %{
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{name => value}}]}
+    }
+
+  defp set_var(name, value),
+    do: %{
+      "plugin" => "transform",
+      "settings" => %{
+        "source" => %{"in" => "request_headers", "name" => value},
+        "target" => %{"in" => "vars", "name" => name}
+      }
+    }
+
+  defp append(text),
+    do: %{
+      "plugin" => "transform",
+      "settings" => %{"actions" => [%{"action" => "append", "value" => text}]}
+    }
+
+  defp header_is(name, value),
+    do: %{"type" => "header", "name" => name, "operator" => "equals", "value" => value}
+
+  defp choice(branches, otherwise \\ nil) do
+    %{
+      "id" => "choice-1",
+      "type" => "choice",
+      "branches" =>
+        Enum.map(branches, fn {cond, steps} -> %{"when" => cond, "steps" => steps} end)
+    }
+    |> then(fn node -> if otherwise, do: Map.put(node, "otherwise", otherwise), else: node end)
+  end
+
+  defp with_header(name, value), do: %{@request | headers: %{name => value}}
+
+  test "only the first branch that holds runs" do
+    p =
+      pipeline(%{
+        on_request: [
+          choice(
+            [
+              {[header_is("X-Type", "priority")], [set("X-Branch", "priority")]},
+              {[header_is("X-Type", "priority")], [set("X-Branch", "second")]}
+            ],
+            [set("X-Branch", "otherwise")]
+          )
+        ]
+      })
+
+    result = Runner.run_request(p, with_header("X-Type", "priority"))
+    assert result.message.headers["X-Branch"] == "priority"
+
+    assert [
+             %{id: "choice-1", type: :choice, outcome: :branched, branch: 0},
+             %{path: "on_request/0/branch:0/0", outcome: :applied}
+           ] = result.outcomes
+  end
+
+  test "otherwise runs when no branch holds" do
+    p =
+      pipeline(%{
+        on_request: [
+          choice([{[header_is("X-Type", "priority")], [set("X-Branch", "priority")]}], [
+            set("X-Branch", "otherwise")
+          ])
+        ]
+      })
+
+    result = Runner.run_request(p, @request)
+    assert result.message.headers["X-Branch"] == "otherwise"
+    assert [%{branch: "otherwise"}, %{path: "on_request/0/otherwise/0"}] = result.outcomes
+  end
+
+  test "no branch and no otherwise: nothing runs and the steps after the choice do" do
+    p =
+      pipeline(%{
+        on_request: [
+          choice([{[header_is("X-Type", "priority")], [set("X-Branch", "priority")]}]),
+          set("X-After", "1")
+        ]
+      })
+
+    result = Runner.run_request(p, @request)
+    refute Map.has_key?(result.message.headers, "X-Branch")
+    assert result.message.headers["X-After"] == "1"
+    assert [%{outcome: :branched, branch: nil}, %{outcome: :applied}] = result.outcomes
+  end
+
+  test "a branch on a variable an earlier step set" do
+    var_is = %{"type" => "var", "name" => "kind", "operator" => "equals", "value" => "gold"}
+
+    p =
+      pipeline(%{
+        on_request: [
+          set_var("kind", "X-Kind"),
+          choice([{[var_is], [set("X-Branch", "gold")]}], [set("X-Branch", "other")])
+        ]
+      })
+
+    assert Runner.run_request(p, with_header("X-Kind", "gold")).message.headers["X-Branch"] ==
+             "gold"
+
+    assert Runner.run_request(p, with_header("X-Kind", "lead")).message.headers["X-Branch"] ==
+             "other"
+  end
+
+  test "the head phase's decision is followed in the body phase" do
+    p =
+      pipeline(%{
+        on_request: [
+          choice([
+            {[header_is("X-Type", "a")], [set("X-Branch", "a"), append("A")]},
+            {[], [append("B")]}
+          ])
+        ]
+      })
+
+    result = Runner.run_request(p, with_header("X-Type", "a"))
+    assert result.message.headers["X-Branch"] == "a"
+
+    # The codec builds the exchange from the request; then the header changes
+    # nothing: the recorded decision stands.
+    exchange = Runner.exchange(%{result.message | headers: %{"X-Type" => "b"}})
+    body = Runner.run_body([p], :request_body, "x", nil, exchange)
+    assert body.body == "xA"
+  end
+
+  test "a choice reached first in the body phase decides there" do
+    p =
+      pipeline(%{
+        on_request: [choice([{[header_is("X-Type", "a")], [append("A")]}], [append("O")])]
+      })
+
+    exchange = Runner.exchange(with_header("X-Type", "a"))
+    assert Runner.run_body([p], :request_body, "x", nil, exchange).body == "xA"
+  end
+
+  test "a disabled choice skips everything in it" do
+    node = choice([{[], [set("X-Branch", "a")]}]) |> Map.put("enabled", false)
+    result = Runner.run_request(pipeline(%{on_request: [node, set("X-After", "1")]}), @request)
+
+    refute Map.has_key?(result.message.headers, "X-Branch")
+    assert [%{type: :choice, outcome: :disabled}, %{outcome: :applied}] = result.outcomes
+  end
+
+  test "containers nest" do
+    inner =
+      choice([{[header_is("X-Type", "a")], [set("X-Inner", "a")]}]) |> Map.put("id", "inner")
+
+    outer = choice([{[], [inner]}]) |> Map.put("id", "outer")
+
+    result = Runner.run_request(pipeline(%{on_request: [outer]}), with_header("X-Type", "a"))
+    assert result.message.headers["X-Inner"] == "a"
+
+    assert Enum.map(result.outcomes, & &1.path) == [
+             "on_request/0",
+             "on_request/0/branch:0/0",
+             "on_request/0/branch:0/0/branch:0/0"
+           ]
+  end
+
+  test "a response_status branch in On response" do
+    five = %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
+    p = pipeline(%{on_response: [choice([{[five], [set("X-Error", "yes")]}])]})
+
+    assert Runner.run_response([p], %{status: 503, headers: %{}}).message.headers["X-Error"] ==
+             "yes"
+
+    refute Map.has_key?(
+             Runner.run_response([p], %{status: 200, headers: %{}}).message.headers,
+             "X-Error"
+           )
+  end
+
+  test "response_status operators" do
+    p = fn op, value ->
+      pipeline(%{
+        on_response: [
+          choice([
+            {[%{"type" => "response_status", "operator" => op, "value" => value}],
+             [set("X", "y")]}
+          ])
+        ]
+      })
+    end
+
+    holds? = fn pipeline, status ->
+      Runner.run_response([pipeline], %{status: status, headers: %{}}).message.headers["X"] == "y"
+    end
+
+    assert holds?.(p.("equals", "404"), 404)
+    refute holds?.(p.("equals", "404"), 405)
+    assert holds?.(p.("in_list", "400, 404"), 404)
+    assert holds?.(p.("range", "500-599"), 502)
+    refute holds?.(p.("range", "500-599"), 499)
+  end
+end

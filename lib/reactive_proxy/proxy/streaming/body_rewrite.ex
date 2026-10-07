@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @moduledoc """
   Rewrites a held request or response body by running the body phase of
-  the applied pipelines' steps (`Pipelines.Runner.run_body/4`).
+  the applied pipelines' steps (`Pipelines.Runner.run_body/5`).
 
   The codec hands over the entity body: the bytes between the head and the
   end of the message with any chunked framing removed, still in its
@@ -117,6 +117,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   keeps what they wrote besides the body, unless the body went over the
   cap, which undoes the steps). The codec applies a changed head
   (`exchange.request` / `exchange.response`) to the message it forwards.
+  When a step answered or failed, the result is `{:unchanged, outcomes,
+  exchange}` with the exchange's `stop` set (`Runner.stop/1`): the codec
+  serves the answer or fails closed instead of forwarding.
   """
   @spec rewrite(
           binary(),
@@ -136,7 +139,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, cap) do
-      case Runner.run_body(pipelines, phase(side), decoded, content_type, exchange) do
+      result = Runner.run_body(pipelines, phase(side), decoded, content_type, exchange)
+
+      case {result.body, result.outcomes, result.content_type, result.exchange} do
+        # A step answered or failed: the codec acts on the exchange's stop
+        # (`Runner.stop/1`); the body goes nowhere as the steps left it.
+        {_body, outcomes, _type, new_exchange} when result.status != :cont ->
+          {:unchanged, outcomes, new_exchange}
+
         {^decoded, outcomes, ^content_type, new_exchange} ->
           {:unchanged, outcomes, new_exchange}
 

@@ -25,18 +25,28 @@ defmodule ReactiveProxy.Pipelines.StepVars do
 
   def redact_summary(summary, _tenant_id), do: summary
 
+  # A call step's entry holds the called pipeline's entries (`calls`), and a
+  # later phase's entry may too: their variables are redacted alike.
   defp redact_entry(%{} = entry, tenant_id) do
-    entry = redact_vars(entry, tenant_id)
+    entry = entry |> redact_vars(tenant_id) |> redact_calls(tenant_id)
 
     Enum.reduce(@phases, entry, fn phase, acc ->
       case Map.get(acc, phase) do
-        %{} = phase_entry -> Map.put(acc, phase, redact_vars(phase_entry, tenant_id))
-        _ -> acc
+        %{} = phase_entry ->
+          Map.put(acc, phase, phase_entry |> redact_vars(tenant_id) |> redact_calls(tenant_id))
+
+        _ ->
+          acc
       end
     end)
   end
 
   defp redact_entry(entry, _tenant_id), do: entry
+
+  defp redact_calls(%{calls: calls} = entry, tenant_id) when is_list(calls),
+    do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id))}
+
+  defp redact_calls(entry, _tenant_id), do: entry
 
   defp redact_vars(%{vars: %{} = vars} = entry, tenant_id),
     do: %{entry | vars: DataRedactor.redact_headers(vars, tenant_id)}

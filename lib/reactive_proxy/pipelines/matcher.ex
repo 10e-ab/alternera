@@ -186,6 +186,159 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
+  @node_condition_types ~w(var response_status error)
+
+  @doc """
+  The condition types a `choice` branch or a `try` catch may use besides
+  the pipeline match's own vocabulary: `var` (an exchange variable),
+  `response_status` and `error` (the error a catch or On error handles).
+  """
+  @spec node_condition_types() :: [String.t()]
+  def node_condition_types, do: @node_condition_types
+
+  @doc """
+  Whether every condition of a `choice` branch or a `try` catch holds
+  (`Pipelines.Runner`). `subject` holds what they read: `:request`,
+  `:response` (nil before the response), `:vars` and `:error` (nil outside
+  a catch or On error). An empty list holds.
+
+  The pipeline match's types read the request as `matches?/2` does; a body
+  condition never holds here (they are refused at save: a branch is
+  decided on the head). The node types:
+
+    * `var` — `name`, `operator` (`equals`, `not_equals`, `exists`,
+      `contains`, `regex`), `value`. A variable that is not text is
+      compared as its JSON;
+    * `response_status` — `operator` (`equals`, `in_list`, `class` like
+      `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
+      response;
+    * `error` — `name` (`type`, `message`, `step_id`, `status`,
+      `attempt`), `operator` and `value` as for `var`; never holds outside
+      a catch or On error.
+
+  `negate` inverts any of them.
+  """
+  @spec node_matches?([map()] | nil, map()) :: boolean()
+  def node_matches?(nil, _subject), do: true
+
+  def node_matches?(conditions, subject) when is_list(conditions) do
+    request = Map.put(Map.get(subject, :request) || %{}, :body_match, :unavailable)
+    Enum.all?(conditions, &node_condition_holds?(&1, request, subject))
+  end
+
+  defp node_condition_holds?(%{"type" => type} = condition, _request, subject)
+       when type in @node_condition_types do
+    result = evaluate_node_condition(condition, subject)
+    if negated?(condition), do: not result, else: result
+  end
+
+  defp node_condition_holds?(condition, request, _subject),
+    do: condition_holds?(condition, request)
+
+  defp evaluate_node_condition(%{"type" => "var"} = condition, subject) do
+    vars = Map.get(subject, :vars) || %{}
+    compare_value(condition, Map.fetch(vars, Map.get(condition, "name")))
+  end
+
+  defp evaluate_node_condition(%{"type" => "error"} = condition, subject) do
+    case Map.get(subject, :error) do
+      nil ->
+        false
+
+      error ->
+        value = error |> Map.from_struct() |> Map.get(error_field(Map.get(condition, "name")))
+        compare_value(condition, if(is_nil(value), do: :error, else: {:ok, value}))
+    end
+  end
+
+  defp evaluate_node_condition(%{"type" => "response_status"} = condition, subject) do
+    case response_status(Map.get(subject, :response)) do
+      status when is_integer(status) ->
+        status_holds?(
+          Map.get(condition, "operator", "equals"),
+          status,
+          Map.get(condition, "value")
+        )
+
+      _none ->
+        false
+    end
+  end
+
+  @error_fields %{
+    "type" => :type,
+    "message" => :message,
+    "step_id" => :step_id,
+    "status" => :status,
+    "attempt" => :attempt
+  }
+
+  defp error_field(name), do: Map.get(@error_fields, name, :type)
+
+  defp response_status(%{status: status}) when is_integer(status), do: status
+  defp response_status(%{status_code: status}) when is_integer(status), do: status
+  defp response_status(_response), do: nil
+
+  # `found` is `{:ok, value}` or `:error` (absent).
+  defp compare_value(condition, found) do
+    expected = Map.get(condition, "value")
+
+    case {Map.get(condition, "operator", "equals"), found} do
+      {"exists", found} -> match?({:ok, _}, found)
+      {"not_equals", :error} -> true
+      {_operator, :error} -> false
+      {"equals", {:ok, value}} -> value_text(value) == value_text(expected)
+      {"not_equals", {:ok, value}} -> value_text(value) != value_text(expected)
+      {"contains", {:ok, value}} -> String.contains?(value_text(value), value_text(expected))
+      {"regex", {:ok, value}} -> regex_holds?(value_text(value), expected)
+      {_other, _found} -> false
+    end
+  end
+
+  defp regex_holds?(text, pattern) when is_binary(pattern), do: RegexCache.match?(pattern, text)
+
+  defp regex_holds?(_text, _pattern), do: false
+
+  defp value_text(nil), do: ""
+  defp value_text(value) when is_binary(value), do: value
+  defp value_text(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  defp value_text(value) when is_atom(value), do: Atom.to_string(value)
+
+  defp value_text(value) do
+    case Jason.encode(value) do
+      {:ok, text} -> text
+      {:error, _reason} -> inspect(value)
+    end
+  end
+
+  defp status_holds?("equals", status, value),
+    do: to_string(status) == value_text(value) |> String.trim()
+
+  defp status_holds?("in_list", status, value) when is_list(value),
+    do: Enum.any?(value, &(value_text(&1) |> String.trim() == to_string(status)))
+
+  defp status_holds?("in_list", status, value),
+    do: status_holds?("in_list", status, value |> value_text() |> String.split(",", trim: true))
+
+  defp status_holds?("class", status, value) do
+    case value |> value_text() |> String.trim() |> String.downcase() do
+      <<digit, "xx">> when digit in ?1..?5 -> div(status, 100) == digit - ?0
+      _other -> false
+    end
+  end
+
+  defp status_holds?("range", status, value) do
+    with [low, high] <- value |> value_text() |> String.split("-", parts: 2),
+         {low, ""} <- low |> String.trim() |> Integer.parse(),
+         {high, ""} <- high |> String.trim() |> Integer.parse() do
+      status >= low and status <= high
+    else
+      _ -> false
+    end
+  end
+
+  defp status_holds?(_operator, _status, _value), do: false
+
   @doc """
   Whether a condition object carries `negate: true`.
 

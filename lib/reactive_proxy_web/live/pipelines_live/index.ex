@@ -28,7 +28,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     :continue,
     :labels,
     :conditions,
-    :steps,
+    :on_request,
+    :on_response,
+    :on_error,
+    :deadline_ms,
     :source_exchange_id,
     :linked_exchange_snapshot_at,
     :inserted_at,
@@ -2427,18 +2430,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
       <.pipeline_detail_box label="Match Conditions" lines={condition_lines(@pipeline)} />
       <p
-        :if={(@pipeline.steps || []) == []}
+        :if={section_nodes(@pipeline) == []}
         class="text-sm text-gray-600 dark:text-gray-300"
       >
         No steps.
       </p>
       <.pipeline_detail_box
-        :for={{step, index} <- Enum.with_index(@pipeline.steps || [])}
-        id={"pipeline-#{@pipeline.id}-step-#{index}"}
-        label={"Step #{index + 1}: #{step_label(step)}#{if Step.enabled?(step), do: "", else: " (disabled)"}"}
-        description={Step.description(step)}
-        lines={step_lines(step)}
-        muted={not Step.enabled?(step)}
+        :for={{node, path} <- section_nodes(@pipeline)}
+        id={"pipeline-#{@pipeline.id}-step-#{dom_path(path)}"}
+        label={"#{section_title(path)} · #{node_label(node)}#{if Step.enabled?(node), do: "", else: " (disabled)"}"}
+        description={Step.description(node)}
+        lines={node_lines(node)}
+        muted={not Step.enabled?(node)}
       />
 
       <div class="text-xs text-gray-600 dark:text-gray-300">
@@ -3882,7 +3885,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   def pipeline_steps_badges(assigns) do
     steps =
-      Enum.map(assigns.pipeline.steps || [], fn step ->
+      Enum.map(all_steps(assigns.pipeline), fn step ->
         settings = step_settings(step)
 
         case {Step.enabled?(step), Plugins.fetch(step_plugin_id(step))} do
@@ -3935,6 +3938,64 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       </.reactive_badge>
     </div>
     """
+  end
+
+  # Every plugin step of the pipeline's sections, depth first.
+  defp all_steps(pipeline) do
+    ReactiveProxy.Pipelines.Sections.keys()
+    |> Enum.flat_map(&ReactiveProxy.Pipelines.Sections.get(pipeline, &1))
+    |> ReactiveProxy.Pipelines.Node.steps_in()
+  end
+
+  # Every node of every section with its path, depth first.
+  defp section_nodes(pipeline) do
+    Enum.flat_map(ReactiveProxy.Pipelines.Sections.keys(), fn section ->
+      pipeline
+      |> ReactiveProxy.Pipelines.Sections.get(section)
+      |> ReactiveProxy.Pipelines.Node.flatten(section)
+      |> Enum.filter(fn {node, _path} -> is_map(node) end)
+    end)
+  end
+
+  defp dom_path(path), do: String.replace(path, ~r/[^a-z0-9_-]+/i, "-")
+
+  defp section_title("on_request" <> _rest), do: "On request"
+  defp section_title("on_response" <> _rest), do: "On response"
+  defp section_title(_path), do: "On error"
+
+  defp node_label(node) do
+    case ReactiveProxy.Pipelines.Node.type(node) do
+      :step -> step_label(node)
+      :choice -> "#{ReactiveProxy.Pipelines.Node.id(node)}: choice"
+      :try -> "#{ReactiveProxy.Pipelines.Node.id(node)}: try"
+    end
+  end
+
+  defp node_lines(node) do
+    case ReactiveProxy.Pipelines.Node.type(node) do
+      :step ->
+        step_lines(node) ++ policy_lines(node)
+
+      :choice ->
+        branches = Map.get(node, "branches") || []
+        ["#{length(branches)} branch(es)#{if Map.get(node, "otherwise"), do: " and otherwise", else: ""}"]
+
+      :try ->
+        catches = Map.get(node, "catches") || []
+
+        Enum.map(catches, fn handler ->
+          errors = Map.get(handler, "errors") || ["any error"]
+          "catch #{Enum.join(errors, ", ")} → #{Map.get(handler, "then", "continue")}"
+        end)
+    end
+  end
+
+  defp policy_lines(step) do
+    [
+      if(Map.get(step, "on_error") == "continue", do: "On error: continue"),
+      if(is_integer(Map.get(step, "timeout_ms")), do: "Timeout: #{step["timeout_ms"]} ms")
+    ]
+    |> Enum.reject(&is_nil/1)
   end
 
   # A badge's title: what the step does, why it is not applied, then the

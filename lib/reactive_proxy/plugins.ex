@@ -29,7 +29,10 @@ defmodule ReactiveProxy.Plugins do
     ReactiveProxy.Plugins.Rewrite,
     ReactiveProxy.Plugins.Transform,
     ReactiveProxy.Plugins.Script,
-    ReactiveProxy.Plugins.Configuration
+    ReactiveProxy.Plugins.Configuration,
+    ReactiveProxy.Plugins.Respond,
+    ReactiveProxy.Plugins.Fail,
+    ReactiveProxy.Plugins.Call
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;

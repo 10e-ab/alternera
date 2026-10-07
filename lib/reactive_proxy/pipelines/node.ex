@@ -215,6 +215,69 @@ defmodule ReactiveProxy.Pipelines.Node do
 
   defp map_children(node, _path, _fun), do: node
 
+  @doc """
+  Rebuilds a tree depth first, threading an accumulator: `fun.(node, acc)`
+  gets each node before what it holds and returns `{node, acc}`; the
+  returned node's lists are then rebuilt the same way. The order is the
+  walk order of `flatten/3`.
+  """
+  @spec map_reduce_tree([t()], acc, (t(), acc -> {t(), acc})) :: {[t()], acc} when acc: term()
+  def map_reduce_tree(nodes, acc, fun) when is_list(nodes) do
+    Enum.map_reduce(nodes, acc, fn node, acc ->
+      {node, acc} = fun.(node, acc)
+      map_reduce_children(node, acc, fun)
+    end)
+  end
+
+  def map_reduce_tree(other, acc, _fun), do: {other, acc}
+
+  defp map_reduce_children(node, acc, fun) when is_map(node) do
+    case type(node) do
+      :step ->
+        {node, acc}
+
+      :choice ->
+        {node, acc} =
+          reduce_key(node, :branches, acc, fn branches, acc ->
+            Enum.map_reduce(branches, acc, fn branch, acc ->
+              reduce_key(branch, :steps, acc, &map_reduce_tree(&1, &2, fun))
+            end)
+          end)
+
+        reduce_key(node, :otherwise, acc, &map_reduce_tree(&1, &2, fun))
+
+      :try ->
+        {node, acc} = reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun))
+
+        reduce_key(node, :catches, acc, fn catches, acc ->
+          Enum.map_reduce(catches, acc, fn handler, acc ->
+            reduce_key(handler, :steps, acc, &map_reduce_tree(&1, &2, fun))
+          end)
+        end)
+    end
+  end
+
+  defp map_reduce_children(node, acc, _fun), do: {node, acc}
+
+  defp reduce_key(map, key, acc, fun) when is_map(map) do
+    string_key = Atom.to_string(key)
+
+    cond do
+      is_list(Map.get(map, string_key)) ->
+        {list, acc} = fun.(Map.fetch!(map, string_key), acc)
+        {Map.put(map, string_key, list), acc}
+
+      is_list(Map.get(map, key)) ->
+        {list, acc} = fun.(Map.fetch!(map, key), acc)
+        {Map.put(map, key, list), acc}
+
+      true ->
+        {map, acc}
+    end
+  end
+
+  defp reduce_key(other, _key, acc, _fun), do: {other, acc}
+
   # A key of a stored (string) or prepared (atom) node.
   defp get(map, key) when is_map(map), do: Map.get(map, Atom.to_string(key), Map.get(map, key))
   defp get(_other, _key), do: nil

@@ -517,7 +517,12 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           {:ok, tracked_request, []}
 
         {transformed_request, pipeline_maps} when is_list(pipeline_maps) ->
-          applied_pipelines = Enum.map(pipeline_maps, &normalize_compiled_pipeline/1)
+          {transformed_request, applied_pipelines} =
+            Runner.finish_cascade(
+              transformed_request,
+              Enum.map(pipeline_maps, &normalize_compiled_pipeline/1)
+            )
+
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
           log_evaluation_detailed(:compiled, tenant_id, start_time, length(pipeline_maps), %{
@@ -596,24 +601,22 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp merged_directives(applied_pipelines),
     do: applied_pipelines |> Enum.map(&Map.get(&1, :directives, %{})) |> Runner.merge_directives()
 
-  # Pipelines from the engine's cache arrive with prepared steps; a list
+  # Pipelines from the engine's cache arrive with prepared sections; a list
   # read here, or handed in by a caller, holds them as stored.
   defp prepare_pipelines(pipelines, tenant_id) do
     Enum.map(pipelines, fn pipeline ->
-      pipeline = Map.put_new(pipeline, :tenant_id, tenant_id)
-      Map.update(pipeline, :steps, [], &prepared_steps(&1, pipeline))
+      pipeline = pipeline |> plain_map() |> Map.put_new(:tenant_id, tenant_id)
+
+      Runner.prepare_pipeline(pipeline, %{
+        tenant_id: pipeline.tenant_id,
+        pipeline_id: Map.get(pipeline, :id),
+        pipeline_name: Map.get(pipeline, :name)
+      })
     end)
   end
 
-  defp prepared_steps([%{module: _} | _] = prepared, _pipeline), do: prepared
-
-  defp prepared_steps(steps, pipeline) do
-    Runner.prepare(steps, %{
-      tenant_id: pipeline.tenant_id,
-      pipeline_id: Map.get(pipeline, :id),
-      pipeline_name: Map.get(pipeline, :name)
-    })
-  end
+  defp plain_map(%{__struct__: _} = struct), do: Map.from_struct(struct)
+  defp plain_map(map), do: map
 
   # Apply pipelines with cascade support and timing information
   defp apply_pipelines_with_cascade_timed(request, pipelines) do
@@ -631,24 +634,22 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         match_duration = System.monotonic_time(:microsecond) - match_start
 
         if matches do
-          # Run the pipeline's steps (and measure them)
+          # Run the pipeline's On request section (and measure it)
           transform_start = System.monotonic_time(:microsecond)
-          {transformed, directives, outcomes} = Runner.run_request(pipeline, acc_request)
+          {transformed, applied, continue?} = Runner.cascade_step(pipeline, acc_request)
           transform_duration = System.monotonic_time(:microsecond) - transform_start
 
-          applied = Map.merge(pipeline, %{directives: directives, step_outcomes: outcomes})
           # Newest first; reversed once when the cascade ends.
           applied_pipelines = [applied | acc_pipelines]
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
 
-          # Check if we should continue or stop
-          if pipeline.continue == false do
-            # Stop processing - this is a terminal pipeline
-            {:halt, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
-          else
-            # Continue to next pipeline with transformed request
+          # A terminal pipeline, or one whose steps answered or failed, ends
+          # the cascade; a `continue` pipeline hands the changed request on.
+          if continue? do
             {:cont, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
+          else
+            {:halt, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
           end
         else
           # Pipeline doesn't match, continue to next
@@ -657,13 +658,14 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       end)
 
     {transformed, applied} = result
-    {transformed, :lists.reverse(applied), match_time, transform_time}
+    {transformed, applied} = Runner.finish_cascade(transformed, :lists.reverse(applied))
+    {transformed, applied, match_time, transform_time}
   end
 
   # A compiled pipeline payload in the shape interpreted evaluation produces,
   # so everything downstream reads one shape: id, name, priority, continue,
-  # prepared steps, the directives and step outcomes the cascade recorded,
-  # and whether the pipeline reads the request body
+  # prepared sections, the directives, step outcomes and result the cascade
+  # recorded, and whether the pipeline reads the request body
   # (`Pipelines.BodyMatch.body_conditions?/1`).
   #
   # `Pipelines.Compiler` emits the payload in that shape, defaults included,
@@ -679,9 +681,13 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       tenant_id: get_pipeline_field(pipeline_map, :tenant_id),
       priority: get_pipeline_field(pipeline_map, :priority, 100),
       continue: get_pipeline_field(pipeline_map, :continue, false),
-      steps: get_pipeline_field(pipeline_map, :steps, []),
+      on_request: get_pipeline_field(pipeline_map, :on_request, []),
+      on_response: get_pipeline_field(pipeline_map, :on_response, []),
+      on_error: get_pipeline_field(pipeline_map, :on_error, %{request: [], response: []}),
+      deadline_ms: get_pipeline_field(pipeline_map, :deadline_ms),
       directives: get_pipeline_field(pipeline_map, :directives, %{}),
       step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),
+      result: get_pipeline_field(pipeline_map, :result),
       body_conditions: get_pipeline_field(pipeline_map, :body_conditions, false)
     }
   end

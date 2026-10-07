@@ -4,11 +4,13 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   """
 
   require Logger
+  require Ash.Query
 
   alias ReactiveProxy.BodyEgress
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ExportImport.Format
+  alias ReactiveProxy.Pipelines
 
   @inline_threshold 64 * 1024
 
@@ -88,8 +90,16 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     Map.merge(map, %{"masked" => true, "mask_token" => DataMasker.mask_value()})
   end
 
-  @doc "Export a Pipeline resource to a YAML-ready map."
-  def export_pipeline(%{} = rule) do
+  @doc """
+  Export a Pipeline resource to a YAML-ready map: its sections, deadline
+  and match. A call step carries the called pipeline's name
+  (`pipeline_name`) next to its id, so an import into another tenant can
+  find the pipeline it means (`Importer`). `names` maps pipeline ids to
+  names (an archive passes the tenant's); without it the names are read.
+  """
+  def export_pipeline(%{} = rule, names \\ nil) do
+    names = names || call_names(rule)
+
     %{
       "format_version" => Format.current_version(),
       "resource_type" => "pipeline",
@@ -101,9 +111,64 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "enabled" => rule.enabled,
       "continue" => rule.continue,
       "conditions" => rule.conditions || [],
-      "steps" => rule.steps || [],
+      "on_request" => with_call_names(Map.get(rule, :on_request) || [], names),
+      "on_response" => with_call_names(Map.get(rule, :on_response) || [], names),
+      "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
+      "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "labels" => export_map(rule.labels)
     }
+  end
+
+  @doc "The names of pipelines by id, for `export_pipeline/2`."
+  @spec pipeline_names([map()]) :: %{String.t() => String.t()}
+  def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})
+
+  defp with_call_names(nodes, names) do
+    Pipelines.Node.map_tree(nodes, "", fn node, _path ->
+      case node do
+        %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} ->
+          case Map.get(names, id) do
+            nil -> node
+            name -> %{node | "settings" => Map.put(settings, "pipeline_name", name)}
+          end
+
+        node ->
+          node
+      end
+    end)
+  end
+
+  # The names of the pipelines a pipeline calls, read from its tenant.
+  defp call_names(rule) do
+    ids =
+      Pipelines.Sections.keys()
+      |> Enum.flat_map(&Pipelines.Sections.get(rule, &1))
+      |> Pipelines.Node.steps_in()
+      |> Enum.flat_map(fn
+        %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
+        _ -> []
+      end)
+
+    case ids do
+      [] ->
+        %{}
+
+      ids ->
+        Pipelines.Pipeline
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.read(tenant: rule.tenant_id, authorize?: false)
+        |> case do
+          {:ok, pipelines} ->
+            pipeline_names(pipelines)
+
+          {:error, error} ->
+            Logger.error(
+              "Export: could not read the pipelines #{inspect(ids)} calls name: #{inspect(error)}"
+            )
+
+            %{}
+        end
+    end
   end
 
   @doc """

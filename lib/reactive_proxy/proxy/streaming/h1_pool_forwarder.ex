@@ -2557,9 +2557,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
       # step sets one AND the plugin's feature is licensed.
       overrides: Map.get(tracked || %{}, :directives) || %{},
-      # What the later phases share (`Pipelines.Runner.exchange/1`): only
-      # held when a step uses it.
-      exchange: if(Runner.uses_exchange?(applied_pipelines), do: Runner.exchange(tracked))
+      # What the later phases share (`Pipelines.Runner.exchange/1`): the
+      # variables, the runner's decisions and budgets and, when the
+      # request phase answered or failed, its `stop`. Held whenever a
+      # pipeline applied.
+      exchange: if(applied_pipelines != [], do: Runner.exchange(tracked)),
+      # The cascade's answer or failure (`Runner.finish_cascade/2`), nil
+      # when the steps let the request go on.
+      result: Map.get(tracked || %{}, :pipeline_result)
     }
   end
 

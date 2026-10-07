@@ -68,6 +68,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
   use ReactiveProxy.Plugin,
     id: "script",
+    directional: true,
     name: "Script",
     description:
       "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body.",

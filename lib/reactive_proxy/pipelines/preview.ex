@@ -99,8 +99,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @doc """
   Previews `pipeline` against `exchange`.
 
-  `pipeline` needs `:host_pattern`, `:conditions` and `:steps` (stored
-  form); `:id`, `:name` and `:tenant_id` go into the step contexts.
+  `pipeline` needs `:host_pattern`, `:conditions` and its sections
+  (`:on_request`, `:on_response`, `:on_error`, stored form); `:id`,
+  `:name` and `:tenant_id` go into the step contexts. The request and the
+  response results carry `stop` (`request_stop`): the answer a step gave,
+  or the failure that ended the phase's steps.
   Options: `:body_transformations_enabled` and `:body_cap` replace the
   tenant's settings (tests use them).
   """
@@ -111,14 +114,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     request_body = stored_body(exchange, :request)
     request = request_from_exchange(exchange, tenant_id, request_body)
-    {after_request, directives, request_outcomes} = Runner.run_request(prepared, request)
+    request_result = Runner.run_request(prepared, request)
+    after_request = Map.drop(request_result.message, [:pipeline_state])
+    directives = request_result.directives
+    request_outcomes = request_result.outcomes
 
     body_opts = body_options(tenant_id, opts)
 
     # The phases in traffic order, sharing the exchange as the codecs do
     # (`Runner.exchange/1`): what a step writes besides its message (a
     # variable, a header from a body step) reaches the later ones.
-    shared = Runner.exchange(after_request)
+    shared = Runner.exchange(request_result.message)
     request_type = header(after_request.headers, "content-type")
 
     {request_body_result, shared} =
@@ -171,7 +177,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
         }
       },
       directives: directives,
-      request_outcomes: in_phase(request_outcomes, prepared.steps, :request),
+      request_outcomes: in_phase(request_outcomes),
+      request_stop: stop_of(request_result),
       response: with_response_content_type(response, new_content_type(bodies.response)),
       bodies: bodies
     }
@@ -215,8 +222,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # head phase, as on traffic.
   defp side_content_type(prepared, exchange, tenant_id, :request) do
     request = request_from_exchange(exchange, tenant_id, stored_body(exchange, :request))
-    {after_request, _directives, _outcomes} = Runner.run_request(prepared, request)
-    header(after_request.headers, "content-type")
+    header(Runner.run_request(prepared, request).message.headers, "content-type")
   end
 
   defp side_content_type(prepared, exchange, _tenant_id, :response) do
@@ -336,21 +342,22 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # `build_url/1` takes the hostname alone, so the port appears once.
   defp request_url(request), do: HttpUtils.build_url(request)
 
-  # The outcomes of the steps that take part in `phase`: a step that does
-  # not run in it (a response Rewrite step in the request phase) runs as
-  # `:skipped` and would only clutter the list. A step that cannot run
+  # The outcomes of the steps that take part in the head phase: a step that
+  # runs only in the body phase is recorded `:skipped` with no reason in the
+  # head phase and would only clutter the list. A step that cannot run
   # (`:unavailable`) stays, with its reason, and so does a disabled one
   # (`:disabled`), so the list shows every step that does not run.
-  defp in_phase(outcomes, steps, phase) do
-    Enum.filter(outcomes, fn outcome ->
-      case Enum.at(steps, outcome.step) do
-        %{disabled: true} -> true
-        %{error: [_ | _]} -> true
-        %{contexts: contexts} -> Map.has_key?(contexts, phase)
-        _ -> true
-      end
-    end)
+  defp in_phase(outcomes) do
+    Enum.reject(outcomes, &match?(%{outcome: :skipped, summary: summary} when summary == %{}, &1))
   end
+
+  # The answer or the failure that ended a phase's steps, for the preview to
+  # show: `%{status: :respond, answer}` or `%{status: :error, error}`; nil
+  # when the steps went on.
+  defp stop_of(%{status: :cont}), do: nil
+
+  defp stop_of(%{status: status, answer: answer, error: error}),
+    do: %{status: status, answer: answer, error: error}
 
   # -- the match ---------------------------------------------------------------
 
@@ -378,18 +385,25 @@ defmodule ReactiveProxy.Pipelines.Preview do
     %{matched?: host? and Enum.all?(results, & &1.holds?), host?: host?, conditions: results}
   end
 
+  # The pipeline's sections as the editor holds them (`on_request`,
+  # `on_response`, `on_error`, stored form), prepared as the cache prepares
+  # them. Calls run against the tenant's saved pipelines.
   defp prepare(pipeline, tenant_id) do
-    %{
-      id: Map.get(pipeline, :id),
-      name: Map.get(pipeline, :name),
-      tenant_id: tenant_id,
-      steps:
-        Runner.prepare(Map.get(pipeline, :steps) || [], %{
-          tenant_id: tenant_id,
-          pipeline_id: Map.get(pipeline, :id),
-          pipeline_name: Map.get(pipeline, :name)
-        })
-    }
+    sections = Map.take(pipeline, ReactiveProxy.Pipelines.Sections.keys())
+
+    Map.merge(
+      %{
+        id: Map.get(pipeline, :id),
+        name: Map.get(pipeline, :name),
+        tenant_id: tenant_id,
+        deadline_ms: Map.get(pipeline, :deadline_ms)
+      },
+      Runner.prepare(sections, %{
+        tenant_id: tenant_id,
+        pipeline_id: Map.get(pipeline, :id),
+        pipeline_name: Map.get(pipeline, :name)
+      })
+    )
   end
 
   # -- the response head -------------------------------------------------------
@@ -410,15 +424,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
         before = %{status: status, headers: headers}
 
-        {after_response, [outcomes], shared} =
-          Runner.run_response([prepared], Map.put(before, :body, <<>>), shared)
+        result = Runner.run_response([prepared], Map.put(before, :body, <<>>), shared)
+        [outcomes] = result.outcomes
+        shared = result.exchange
 
-        after_response = Map.take(after_response, [:status, :headers])
+        after_response = Map.take(result.message, [:status, :headers])
 
         {%{
            before: before,
            after: after_response,
            outcomes: outcomes,
+           stop: stop_of(result),
            changed: %{
              status: before.status != after_response.status,
              headers: DataMasker.changed_keys(before.headers, after_response.headers)
@@ -550,14 +566,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp run_body(prepared, phase, {:ok, body}, content_type, cap, shared) do
     case Runner.run_body([prepared], phase, body, content_type, shared) do
-      {new_body, _outcomes, _type, _shared} when byte_size(new_body) > cap ->
+      %{body: new_body} when byte_size(new_body) > cap ->
         {{:skipped, "the rewritten body would be over the #{cap}-byte cap"}, shared}
 
-      {new_body, [outcomes], new_type, new_shared} ->
+      %{body: new_body, outcomes: [outcomes], content_type: new_type, exchange: new_shared} =
+          result ->
         {%{
            before: body,
            after: new_body,
            outcomes: outcomes,
+           stop: stop_of(result),
            changed?: body != new_body,
            content_type_after: if(new_type != content_type, do: new_type)
          }, new_shared}

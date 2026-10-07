@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Pipelines.Changes.SeedFromExchange do
         name: argument_or(changeset, :name, seed.name),
         host_pattern: seed.host_pattern,
         conditions: seed.conditions,
-        steps: seed.steps,
+        on_request: seed.on_request,
         continue: seed.continue,
         enabled: argument_or(changeset, :enabled, seed.enabled),
         priority: argument_or(changeset, :priority, seed.priority)
