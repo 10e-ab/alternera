@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   @moduledoc """
   Editor for a Script step's settings (`ReactiveProxy.Plugins.Script`),
-  mounted by the pipeline editor once per step: the direction, the language
+  mounted by the pipeline editor once per step: the language
   (always `lua`, shown as fixed text and kept in the settings) and the Lua
   source in a monospace textarea.
 
@@ -22,7 +22,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   (`Plugins.Script.Starter`). It asks first (`data-confirm`)
   when the source is neither empty nor that starter. When there is no
   input body the pipeline editor sends back a `generate_note`, shown under
-  the button until the source or the direction changes.
+  the button until the source changes.
 
   The help above the controls (collapsed under a **Help** toggle,
   `Editor.disclosure/1`, its state remembered per browser) names what the
@@ -34,8 +34,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   returned value goes, stored as `settings["target"]` and left out when it
   is the side's whole body. Under the code, **Reads** says what the step
   reads of the exchange (`Plugins.Script.Reads`), and so which bodies it
-  holds. The pipeline editor also swaps the starter on a
-  direction change while the source is still unedited.
+  holds. The side it works on is its section's (the pipeline editor hands
+  it in `settings["direction"]`); there is no direction field.
 
   The source is edited in a code editor (the `LuaEditor` hook,
   `assets/js/hooks/lua_editor.js`, CodeMirror in the separate
@@ -50,8 +50,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   `"lua_editor:set"` event. Without JavaScript, or until the bundle has
   loaded, the textarea is shown and used as it is.
 
-  Assigns from the pipeline editor: `id`, `index` (every DOM id and input
-  name here starts with `pipeline-step-<index>`), `settings`, `errors`,
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
+  `settings` (with the section's side in `direction`), `errors`,
   `tenant_id`, `read_only`, `step_input?`, `json_paths`, `starter` (the
   source last generated for the step, or nil) and `notify` (it ignores the others the
   pipeline editor passes every step editor). The new settings go to the pipeline
@@ -89,7 +90,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
       |> then(&if(replaced?, do: assign(&1, check: nil, generate_note: nil), else: &1))
-      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
+      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     # The code editor over the textarea takes a replaced source from this
     # event, whatever it holds (see assets/js/hooks/lua_editor.js).
@@ -170,24 +171,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   defp field_of(name, prefix) when is_binary(name) do
     case String.split(name, prefix <> "-", parts: 2) do
-      ["", field] when field in ~w(direction source) -> {:ok, field}
+      ["", field] when field in ~w(source) -> {:ok, field}
       _ -> :error
     end
   end
 
   defp field_of(_name, _prefix), do: :error
-
-  # The pipeline editor swaps an unedited starter for the other side's.
-  defp typed(socket, "direction", value) when value in ["request", "response"] do
-    socket
-    |> assign(:generate_note, nil)
-    |> put_settings(Map.put(settings(socket.assigns.settings), "direction", value))
-  end
-
-  defp typed(socket, "direction", value) do
-    Logger.warning("ScriptEditor ignored a direction change to #{inspect(value)}")
-    {:noreply, socket}
-  end
 
   defp typed(socket, "source", value) do
     settings = Map.put(settings(socket.assigns.settings), "source", value)
@@ -334,12 +323,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         <Editor.section_toggle id={"#{@prefix}-code"}>Configuration</Editor.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div class="flex flex-wrap items-center gap-3">
-            <Editor.direction_field
-              prefix={@prefix}
-              value={@direction}
-              event="change"
-              target={@myself}
-            />
             <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
               Language: <span class="font-mono">Lua</span>
             </span>

@@ -11,12 +11,18 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Plugins.Transform
 
   defp step(settings), do: %{"plugin" => "transform", "settings" => settings}
 
-  defp pipeline(settings_list) do
-    %{id: "p", name: "t", tenant_id: nil, steps: Runner.prepare(Enum.map(settings_list, &step/1))}
+  # A pipeline with these steps' settings in `section`; the section gives
+  # them their direction.
+  defp pipeline(section, settings_list) do
+    Map.merge(
+      %{id: "p", name: "t", tenant_id: nil},
+      Runner.prepare(%{section => Enum.map(settings_list, &step/1)})
+    )
   end
 
   @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
@@ -61,15 +67,14 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "all the query parameters into a body field, as an object" do
     p =
-      pipeline([
+      pipeline(:on_request, [
         %{
-          "direction" => "request",
           "source" => %{"in" => "query"},
           "target" => %{"in" => "request_body", "path" => "params"}
         }
       ])
 
-    {body, _, _, _} =
+    %Result{status: :cont, body: body} =
       Runner.run_body([p], :request_body, "{}", nil, Runner.exchange(@request))
 
     assert body == ~s({"params":{"page":"2"}})
@@ -77,15 +82,14 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a header into a body field: the body phase, no actions copies" do
     p =
-      pipeline([
+      pipeline(:on_request, [
         %{
-          "direction" => "request",
           "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
           "target" => %{"in" => "request_body", "path" => "user.id"}
         }
       ])
 
-    {body, [[outcome]], _type, _exchange} =
+    %Result{body: body, outcomes: [[outcome]]} =
       Runner.run_body(
         [p],
         :request_body,
@@ -96,37 +100,39 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
     assert body == ~s({"a":1,"user":{"id":"42"}})
     assert outcome.outcome == :applied
+    assert outcome.path == "on_request/0"
     assert outcome.summary.source == "request header X-User-Id"
     assert outcome.summary.target == "request body at user.id"
   end
 
   test "a header into a variable, in the head phase, through actions" do
     p =
-      pipeline([
+      pipeline(:on_request, [
         %{
-          "direction" => "request",
           "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
           "target" => %{"in" => "vars", "name" => "user"},
           "actions" => [%{"action" => "prepend", "value" => "u-"}]
         }
       ])
 
-    assert {%{pipeline_vars: %{"user" => "u-42"}}, _directives, [%{outcome: :applied}]} =
-             Runner.run_request(p, @request)
+    assert %Result{
+             status: :cont,
+             message: %{pipeline_vars: %{"user" => "u-42"}},
+             outcomes: [%{outcome: :applied}]
+           } = Runner.run_request(p, @request)
   end
 
   test "a JSON value goes through the actions as JSON and comes back as JSON" do
     p =
-      pipeline([
+      pipeline(:on_response, [
         %{
-          "direction" => "response",
           "source" => %{"in" => "response_body", "path" => "user"},
           "target" => %{"in" => "vars", "name" => "user"},
           "actions" => [%{"action" => "json_remove", "field" => "password"}]
         }
       ])
 
-    {_body, _outcomes, _type, exchange} =
+    %Result{exchange: exchange} =
       Runner.run_body(
         [p],
         :response_body,
@@ -140,16 +146,18 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a source that is not there skips the step and says so" do
     p =
-      pipeline([
+      pipeline(:on_request, [
         %{
-          "direction" => "request",
           "source" => %{"in" => "request_headers", "name" => "X-Missing"},
           "target" => %{"in" => "vars", "name" => "m"}
         }
       ])
 
-    assert {request, _, [%{outcome: :skipped, summary: %{reason: reason}}]} =
-             Runner.run_request(p, @request)
+    assert %Result{
+             status: :cont,
+             message: request,
+             outcomes: [%{outcome: :skipped, summary: %{reason: reason}}]
+           } = Runner.run_request(p, @request)
 
     assert reason == "the request header X-Missing is not there"
     refute Map.has_key?(request, :pipeline_vars)
@@ -157,25 +165,25 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a step without source or target changes its body as it always has" do
     p =
-      pipeline([
-        %{"direction" => "request", "actions" => [%{"action" => "append", "value" => "!"}]}
+      pipeline(:on_request, [
+        %{"actions" => [%{"action" => "append", "value" => "!"}]}
       ])
 
-    assert {"x!", [[%{outcome: :applied}]], nil} = Runner.run_body([p], :request_body, "x")
+    assert %Result{body: "x!", outcomes: [[%{outcome: :applied}]], content_type: nil} =
+             Runner.run_body([p], :request_body, "x")
   end
 
-  test "writing a body by path into a body that is not JSON fails the step" do
+  test "writing a body by path into a body that is not JSON fails the step, and the pipeline" do
     p =
-      pipeline([
+      pipeline(:on_request, [
         %{
-          "direction" => "request",
           "source" => %{"in" => "query", "name" => "page"},
           "target" => %{"in" => "request_body", "path" => "page"}
         }
       ])
 
     capture_log(fn ->
-      assert {"plain", [[%{outcome: :failed}]], nil, _} =
+      assert %Result{status: :error, body: "plain", outcomes: [[%{outcome: :failed}]]} =
                Runner.run_body([p], :request_body, "plain", nil, Runner.exchange(@request))
     end)
   end

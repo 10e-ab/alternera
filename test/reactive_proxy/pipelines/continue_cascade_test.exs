@@ -484,14 +484,22 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
                ]
 
         assert execution.summary |> Map.keys() |> Enum.sort() == [
+                 :answered_by,
                  :cascaded,
                  :compiled_pipelines_version,
                  :engine_time_us,
+                 :error,
                  :evaluation_mode,
                  :evaluation_time_us,
+                 :format,
+                 :handled_by,
                  :pipeline_order,
                  :steps
                ]
+
+        assert execution.summary.format == 2
+        assert execution.summary.answered_by == nil
+        assert execution.summary.error == nil
 
         assert execution.tenant_id == tenant.id
         assert execution.request_id == request.request_id
@@ -508,8 +516,18 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         assert execution.summary.evaluation_mode == :interpreted
         assert execution.summary.compiled_pipelines_version == nil
 
-        assert [%{plugin: "rewrite", outcome: :applied, summary: %{rewrites: [rewrite]}}] =
-                 execution.summary.steps
+        # Format 2: one entry per node the request phase visited, by path.
+        assert [
+                 %{
+                   id: "rewrite-1",
+                   path: "on_request/0",
+                   section: :on_request,
+                   phase: :request,
+                   plugin: "rewrite",
+                   outcome: :applied,
+                   summary: %{rewrites: [rewrite]}
+                 }
+               ] = execution.summary.steps
 
         assert Map.has_key?(rewrite["add"], header)
       end

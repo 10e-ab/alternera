@@ -286,9 +286,10 @@ defmodule ReactiveProxy.SystemTest.PipelineForwardedTargetTest do
   defp rewrite(rewrites),
     do: %{
       "plugin" => "rewrite",
-      "settings" => %{"direction" => "request", "rewrites" => rewrites}
+      "settings" => %{"rewrites" => rewrites}
     }
 
+  # `steps`: the pipeline's On request nodes.
   defp create_pipeline!(ctx, name, path_prefix, steps) do
     attrs = %{
       name: "#{@name_prefix} #{name}",
@@ -297,7 +298,7 @@ defmodule ReactiveProxy.SystemTest.PipelineForwardedTargetTest do
       priority: 1,
       tenant_id: ctx.tenant.id,
       conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => path_prefix}],
-      steps: steps
+      on_request: steps
     }
 
     url = "#{@phoenix_base_url}/tenants/#{ctx.tenant.id}/pipelines"

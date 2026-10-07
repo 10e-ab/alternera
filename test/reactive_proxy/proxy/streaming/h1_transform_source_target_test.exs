@@ -39,7 +39,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1TransformSourceTargetTest do
       priority: 10,
       continue: true,
       conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
-      steps: steps
+      on_request: for({:on_request, node} <- steps, do: node),
+      on_response: for({:on_response, node} <- steps, do: node)
     })
 
     Pipelines.Engine.clear_cache(tenant.id)
@@ -47,17 +48,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1TransformSourceTargetTest do
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
+  # `{section, node}`: the step in the section its side runs in.
   defp transform(direction, source, target, actions \\ []) do
-    %{
-      "plugin" => "transform",
-      "settings" => %{
-        "direction" => direction,
-        "source" => source,
-        "target" => target,
-        "actions" => actions
-      }
-    }
+    {section(direction),
+     %{
+       "plugin" => "transform",
+       "settings" => %{"source" => source, "target" => target, "actions" => actions}
+     }}
   end
+
+  defp section("request"), do: :on_request
+  defp section("response"), do: :on_response
 
   defp header(side, name), do: %{"in" => "#{side}_headers", "name" => name}
   defp body(side, path), do: %{"in" => "#{side}_body", "path" => path}

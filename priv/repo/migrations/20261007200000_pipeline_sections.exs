@@ -4,8 +4,11 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   `on_request`, `on_response` and `on_error`, each a list of nodes, plus
   `deadline_ms`, the pipeline's budget of step time (`Pipelines.Runner`).
 
-  The column changes are what `mix ash.codegen pipeline_sections` writes
-  for the resource (`Pipelines.Pipeline`). The data step between the add
+  The columns are the ones `mix ash.codegen pipeline_sections` writes for
+  the resource (`Pipelines.Pipeline`), except that the three sections are
+  added as plain `jsonb` arrays by hand, as `steps` was: a migration's
+  `{:array, :map}` would make them `jsonb[]`, which the data step cannot
+  write. The data step between the add
   and the drop is by hand, the same rule `Pipelines.Sections.split_flat/2`
   applies to an older export:
 
@@ -37,10 +40,13 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   @default_deadline_ms 10_000
 
   def up do
+    # Plain `jsonb` arrays, as `steps` was (`{:array, :map}` in a migration
+    # would make `jsonb[]`, which the data step below cannot write).
+    for section <- ~w(on_request on_response on_error) do
+      execute "ALTER TABLE pipelines ADD COLUMN #{section} jsonb NOT NULL DEFAULT '[]'::jsonb"
+    end
+
     alter table(:pipelines) do
-      add :on_request, {:array, :map}, null: false, default: []
-      add :on_response, {:array, :map}, null: false, default: []
-      add :on_error, {:array, :map}, null: false, default: []
       add :deadline_ms, :bigint, null: false, default: @default_deadline_ms
     end
 
@@ -55,9 +61,7 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   end
 
   def down do
-    alter table(:pipelines) do
-      add :steps, {:array, :map}, null: false, default: []
-    end
+    execute "ALTER TABLE pipelines ADD COLUMN steps jsonb NOT NULL DEFAULT '[]'::jsonb"
 
     flush()
 

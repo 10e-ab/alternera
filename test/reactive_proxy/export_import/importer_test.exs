@@ -528,13 +528,55 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Stepped Pipeline"))
 
-      assert pipeline.steps == [
+      # A version 1 document's flat steps land in sections, each under the
+      # `continue` policy (`Format.migrate/2`).
+      assert pipeline.on_request == [
                %{
                  "id" => "configuration-1",
                  "plugin" => "configuration",
-                 "settings" => %{"retry_policy" => "safe_methods"}
+                 "settings" => %{"retry_policy" => "safe_methods"},
+                 "on_error" => "continue"
                }
              ]
+
+      assert pipeline.on_response == []
+      assert pipeline.on_error == []
+    end
+
+    test "a version 2 document's flat steps land in their sections, each continue",
+         %{tenant: tenant} do
+      header = fn direction, name ->
+        %{
+          "plugin" => "rewrite",
+          "settings" => %{
+            "direction" => direction,
+            "rewrites" => [%{"type" => "headers", "add" => %{name => "1"}}]
+          }
+        }
+      end
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 2,
+          "resource_type" => "pipeline",
+          "name" => "Version 2 Pipeline",
+          "host_pattern" => "api\\.example\\.com",
+          "steps" => [header.("response", "X-Out"), header.("request", "X-In")]
+        })
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(yaml, tenant.id, :create_only)
+
+      pipeline =
+        Pipeline
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.find(&(&1.name == "Version 2 Pipeline"))
+
+      assert [%{"settings" => request, "on_error" => "continue"}] = pipeline.on_request
+      assert [%{"settings" => response, "on_error" => "continue"}] = pipeline.on_response
+      assert request == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-In" => "1"}}]}
+      assert response == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Out" => "1"}}]}
+      assert pipeline.on_error == []
     end
 
     test "a step its plugin refuses fails that pipeline's import, not the file's",

@@ -1,7 +1,8 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
   @moduledoc """
   Editor for a Map step's settings (`ReactiveProxy.Plugins.Map`), mounted by
-  the pipeline editor once per step: the direction, the `each` path (blank
+  the pipeline editor once per step: the direction (shown, not edited: the
+  section the step sits in gives it), the `each` path (blank
   leaves the key out and maps the root object; `$` says the root is the
   array), the output (only with `each`), what a missing source gives, and
   the field rows.
@@ -16,8 +17,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
   one `from` row per `to = from` line, trimmed, blank lines skipped and the
   others without an `=` reported.
 
-  Assigns from the pipeline editor: `id`, `index` (every DOM id and input
-  name here starts with `pipeline-step-<index>`), `settings`, `errors`
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
+  `settings`, `errors`
   (`Plugins.Map.Settings.init/1`'s refusal on save, shown under the step),
   `read_only` and `notify` (it ignores the others the pipeline editor passes
   every step editor). Every field reports through its own `phx-change`
@@ -46,7 +48,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
       |> assign_new(:read_only, fn -> false end)
       |> assign_new(:paste_text, fn -> "" end)
       |> assign_new(:paste_note, fn -> nil end)
-      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
+      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
   end
@@ -353,11 +355,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
           >
             Direction
           </label>
+          <%!-- Kept while Map is experimental, but the section is the step's
+               phase: the pipeline editor hands in its side and drops what
+               this select would write, so it only shows the side. --%>
           <select
             id={"#{@prefix}-direction"}
             name={"#{@prefix}-direction"}
             phx-change="change"
             phx-target={@myself}
+            disabled
+            title="Set by the section the step is in"
             class={["w-full", @select_class]}
           >
             <option value="request" selected={@direction == "request"}>Request body</option>

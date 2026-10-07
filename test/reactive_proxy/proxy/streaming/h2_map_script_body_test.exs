@@ -73,6 +73,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({JsonPlug, parent: self()})}"}
   end
 
+  # `steps`: `{section, node}` pairs (`map_step/2`, `script_step/2`), in
+  # order; each node goes into its section.
   defp create_pipeline(tenant, steps) do
     insert_pipeline(%{
       tenant_id: tenant.id,
@@ -82,7 +84,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
       priority: 10,
       continue: true,
       conditions: [],
-      steps: steps
+      on_request: for({:on_request, node} <- steps, do: node),
+      on_response: for({:on_response, node} <- steps, do: node)
     })
 
     Pipelines.Engine.clear_cache(tenant.id)
@@ -90,8 +93,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
+  defp section("request"), do: :on_request
+  defp section("response"), do: :on_response
+
   defp map_step(direction, settings),
-    do: %{"plugin" => "map", "settings" => Map.put(settings, "direction", direction)}
+    do: {section(direction), %{"plugin" => "map", "settings" => settings}}
 
   # The snippets read the body as `body` and its type as `content_type`,
   # locals the first line binds from the step's side (`req` or `res`), as
@@ -99,14 +105,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
   defp script_step(direction, source) do
     side = if direction == "request", do: "req", else: "res"
 
-    %{
-      "plugin" => "script",
-      "settings" => %{
-        "direction" => direction,
-        "language" => "lua",
-        "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
-      }
-    }
+    {section(direction),
+     %{
+       "plugin" => "script",
+       "settings" => %{
+         "language" => "lua",
+         "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
+       }
+     }}
   end
 
   defp post(ctx, body, answer, opts \\ []) do

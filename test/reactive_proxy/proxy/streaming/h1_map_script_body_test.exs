@@ -31,40 +31,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     {:ok, tenant: tenant}
   end
 
-  defp create_pipeline(tenant, steps) do
-    insert_pipeline(%{
-      tenant_id: tenant.id,
-      name: "map and script #{System.unique_integer([:positive])}",
-      host_pattern: "127.0.0.1",
-      enabled: true,
-      priority: 10,
-      continue: true,
-      conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
-      steps: steps
-    })
+  # `sections`: `on_request:` and/or `on_response:` node lists.
+  defp create_pipeline(tenant, sections) do
+    insert_pipeline(
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "map and script #{System.unique_integer([:positive])}",
+          host_pattern: "127.0.0.1",
+          enabled: true,
+          priority: 10,
+          continue: true,
+          conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}]
+        },
+        Map.new(sections)
+      )
+    )
 
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
-  defp map_step(direction, settings),
-    do: %{"plugin" => "map", "settings" => Map.put(settings, "direction", direction)}
+  defp map_step(settings), do: %{"plugin" => "map", "settings" => settings}
 
   # The snippets read the body as `body` and its type as `content_type`,
-  # locals the first line binds from the step's side (`req` or `res`), as
-  # the migration of stored scripts does.
-  defp script_step(direction, source) do
-    side = if direction == "request", do: "req", else: "res"
+  # locals the first line binds from the step's side (`req` in On request,
+  # `res` in On response), as the migration of stored scripts does.
+  # `on_error: "continue"` records a failure and lets the message go on
+  # (the default policy fails the exchange closed).
+  defp script_step(side, source, policy \\ nil) do
+    var = if side == :on_request, do: "req", else: "res"
 
-    %{
+    step = %{
       "plugin" => "script",
       "settings" => %{
-        "direction" => direction,
         "language" => "lua",
-        "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
+        "source" => "local body, content_type = #{var}.body, #{var}.content_type\n" <> source
       }
     }
+
+    if policy, do: Map.put(step, "on_error", policy), else: step
   end
 
   # An upstream that records the request it got and answers `response`.
@@ -290,8 +297,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
   describe "Map" do
     test "maps the request body before it is forwarded", %{tenant: tenant} do
-      create_pipeline(tenant, [
-        map_step("request", %{
+      create_pipeline(tenant, on_request: [
+        map_step(%{
           "fields" => [
             %{"to" => "order.id", "from" => "OrderId"},
             %{"to" => "source", "value" => ~s("web")}
@@ -309,37 +316,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "maps the response body before it is returned", %{tenant: tenant} do
-      create_pipeline(tenant, [map_step("response", ItemMappingFixture.map_settings())])
+      create_pipeline(tenant, on_response: [map_step(ItemMappingFixture.map_settings())])
 
       {head, body} = get(tenant, ok_response(ItemMappingFixture.input(25)))
 
       assert Jason.decode!(body, objects: :ordered_objects) == ItemMappingFixture.expected(25)
       assert declared_length(head) == byte_size(body)
 
+      # Format 2: no response head phase ran, so the body phase's outcome is
+      # an entry of its own.
       [step] = await_execution_steps(tenant.id)
-      assert %{"outcome" => "applied", "summary" => %{"items" => 25}} = step["response_body"]
+
+      assert %{"phase" => "response_body", "outcome" => "applied", "summary" => %{"items" => 25}} =
+               step
     end
 
     test "a response that is not JSON goes back untouched, with the reason recorded",
          %{tenant: tenant} do
-      create_pipeline(tenant, [map_step("response", %{"fields" => []})])
+      create_pipeline(tenant, on_response: [map_step(%{"fields" => []})])
 
       {_head, body} = get(tenant, ok_response("<xml/>"))
       assert body == "<xml/>"
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "skipped", "summary" => %{"reason" => "not_json"}} =
-               step["response_body"]
+      assert %{
+               "phase" => "response_body",
+               "outcome" => "skipped",
+               "summary" => %{"reason" => "not_json"}
+             } = step
     end
   end
 
   describe "Script" do
     test "rewrites the request body before it is forwarded", %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step(
-          "request",
-          "local payload = json.decode(body)\n" <>
+      create_pipeline(tenant, on_request: [
+        script_step(:on_request, "local payload = json.decode(body)\n" <>
             "return json.encode(obj('items', map(payload, function(x) return x * 10 end)))"
         )
       ])
@@ -354,7 +366,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "rewrites a gzipped response body and compresses it again", %{tenant: tenant} do
-      create_pipeline(tenant, [script_step("response", ItemMappingFixture.lua_source())])
+      create_pipeline(tenant, on_response: [script_step(:on_response, ItemMappingFixture.lua_source())])
 
       gzipped = :zlib.gzip(ItemMappingFixture.input(10))
       {head, body} = get(tenant, ok_response(gzipped, "Content-Encoding: gzip\r\n"))
@@ -367,8 +379,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "rewrites a text response as text: new Content-Length, Content-Type kept",
          %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step("response", "return string.upper(body) .. '|' .. content_type")
+      create_pipeline(tenant, on_response: [
+        script_step(:on_response, "return string.upper(body) .. '|' .. content_type")
       ])
 
       type = "text/plain; charset=utf-8"
@@ -379,14 +391,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
       assert head =~ ~r/\r\ncontent-type: text\/plain; charset=utf-8(\r\n|$)/i
 
       [step] = await_execution_steps(tenant.id)
-      assert %{"outcome" => "applied"} = step["response_body"]
+      assert %{"phase" => "response_body", "outcome" => "applied"} = step
     end
 
     test "rewrites a form request body as text, with its content type", %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step(
-          "request",
-          "if payload ~= nil then return 'payload is defined' end\n" <>
+      create_pipeline(tenant, on_request: [
+        script_step(:on_request, "if payload ~= nil then return 'payload is defined' end\n" <>
             "return (string.gsub(body, 'qty=%d+', 'qty=5')) .. '&type=' .. content_type"
         )
       ])
@@ -399,10 +409,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "a second return value replaces the response's Content-Type",
          %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step(
-          "response",
-          ~S"""
+      create_pipeline(tenant, on_response: [
+        script_step(:on_response, ~S"""
           local rows = {}
           string.gsub(body, "(%a+),(%d+)", function(name, n)
             rows[#rows + 1] = obj("name", name, "n", n)
@@ -437,8 +445,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
     test "a second return value replaces the request's Content-Type before it is forwarded",
          %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step("request", ~s|return json.encode(obj("text", body)), "application/json"|)
+      create_pipeline(tenant, on_request: [
+        script_step(:on_request, ~s|return json.encode(obj("text", body)), "application/json"|)
       ])
 
       {_head, "upstream"} = post(tenant, "hello", ok_response("upstream"), "text/plain")
@@ -458,7 +466,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "a request without a Content-Type gets one", %{tenant: tenant} do
-      create_pipeline(tenant, [script_step("request", ~s|return body, "text/plain"|)])
+      create_pipeline(tenant, on_request: [script_step(:on_request, ~s|return body, "text/plain"|)])
 
       raw =
         "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 2\r\n" <>
@@ -471,9 +479,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "an invalid content type fails the step and changes nothing", %{tenant: tenant} do
-      create_pipeline(tenant, [
-        script_step("response", ~s|return "changed", "text/plain\\r\\nX-Injected: 1"|)
-      ])
+      create_pipeline(tenant,
+        on_response: [
+          script_step(
+            :on_response,
+            ~s|return "changed", "text/plain\\r\\nX-Injected: 1"|,
+            "continue"
+          )
+        ]
+      )
 
       {head, body} = get(tenant, ok_response(~s({"a":1})))
       assert body == ~s({"a":1})
@@ -482,20 +496,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "failed", "error" => "invalid content type: " <> _} =
-               step["response_body"]
+      assert %{
+               "phase" => "response_body",
+               "outcome" => "failed",
+               "error_type" => "invalid_result",
+               "error" => "invalid content type: " <> _
+             } = step
     end
 
     test "a table result fails the step; the response goes on unchanged", %{tenant: tenant} do
-      create_pipeline(tenant, [script_step("response", "return json.decode(body)")])
+      create_pipeline(tenant,
+        on_response: [script_step(:on_response, "return json.decode(body)", "continue")]
+      )
 
       {_head, body} = get(tenant, ok_response(~s({"secret":"s3cr3t"})))
       assert body == ~s({"secret":"s3cr3t"})
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "failed", "error" => "script must return a string" <> _} =
-               step["response_body"]
+      assert %{
+               "phase" => "response_body",
+               "outcome" => "failed",
+               "error_type" => "invalid_result",
+               "error" => "script must return a string" <> _
+             } = step
     end
 
     # A request step that does not read `req.body` runs in the head phase
@@ -504,11 +528,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     # body.
     test "a request script that does not read the body forwards the head before the body",
          %{tenant: tenant} do
-      create_pipeline(tenant, [
+      create_pipeline(tenant, on_request: [
         %{
           "plugin" => "script",
           "settings" => %{
-            "direction" => "request",
             "language" => "lua",
             "source" => ~s|return "web"|,
             "target" => %{"in" => "request_headers", "name" => "X-Source"}
@@ -570,16 +593,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
       refute Map.has_key?(step, "request_body")
     end
 
-    test "a script that fails leaves the response as it was and records why", %{tenant: tenant} do
-      create_pipeline(tenant, [script_step("response", "local t = nil\nreturn t.x")])
+    test "a script that fails under continue leaves the response as it was and records why",
+         %{tenant: tenant} do
+      create_pipeline(tenant,
+        on_response: [script_step(:on_response, "local t = nil\nreturn t.x", "continue")]
+      )
 
       {_head, body} = get(tenant, ok_response(~s({"a":1})))
       assert body == ~s({"a":1})
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "skipped", "summary" => %{"reason" => "error: line 3: " <> _}} =
-               step["response_body"]
+      assert %{
+               "phase" => "response_body",
+               "outcome" => "failed",
+               "error_type" => "script_error",
+               "error" => "line 3: " <> _
+             } = step
+    end
+
+    test "a script that fails under the default policy fails the exchange closed",
+         %{tenant: tenant} do
+      create_pipeline(tenant,
+        on_response: [script_step(:on_response, "local t = nil\nreturn t.x")]
+      )
+
+      {head, body} = get(tenant, ok_response(~s({"a":1})))
+      assert head =~ ~r/^HTTP\/1\.1 502/
+      assert body == ~s({"error":"pipeline_failed"})
+
+      [step] = await_execution_steps(tenant.id)
+      assert %{"outcome" => "failed", "error_type" => "script_error"} = step
     end
   end
 end

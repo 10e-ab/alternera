@@ -1,0 +1,673 @@
+defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
+  @moduledoc """
+  The pipeline editor's state for a pipeline's sections
+  (`Pipelines.Sections`): three trees of node maps (`Pipelines.Node`), held
+  the way the editor edits them, and the conversions to and from the stored
+  form. Pure: no socket, no database.
+
+  Every node has a `key` that stays with it when it moves, so every event
+  addresses a node by key and a step's plugin editor keeps its
+  LiveComponent id. A node is one of
+
+    * a step: `%{kind: :step, key, plugin, settings, step_id, description,
+      enabled, on_error ("fail" | "continue"), timeout_ms (text as typed),
+      collapsed, generated, stored}`;
+    * a choice: `%{kind: :choice, key, step_id, description, enabled,
+      collapsed, branches: [%{key, conditions, steps}], otherwise: nil |
+      [node]}`;
+    * a try: `%{kind: :try, key, step_id, description, enabled, collapsed,
+      steps: [node], catches: [%{key, errors (text), conditions, steps,
+      then}]}`.
+
+  Conditions are held as the condition editor edits them, a map of key to
+  condition (`ReactiveProxyWeb.Components.ConditionEditor`); their keys are
+  unique across the editor, so an event names a condition by its key alone.
+
+  A list of nodes is named by a list key: a section's name (`on_request`),
+  a branch's key, `<choice key>/otherwise`, `<try key>/try` or a catch's
+  key. `drop` and `insert` take one.
+
+  `info/2` gives every node the step id it has or will get on save
+  (`Pipelines.Step.assign_section_ids/2`, the rule the resource applies)
+  and its path (`Pipelines.Node.path/2`), the walk of the stored form being
+  the walk of the editor's: one stored node per editor node, in the same
+  depth-first order.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Step
+
+  @type node_map :: map()
+  @type sections :: %{String.t() => [node_map()]}
+
+  @doc "The section names, in order."
+  @spec section_names() :: [String.t()]
+  def section_names, do: Sections.names()
+
+  @doc "A key no other node, branch, catch or condition has."
+  @spec new_key(String.t()) :: String.t()
+  def new_key(prefix), do: "#{prefix}#{System.unique_integer([:positive])}"
+
+  # ── stored → editor ─────────────────────────────────────────────────────
+
+  @doc """
+  The editor's sections from a pipeline (struct or map) with `on_request`,
+  `on_response` and `on_error`. `skipped` is called with a plugin id and
+  its settings for the entries a lenient load skips (the note under a
+  stored step), and `section` for the side a plugin's settings take.
+  """
+  @spec from_pipeline(map(), (String.t(), map(), String.t() -> [String.t()])) :: sections()
+  def from_pipeline(pipeline, skipped \\ fn _plugin, _settings, _section -> [] end) do
+    Map.new(section_names(), fn name ->
+      nodes =
+        case Sections.get(pipeline, String.to_existing_atom(name)) do
+          list when is_list(list) -> list
+          _ -> []
+        end
+
+      {name, editor_nodes(nodes, name, skipped)}
+    end)
+  end
+
+  @doc "The editor nodes of a stored list (`from_pipeline/2`)."
+  @spec editor_nodes(term(), String.t(), function()) :: [node_map()]
+  def editor_nodes(nodes, section, skipped) when is_list(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      case editor_node(node, section, skipped) do
+        nil -> []
+        node -> [node]
+      end
+    end)
+  end
+
+  def editor_nodes(_nodes, _section, _skipped), do: []
+
+  defp editor_node(node, section, skipped) when is_map(node) do
+    case Node.type(node) do
+      :step -> editor_step(node, section, skipped)
+      :choice -> editor_choice(node, section, skipped)
+      :try -> editor_try(node, section, skipped)
+    end
+  end
+
+  defp editor_node(node, _section, _skipped) do
+    Logger.warning("PipelinesLive.Editor dropped a stored node it cannot read: #{inspect(node)}")
+    nil
+  end
+
+  defp editor_step(step, section, skipped) do
+    case Step.normalize(step) do
+      {:ok, %{"plugin" => plugin, "settings" => settings} = normalized} ->
+        plugin
+        |> new_step(settings, text(normalized, "id"))
+        |> Map.merge(%{
+          description: text(normalized, "description"),
+          enabled: Step.enabled?(normalized),
+          on_error: if(Map.get(normalized, "on_error") == "continue", do: "continue", else: "fail"),
+          timeout_ms: timeout_text(Map.get(normalized, "timeout_ms")),
+          stored: %{settings: settings, skipped: skipped.(plugin, settings, section)}
+        })
+
+      :error ->
+        Logger.warning(
+          "PipelinesLive.Editor dropped a stored step it cannot read: #{inspect(step)}"
+        )
+
+        nil
+    end
+  end
+
+  defp editor_choice(node, section, skipped) do
+    branches =
+      node
+      |> get("branches")
+      |> List.wrap()
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(fn branch ->
+        %{
+          key: new_key("b"),
+          conditions: conditions_map(get(branch, "when")),
+          steps: editor_nodes(get(branch, "steps"), section, skipped)
+        }
+      end)
+
+    otherwise =
+      case get(node, "otherwise") do
+        list when is_list(list) -> editor_nodes(list, section, skipped)
+        _ -> nil
+      end
+
+    node
+    |> container_base(:choice)
+    |> Map.merge(%{branches: branches, otherwise: otherwise})
+  end
+
+  defp editor_try(node, section, skipped) do
+    catches =
+      node
+      |> get("catches")
+      |> List.wrap()
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(fn handler ->
+        %{
+          key: new_key("c"),
+          errors: handler |> get("errors") |> List.wrap() |> Enum.map_join(", ", &to_string/1),
+          conditions: conditions_map(get(handler, "when")),
+          steps: editor_nodes(get(handler, "steps"), section, skipped),
+          then: if(get(handler, "then") == "propagate", do: "propagate", else: "continue")
+        }
+      end)
+
+    node
+    |> container_base(:try)
+    |> Map.merge(%{steps: editor_nodes(get(node, "steps"), section, skipped), catches: catches})
+  end
+
+  defp container_base(node, kind) do
+    %{
+      kind: kind,
+      key: new_key("n"),
+      step_id: text_value(get(node, "id")),
+      description: text_value(get(node, "description")),
+      enabled: get(node, "enabled") != false,
+      collapsed: false
+    }
+  end
+
+  @doc "A new step of `plugin` with `settings` and `step_id` (`\"\"` for none)."
+  @spec new_step(String.t(), map(), String.t()) :: node_map()
+  def new_step(plugin, settings, step_id) do
+    %{
+      kind: :step,
+      key: new_key("n"),
+      plugin: plugin,
+      settings: settings,
+      step_id: step_id,
+      description: "",
+      enabled: true,
+      on_error: "fail",
+      timeout_ms: "",
+      collapsed: false,
+      generated: nil
+    }
+  end
+
+  @doc "A new choice (one branch, with `condition` as its condition) or a new try (one catch)."
+  @spec new_container(:choice | :try, String.t(), map() | nil) :: node_map()
+  def new_container(:choice, step_id, condition) do
+    %{
+      kind: :choice,
+      key: new_key("n"),
+      step_id: step_id,
+      description: "",
+      enabled: true,
+      collapsed: false,
+      branches: [new_branch(condition)],
+      otherwise: nil
+    }
+  end
+
+  def new_container(:try, step_id, _condition) do
+    %{
+      kind: :try,
+      key: new_key("n"),
+      step_id: step_id,
+      description: "",
+      enabled: true,
+      collapsed: false,
+      steps: [],
+      catches: [new_catch()]
+    }
+  end
+
+  @doc "A new branch, with `condition` (when given) as its one condition."
+  @spec new_branch(map() | nil) :: map()
+  def new_branch(nil), do: %{key: new_key("b"), conditions: %{}, steps: []}
+
+  def new_branch(condition),
+    do: %{key: new_key("b"), conditions: %{new_key("cond_") => condition}, steps: []}
+
+  @doc "A new catch: any error, no condition, `continue`."
+  @spec new_catch() :: map()
+  def new_catch, do: %{key: new_key("c"), errors: "", conditions: %{}, steps: [], then: "continue"}
+
+  # A list of stored conditions as the condition editor holds them.
+  defp conditions_map(conditions) when is_list(conditions) do
+    conditions
+    |> Enum.filter(&is_map/1)
+    |> Map.new(fn condition ->
+      {new_key("cond_"), Map.new(condition, fn {key, value} -> {to_string(key), value} end)}
+    end)
+  end
+
+  defp conditions_map(_conditions), do: %{}
+
+  defp text(map, key) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> text_value(value)
+      :error -> ""
+    end
+  end
+
+  defp text_value(nil), do: ""
+  defp text_value(text) when is_binary(text), do: text
+  defp text_value(other), do: inspect(other)
+
+  defp timeout_text(nil), do: ""
+  defp timeout_text(ms) when is_integer(ms), do: Integer.to_string(ms)
+  defp timeout_text(other), do: text_value(other)
+
+  defp get(map, key) when is_map(map),
+    do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
+
+  defp get(_other, _key), do: nil
+
+  # ── editor → stored ─────────────────────────────────────────────────────
+
+  @doc """
+  The sections in their stored form (string keys), each node as save
+  writes it. A blank step id or description is left out (the resource gives
+  the node its id); `enabled` only when false; `on_error` only when
+  `continue`; `timeout_ms` when typed (a whole number as an integer,
+  anything else as typed, for the save to refuse by name). `strip` is
+  called with a plugin id and its settings and returns the settings to
+  store (the editor drops the `direction` the section gives).
+  """
+  @spec to_stored(sections(), (String.t(), map() -> map())) :: %{String.t() => [map()]}
+  def to_stored(sections, strip \\ fn _plugin, settings -> settings end) do
+    Map.new(section_names(), fn name ->
+      {name, stored_nodes(Map.get(sections, name, []), strip)}
+    end)
+  end
+
+  @doc "One list of editor nodes in its stored form (`to_stored/2`)."
+  @spec stored_nodes([node_map()], function()) :: [map()]
+  def stored_nodes(nodes, strip), do: Enum.map(nodes, &stored_node(&1, strip))
+
+  defp stored_node(%{kind: :step} = step, strip) do
+    %{"plugin" => step.plugin, "settings" => strip.(step.plugin, step.settings || %{})}
+    |> identity(step)
+    |> put_policy(Map.get(step, :on_error))
+    |> put_timeout(Map.get(step, :timeout_ms))
+  end
+
+  defp stored_node(%{kind: :choice} = choice, strip) do
+    stored =
+      %{
+        "type" => "choice",
+        "branches" =>
+          Enum.map(choice.branches, fn branch ->
+            %{
+              "when" => conditions_list(branch.conditions),
+              "steps" => stored_nodes(branch.steps, strip)
+            }
+          end)
+      }
+      |> identity(choice)
+
+    case choice.otherwise do
+      nil -> stored
+      list -> Map.put(stored, "otherwise", stored_nodes(list, strip))
+    end
+  end
+
+  defp stored_node(%{kind: :try} = node, strip) do
+    %{
+      "type" => "try",
+      "steps" => stored_nodes(node.steps, strip),
+      "catches" =>
+        Enum.map(node.catches, fn handler ->
+          %{"steps" => stored_nodes(handler.steps, strip), "then" => handler.then}
+          |> put_list("errors", error_types(handler.errors))
+          |> put_list("when", conditions_list(handler.conditions))
+        end)
+    }
+    |> identity(node)
+  end
+
+  defp identity(stored, node) do
+    stored
+    |> put_typed("id", Map.get(node, :step_id))
+    |> put_typed("description", Map.get(node, :description))
+    |> then(&if(Map.get(node, :enabled, true) == false, do: Map.put(&1, "enabled", false), else: &1))
+  end
+
+  defp put_typed(stored, key, value) do
+    case String.trim(value || "") do
+      "" -> stored
+      _text -> Map.put(stored, key, value)
+    end
+  end
+
+  defp put_policy(stored, "continue"), do: Map.put(stored, "on_error", "continue")
+  defp put_policy(stored, _fail), do: stored
+
+  defp put_timeout(stored, value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        stored
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {ms, ""} -> Map.put(stored, "timeout_ms", ms)
+          _ -> Map.put(stored, "timeout_ms", value)
+        end
+    end
+  end
+
+  defp put_timeout(stored, _value), do: stored
+
+  defp put_list(stored, _key, []), do: stored
+  defp put_list(stored, key, list), do: Map.put(stored, key, list)
+
+  @doc "A catch's Errors field as a list of error types: comma or space separated, blanks left out."
+  @spec error_types(String.t() | nil) :: [String.t()]
+  def error_types(text) do
+    (text || "")
+    |> String.split([",", " ", "\n", "\t"], trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  @doc """
+  A condition map as a stored list, in the order the conditions were added
+  (keys end in a number that only grows).
+  """
+  @spec conditions_list(map() | list() | nil) :: [map()]
+  def conditions_list(conditions) when is_map(conditions) do
+    conditions
+    |> Enum.sort_by(fn {key, _condition} -> key_order(key) end)
+    |> Enum.map(fn {_key, condition} -> condition end)
+  end
+
+  def conditions_list(conditions) when is_list(conditions), do: conditions
+  def conditions_list(_conditions), do: []
+
+  defp key_order(key) do
+    case Regex.run(~r/^(.*?)(\d+)$/, to_string(key), capture: :all_but_first) do
+      [prefix, number] -> {prefix, String.to_integer(number)}
+      nil -> {to_string(key), 0}
+    end
+  end
+
+  # ── walking ─────────────────────────────────────────────────────────────
+
+  @doc """
+  Every node of every section, depth first in `Pipelines.Node.walk/4`'s
+  order (a container before its lists: a choice's branches then its
+  otherwise, a try's body then its catches), as `{node, list_key, index}`.
+  """
+  @spec walk(sections()) :: [{node_map(), String.t(), non_neg_integer()}]
+  def walk(sections) do
+    Enum.flat_map(section_names(), fn name -> walk_list(Map.get(sections, name, []), name) end)
+  end
+
+  defp walk_list(nodes, list_key) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {node, index} ->
+      [{node, list_key, index} | Enum.flat_map(child_lists(node), fn {key, list} -> walk_list(list, key) end)]
+    end)
+  end
+
+  @doc "The lists a node holds, as `{list_key, nodes}`, in walk order."
+  @spec child_lists(node_map()) :: [{String.t(), [node_map()]}]
+  def child_lists(%{kind: :choice} = node) do
+    Enum.map(node.branches, &{&1.key, &1.steps}) ++
+      if(node.otherwise, do: [{node.key <> "/otherwise", node.otherwise}], else: [])
+  end
+
+  def child_lists(%{kind: :try} = node),
+    do: [{node.key <> "/try", node.steps} | Enum.map(node.catches, &{&1.key, &1.steps})]
+
+  def child_lists(_step), do: []
+
+  @doc "Every list key of `sections`."
+  @spec list_keys(sections()) :: [String.t()]
+  def list_keys(sections) do
+    section_names() ++
+      Enum.flat_map(walk(sections), fn {node, _list, _index} ->
+        Enum.map(child_lists(node), &elem(&1, 0))
+      end)
+  end
+
+  @doc "The list keys inside `node`, at any depth."
+  @spec inner_list_keys(node_map()) :: [String.t()]
+  def inner_list_keys(node) do
+    Enum.flat_map(child_lists(node), fn {key, list} ->
+      [key | Enum.flat_map(list, &inner_list_keys/1)]
+    end)
+  end
+
+  @doc "`{:ok, node, list_key, index}` for the node with `key`, or `:error`."
+  @spec find(sections(), String.t()) :: {:ok, node_map(), String.t(), non_neg_integer()} | :error
+  def find(sections, key) do
+    case Enum.find(walk(sections), fn {node, _list, _index} -> node.key == key end) do
+      {node, list, index} -> {:ok, node, list, index}
+      nil -> :error
+    end
+  end
+
+  @doc "The section (name) a list key lies in, or nil."
+  @spec section_of_list(sections(), String.t()) :: String.t() | nil
+  def section_of_list(sections, list_key) do
+    if list_key in section_names() do
+      list_key
+    else
+      Enum.find(section_names(), fn name ->
+        list_key in list_keys(%{name => Map.get(sections, name, [])})
+      end)
+    end
+  end
+
+  @doc "The section (name) the node with `key` lies in, or nil."
+  @spec section_of(sections(), String.t()) :: String.t() | nil
+  def section_of(sections, key) do
+    case find(sections, key) do
+      {:ok, _node, list, _index} -> section_of_list(sections, list)
+      :error -> nil
+    end
+  end
+
+  @doc """
+  Every plugin step of the section `section` that the walk visits before
+  the node `key`, in walk order: the steps whose output the node gets
+  (a container's branching is not followed; every earlier step counts).
+  """
+  @spec steps_before(sections(), String.t(), String.t()) :: [node_map()]
+  def steps_before(sections, section, key) do
+    %{section => Map.get(sections, section, [])}
+    |> walk()
+    |> Enum.take_while(fn {node, _list, _index} -> node.key != key end)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.filter(&(&1.kind == :step))
+  end
+
+  # ── changing ────────────────────────────────────────────────────────────
+
+  @doc """
+  Rebuilds every list: `fun.(list_key, nodes)` returns the list to keep,
+  then the nodes it holds are rebuilt the same way.
+  """
+  @spec map_lists(sections(), (String.t(), [node_map()] -> [node_map()])) :: sections()
+  def map_lists(sections, fun) do
+    Map.new(sections, fn {name, list} -> {name, map_list(name, list, fun)} end)
+  end
+
+  defp map_list(list_key, list, fun),
+    do: list_key |> fun.(list) |> Enum.map(&map_node_lists(&1, fun))
+
+  defp map_node_lists(%{kind: :choice} = node, fun) do
+    %{
+      node
+      | branches: Enum.map(node.branches, &%{&1 | steps: map_list(&1.key, &1.steps, fun)}),
+        otherwise: node.otherwise && map_list(node.key <> "/otherwise", node.otherwise, fun)
+    }
+  end
+
+  defp map_node_lists(%{kind: :try} = node, fun) do
+    %{
+      node
+      | steps: map_list(node.key <> "/try", node.steps, fun),
+        catches: Enum.map(node.catches, &%{&1 | steps: map_list(&1.key, &1.steps, fun)})
+    }
+  end
+
+  defp map_node_lists(node, _fun), do: node
+
+  @doc "`fun` applied to the node with `key`."
+  @spec update_node(sections(), String.t(), (node_map() -> node_map())) :: sections()
+  def update_node(sections, key, fun) do
+    map_lists(sections, fn _list, nodes ->
+      Enum.map(nodes, fn
+        %{key: ^key} = node -> fun.(node)
+        node -> node
+      end)
+    end)
+  end
+
+  @doc "`fun` applied to the branch or catch with `key`."
+  @spec update_part(sections(), String.t(), (map() -> map())) :: sections()
+  def update_part(sections, key, fun) do
+    map_lists(sections, fn _list, nodes ->
+      Enum.map(nodes, fn
+        %{kind: :choice} = node ->
+          %{node | branches: Enum.map(node.branches, &if(&1.key == key, do: fun.(&1), else: &1))}
+
+        %{kind: :try} = node ->
+          %{node | catches: Enum.map(node.catches, &if(&1.key == key, do: fun.(&1), else: &1))}
+
+        node ->
+          node
+      end)
+    end)
+  end
+
+  @doc "Whether a branch or catch with `key` exists."
+  @spec part?(sections(), String.t()) :: boolean()
+  def part?(sections, key) do
+    Enum.any?(walk(sections), fn
+      {%{kind: :choice} = node, _list, _index} -> Enum.any?(node.branches, &(&1.key == key))
+      {%{kind: :try} = node, _list, _index} -> Enum.any?(node.catches, &(&1.key == key))
+      _ -> false
+    end)
+  end
+
+  @doc "The sections without the node with `key`."
+  @spec remove(sections(), String.t()) :: sections()
+  def remove(sections, key),
+    do: map_lists(sections, fn _list, nodes -> Enum.reject(nodes, &(&1.key == key)) end)
+
+  @doc "`node` inserted into the list `list_key` at `index` (clamped)."
+  @spec insert(sections(), String.t(), integer(), node_map()) :: sections()
+  def insert(sections, list_key, index, node) do
+    map_lists(sections, fn
+      ^list_key, nodes -> List.insert_at(nodes, max(0, min(index, length(nodes))), node)
+      _list, nodes -> nodes
+    end)
+  end
+
+  @doc """
+  Moves the node `key` to `index` of the list `list_key`: `{:ok,
+  sections}`, or `{:error, reason}` when there is no such node or list, or
+  the list lies inside the node itself.
+  """
+  @spec move(sections(), String.t(), String.t(), integer()) :: {:ok, sections()} | {:error, String.t()}
+  def move(sections, key, list_key, index) do
+    case find(sections, key) do
+      {:ok, node, _from, _at} ->
+        cond do
+          list_key not in list_keys(sections) ->
+            {:error, "no list #{inspect(list_key)}"}
+
+          list_key in inner_list_keys(node) ->
+            {:error, "a node cannot move into itself"}
+
+          true ->
+            {:ok, sections |> remove(key) |> insert(list_key, index, node)}
+        end
+
+      :error ->
+        {:error, "no node #{inspect(key)}"}
+    end
+  end
+
+  @doc "Moves the node `key` one place up (`\"up\"`) or down (`\"down\"`) within its list."
+  @spec shift(sections(), String.t(), String.t()) :: {:ok, sections()} | :error
+  def shift(sections, key, direction) when direction in ["up", "down"] do
+    with {:ok, node, list, at} <- find(sections, key) do
+      to = if direction == "up", do: at - 1, else: at + 1
+      length = length(list_nodes(sections, list))
+
+      if to >= 0 and to < length do
+        {:ok, sections |> remove(key) |> insert(list, to, node)}
+      else
+        :error
+      end
+    end
+  end
+
+  def shift(_sections, _key, _direction), do: :error
+
+  @doc "The nodes of the list `list_key` (`[]` when there is none)."
+  @spec list_nodes(sections(), String.t()) :: [node_map()]
+  def list_nodes(sections, list_key) do
+    case Map.fetch(sections, list_key) do
+      {:ok, list} ->
+        list
+
+      :error ->
+        Enum.find_value(walk(sections), [], fn {node, _list, _index} ->
+          Enum.find_value(child_lists(node), fn
+            {^list_key, list} -> list
+            _ -> nil
+          end)
+        end)
+    end
+  end
+
+  # ── ids and paths ───────────────────────────────────────────────────────
+
+  @doc """
+  Every node's step id (the typed one, else the one save gives it,
+  `Step.assign_section_ids/2` against the pipeline's `previous` sections)
+  and path: `%{key => %{id: id | nil, path: path}}`. `stored` is
+  `to_stored/2`'s answer for the same sections.
+  """
+  @spec info(sections(), map(), map()) :: %{String.t() => %{id: String.t() | nil, path: String.t()}}
+  def info(sections, stored, previous) do
+    assigned = Step.assign_section_ids(stored, previous || %{})
+
+    pairs =
+      Enum.flat_map(section_names(), fn name ->
+        Node.flatten(Map.get(assigned, name, []), name)
+      end)
+
+    sections
+    |> walk()
+    |> Enum.zip(pairs)
+    |> Map.new(fn {{node, _list, _index}, {stored_node, path}} ->
+      {node.key, %{id: Node.id(stored_node), path: path}}
+    end)
+  end
+
+  @doc """
+  The stored sections with every node given the id `info/3` shows: what
+  save writes, so a node stored before nodes had ids gets one at the next
+  save even when nothing else changed.
+  """
+  @spec with_ids(map(), map()) :: map()
+  def with_ids(stored, previous), do: Step.assign_section_ids(stored, previous || %{})
+
+  @doc "A path as a DOM id fragment: `on_request/2/branch:0/1` → `on_request-2-branch-0-1`."
+  @spec dom(String.t()) :: String.t()
+  def dom(path), do: String.replace(path, ~r/[^A-Za-z0-9_]+/, "-")
+
+  @doc "The path of a list: a section's name, or its container's path and segment."
+  @spec list_path(String.t(), String.t() | nil) :: String.t()
+  def list_path(parent, nil), do: parent
+  def list_path(parent, segment), do: "#{parent}/#{segment}"
+end

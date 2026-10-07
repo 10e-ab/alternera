@@ -128,6 +128,9 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       applied_pipeline_ids: ex["applied_pipeline_ids"] || [],
       compiled_pipelines_version: ex["compiled_pipelines_version"],
       pipeline_evaluation_time_us: ex["pipeline_evaluation_time_us"],
+      # "pipeline" when a pipeline answered the exchange (Respond, On error).
+      answered_by: ex["answered_by"],
+      original_response: ex["original_response"],
       test_executed: ex["test_executed"] || false,
       executed_test_id: ex["executed_test_id"],
       test_execution_id: ex["test_execution_id"],
@@ -2646,19 +2649,23 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   @override_keys ["retry_policy", "timeout_ms", "protocol_preference"]
 
   @doc """
-  Turns pipeline attributes written in the pre-pipelines shape into `steps`.
+  Turns pipeline attributes written in the pre-pipelines shape into the
+  sections `on_request` and `on_response`.
 
   `request_transformations`, `response_transformations` and `metadata`
   (atom or string keys) are replaced by the steps they become, with the
-  rule the database migrations use: per side, request then response, a
-  Rewrite step holding the head transformations as `rewrites` and a Transform step
-  holding the body ones as `actions`, without their `type` (each with that
-  `direction`, and only when it has some), then a Configuration step
-  holding the
-  non-null `retry_policy`, `timeout_ms` and `protocol_preference` metadata
-  keys; other metadata keys are dropped, and neither gives `[]`. Every
-  other key passes through. A map with none of the three keys is returned
-  unchanged. `steps` takes the key style of the keys it replaces.
+  rule the database migrations use: per side, a Rewrite step holding the
+  head transformations as `rewrites` and a Transform step holding the body
+  ones as `actions`, without their `type` (each only when it has some), in
+  that side's section, the request's followed by a Configuration step
+  holding the non-null `retry_policy`, `timeout_ms` and
+  `protocol_preference` metadata keys; other metadata keys are dropped.
+  Settings carry no `direction` (the section is the phase), and every step
+  is marked `"on_error" => "continue"`, as the migration marks the steps
+  it moves: a failure is recorded and the exchange goes on, the behaviour
+  these attributes always had. Every other key passes through. A map with
+  none of the three keys is returned unchanged. The sections take the key
+  style of the keys they replace.
   """
   def with_steps(attrs) when is_map(attrs) do
     atom_keys = Enum.filter(@legacy_step_keys, &Map.has_key?(attrs, &1))
@@ -2667,37 +2674,34 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     if atom_keys == [] and string_keys == [] do
       attrs
     else
-      steps =
-        transform_steps(
-          legacy_value(attrs, :request_transformations) || [],
-          legacy_value(attrs, :response_transformations) || []
-        ) ++ configuration_steps(legacy_value(attrs, :metadata) || %{})
+      on_request =
+        side_steps(legacy_value(attrs, :request_transformations) || []) ++
+          configuration_steps(legacy_value(attrs, :metadata) || %{})
 
-      steps_key = if atom_keys != [], do: :steps, else: "steps"
+      on_response = side_steps(legacy_value(attrs, :response_transformations) || [])
+
+      key = fn name -> if atom_keys != [], do: name, else: Atom.to_string(name) end
 
       attrs
       |> Map.drop(@legacy_step_keys ++ Enum.map(@legacy_step_keys, &to_string/1))
-      |> Map.put(steps_key, steps)
+      |> Map.put(key.(:on_request), on_request)
+      |> Map.put(key.(:on_response), on_response)
     end
   end
 
-  defp transform_steps(request, response),
-    do: side_steps("request", request) ++ side_steps("response", response)
-
-  defp side_steps(direction, transformations) do
+  defp side_steps(transformations) do
     {body, head} =
       Enum.split_with(transformations, &(is_map(&1) and (&1["type"] || &1[:type]) == "body"))
 
     actions = Enum.map(body, &Map.drop(&1, ["type", :type]))
 
-    side_step(direction, "rewrite", "rewrites", head) ++
-      side_step(direction, "transform", "actions", actions)
+    side_step("rewrite", "rewrites", head) ++ side_step("transform", "actions", actions)
   end
 
-  defp side_step(_direction, _plugin, _key, []), do: []
+  defp side_step(_plugin, _key, []), do: []
 
-  defp side_step(direction, plugin, key, entries),
-    do: [%{"plugin" => plugin, "settings" => %{"direction" => direction, key => entries}}]
+  defp side_step(plugin, key, entries),
+    do: [continue_step(plugin, %{key => entries})]
 
   defp configuration_steps(metadata) do
     overrides =
@@ -2709,8 +2713,11 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
     if overrides == %{},
       do: [],
-      else: [%{"plugin" => "configuration", "settings" => overrides}]
+      else: [continue_step("configuration", overrides)]
   end
+
+  defp continue_step(plugin, settings),
+    do: %{"plugin" => plugin, "settings" => settings, "on_error" => "continue"}
 
   defp legacy_value(attrs, key), do: Map.get(attrs, key, Map.get(attrs, to_string(key)))
 

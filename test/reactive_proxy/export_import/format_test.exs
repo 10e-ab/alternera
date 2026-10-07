@@ -4,8 +4,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   alias ReactiveProxy.ExportImport.Format
 
   describe "current_version/0" do
-    test "returns 1" do
-      assert Format.current_version() == 2
+    test "returns 3" do
+      assert Format.current_version() == 3
     end
   end
 
@@ -16,7 +16,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
 
     test "returns false for version higher than current" do
       assert Format.supported?(2)
-      refute Format.supported?(3)
+      assert Format.supported?(3)
+      refute Format.supported?(4)
     end
 
     test "returns false for version 0" do
@@ -32,6 +33,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   describe "migrate/2" do
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
+      assert {:ok, ^data} = Format.migrate(data, 3)
+      # Nothing for the older migrations to change either.
       assert {:ok, ^data} = Format.migrate(data, 2)
       assert {:ok, ^data} = Format.migrate(data, 1)
     end
@@ -88,14 +91,81 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
         ]
       }
 
-      assert {:ok, %{pipelines: [%{"steps" => [request, response, rewrite]}]}} =
-               Format.migrate(data, 1)
+      # Version 1 goes on through version 2 → 3: the steps land in sections.
+      assert {:ok,
+              %{
+                pipelines: [
+                  %{"on_request" => [request, rewrite], "on_response" => [response]} = pipeline
+                ]
+              }} = Format.migrate(data, 1)
+
+      refute Map.has_key?(pipeline, "steps")
 
       assert request["settings"]["source"] ==
                "local body, content_type = req.body, req.content_type\nreturn string.upper(body)"
 
       assert response["settings"]["source"] == "return res.body"
-      assert rewrite == %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}}
+
+      assert rewrite == %{
+               "plugin" => "rewrite",
+               "settings" => %{},
+               "on_error" => "continue"
+             }
+    end
+  end
+
+  describe "migrate/2 from version 2" do
+    test "a document's flat steps go into sections by direction, each continue" do
+      data = %{
+        pipelines: [
+          %{
+            "name" => "p",
+            "conditions" => [],
+            "steps" => [
+              %{"plugin" => "rewrite", "settings" => %{"direction" => "request", "rewrites" => []}},
+              %{"plugin" => "rewrite", "settings" => %{"direction" => "response", "rewrites" => []}},
+              %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 5_000}}
+            ]
+          }
+        ]
+      }
+
+      assert {:ok, %{pipelines: [pipeline]}} = Format.migrate(data, 2)
+
+      assert pipeline == %{
+               "name" => "p",
+               "conditions" => [],
+               "on_request" => [
+                 %{
+                   "plugin" => "rewrite",
+                   "settings" => %{"rewrites" => []},
+                   "on_error" => "continue"
+                 },
+                 %{
+                   "plugin" => "configuration",
+                   "settings" => %{"timeout_ms" => 5_000},
+                   "on_error" => "continue"
+                 }
+               ],
+               "on_response" => [
+                 %{
+                   "plugin" => "rewrite",
+                   "settings" => %{"rewrites" => []},
+                   "on_error" => "continue"
+                 }
+               ],
+               "on_error" => []
+             }
+    end
+
+    test "a single pipeline's map is split too" do
+      assert {:ok, %{"name" => "p", "on_request" => [], "on_response" => [], "on_error" => []}} =
+               Format.migrate(%{"name" => "p", "steps" => []}, 2)
+    end
+
+    test "a version 3 document is left as it is" do
+      data = %{pipelines: [%{"name" => "p", "on_request" => [%{"plugin" => "rewrite"}]}]}
+      assert {:ok, ^data} = Format.migrate(data, 3)
     end
   end
 end

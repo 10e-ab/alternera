@@ -198,8 +198,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   end
 
   # The response head runs after the engine built the execution data, in
-  # the forwarder's own process; its outcomes are folded into the step they
-  # belong to (`Pipelines.StepOutcomes`).
+  # the forwarder's own process; its outcomes are folded into the execution
+  # (`Pipelines.StepOutcomes`): an On response step the request phase never
+  # visited is an entry of its own.
   test "a step's response-head outcome is recorded on the pipeline execution", %{tenant: tenant} do
     create_pipeline(tenant, [path_condition("/orders")], [
       %{"type" => "headers", "set" => %{"X-Rewritten" => "yes"}}
@@ -210,7 +211,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     {[step], success} = await_execution_steps(tenant.id)
     assert step["plugin"] == "rewrite"
-    assert %{"outcome" => "applied"} = step["response"]
+    assert %{"outcome" => "applied", "phase" => "response", "section" => "on_response"} = step
     assert success
   end
 

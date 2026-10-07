@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
              %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"}
            ]
 
-    assert pipeline.steps == []
+    assert pipeline.on_request == []
     assert pipeline.source_exchange_id == "019a0000-0000-7000-8000-000000000042"
     assert pipeline.enabled
     refute pipeline.continue
@@ -130,7 +130,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         :enabled,
         :continue,
         :conditions,
-        :steps
+        :on_request
       ])
 
     assert {:ok, saved} =
@@ -138,6 +138,8 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
              |> Ash.Changeset.for_create(:create, attrs)
              |> Ash.create(authorize?: false, tenant: tenant.id)
 
-    assert saved.steps == seed.steps
+    assert saved.on_request == seed.on_request
+    assert saved.on_response == []
+    assert saved.on_error == []
   end
 end

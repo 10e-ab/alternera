@@ -9,24 +9,21 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
-  alias ReactiveProxy.Pipelines.Changes.ValidateSteps
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.SectionsCheck
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.TestHelpers
 
   @request_rewrite %{
     "plugin" => "rewrite",
-    "settings" => %{
-      "direction" => "request",
-      "rewrites" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]
-    }
+    "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Via" => "proxy"}}]}
   }
   @unknown %{"plugin" => "future_plugin", "settings" => %{"level" => 3}}
 
   setup do
     # config/test.exs silences the logger; the import's log line is part of the contract.
-    Logger.put_module_level(ValidateSteps, :warning)
-    on_exit(fn -> Logger.delete_module_level(ValidateSteps) end)
+    Logger.put_module_level(SectionsCheck, :warning)
+    on_exit(fn -> Logger.delete_module_level(SectionsCheck) end)
     %{source: TestHelpers.create_tenant(), target: TestHelpers.create_tenant()}
   end
 
@@ -38,12 +35,12 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
         tenant_id: tenant.id,
         name: "From elsewhere",
         host_pattern: "api\\.example\\.com",
-        steps: [@request_rewrite]
+        on_request: [@request_rewrite]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     pipeline
-    |> Map.put(:steps, [@unknown, @request_rewrite])
+    |> Map.put(:on_request, [@unknown, @request_rewrite])
     |> Exporter.export_pipeline()
     |> Exporter.to_yaml()
   end
@@ -71,7 +68,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
       end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == with_ids([@unknown, @request_rewrite])
+    assert imported.on_request == with_ids([@unknown, @request_rewrite])
     assert log =~ "future_plugin"
   end
 
@@ -85,9 +82,10 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
     end)
 
     assert [imported] = read_all(t)
-    assert imported.steps == with_ids([@unknown, @request_rewrite])
+    assert imported.on_request == with_ids([@unknown, @request_rewrite])
   end
 
-  # The steps as stored: every step written without a step id gets its default.
+  # The On request steps as stored: every step written without a step id
+  # gets its default.
   defp with_ids(steps), do: Step.assign_ids(steps)
 end

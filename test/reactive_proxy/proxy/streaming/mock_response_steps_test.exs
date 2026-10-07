@@ -80,24 +80,23 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
   # request header into a variable, the variable into a response header,
   # and a field of the mock's body into another response header.
   defp exchange_steps(tenant) do
-    transform = fn direction, source, target ->
-      %{
-        "plugin" => "transform",
-        "settings" => %{"direction" => direction, "source" => source, "target" => target}
-      }
+    transform = fn source, target ->
+      %{"plugin" => "transform", "settings" => %{"source" => source, "target" => target}}
     end
 
     create_pipeline(tenant, %{
-      steps: [
-        transform.("request", %{"in" => "request_headers", "name" => "x-trace"}, %{
+      on_request: [
+        transform.(%{"in" => "request_headers", "name" => "x-trace"}, %{
           "in" => "vars",
           "name" => "trace"
-        }),
-        transform.("response", %{"in" => "vars", "name" => "trace"}, %{
+        })
+      ],
+      on_response: [
+        transform.(%{"in" => "vars", "name" => "trace"}, %{
           "in" => "response_headers",
           "name" => "X-Trace-Echo"
         }),
-        transform.("response", %{"in" => "response_body", "path" => "a"}, %{
+        transform.(%{"in" => "response_body", "path" => "a"}, %{
           "in" => "response_headers",
           "name" => "X-A"
         })
@@ -257,11 +256,8 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
   defp script_steps(tenant, source) do
     create_pipeline(tenant, %{
-      steps: [
-        %{
-          "plugin" => "script",
-          "settings" => %{"direction" => "response", "language" => "lua", "source" => source}
-        }
+      on_response: [
+        %{"plugin" => "script", "settings" => %{"language" => "lua", "source" => source}}
       ]
     })
   end
@@ -311,8 +307,10 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       assert "x-mock" in names(original)
       refute "x-rewritten" in names(original)
 
+      # Format 2: the request phase visited no node, so the response
+      # phase's outcome is an entry of its own.
       {%{"steps" => [step]}, success} = await_execution(ctx.tenant.id)
-      assert %{"outcome" => "applied"} = step["response"]
+      assert %{"outcome" => "applied", "phase" => "response", "section" => "on_response"} = step
       assert success
     end
 
@@ -344,7 +342,9 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
       {summary, true} = await_execution(ctx.tenant.id)
       assert %{"body" => %{"response" => %{"status" => "applied"}}} = summary
-      assert [%{"response_body" => %{"outcome" => "applied"}}] = summary["steps"]
+      # A body-only step: no response head outcome, so the body phase's is
+      # an entry of its own.
+      assert [%{"phase" => "response_body", "outcome" => "applied"}] = summary["steps"]
     end
 
     test "a compressed mock body is decoded, rewritten and compressed again", ctx do
@@ -429,7 +429,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       assert "x-mock" in names(original)
 
       {%{"steps" => [step]}, true} = await_execution(ctx.tenant.id)
-      assert %{"outcome" => "applied"} = step["response"]
+      assert %{"outcome" => "applied", "phase" => "response"} = step
     end
 
     test "the response steps read the exchange and write the mock's head", ctx do

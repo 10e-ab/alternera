@@ -53,16 +53,16 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
         conditions: [
           %{"type" => "method", "value" => "POST"},
           %{"type" => "path", "pattern" => "/orders", "operator" => "equals"}
-        ],
-        steps: List.flatten(steps)
+        ]
       },
-      attrs
+      steps |> List.flatten() |> PipelineFactory.sections_from()
     )
+    |> Map.merge(attrs)
   end
 
   # The Rewrite and Transform steps for the two lists, split by type the
-  # way the migration splits them; `pipeline/2` flattens them into its
-  # steps.
+  # way the migration splits them; `pipeline/2` flattens them and puts each
+  # in the section of its direction.
   defp transform(request, response \\ []) do
     PipelineFactory.side_steps("request", request) ++
       PipelineFactory.side_steps("response", response)
@@ -95,8 +95,10 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.request.before.headers, "X-Env")
     assert result.request.after.headers["X-Env"] == "staging"
 
-    # The response Rewrite step has no request phase, so it is not listed.
-    assert [%{step: 0, plugin: "rewrite", outcome: :applied}] = result.request_outcomes
+    # The response Rewrite step sits in On response, so the request phase
+    # does not list it.
+    assert [%{path: "on_request/0", plugin: "rewrite", outcome: :applied}] =
+             result.request_outcomes
   end
 
   test "a miss names the condition that fails, and the steps still show their effect" do

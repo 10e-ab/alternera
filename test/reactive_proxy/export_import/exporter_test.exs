@@ -152,13 +152,19 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       result = Exporter.export_pipeline(pipeline)
       assert result["conditions"] == conditions
 
-      assert result["steps"] == [
+      refute Map.has_key?(result, "steps")
+
+      assert result["on_request"] == [
                %{
                  "id" => "rewrite-1",
                  "plugin" => "rewrite",
-                 "settings" => %{"direction" => "request", "rewrites" => transforms}
+                 "settings" => %{"rewrites" => transforms}
                }
              ]
+
+      assert result["on_response"] == []
+      assert result["on_error"] == []
+      assert result["deadline_ms"] == 10_000
     end
 
     test "exports pipeline labels", %{tenant: tenant, user: user} do

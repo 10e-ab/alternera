@@ -27,23 +27,23 @@ defmodule ReactiveProxy.Pipelines.PreviewExchangeTest do
     }
   end
 
-  defp transform(direction, source, target) do
-    %{
-      "plugin" => "transform",
-      "settings" => %{"direction" => direction, "source" => source, "target" => target}
-    }
+  defp transform(source, target) do
+    %{"plugin" => "transform", "settings" => %{"source" => source, "target" => target}}
   end
 
-  defp run(steps) do
+  # `sections`: `on_request` and `on_response` step lists.
+  defp run(sections) do
     Preview.run(
-      %{
-        id: "p",
-        name: "orders",
-        tenant_id: @tenant,
-        host_pattern: "api.example.com",
-        conditions: [],
-        steps: steps
-      },
+      Map.merge(
+        %{
+          id: "p",
+          name: "orders",
+          tenant_id: @tenant,
+          host_pattern: "api.example.com",
+          conditions: []
+        },
+        sections
+      ),
       exchange(),
       body_transformations_enabled: true,
       body_cap: 1_000
@@ -52,32 +52,40 @@ defmodule ReactiveProxy.Pipelines.PreviewExchangeTest do
 
   test "a variable set on the request is read on the response" do
     result =
-      run([
-        transform("request", %{"in" => "request_headers", "name" => "x-trace"}, %{
-          "in" => "vars",
-          "name" => "trace"
-        }),
-        transform("response", %{"in" => "vars", "name" => "trace"}, %{
-          "in" => "response_headers",
-          "name" => "x-trace-echo"
-        })
-      ])
+      run(%{
+        on_request: [
+          transform(%{"in" => "request_headers", "name" => "x-trace"}, %{
+            "in" => "vars",
+            "name" => "trace"
+          })
+        ],
+        on_response: [
+          transform(%{"in" => "vars", "name" => "trace"}, %{
+            "in" => "response_headers",
+            "name" => "x-trace-echo"
+          })
+        ]
+      })
 
     assert result.response.after.headers["x-trace-echo"] == "t-1"
   end
 
   test "headers written by body steps show in the heads after" do
     result =
-      run([
-        transform("request", %{"in" => "request_body", "path" => "ref"}, %{
-          "in" => "request_headers",
-          "name" => "X-Ref"
-        }),
-        transform("response", %{"in" => "response_body", "path" => "id"}, %{
-          "in" => "response_headers",
-          "name" => "X-Id"
-        })
-      ])
+      run(%{
+        on_request: [
+          transform(%{"in" => "request_body", "path" => "ref"}, %{
+            "in" => "request_headers",
+            "name" => "X-Ref"
+          })
+        ],
+        on_response: [
+          transform(%{"in" => "response_body", "path" => "id"}, %{
+            "in" => "response_headers",
+            "name" => "X-Id"
+          })
+        ]
+      })
 
     assert result.request.after.headers["X-Ref"] == "a"
     assert result.response.after.headers["X-Id"] == "r-9"
@@ -85,12 +93,14 @@ defmodule ReactiveProxy.Pipelines.PreviewExchangeTest do
 
   test "a response step reads the request body" do
     result =
-      run([
-        transform("response", %{"in" => "request_body", "path" => "ref"}, %{
-          "in" => "response_headers",
-          "name" => "X-Ref"
-        })
-      ])
+      run(%{
+        on_response: [
+          transform(%{"in" => "request_body", "path" => "ref"}, %{
+            "in" => "response_headers",
+            "name" => "X-Ref"
+          })
+        ]
+      })
 
     assert result.response.after.headers["X-Ref"] == "a"
   end
