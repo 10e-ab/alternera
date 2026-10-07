@@ -209,11 +209,11 @@ the request is forwarded) or **Response** (before the response is
 returned). A new Rewrite step starts on the request. A new Transform
 step starts on the response when the pipeline was made from an exchange
 whose request had no body, and on the request otherwise. The select at
-the top of the step switches it. A Rewrite step holds a list of `rewrites`, each
+the top of the step's **Configuration** switches it. A Rewrite step holds a list of `rewrites`, each
 naming its `type`; a Transform step a list of `actions`, body actions
-that carry no type. The step's editor lists them under **Rewrites** or
-**Actions**, with an **Add rewrite...** or **Add action...** picker and
-a bin per row. A pipeline may
+that carry no type. The step's editor lists them under
+**Configuration**, with an **Add rewrite...** or **Add action...** picker
+and a bin per row. A pipeline may
 hold any number of either, on either side, in any order with its other
 steps.
 
@@ -1211,7 +1211,9 @@ for a Rewrite, Transform or Script step by its direction, **Request** or
 and down arrows to move it and a bin to remove it. The chevron before
 the title collapses the step to its header and its description; the step
 keeps it while you move it, a step with an error stays open, and nothing
-of it is saved. Below the header,
+of it is saved. **Configuration**, open at first, holds the step's
+settings — the direction, the list or the script — and closes on its own
+chevron; it opens again when the page is reloaded. Below the header,
 **Id & description** opens the step's id and description fields; they
 are closed until you open them, and open on their own while one of them
 has an error. The header's **Enabled** switch [disables the

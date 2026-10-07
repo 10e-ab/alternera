@@ -103,95 +103,103 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
     ~H"""
     <div id={@id} data-step-editor="configuration" class="space-y-4">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this pipeline.
-      </p>
-      <p
-        :if={@invalid != []}
-        id={"#{@prefix}-invalid"}
-        class="text-xs text-red-600 dark:text-red-400"
-      >
-        Stored values that cannot be read and are ignored: {Enum.map_join(
-          @invalid,
-          ", ",
-          &Overrides.describe_invalid/1
-        )}. Pick a value to replace them.
-      </p>
-      <div class="grid grid-cols-1 gap-4">
-        <div>
-          <label
-            for={"#{@prefix}-retry-policy"}
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      <div id={"#{@prefix}-settings"} class="group/code">
+        <Editor.section_toggle id={"#{@prefix}-settings"}>Configuration</Editor.section_toggle>
+        <div
+          id={"#{@prefix}-settings-content"}
+          class="mt-2 space-y-4 group-data-[collapsed]/code:hidden"
+        >
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this pipeline.
+          </p>
+          <p
+            :if={@invalid != []}
+            id={"#{@prefix}-invalid"}
+            class="text-xs text-red-600 dark:text-red-400"
           >
-            Retry Policy
-          </label>
-          <select
-            id={"#{@prefix}-retry-policy"}
-            name={"#{@prefix}-retry-policy"}
-            phx-change="change"
-            phx-target={@myself}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="">Use Tenant Default</option>
-            <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
-              Disabled - No retry
-            </option>
-            <option value="safe" selected={@overrides[:retry_policy] == :safe}>
-              Safe - GET/HEAD/OPTIONS/TRACE only
-            </option>
-            <option value="idempotent" selected={@overrides[:retry_policy] == :idempotent}>
-              Idempotent - Safe methods plus PUT/DELETE
-            </option>
-            <option value="all_methods" selected={@overrides[:retry_policy] == :all_methods}>
-              All Methods - Including POST/PATCH (bodyless requests only)
-            </option>
-          </select>
-        </div>
+            Stored values that cannot be read and are ignored: {Enum.map_join(
+              @invalid,
+              ", ",
+              &Overrides.describe_invalid/1
+            )}. Pick a value to replace them.
+          </p>
+          <div class="grid grid-cols-1 gap-4">
+            <div>
+              <label
+                for={"#{@prefix}-retry-policy"}
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Retry Policy
+              </label>
+              <select
+                id={"#{@prefix}-retry-policy"}
+                name={"#{@prefix}-retry-policy"}
+                phx-change="change"
+                phx-target={@myself}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
+                  Disabled - No retry
+                </option>
+                <option value="safe" selected={@overrides[:retry_policy] == :safe}>
+                  Safe - GET/HEAD/OPTIONS/TRACE only
+                </option>
+                <option value="idempotent" selected={@overrides[:retry_policy] == :idempotent}>
+                  Idempotent - Safe methods plus PUT/DELETE
+                </option>
+                <option value="all_methods" selected={@overrides[:retry_policy] == :all_methods}>
+                  All Methods - Including POST/PATCH (bodyless requests only)
+                </option>
+              </select>
+            </div>
 
-        <div>
-          <label
-            for={"#{@prefix}-timeout-ms"}
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Timeout (milliseconds)
-          </label>
-          <input
-            type="number"
-            id={"#{@prefix}-timeout-ms"}
-            name={"#{@prefix}-timeout-ms"}
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            value={@overrides[:timeout_ms] || timeout_as_typed(@settings)}
-            min={@timeout_min}
-            max={@timeout_max}
-            placeholder="Leave empty for tenant default"
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          />
-        </div>
+            <div>
+              <label
+                for={"#{@prefix}-timeout-ms"}
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Timeout (milliseconds)
+              </label>
+              <input
+                type="number"
+                id={"#{@prefix}-timeout-ms"}
+                name={"#{@prefix}-timeout-ms"}
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                value={@overrides[:timeout_ms] || timeout_as_typed(@settings)}
+                min={@timeout_min}
+                max={@timeout_max}
+                placeholder="Leave empty for tenant default"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+            </div>
 
-        <div>
-          <label
-            for={"#{@prefix}-protocol-preference"}
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Protocol Preference
-          </label>
-          <select
-            id={"#{@prefix}-protocol-preference"}
-            name={"#{@prefix}-protocol-preference"}
-            phx-change="change"
-            phx-target={@myself}
-            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="">Use Tenant Default</option>
-            <option value="http1" selected={@overrides[:protocol_preference] == :http1}>
-              HTTP/1.1
-            </option>
-            <option value="http2" selected={@overrides[:protocol_preference] == :http2}>
-              HTTP/2
-            </option>
-          </select>
+            <div>
+              <label
+                for={"#{@prefix}-protocol-preference"}
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Protocol Preference
+              </label>
+              <select
+                id={"#{@prefix}-protocol-preference"}
+                name={"#{@prefix}-protocol-preference"}
+                phx-change="change"
+                phx-target={@myself}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option value="http1" selected={@overrides[:protocol_preference] == :http1}>
+                  HTTP/1.1
+                </option>
+                <option value="http2" selected={@overrides[:protocol_preference] == :http2}>
+                  HTTP/2
+                </option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
 

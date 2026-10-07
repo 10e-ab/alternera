@@ -2233,6 +2233,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  @doc """
+  The toggle of a step editor's Configuration section (a Transform or
+  Rewrite step's direction and list, a Script step's direction and code, a
+  Configuration step's overrides), open at first: a chevron, and the inner
+  block as its text. It flips `data-collapsed` on the section
+  (`<id>`, which carries `group/code`) and `aria-expanded` on itself
+  (`<id>-toggle`) with `JS`, on the client, so LiveView keeps both through
+  the re-render every edit brings. The section's content (`<id>-content`)
+  hides with `group-data-[collapsed]/code:hidden`.
+  """
+  attr :id, :string, required: true
+  attr :aria_label, :string, default: nil
+  attr :class, :string, default: nil
+  slot :inner_block
+
+  def section_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@id}-toggle"}
+      aria-controls={"#{@id}-content"}
+      aria-expanded="true"
+      aria-label={@aria_label}
+      phx-click={
+        JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
+        |> JS.toggle_attribute({"aria-expanded", "false", "true"})
+      }
+      class={[
+        "inline-flex items-center gap-1 text-xs font-medium text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white",
+        @class
+      ]}
+    >
+      <.icon
+        name="hero-chevron-right"
+        class="w-3.5 h-3.5 transition-transform rotate-90 group-data-[collapsed]/code:rotate-0"
+      />
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
   # A save error about a step's id ("id …", `Changes.ValidateSteps`) shows
   # under its Id field, one about its description ("description …") under
   # that field; the others under its settings.

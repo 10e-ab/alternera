@@ -155,6 +155,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     refute Enum.any?(stored_steps(tenant, pipeline), &Map.has_key?(&1, "collapsed"))
   end
 
+  test "a step's list and a Script's code sit in a section with its own toggle, open at first",
+       %{conn: conn, tenant: tenant} do
+    script = %{
+      "plugin" => "script",
+      "settings" => %{"direction" => "response", "language" => "lua", "source" => "return body"}
+    }
+
+    pipeline = create_pipeline(tenant, [@header, script])
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    for section <- ["pipeline-step-0-list", "pipeline-step-1-code"] do
+      assert has_element?(view, "##{section}.group\\/code")
+
+      assert has_element?(
+               view,
+               "##{section}-toggle[aria-expanded='true'][aria-controls='#{section}-content']"
+             )
+
+      assert has_element?(view, "##{section}-content")
+    end
+
+    assert view |> element("#pipeline-step-0-list-toggle") |> render() =~ "Configuration"
+    assert has_element?(view, "#pipeline-step-0-list-content #pipeline-step-0-request-0")
+    assert has_element?(view, "#pipeline-step-0-list-content #pipeline-step-0-direction")
+    assert has_element?(view, "#pipeline-step-0-list-content #pipeline-step-0-add-request")
+    assert view |> element("#pipeline-step-1-code-toggle") |> render() =~ "Configuration"
+    assert has_element?(view, "#pipeline-step-1-code-content #pipeline-step-1-direction")
+    assert has_element?(view, "#pipeline-step-1-code-content #pipeline-step-1-source")
+  end
+
   test "a new step can be added disabled", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [])
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

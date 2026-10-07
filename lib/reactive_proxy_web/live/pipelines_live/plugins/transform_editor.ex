@@ -492,10 +492,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp list_key("transform"), do: "actions"
   defp list_key(_plugin), do: "rewrites"
 
-  # The list's heading and its picker's prompt. The direction select in
-  # front of them already names the side.
-  defp list_label("transform"), do: {"Actions", "Add action..."}
-  defp list_label(_plugin), do: {"Rewrites", "Add rewrite..."}
+  # The prompt of the list's picker.
+  defp add_label("transform"), do: "Add action..."
+  defp add_label(_plugin), do: "Add rewrite..."
 
   defp transformations(%{settings: settings, plugin: plugin}) when is_map(settings) do
     case Map.get(settings, list_key(plugin)) do
@@ -646,115 +645,116 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         {@local_error}
       </p>
 
-      <div>
-        <div class="flex items-center justify-between mb-2">
-          <div class="flex items-center gap-2">
+      <div id={"#{@prefix}-list"} class="group/code">
+        <Editor.section_toggle id={"#{@prefix}-list"}>Configuration</Editor.section_toggle>
+        <div id={"#{@prefix}-list-content"} class="mt-2 group-data-[collapsed]/code:hidden">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <select
+                id={"#{@prefix}-direction"}
+                name={"#{@prefix}-direction"}
+                phx-change="direction"
+                phx-target={@myself}
+                aria-label="Direction"
+                class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="request" selected={@side == "request"}>Request</option>
+                <option value="response" selected={@side == "response"}>Response</option>
+              </select>
+            </div>
             <select
-              id={"#{@prefix}-direction"}
-              name={"#{@prefix}-direction"}
-              phx-change="direction"
+              id={"#{@prefix}-add-#{@side}"}
+              name={"#{@prefix}-add-#{@side}"}
+              phx-change="add"
               phx-target={@myself}
-              aria-label="Direction"
+              aria-label={add_label(@plugin)}
               class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <option value="request" selected={@side == "request"}>Request</option>
-              <option value="response" selected={@side == "response"}>Response</option>
+              <option value="" selected>{add_label(@plugin)}</option>
+              <option :for={{label, value} <- types(@plugin, @side)} value={value}>
+                {label}
+              </option>
             </select>
-            <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300">
-              {elem(list_label(@plugin), 0)}
-            </h5>
           </div>
-          <select
-            id={"#{@prefix}-add-#{@side}"}
-            name={"#{@prefix}-add-#{@side}"}
-            phx-change="add"
-            phx-target={@myself}
-            aria-label={elem(list_label(@plugin), 1)}
-            class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="" selected>{elem(list_label(@plugin), 1)}</option>
-            <option :for={{label, value} <- types(@plugin, @side)} value={value}>
-              {label}
-            </option>
-          </select>
-        </div>
 
-        <div
-          :if={MapSet.size(@disallowed) > 0}
-          id={"#{@prefix}-disallowed-notice"}
-          role="alert"
-          class="mb-2 flex items-center justify-between gap-3 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 rounded text-xs text-amber-800 dark:text-amber-200"
-        >
-          <span class="flex items-center gap-1.5">
-            <.icon
-              name="hero-exclamation-triangle"
-              class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-            />
-            {disallowed_count(MapSet.size(@disallowed), @side)}
-          </span>
-          <button
-            :if={!@read_only}
-            type="button"
-            id={"#{@prefix}-remove-disallowed"}
-            phx-click="remove_disallowed"
-            phx-target={@myself}
-            class="shrink-0 px-2 py-1 text-xs font-medium rounded border border-amber-400 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
-          >
-            Remove them
-          </button>
-        </div>
-
-        <p :if={@rows == []} class="text-xs text-gray-500 dark:text-gray-300">None</p>
-
-        <div class="space-y-2">
           <div
-            :for={{transformation, row} <- Enum.with_index(@rows)}
-            id={"#{@prefix}-#{@side}-#{row}"}
-            data-disallowed={MapSet.member?(@disallowed, row)}
-            class={[
-              "p-2 rounded",
-              if(MapSet.member?(@disallowed, row),
-                do: "bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800",
-                else: "bg-gray-50 dark:bg-gray-900/40"
-              )
-            ]}
+            :if={MapSet.size(@disallowed) > 0}
+            id={"#{@prefix}-disallowed-notice"}
+            role="alert"
+            class="mb-2 flex items-center justify-between gap-3 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 rounded text-xs text-amber-800 dark:text-amber-200"
           >
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                {row_label(transformation)}
-              </span>
-              <button
-                type="button"
-                id={"#{@prefix}-#{@side}-#{row}-remove"}
-                aria-label="Remove transformation"
-                phx-click="remove"
-                phx-value-row={row}
-                phx-target={@myself}
-                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-              >
-                <.icon name="hero-trash" class="h-3 w-3" />
-              </button>
-            </div>
-
-            <p
-              :if={MapSet.member?(@disallowed, row)}
-              id={"#{@prefix}-#{@side}-#{row}-disallowed"}
-              class="mb-2 text-xs text-amber-700 dark:text-amber-300"
+            <span class="flex items-center gap-1.5">
+              <.icon
+                name="hero-exclamation-triangle"
+                class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+              />
+              {disallowed_count(MapSet.size(@disallowed), @side)}
+            </span>
+            <button
+              :if={!@read_only}
+              type="button"
+              id={"#{@prefix}-remove-disallowed"}
+              phx-click="remove_disallowed"
+              phx-target={@myself}
+              class="shrink-0 px-2 py-1 text-xs font-medium rounded border border-amber-400 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
             >
-              {disallowed_reason(@side)}
-            </p>
+              Remove them
+            </button>
+          </div>
 
-            <.row_fields
-              transformation={transformation}
-              side={@side}
-              row={row}
-              entries={@entries}
-              name_hint={Map.get(@name_hints_by_type, transformation["type"])}
-              paths_json={@paths_json}
-              id_prefix={"#{@prefix}-#{@side}-#{row}"}
-              target={@myself}
-              input_class={@input_class}
-            />
+          <p :if={@rows == []} class="text-xs text-gray-500 dark:text-gray-300">None</p>
+
+          <div class="space-y-2">
+            <div
+              :for={{transformation, row} <- Enum.with_index(@rows)}
+              id={"#{@prefix}-#{@side}-#{row}"}
+              data-disallowed={MapSet.member?(@disallowed, row)}
+              class={[
+                "p-2 rounded",
+                if(MapSet.member?(@disallowed, row),
+                  do:
+                    "bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800",
+                  else: "bg-gray-50 dark:bg-gray-900/40"
+                )
+              ]}
+            >
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  {row_label(transformation)}
+                </span>
+                <button
+                  type="button"
+                  id={"#{@prefix}-#{@side}-#{row}-remove"}
+                  aria-label="Remove transformation"
+                  phx-click="remove"
+                  phx-value-row={row}
+                  phx-target={@myself}
+                  class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
+
+              <p
+                :if={MapSet.member?(@disallowed, row)}
+                id={"#{@prefix}-#{@side}-#{row}-disallowed"}
+                class="mb-2 text-xs text-amber-700 dark:text-amber-300"
+              >
+                {disallowed_reason(@side)}
+              </p>
+
+              <.row_fields
+                transformation={transformation}
+                side={@side}
+                row={row}
+                entries={@entries}
+                name_hint={Map.get(@name_hints_by_type, transformation["type"])}
+                paths_json={@paths_json}
+                id_prefix={"#{@prefix}-#{@side}-#{row}"}
+                target={@myself}
+                input_class={@input_class}
+              />
+            </div>
           </div>
         </div>
       </div>

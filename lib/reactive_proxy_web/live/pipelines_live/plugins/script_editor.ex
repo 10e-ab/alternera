@@ -258,7 +258,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       )
 
     ~H"""
-    <div id={@id} data-step-editor="script" class="space-y-4">
+    <div id={@id} data-step-editor="script" class="space-y-2">
       <Editor.disclosure
         id={"#{@prefix}-help-section"}
         label="Help"
@@ -286,96 +286,101 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         </div>
       </Editor.disclosure>
 
-      <div class="flex flex-wrap items-center gap-3">
-        <select
-          id={"#{@prefix}-direction"}
-          name={"#{@prefix}-direction"}
-          phx-change="change"
-          phx-target={@myself}
-          aria-label="Direction"
-          class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        >
-          <option value="request" selected={@direction == "request"}>Request body</option>
-          <option value="response" selected={@direction == "response"}>Response body</option>
-        </select>
-        <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
-          Language: <span class="font-mono">Lua</span>
-        </span>
-        <button
-          :if={@step_input?}
-          type="button"
-          id={"#{@prefix}-generate"}
-          phx-click="generate"
-          phx-target={@myself}
-          data-confirm={generate_confirm(@source, @starter)}
-          title="Build a script that returns this step's input body unchanged, from the linked exchange after the earlier steps"
-          class="px-2 py-1 text-xs font-medium text-blue-700 border border-blue-300 rounded hover:bg-blue-50 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-gray-700"
-        >
-          Generate from step input
-        </button>
-      </div>
-      <p
-        :if={@generate_note}
-        id={"#{@prefix}-generate-note"}
-        class="text-xs text-amber-700 dark:text-amber-300"
-      >
-        {@generate_note}
-      </p>
+      <div id={"#{@prefix}-code"} class="group/code">
+        <Editor.section_toggle id={"#{@prefix}-code"}>Configuration</Editor.section_toggle>
+        <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
+          <div class="flex flex-wrap items-center gap-3">
+            <select
+              id={"#{@prefix}-direction"}
+              name={"#{@prefix}-direction"}
+              phx-change="change"
+              phx-target={@myself}
+              aria-label="Direction"
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="request" selected={@direction == "request"}>Request body</option>
+              <option value="response" selected={@direction == "response"}>Response body</option>
+            </select>
+            <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
+              Language: <span class="font-mono">Lua</span>
+            </span>
+            <button
+              :if={@step_input?}
+              type="button"
+              id={"#{@prefix}-generate"}
+              phx-click="generate"
+              phx-target={@myself}
+              data-confirm={generate_confirm(@source, @starter)}
+              title="Build a script that returns this step's input body unchanged, from the linked exchange after the earlier steps"
+              class="px-2 py-1 text-xs font-medium text-blue-700 border border-blue-300 rounded hover:bg-blue-50 dark:text-blue-300 dark:border-blue-700 dark:hover:bg-gray-700"
+            >
+              Generate from step input
+            </button>
+          </div>
+          <p
+            :if={@generate_note}
+            id={"#{@prefix}-generate-note"}
+            class="text-xs text-amber-700 dark:text-amber-300"
+          >
+            {@generate_note}
+          </p>
 
-      <div>
-        <div class="flex items-center justify-between mb-1">
-          <label
-            id={"#{@prefix}-source-label"}
-            for={"#{@prefix}-source"}
-            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
-          >
-            Source (at most {@max_kib} KiB)
-          </label>
-          <%!-- Copies the source as it stands in the field, typed but not
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label
+                id={"#{@prefix}-source-label"}
+                for={"#{@prefix}-source"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Source (at most {@max_kib} KiB)
+              </label>
+              <%!-- Copies the source as it stands in the field, typed but not
                 yet sent included (`CopyContent` reads a field's value). --%>
-          <button
-            type="button"
-            id={"#{@prefix}-source-copy"}
-            phx-hook="CopyContent"
-            data-copy-selector={"##{@prefix}-source"}
-            title="Copy the script"
-            aria-label="Copy the script"
-            class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
-          >
-            <.icon name="hero-clipboard-document" class="w-4 h-4" />
-          </button>
-        </div>
-        <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
+              <button
+                type="button"
+                id={"#{@prefix}-source-copy"}
+                phx-hook="CopyContent"
+                data-copy-selector={"##{@prefix}-source"}
+                title="Copy the script"
+                aria-label="Copy the script"
+                class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
+              >
+                <.icon name="hero-clipboard-document" class="w-4 h-4" />
+              </button>
+            </div>
+            <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
               and hides the textarea, which stays the form's field: the hook
               writes every edit into it. Its data-* attributes reach the
               editor on each patch; data-fields carries JSON key paths only. --%>
-        <div id={"#{@prefix}-source-cm"} phx-update="ignore" data-lua-editor></div>
-        <textarea
-          id={"#{@prefix}-source"}
-          name={"#{@prefix}-source"}
-          phx-change="change"
-          phx-debounce="500"
-          phx-target={@myself}
-          phx-hook="LuaEditor"
-          data-editor-parent={"#{@prefix}-source-cm"}
-          data-editor-src={~p"/assets/js/lua_editor.js"}
-          data-labelled-by={"#{@prefix}-source-label"}
-          data-read-only={to_string(@read_only)}
-          data-fields={@fields_json}
-          data-error-line={@error_line}
-          data-error-message={@error_message}
-          rows="12"
-          spellcheck="false"
-          autocomplete="off"
-          class={[@input_class, "font-mono text-xs leading-5"]}
-        >{@source}</textarea>
-        <ul
-          :if={@check && @errors == []}
-          id={"#{@prefix}-check"}
-          class="mt-1 text-xs text-red-600 dark:text-red-400 space-y-1"
-        >
-          <li :for={message <- @check}>{message}</li>
-        </ul>
+            <div id={"#{@prefix}-source-cm"} phx-update="ignore" data-lua-editor></div>
+            <textarea
+              id={"#{@prefix}-source"}
+              name={"#{@prefix}-source"}
+              phx-change="change"
+              phx-debounce="500"
+              phx-target={@myself}
+              phx-hook="LuaEditor"
+              data-editor-parent={"#{@prefix}-source-cm"}
+              data-editor-src={~p"/assets/js/lua_editor.js"}
+              data-labelled-by={"#{@prefix}-source-label"}
+              data-read-only={to_string(@read_only)}
+              data-fields={@fields_json}
+              data-error-line={@error_line}
+              data-error-message={@error_message}
+              rows="12"
+              spellcheck="false"
+              autocomplete="off"
+              class={[@input_class, "font-mono text-xs leading-5"]}
+            >{@source}</textarea>
+            <ul
+              :if={@check && @errors == []}
+              id={"#{@prefix}-check"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400 space-y-1"
+            >
+              <li :for={message <- @check}>{message}</li>
+            </ul>
+          </div>
+        </div>
       </div>
 
       <Editor.step_errors index={@index} errors={@errors} />
