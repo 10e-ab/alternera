@@ -292,399 +292,414 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
             <.icon name="hero-magnifying-glass-minus" class="w-3.5 h-3.5" /> Zoom out
           </button>
         </div>
-        <%!-- Legend for multi-series charts - clickable to toggle series --%>
-        <%!-- Single-series bar charts have nothing to toggle. --%>
-        <div
-          :if={@graph not in ["requests", "messages", "errors", "sessions", "connections"]}
-          class="flex items-center gap-1"
-        >
-          <%= case @graph do %>
-            <% "transfer_bytes" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Sent"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Received"
-                chart_id={@id}
-              />
-            <% "error_directions" -> %>
-              <.legend_button series="0" color="bg-[#E69F00]" label="Upstream" chart_id={@id} />
-              <.legend_button series="1" color="bg-[#0072B2]" label="Client" chart_id={@id} />
-            <% "status_codes" -> %>
-              <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
-              <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />
-              <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
-              <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
-            <% "response_time" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Average"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="P95"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Max"
-                chart_id={@id}
-              />
-            <% "ssl_handshake" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Client avg"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="Client P95"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Upstream avg"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Upstream P95"
-                chart_id={@id}
-              />
-            <% "errors_refusals" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="5xx Responses"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Front-door Refusals"
-                chart_id={@id}
-              />
-            <% "websocket_throughput" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Messages/sec"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Bytes/sec"
-                chart_id={@id}
-              />
-            <% "recording_depth" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="HTTP exchanges"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="WebSocket messages"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#009E73]"
-                dash="border-solid"
-                label="WebSocket sessions"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#CC79A7]"
-                dash="border-solid"
-                label="Test executions"
-                chart_id={@id}
-              />
-            <% "body_size" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Avg Request"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Avg Response"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="Max Request"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Max Response"
-                chart_id={@id}
-              />
-            <% "bytes" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Avg payload"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Max payload"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Total payload"
-                chart_id={@id}
-              />
-            <% "requests_per_sec" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Avg Req/sec"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Peak Req/sec"
-                chart_id={@id}
-              />
-            <% "queue_pressure" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="Inbound"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Outbound HTTP/1.1"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Outbound HTTP/2 streams"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Database"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="4"
-                color="border-[#CC79A7]"
-                dash="border-solid"
-                label="Recording database"
-                chart_id={@id}
-              />
-            <% "pools" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="HTTP/1.1 live"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="HTTP/1.1 registered"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="HTTP/2 live"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="HTTP/2 registered"
-                chart_id={@id}
-              />
-            <% "stream_budget" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Active streams"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Budget"
-                chart_id={@id}
-              />
-              <%!-- Dashed here as on the chart: configuration, not a measurement. --%>
-              <.legend_button
-                series="2"
-                color="border-[#9CA3AF]"
-                dash="border-dashed"
-                label="Starting budget"
-                chart_id={@id}
-              />
-            <% "memory_window" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#009E73]"
-                dash="border-solid"
-                label="RAM available"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#CC79A7]"
-                dash="border-solid"
-                label="H2 window"
-                chart_id={@id}
-              />
-            <% "cpu" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Normal"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Dirty CPU"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#E69F00]"
-                dash="border-solid"
-                label="Dirty IO"
-                chart_id={@id}
-              />
-              <%!-- A ratio, not a percentage: it reads against the right axis. --%>
-              <.legend_button
-                series="3"
-                color="border-[#9CA3AF]"
-                dash="border-solid"
-                label="Load / core"
-                chart_id={@id}
-              />
-            <% "beam_memory" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Total"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="Processes"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="2"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Binary"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="3"
-                color="border-[#009E73]"
-                dash="border-solid"
-                label="ETS"
-                chart_id={@id}
-              />
-            <% "ports_processes" -> %>
-              <.legend_button
-                series="0"
-                color="border-[#0072B2]"
-                dash="border-solid"
-                label="Ports"
-                chart_id={@id}
-              />
-              <.legend_button
-                series="1"
-                color="border-[#56B4E9]"
-                dash="border-solid"
-                label="Sockets"
-                chart_id={@id}
-              />
-              <%!-- Right-hand axis: a different population from the ports. --%>
-              <.legend_button
-                series="2"
-                color="border-[#D55E00]"
-                dash="border-solid"
-                label="Processes"
-                chart_id={@id}
-              />
-            <% _ -> %>
-          <% end %>
+        <%!-- The total is the footer's last item, so it sits in the same place
+             on every timeline — far right, on the first line — and only the
+             legend wraps, to its left. Wrapping the two together put a long
+             legend's total on a line of its own. --%>
+        <div class="flex items-start gap-2 justify-end min-w-0">
+          <%!-- Legend for multi-series charts - clickable to toggle series --%>
+          <%!-- Single-series bar charts have nothing to toggle. --%>
+          <div
+            :if={@graph not in ["requests", "messages", "errors", "sessions", "connections"]}
+            class="flex items-center gap-1"
+          >
+            <%= case @graph do %>
+              <% "transfer_bytes" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Sent"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Received"
+                  chart_id={@id}
+                />
+              <% "error_directions" -> %>
+                <.legend_button series="0" color="bg-[#E69F00]" label="Upstream" chart_id={@id} />
+                <.legend_button series="1" color="bg-[#0072B2]" label="Client" chart_id={@id} />
+              <% "status_codes" -> %>
+                <.legend_button series="0" color="bg-emerald-500" label="2xx" chart_id={@id} />
+                <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />
+                <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
+                <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
+              <% "response_time" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Average"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="P95"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Max"
+                  chart_id={@id}
+                />
+              <% "ssl_handshake" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Client avg"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Client P95"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Upstream avg"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Upstream P95"
+                  chart_id={@id}
+                />
+              <% "errors_refusals" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="5xx Responses"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Front-door Refusals"
+                  chart_id={@id}
+                />
+              <% "websocket_throughput" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Messages/sec"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Bytes/sec"
+                  chart_id={@id}
+                />
+              <% "recording_depth" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="HTTP exchanges"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="WebSocket messages"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#009E73]"
+                  dash="border-solid"
+                  label="WebSocket sessions"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#CC79A7]"
+                  dash="border-solid"
+                  label="Test executions"
+                  chart_id={@id}
+                />
+              <% "body_size" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Avg Request"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Avg Response"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Max Request"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Max Response"
+                  chart_id={@id}
+                />
+              <% "bytes" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Avg payload"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Max payload"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Total payload"
+                  chart_id={@id}
+                />
+              <% "requests_per_sec" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Avg Req/sec"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Peak Req/sec"
+                  chart_id={@id}
+                />
+              <% "queue_pressure" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Inbound"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Outbound HTTP/1.1"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Outbound HTTP/2 streams"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Database"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="4"
+                  color="border-[#CC79A7]"
+                  dash="border-solid"
+                  label="Recording database"
+                  chart_id={@id}
+                />
+              <% "pools" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="HTTP/1.1 live"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="HTTP/1.1 registered"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="HTTP/2 live"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="HTTP/2 registered"
+                  chart_id={@id}
+                />
+              <% "stream_budget" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Active streams"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Budget"
+                  chart_id={@id}
+                />
+                <%!-- Dashed here as on the chart: configuration, not a measurement. --%>
+                <.legend_button
+                  series="2"
+                  color="border-[#9CA3AF]"
+                  dash="border-dashed"
+                  label="Starting budget"
+                  chart_id={@id}
+                />
+              <% "memory_window" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#009E73]"
+                  dash="border-solid"
+                  label="RAM available"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#CC79A7]"
+                  dash="border-solid"
+                  label="H2 window"
+                  chart_id={@id}
+                />
+              <% "cpu" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Normal"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Dirty CPU"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Dirty IO"
+                  chart_id={@id}
+                />
+                <%!-- A ratio, not a percentage: it reads against the right axis. --%>
+                <.legend_button
+                  series="3"
+                  color="border-[#9CA3AF]"
+                  dash="border-solid"
+                  label="Load / core"
+                  chart_id={@id}
+                />
+              <% "beam_memory" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Total"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Processes"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Binary"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#009E73]"
+                  dash="border-solid"
+                  label="ETS"
+                  chart_id={@id}
+                />
+              <% "ports_processes" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Ports"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Sockets"
+                  chart_id={@id}
+                />
+                <%!-- Right-hand axis: a different population from the ports. --%>
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Processes"
+                  chart_id={@id}
+                />
+              <% _ -> %>
+            <% end %>
+          </div>
+          <%!-- The grand total of what a count graph shows, written by the hook
+             (`updateTotal`): it changes with every batch and every legend
+             click, client-side, so the server renders it empty and leaves it
+             be. --%>
+          <span
+            id={"#{@id}-total"}
+            phx-update="ignore"
+            class="shrink-0 py-0.5 font-medium text-gray-700 dark:text-gray-200 tabular-nums whitespace-nowrap"
+          ></span>
         </div>
       </div>
     </div>

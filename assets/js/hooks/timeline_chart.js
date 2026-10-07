@@ -314,6 +314,52 @@ const TimelineChart = {
     this.rawData = {};
     this.drawnSeries = null;
     this.provisionalTimestamps = null;
+    this.updateTotal();
+  },
+
+  // The graphs whose bars are counts per bucket, so adding them up across the
+  // window means something: "how many requests in this range". Everything else
+  // here is a rate, a size, a latency or a gauge — a total of requests/sec, of
+  // response times or of a queue depth sampled each minute is a large number
+  // that describes nothing — so those leave the total empty.
+  countGraph(graphType) {
+    return [
+      "requests",
+      "messages",
+      "errors",
+      "sessions",
+      "connections",
+      "status_codes",
+      "error_directions",
+      "errors_refusals"
+    ].includes(graphType);
+  },
+
+  // The chart's grand total beside its legend: every count it draws, less the
+  // series hidden in the legend, so it always describes the bars on screen.
+  // Read off the same two hidden lists `pointAnnotations` does.
+  updateTotal() {
+    const el = document.getElementById(`${this.el.id}-total`);
+    if (!el) return;
+
+    const series = this.drawnSeries;
+    if (!series || !this.countGraph(this.graphType)) {
+      el.textContent = "";
+      return;
+    }
+
+    const g = this.chart?.w?.globals || {};
+    const hidden = new Set([
+      ...(g.collapsedSeriesIndices || []),
+      ...(g.ancillaryCollapsedSeriesIndices || [])
+    ]);
+
+    const total = series.reduce((sum, s, i) => {
+      if (hidden.has(i)) return sum;
+      return sum + (s.data || []).reduce((acc, p) => acc + (Number(p?.y) || 0), 0);
+    }, 0);
+
+    el.textContent = `Total ${total.toLocaleString()}`;
   },
 
   getChartType(graphType) {
@@ -1053,6 +1099,7 @@ const TimelineChart = {
       // search's first batch lands would paint the previous search's points
       // across the new window.
       this.drawnSeries = null;
+      this.updateTotal();
 
       // One update, not two: an axis change followed by a separate series
       // clear renders the old points across the new range first, which reads
@@ -1113,6 +1160,10 @@ const TimelineChart = {
       false,
       animate
     );
+
+    // After the update, so a legend toggle — which redraws through here —
+    // is already in the hidden lists the total reads.
+    this.updateTotal();
   },
 
   // A series hidden from the legend has to stay hidden when fresh data lands.
