@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{Matcher, Runner}
+  alias ReactiveProxy.Pipelines.{Matcher, Runner, StepVars}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -115,27 +115,45 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     body_opts = body_options(tenant_id, opts)
 
-    response = response(prepared, exchange)
+    # The phases in traffic order, sharing the exchange as the codecs do
+    # (`Runner.exchange/1`): what a step writes besides its message (a
+    # variable, a header from a body step) reaches the later ones.
+    shared = Runner.exchange(after_request)
     request_type = header(after_request.headers, "content-type")
+
+    {request_body_result, shared} =
+      body(prepared, :request_body, request_body, request_type, body_opts, shared)
+
+    shared = keep_request_body(shared, prepared, request_body, request_body_result)
+    {response, shared} = response(prepared, exchange, shared)
     response_type = response && header(response.after.headers, "content-type")
 
+    {response_body_result, shared} =
+      body(
+        prepared,
+        :response_body,
+        stored_body(exchange, :response),
+        response_type,
+        body_opts,
+        shared
+      )
+
     bodies = %{
-      request:
-        prepared
-        |> body(:request_body, request_body, request_type, body_opts)
-        |> with_content_type(request_type),
-      response:
-        prepared
-        |> body(:response_body, stored_body(exchange, :response), response_type, body_opts)
-        |> with_content_type(response_type)
+      request: with_content_type(request_body_result, request_type),
+      response: with_content_type(response_body_result, response_type)
     }
 
-    # A body step that set the content type changes the head the message
-    # goes with, after the head phase.
+    # A body step that set the content type, or wrote a header, changes the
+    # head the message goes with, after the head phase.
     after_request = %{
       after_request
-      | headers: put_content_type(after_request.headers, new_content_type(bodies.request))
+      | headers:
+          shared.request
+          |> Map.get(:headers)
+          |> put_content_type(new_content_type(bodies.request))
     }
+
+    response = with_response_head(response, shared.response)
 
     before_view = request_view(request)
     after_view = request_view(after_request)
@@ -202,9 +220,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp side_content_type(prepared, exchange, _tenant_id, :response) do
-    case response(prepared, exchange) do
-      nil -> nil
-      response -> header(response.after.headers, "content-type")
+    case response(prepared, exchange, Runner.exchange(nil)) do
+      {nil, _shared} -> nil
+      {response, _shared} -> header(response.after.headers, "content-type")
     end
   end
 
@@ -243,7 +261,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
            %{
              body
              | before: DataMasker.shown_body(before, tenant_id, scope),
-               after: DataMasker.shown_body(after_body, tenant_id, scope)
+               after: DataMasker.shown_body(after_body, tenant_id, scope),
+               outcomes: mask_outcomes(Map.get(body, :outcomes, []), tenant_id, scope)
            }}
 
         other ->
@@ -375,10 +394,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # -- the response head -------------------------------------------------------
 
-  defp response(prepared, exchange) do
+  defp response(prepared, exchange, shared) do
     case Map.get(exchange, :status_code) do
       nil ->
-        nil
+        {nil, shared}
 
       status ->
         # The headers as the upstream sent them when a response step changed
@@ -391,22 +410,54 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
         before = %{status: status, headers: headers}
 
-        {after_response, [outcomes]} =
-          Runner.run_response([prepared], Map.put(before, :body, <<>>))
+        {after_response, [outcomes], shared} =
+          Runner.run_response([prepared], Map.put(before, :body, <<>>), shared)
 
         after_response = Map.take(after_response, [:status, :headers])
 
-        %{
-          before: before,
-          after: after_response,
-          outcomes: outcomes,
-          changed: %{
-            status: before.status != after_response.status,
-            headers: DataMasker.changed_keys(before.headers, after_response.headers)
-          }
-        }
+        {%{
+           before: before,
+           after: after_response,
+           outcomes: outcomes,
+           changed: %{
+             status: before.status != after_response.status,
+             headers: DataMasker.changed_keys(before.headers, after_response.headers)
+           }
+         }, shared}
     end
   end
+
+  # The response head as the response body steps left it (a header they
+  # wrote), when they ran.
+  defp with_response_head(nil, _shared_response), do: nil
+
+  defp with_response_head(response, %{headers: headers}) when is_map(headers) do
+    after_response = %{response.after | headers: headers}
+
+    %{
+      response
+      | after: after_response,
+        changed: %{
+          response.changed
+          | headers: DataMasker.changed_keys(response.before.headers, headers)
+        }
+    }
+  end
+
+  defp with_response_head(response, _shared_response), do: response
+
+  # A response step that reads the request body has it kept (the body as
+  # the request body steps left it), as the codecs keep it.
+  defp keep_request_body(%{request_body: nil} = shared, prepared, recorded, result) do
+    cond do
+      not Runner.keep_request_body?([prepared]) -> shared
+      match?(%{after: _}, result) -> %{shared | request_body: result.after}
+      match?({:ok, _}, recorded) -> %{shared | request_body: elem(recorded, 1)}
+      true -> shared
+    end
+  end
+
+  defp keep_request_body(shared, _prepared, _recorded, _result), do: shared
 
   # -- bodies ---------------------------------------------------------------
 
@@ -477,33 +528,39 @@ defmodule ReactiveProxy.Pipelines.Preview do
     }
   end
 
-  defp body(prepared, phase, stored, content_type, opts) do
+  defp body(prepared, phase, stored, content_type, opts),
+    do: prepared |> body(phase, stored, content_type, opts, Runner.exchange(nil)) |> elem(0)
+
+  # A body phase within the shared exchange: `{result, shared}`, the
+  # exchange as the steps left it (as it was when they did not run).
+  defp body(prepared, phase, stored, content_type, opts, shared) do
     cond do
-      not Runner.needs_phase?([prepared], phase) -> nil
-      not opts.enabled? -> {:skipped, "body transformations are off for this tenant"}
-      true -> run_body(prepared, phase, stored, content_type, opts.cap)
+      not Runner.needs_phase?([prepared], phase) -> {nil, shared}
+      not opts.enabled? -> {{:skipped, "body transformations are off for this tenant"}, shared}
+      true -> run_body(prepared, phase, stored, content_type, opts.cap, shared)
     end
   end
 
-  defp run_body(_prepared, _phase, {:error, reason}, _content_type, _cap),
-    do: {:skipped, reason}
+  defp run_body(_prepared, _phase, {:error, reason}, _content_type, _cap, shared),
+    do: {{:skipped, reason}, shared}
 
-  defp run_body(_prepared, _phase, {:ok, body}, _content_type, cap) when byte_size(body) > cap,
-    do: {:skipped, "the recorded body is over the #{cap}-byte cap"}
+  defp run_body(_prepared, _phase, {:ok, body}, _content_type, cap, shared)
+       when byte_size(body) > cap,
+       do: {{:skipped, "the recorded body is over the #{cap}-byte cap"}, shared}
 
-  defp run_body(prepared, phase, {:ok, body}, content_type, cap) do
-    case Runner.run_body([prepared], phase, body, content_type) do
-      {new_body, _outcomes, _type} when byte_size(new_body) > cap ->
-        {:skipped, "the rewritten body would be over the #{cap}-byte cap"}
+  defp run_body(prepared, phase, {:ok, body}, content_type, cap, shared) do
+    case Runner.run_body([prepared], phase, body, content_type, shared) do
+      {new_body, _outcomes, _type, _shared} when byte_size(new_body) > cap ->
+        {{:skipped, "the rewritten body would be over the #{cap}-byte cap"}, shared}
 
-      {new_body, [outcomes], new_type} ->
-        %{
-          before: body,
-          after: new_body,
-          outcomes: outcomes,
-          changed?: body != new_body,
-          content_type_after: if(new_type != content_type, do: new_type)
-        }
+      {new_body, [outcomes], new_type, new_shared} ->
+        {%{
+           before: body,
+           after: new_body,
+           outcomes: outcomes,
+           changed?: body != new_body,
+           content_type_after: if(new_type != content_type, do: new_type)
+         }, new_shared}
     end
   end
 
@@ -534,9 +591,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # A Rewrite step's summary lists its rewrites, with the header and query
   # values it writes: those under a masked or redacted name are shown as
-  # the after column shows them.
+  # the after column shows them. The variables a step leaves are shown as
+  # header values are (`StepVars.shown/3`).
   defp mask_outcomes(outcomes, tenant_id, scope) when is_list(outcomes) do
-    Enum.map(outcomes, fn
+    outcomes
+    |> Enum.map(&mask_vars(&1, tenant_id, scope))
+    |> Enum.map(fn
       %{summary: %{rewrites: rewrites} = summary} = outcome when is_list(rewrites) ->
         %{
           outcome
@@ -552,6 +612,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_outcomes(outcomes, _tenant_id, _scope), do: outcomes
+
+  defp mask_vars(%{vars: vars} = outcome, tenant_id, scope),
+    do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope)}
+
+  defp mask_vars(outcome, _tenant_id, _scope), do: outcome
 
   defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
        when type in ["headers", "header", "query"] do

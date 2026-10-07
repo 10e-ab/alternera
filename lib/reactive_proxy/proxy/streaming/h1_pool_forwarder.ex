@@ -40,6 +40,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
@@ -62,6 +63,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   alias ReactiveProxy.Proxy.Streaming.{
     BodyRewrite,
+    ExchangeHeads,
     H1ChunkedDecoder,
     H1Connection,
     H1ConnectionPool,
@@ -1046,20 +1048,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, parsed, entity} ->
         encoding = header_value(parsed.headers, "content-encoding")
         content_type = header_value(parsed.headers, "content-type")
+        exchange = exchange_of(parsed)
 
-        case BodyRewrite.rewrite(entity, encoding, cap, pipelines, :request, content_type) do
-          {:ok, new_entity, rewritten, skipped, new_type} ->
+        case BodyRewrite.rewrite(
+               entity,
+               encoding,
+               cap,
+               pipelines,
+               :request,
+               content_type,
+               exchange
+             ) do
+          {:ok, new_entity, rewritten, skipped, new_type, new_exchange} ->
+            changes = request_head_changes(exchange, new_exchange)
+
             parsed =
               parsed
-              |> keep_original_request(state, new_type)
+              |> keep_original_request(state, if(changes == [], do: new_type, else: :head))
               |> put_rewritten_request_body(entity, new_entity, new_type)
+              |> put_request_head_changes(changes)
               |> record_request_body_outcome({:applied, skipped})
               |> put_rewritten_meta(:request, rewritten, new_type || content_type)
+              |> put_exchange(new_exchange)
 
             {:ok, state, parsed}
 
-          {:unchanged, skipped} ->
-            {:ok, state, record_request_body_outcome(parsed, {:unchanged, skipped})}
+          {:unchanged, skipped, new_exchange} ->
+            changes = request_head_changes(exchange, new_exchange)
+
+            parsed =
+              parsed
+              |> keep_original_request(state, if(changes == [], do: nil, else: :head))
+              |> put_request_head_changes(changes)
+              |> record_request_body_outcome({:unchanged, skipped})
+              |> put_exchange(new_exchange)
+
+            {:ok, state, parsed}
 
           {:skip, reason} ->
             {:ok, state, skip_request_body_rewrite(parsed, reason)}
@@ -1083,6 +1107,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     )
 
     record_request_body_outcome(parsed, {:skipped, reason})
+  end
+
+  # The request headers a body step wrote (`Plugins.Location`), as changes
+  # to the head the client sent (`ExchangeHeads`).
+  defp request_head_changes(%{request: %{} = before}, %{request: %{} = after_phase}),
+    do: ExchangeHeads.changes(Map.get(before, :headers), Map.get(after_phase, :headers))
+
+  defp request_head_changes(_before, _after_phase), do: []
+
+  defp put_request_head_changes(parsed, []), do: parsed
+
+  defp put_request_head_changes(parsed, changes) do
+    headers = ExchangeHeads.apply(parsed.headers, changes)
+    %{parsed | headers: headers, headers_block: rebuild_headers_block(headers)}
   end
 
   # A body step that set the content type changed the head: the head as
@@ -2518,9 +2556,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # The directives of the matched pipelines' Configuration steps, merged
       # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
       # step sets one AND the plugin's feature is licensed.
-      overrides: Map.get(tracked || %{}, :directives) || %{}
+      overrides: Map.get(tracked || %{}, :directives) || %{},
+      # What the later phases share (`Pipelines.Runner.exchange/1`): only
+      # held when a step uses it.
+      exchange: if(Runner.uses_exchange?(applied_pipelines), do: Runner.exchange(tracked))
     }
   end
+
+  # The exchange the later phases share, or an empty one when no step uses
+  # it; `put_exchange/2` keeps it only where one is held.
+  defp exchange_of(parsed),
+    do: get_in(parsed, [:pipeline_meta, :exchange]) || Runner.exchange(nil)
+
+  defp put_exchange(%{pipeline_meta: %{exchange: %{}} = pipeline_meta} = parsed, exchange),
+    do: %{parsed | pipeline_meta: %{pipeline_meta | exchange: exchange}}
+
+  defp put_exchange(parsed, _exchange), do: parsed
 
   # T102 (response side): apply add/set/remove/modify response-header
   # transformations from applied rules to the upstream response head.
@@ -2540,8 +2591,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # pipeline executions (`Pipelines.StepOutcomes`).
   defp maybe_apply_response_transformations(parsed, _status, resp_headers, raw_resp_head) do
     applied = get_in(parsed, [:pipeline_meta, :applied_pipelines]) || []
-    {new_headers, outcomes} = ResponsePipelineTransforms.apply_recorded(resp_headers, applied)
-    parsed = record_step_outcomes(parsed, :response, outcomes)
+
+    {new_headers, outcomes, exchange} =
+      ResponsePipelineTransforms.apply_recorded(resp_headers, applied, exchange_of(parsed))
+
+    parsed = parsed |> record_step_outcomes(:response, outcomes) |> put_exchange(exchange)
 
     if new_headers == resp_headers do
       {parsed, resp_headers, raw_resp_head}
@@ -4617,7 +4671,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            # inbound. Only rules with `:response_transformations` need to
            # flow — but cheaper to forward the full list and let the
            # translator filter than to filter here twice.
-           applied_pipelines: get_in(parsed, [:pipeline_meta, :applied_pipelines]) || []
+           applied_pipelines: get_in(parsed, [:pipeline_meta, :applied_pipelines]) || [],
+           # What the response phases share with the request's
+           # (`Pipelines.Runner.exchange/1`), after the request body phase.
+           exchange: exchange_of(parsed)
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -6554,6 +6611,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {parsed, acc, {:as_is, body}, resp_headers, resp_headers}
       end
 
+    {parsed, acc, eval_headers, resp_headers} =
+      apply_response_head_changes(parsed, acc, eval_headers, resp_headers)
+
     {head_headers, acc, spied?} =
       evaluate_buffered_spy(parsed, acc, eval_headers, status, elem(sent_body, 1))
 
@@ -6573,6 +6633,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, reason}
     end
   end
+
+  # Header writes of the response body steps go on the head sent and the
+  # headers recorded; the ones before are kept as `original_response`
+  # unless an earlier step kept the upstream's.
+  defp apply_response_head_changes(%{response_head_changes: changes} = parsed, acc, eval, headers) do
+    new_headers = ExchangeHeads.apply(headers, changes)
+
+    parsed =
+      parsed |> Map.delete(:response_head_changes) |> keep_original_response(headers, new_headers)
+
+    {parsed, Recording.put_response_header_changes(acc, changes),
+     ExchangeHeads.apply(eval, changes), new_headers}
+  end
+
+  defp apply_response_head_changes(parsed, acc, eval, headers), do: {parsed, acc, eval, headers}
 
   # A rewritten body goes out with its Content-Length, one as forwarded
   # re-framed as chunked (see `recv_spy_buffered_body/6`).
@@ -6649,24 +6724,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         encoding = header_value(resp_headers, "content-encoding")
         content_type = header_value(resp_headers, "content-type")
         cap = inspection_buf_cap(state)
+        exchange = exchange_of(parsed)
 
-        case BodyRewrite.rewrite(body, encoding, cap, pipelines, :response, content_type) do
-          {:ok, new_body, rewritten, skipped, new_type} ->
+        case BodyRewrite.rewrite(
+               body,
+               encoding,
+               cap,
+               pipelines,
+               :response,
+               content_type,
+               exchange
+             ) do
+          {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
             parsed =
               parsed
               |> record_body_outcome(:response, {:applied, skipped})
               |> put_rewritten_meta(:response, rewritten, new_type || content_type)
+              |> put_exchange(new_exchange)
+              |> put_response_head_changes(exchange, new_exchange)
 
             {:rewritten, parsed, new_body, new_type}
 
-          {:unchanged, skipped} ->
-            {:as_is, record_body_outcome(parsed, :response, {:unchanged, skipped})}
+          {:unchanged, skipped, new_exchange} ->
+            parsed =
+              parsed
+              |> record_body_outcome(:response, {:unchanged, skipped})
+              |> put_exchange(new_exchange)
+              |> put_response_head_changes(exchange, new_exchange)
+
+            {:as_is, parsed}
 
           {:skip, reason} ->
             {:as_is, skip_response_body_rewrite(parsed, reason)}
         end
     end
   end
+
+  # The response headers a body step wrote (`Plugins.Location`), for
+  # `finalize_spy_body/7` to put on the head it sends.
+  defp put_response_head_changes(parsed, %{response: %{} = before}, %{response: %{} = after_phase}) do
+    case ExchangeHeads.changes(Map.get(before, :headers), Map.get(after_phase, :headers)) do
+      [] -> parsed
+      changes -> Map.put(parsed, :response_head_changes, changes)
+    end
+  end
+
+  defp put_response_head_changes(parsed, _before, _after_phase), do: parsed
 
   defp skip_response_body_rewrite(parsed, reason) do
     if Map.get(parsed, :response_rewrite, []) == [] do

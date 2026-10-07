@@ -73,6 +73,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Location
 
   @phases [:request, :response, :request_body, :response_body]
 
@@ -107,6 +108,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:id) => String.t(),
           optional(:name) => String.t(),
           optional(:tenant_id) => String.t()
+        }
+
+  @typedoc """
+  What the later phases of one exchange share (`exchange/1`): its
+  variables, the request as forwarded, the request body when a step keeps
+  it for the response (`keep_request_body?/1`), and the response head once
+  the response phase has run. The codec holds it with the applied
+  pipelines and hands it to each later phase.
+  """
+  @type exchange :: %{
+          vars: map(),
+          request: map() | nil,
+          request_body: binary() | nil,
+          response: map() | nil
         }
 
   @typedoc "Whose steps these are; goes into every step's context."
@@ -213,7 +228,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
             error: nil,
             skipped: skipped,
             contexts: Map.new(needs, &{&1, context(identity, index, &1)}),
-            needs: needs
+            needs: needs,
+            exchange?: optional_flag(module, :exchange?, opts),
+            keeps_request_body?: optional_flag(module, :keeps_request_body?, opts)
           }
 
         {:error, messages} ->
@@ -237,6 +254,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
           "the plugin could not prepare its settings: #{message}"
         ])
     end
+  end
+
+  # An optional plugin callback answering yes or no for the prepared
+  # settings; false when the plugin does not define it (one written before
+  # it existed, or not through `use ReactiveProxy.Plugin`).
+  defp optional_flag(module, callback, opts) do
+    function_exported?(module, callback, 1) and apply(module, callback, [opts]) == true
   end
 
   # A module written against the contract before `load/1` existed (not
@@ -284,8 +308,60 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   @doc """
+  The exchange the later phases share, from the request as the request
+  phase left it: the variables its steps set (the request's
+  `:pipeline_vars`, which the request phase uses to carry them from step to
+  step and pipeline to pipeline) and the request without them. `nil` gives
+  an empty exchange.
+  """
+  @spec exchange(map() | nil) :: exchange()
+  def exchange(nil), do: %{vars: %{}, request: nil, request_body: nil, response: nil}
+
+  def exchange(request) when is_map(request) do
+    %{
+      vars: Map.get(request, :pipeline_vars) || %{},
+      request: Map.delete(request, :pipeline_vars),
+      request_body: nil,
+      response: nil
+    }
+  end
+
+  @doc """
+  Whether a step of the applied pipelines reads the request body in a
+  response phase (`c:ReactiveProxy.Plugin.keeps_request_body?/1`), so the
+  request body phase keeps it in the exchange.
+  """
+  @spec keep_request_body?([pipeline()]) :: boolean()
+  def keep_request_body?(pipelines) do
+    Enum.any?(pipelines, fn pipeline ->
+      Enum.any?(pipeline.steps, &(Map.get(&1, :keeps_request_body?) == true and runs?(&1)))
+    end)
+  end
+
+  @doc """
+  Whether a step of the applied pipelines uses the exchange
+  (`c:ReactiveProxy.Plugin.exchange?/1`), so a codec builds and keeps one;
+  without such a step it need not.
+  """
+  @spec uses_exchange?([pipeline()]) :: boolean()
+  def uses_exchange?(pipelines) do
+    Enum.any?(pipelines, fn pipeline ->
+      Enum.any?(pipeline.steps, &(Map.get(&1, :exchange?) == true and runs?(&1)))
+    end)
+  end
+
+  defp runs?(%{disabled: true}), do: false
+  defp runs?(%{error: [_ | _]}), do: false
+  defp runs?(%{module: nil}), do: false
+  defp runs?(_step), do: true
+
+  @doc """
   Runs the request phase of one pipeline. Returns the request after every
   step, the pipeline's merged directives and one outcome per step.
+
+  Variables the steps set travel on the request as `:pipeline_vars`
+  (absent while there are none), so the next pipeline's steps see them;
+  `exchange/1` takes them off.
   """
   @spec run_request(pipeline(), map()) :: {map(), ReactiveProxy.Plugin.directives(), [outcome()]}
   # A plain loop rather than `Enum.with_index/1` + `reduce`: this runs once
@@ -297,7 +373,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: {request, directives, :lists.reverse(outcomes)}
 
   defp run_request_steps([step | rest], index, pipeline, request, directives, outcomes) do
-    case run_head(step, :request, request, pipeline, index) do
+    case run_head(step, :request, request, pipeline, index, request_binding(request)) do
       {:ok, new_request, extras, outcome} ->
         directives = merge_step_directives(extras, directives)
 
@@ -327,20 +403,34 @@ defmodule ReactiveProxy.Pipelines.Runner do
   """
   @spec run_response([pipeline()], map()) :: {map(), [[outcome()]]}
   def run_response(pipelines, response) do
-    {response, outcomes} =
-      Enum.reduce(pipelines, {response, []}, fn pipeline, {resp, outs} ->
-        {resp, pipeline_outs} =
-          reduce_asking(pipeline, :response, resp, fn step, index, r ->
-            case run_head(step, :response, r, pipeline, index) do
-              {:ok, new_r, _extras, outcome} -> {new_r, outcome}
-              {:skip, outcome} -> {r, outcome}
+    {response, outcomes, _exchange} = run_response(pipelines, response, exchange(nil))
+    {response, outcomes}
+  end
+
+  @doc """
+  `run_response/2` within an exchange (`exchange/1`): the steps see its
+  request, kept request body and variables, may set variables, and the
+  exchange comes back with them and with the response head after the
+  phase, for the response body phase.
+  """
+  @spec run_response([pipeline()], map(), exchange()) :: {map(), [[outcome()]], exchange()}
+  def run_response(pipelines, response, exchange) do
+    {{response, vars}, outcomes} =
+      Enum.reduce(pipelines, {{response, exchange.vars}, []}, fn pipeline, {current, outs} ->
+        {current, pipeline_outs} =
+          reduce_asking(pipeline, :response, current, fn step, index, {r, vars} ->
+            binding = response_binding(exchange, vars)
+
+            case run_head(step, :response, r, pipeline, index, binding) do
+              {:ok, new_r, extras, outcome} -> {{new_r, Map.get(extras, :vars, vars)}, outcome}
+              {:skip, outcome} -> {{r, vars}, outcome}
             end
           end)
 
-        {resp, [pipeline_outs | outs]}
+        {current, [pipeline_outs | outs]}
       end)
 
-    {response, Enum.reverse(outcomes)}
+    {response, Enum.reverse(outcomes), %{exchange | vars: vars, response: response}}
   end
 
   @doc "Whether any step of the applied pipelines asks for this phase (`requirements/1`)."
@@ -369,8 +459,31 @@ defmodule ReactiveProxy.Pipelines.Runner do
           {binary(), [[outcome()]], String.t() | nil}
   def run_body(pipelines, phase, body, content_type \\ nil)
       when phase in [:request_body, :response_body] do
-    {{body, content_type}, outcomes} =
-      Enum.reduce(pipelines, {{body, content_type}, []}, fn pipeline, {current, outs} ->
+    {body, outcomes, content_type, _exchange} =
+      run_body(pipelines, phase, body, content_type, exchange(nil))
+
+    {body, outcomes, content_type}
+  end
+
+  @doc """
+  `run_body/4` within an exchange (`exchange/1`): the steps see the
+  exchange (the other body when it is held, the heads, the variables), may
+  write its variables and the head of the message the body belongs to,
+  and the exchange comes back with what they wrote. After the request body
+  phase it holds the request body as the steps left it when
+  `keep_request_body?/1` says a response step reads it.
+  """
+  @spec run_body(
+          [pipeline()],
+          :request_body | :response_body,
+          binary(),
+          String.t() | nil,
+          exchange()
+        ) :: {binary(), [[outcome()]], String.t() | nil, exchange()}
+  def run_body(pipelines, phase, body, content_type, exchange)
+      when phase in [:request_body, :response_body] do
+    {{body, content_type, exchange}, outcomes} =
+      Enum.reduce(pipelines, {{body, content_type, exchange}, []}, fn pipeline, {current, outs} ->
         {current, pipeline_outs} =
           reduce_asking(pipeline, phase, current, fn step, index, current ->
             run_body_step(step, phase, current, pipeline, index)
@@ -379,7 +492,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {current, [pipeline_outs | outs]}
       end)
 
-    {body, Enum.reverse(outcomes), content_type}
+    exchange =
+      if phase == :request_body and keep_request_body?(pipelines),
+        do: %{exchange | request_body: body},
+        else: exchange
+
+    {body, Enum.reverse(outcomes), content_type, exchange}
   end
 
   # Folds `fun` over the steps of `pipeline` that ask for `phase`, keeping
@@ -402,33 +520,91 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # Only the request phase visits every step; the later phases skip a
   # disabled step (`asks_for?/2`).
-  defp run_head(%{disabled: true} = step, _phase, _message, _pipeline, index),
+  defp run_head(%{disabled: true} = step, _phase, _message, _pipeline, index, _binding),
     do: {:skip, outcome(step, index, :disabled, %{}, nil)}
 
-  defp run_head(%{error: [_ | _] = errors} = step, _phase, _message, _pipeline, index),
+  defp run_head(%{error: [_ | _] = errors} = step, _phase, _message, _pipeline, index, _binding),
     do: {:skip, outcome(step, index, :unavailable, %{}, Enum.join(errors, "; "))}
 
-  defp run_head(step, phase, message, pipeline, index) do
+  defp run_head(step, phase, message, pipeline, index, binding) do
     cond do
       not licensed?(step) ->
         {:skip, outcome(step, index, :unlicensed, %{}, nil)}
 
       context = step_context(step, phase, pipeline, index) ->
-        call_head(step, phase, message, context, pipeline)
+        context = with_view(context, step, fn -> head_view(binding, message) end)
+        call_head(step, phase, message, context, pipeline, binding)
 
       true ->
         {:skip, outcome(step, index, :skipped, %{}, nil)}
     end
   end
 
-  defp call_head(step, phase, message, context, pipeline) do
+  # How a head phase's message stands in the exchange view. The request
+  # phase's message is the request, carrying the variables; the response
+  # phase's is the response head, the rest of the view coming from the
+  # exchange and the variables the earlier response steps set.
+  defp request_binding(_request), do: %{side: :request}
+
+  defp response_binding(exchange, vars),
+    do: %{
+      side: :response,
+      request: exchange.request,
+      request_body: exchange.request_body,
+      vars: vars
+    }
+
+  defp head_view(%{side: :request}, request),
+    do: %{Location.empty_view() | request: request, vars: Map.get(request, :pipeline_vars) || %{}}
+
+  defp head_view(%{side: :response} = binding, response) do
+    %{
+      Location.empty_view()
+      | request: binding.request,
+        request_body: binding.request_body,
+        response: response,
+        vars: binding.vars
+    }
+  end
+
+  defp from_view(%{side: :request}, view), do: put_vars(view.request, view.vars)
+  defp from_view(%{side: :response}, view), do: view.response
+
+  defp put_vars(request, vars) when map_size(vars) == 0, do: Map.delete(request, :pipeline_vars)
+  defp put_vars(request, vars), do: Map.put(request, :pipeline_vars, vars)
+
+  # Only a step that says it uses the exchange (`exchange?/1`) gets the
+  # view, so no other step pays for building it.
+  defp with_view(context, %{exchange?: true}, view_fun), do: Map.put(context, :view, view_fun.())
+  defp with_view(context, _step, _view_fun), do: context
+
+  defp call_head(step, phase, message, context, pipeline, binding) do
     case apply(step.module, phase, [message, step.opts, context]) do
       {:cont, %{} = new_message} ->
         {:ok, new_message, %{}, outcome(step, context.step, :applied, %{}, nil)}
 
+      {:skip, reason} when is_binary(reason) or is_atom(reason) ->
+        {:skip, outcome(step, context.step, :skipped, %{reason: reason}, nil)}
+
       {:cont, %{} = new_message, %{} = extras} ->
         summary = Map.get(extras, :summary, %{})
-        {:ok, new_message, extras, outcome(step, context.step, :applied, summary, nil)}
+
+        case Map.get(extras, :writes, []) do
+          [] ->
+            {:ok, new_message, extras, outcome(step, context.step, :applied, summary, nil)}
+
+          writes ->
+            case write_all(head_view(binding, new_message), writes, phase) do
+              {:ok, view} ->
+                applied = outcome(step, context.step, :applied, summary, nil)
+
+                {:ok, from_view(binding, view), Map.put(extras, :vars, view.vars),
+                 with_vars(applied, view.vars)}
+
+              {:error, reason} ->
+                {:skip, failed(step, context, reason, exchange_id(phase, message, pipeline))}
+            end
+        end
 
       other ->
         failure = "invalid result #{inspect(other, limit: 5)}"
@@ -440,11 +616,81 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:skip, failed(step, context, failure, exchange_id(phase, message, pipeline))}
   end
 
-  # `current` is `{body, content_type}` as the earlier steps left them.
+  # Writes `writes` in order onto `view`, each checked against what the
+  # phase's direction may write; the first refusal or failure is the
+  # step's.
+  defp write_all(view, writes, phase) when is_list(writes) do
+    direction = if phase in [:request, :request_body], do: :request, else: :response
+
+    Enum.reduce_while(writes, {:ok, view}, fn
+      {location, value}, {:ok, view} ->
+        case write_one(location, value, view, direction, phase) do
+          {:ok, view} -> {:cont, {:ok, view}}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+
+      other, _acc ->
+        {:halt, {:error, "invalid write #{inspect(other, limit: 3)}"}}
+    end)
+  end
+
+  defp write_all(_view, other, _phase), do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
+
+  defp write_one(_location, nil, view, _direction, _phase), do: {:ok, view}
+
+  # The request line is settled once the request head phase has run: the
+  # codecs forward a body step's header writes, not a new target.
+  defp write_one(%{in: :query} = location, _value, _view, _direction, :request_body),
+    do:
+      {:error,
+       "a request body step cannot write the #{Location.describe(location)}: " <>
+         "the request line is set before the body is read"}
+
+  defp write_one(location, value, view, direction, _phase) do
+    with :ok <- Location.allowed(location, direction, :write) do
+      case Location.write(location, value, view) do
+        {:ok, view} -> {:ok, view}
+        {:error, reason} -> {:error, "cannot write the #{Location.describe(location)}: #{reason}"}
+      end
+    end
+  rescue
+    error in [FunctionClauseError, KeyError] ->
+      {:error, "invalid write location (#{Exception.message(error)})"}
+  end
+
+  # A step that wrote records the variables after it (FR-033), when there
+  # are any.
+  defp with_vars(outcome, vars) when map_size(vars) == 0, do: outcome
+  defp with_vars(outcome, vars), do: Map.put(outcome, :vars, vars)
+
+  defp body_view(:request_body, body, exchange),
+    do: %{
+      Location.empty_view()
+      | request: exchange.request,
+        request_body: body,
+        vars: exchange.vars
+    }
+
+  defp body_view(:response_body, body, exchange) do
+    %{
+      Location.empty_view()
+      | request: exchange.request,
+        request_body: exchange.request_body,
+        response: exchange.response,
+        response_body: body,
+        vars: exchange.vars
+    }
+  end
+
+  defp body_key(:request_body), do: :request_body
+  defp body_key(:response_body), do: :response_body
+
+  # `current` is `{body, content_type, exchange}` as the earlier steps left
+  # them.
   defp run_body_step(%{error: [_ | _] = errors} = step, _phase, current, _pipeline, index),
     do: {current, outcome(step, index, :unavailable, %{}, Enum.join(errors, "; "))}
 
-  defp run_body_step(step, phase, {_body, content_type} = current, pipeline, index) do
+  defp run_body_step(step, phase, {body, content_type, exchange} = current, pipeline, index) do
     if licensed?(step) do
       # The prepared context is a literal shared by every exchange; the
       # content type is this message's, as the earlier steps left it.
@@ -452,6 +698,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         step
         |> step_context(phase, pipeline, index)
         |> Map.put(:content_type, content_type)
+        |> with_view(step, fn -> body_view(phase, body, exchange) end)
 
       call_body(step, phase, current, context, pipeline)
     else
@@ -459,10 +706,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp call_body(step, phase, {body, content_type} = current, context, pipeline) do
+  defp call_body(step, phase, {body, content_type, exchange} = current, context, pipeline) do
     case apply(step.module, phase, [body, step.opts, context]) do
       {:ok, new_body, %{} = summary} when is_binary(new_body) ->
-        {{new_body, content_type}, outcome(step, context.step, :applied, summary, nil)}
+        {{new_body, content_type, exchange}, outcome(step, context.step, :applied, summary, nil)}
 
       {:ok, new_body, %{} = summary, %{} = extras} when is_binary(new_body) ->
         applied_with_extras(step, phase, current, new_body, summary, extras, context, pipeline)
@@ -481,24 +728,48 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
   end
 
-  # A step that set a content type: kept when the value is one header
-  # value, the step's failure otherwise (body and type as they stood).
+  # A step that set a content type or wrote other locations: the content
+  # type is kept when it is one header value, and the writes when every
+  # one is allowed and succeeds; otherwise the step fails, leaving body,
+  # type and exchange as they stood.
   defp applied_with_extras(step, phase, current, new_body, summary, extras, context, pipeline) do
-    {body, content_type} = current
+    {body, content_type, exchange} = current
 
-    case Map.get(extras, :content_type) do
-      nil ->
-        {{new_body, content_type}, outcome(step, context.step, :applied, summary, nil)}
+    with {:ok, new_type} <- extra_content_type(Map.get(extras, :content_type), content_type),
+         {:ok, new_body, exchange, outcome} <-
+           body_writes(
+             step,
+             phase,
+             new_body,
+             exchange,
+             Map.get(extras, :writes, []),
+             summary,
+             context
+           ) do
+      {{new_body, new_type, exchange}, outcome}
+    else
+      {:error, failure} ->
+        {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
+    end
+  end
 
-      value ->
-        case ReactiveProxy.Plugin.check_content_type(value) do
-          :ok ->
-            {{new_body, value}, outcome(step, context.step, :applied, summary, nil)}
+  defp extra_content_type(nil, content_type), do: {:ok, content_type}
 
-          {:error, reason} ->
-            failure = "invalid content type: #{reason}"
-            {current, failed(step, context, failure, exchange_id(phase, body, pipeline))}
-        end
+  defp extra_content_type(value, _content_type) do
+    case ReactiveProxy.Plugin.check_content_type(value) do
+      :ok -> {:ok, value}
+      {:error, reason} -> {:error, "invalid content type: #{reason}"}
+    end
+  end
+
+  defp body_writes(step, _phase, new_body, exchange, [], summary, context),
+    do: {:ok, new_body, exchange, outcome(step, context.step, :applied, summary, nil)}
+
+  defp body_writes(step, phase, new_body, exchange, writes, summary, context) do
+    with {:ok, view} <- write_all(body_view(phase, new_body, exchange), writes, phase) do
+      exchange = %{exchange | vars: view.vars, request: view.request, response: view.response}
+      applied = outcome(step, context.step, :applied, summary, nil)
+      {:ok, Map.fetch!(view, body_key(phase)), exchange, with_vars(applied, view.vars)}
     end
   end
 

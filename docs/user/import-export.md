@@ -7,9 +7,14 @@ verified: "0.1.0"
 ---
 
 Tests, pipelines and tenant settings can leave a tenant as YAML and be
-loaded into another. The format is versioned (`format_version: 1`); a
+loaded into another. The format is versioned (`format_version: 2`); a
 file without the field is read as version 1, a newer one is refused with
-"Unsupported format version N. This system supports up to version 1."
+"Unsupported format version N. This system supports up to version 2."
+A version 1 file is brought up to date as it is read: a [Script](pipelines.md#the-script-plugin)
+step written when scripts read the body as `body` and `content_type` gets
+a first line that binds them from its side
+(`local body, content_type = req.body, req.content_type`, `res.` on a
+response step), so it imports running as it did.
 
 What travels:
 

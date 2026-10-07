@@ -15,7 +15,20 @@ const val = (label, detail, info) => ({ label, type: "variable", detail, info })
 const ns = (label, info) => ({ label, type: "namespace", info });
 const kw = (label) => ({ label, type: "keyword" });
 
+// The fields of the request and the response a step reads
+// (ReactiveProxy.Plugins.Script.Lua).
+const MESSAGE = [
+  val("headers", "table", "Header values by name, names in lower case."),
+  val("body", "string|nil", "The body as a string, or nil when it is not held."),
+  val("content_type", "string|nil", "The body's Content-Type header value, or nil."),
+];
+
 const MEMBERS = {
+  req: [
+    ...MESSAGE,
+    val("query", "table", "Query parameter values by name; a repeated one joined with \", \"."),
+  ],
+  res: MESSAGE,
   json: [
     fn("decode", "(s)", "Parses JSON text into Lua tables (objects and arrays keep their kind)."),
     fn("encode", "(v)", "Writes a Lua value as JSON text."),
@@ -85,8 +98,9 @@ const MEMBERS = {
 };
 
 const GLOBALS = [
-  val("body", "string", "The body this step gets, as a string."),
-  val("content_type", "string|nil", "The body's Content-Type header value, or nil."),
+  ns("req", "The request: headers, query, body, content_type"),
+  ns("res", "The response (response steps): headers, body, content_type"),
+  val("vars", "table", "The exchange's variables, by name."),
   fn("obj", "(k1, v1, ...)", "A JSON object, keys in argument order; a nil value is null."),
   fn("arr", "(...)", "A JSON array of the arguments."),
   fn("map", "(list, fn)", "An array of fn(element, index); nil results are left out."),

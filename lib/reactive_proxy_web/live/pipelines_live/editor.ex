@@ -26,11 +26,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Script step added from the picker gets it at once (its input is the body
   after every current step), and so does one whose editor asks with
   `request_step_input/1` ("Generate from step input"). A JSON body gets a
-  script that rebuilds it, any other body `return body`; when there is no
+  script that rebuilds it, any other body `return req.body` (`res.body` on
+  the response); when there is no
   body to build from (none recorded, empty, over the cap, or body
   transformations off) the step editor gets a note back instead. A
   direction change while the source is still the starter generated for
-  the step swaps it for the starter of the other side (or `return body`).
+  the step swaps it for the starter of the other side (or `return res.body`).
   A step editor reports
   a change with `notify_step_settings_changed/2`, which hands this editor
   `{:step_settings_changed, index, settings}` through `send_update/2`: one
@@ -49,6 +50,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   optional Description, checked as it is typed too. Each change
   (`set_step_id`, `set_step_description`) keeps the typed value on the
   step; the preview shows each step's description under it.
+
+  A step with an error, from the live check of its fields or from the
+  last save, is marked as a whole: a red border and tint
+  (`data-error`), and the save's message for its settings in a red box
+  under its header (`step_errors/1`), so it can be found in a long list.
 
   A chevron before each step's title (`toggle_step_collapsed`,
   `pipeline-step-N-collapse`) collapses the card to its header and, when it
@@ -123,6 +129,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -407,8 +414,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The Script starter for the step at `index` on `direction`: the shape of
   # that side's body as the enabled steps before it leave it, run on the
   # preview exchange with the preview's own body phase
-  # (`Pipelines.Preview.step_input/4`), or `return body` when that body is
-  # not JSON. Key names only, never values: the body itself goes nowhere
+  # (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
+  # res.body` when that body is not JSON. Key names only, never values: the body itself goes nowhere
   # else. `{:ok, source}` or `{:none, why}`.
   defp step_input_starter(socket, index, direction) do
     side = if direction == "response", do: :response, else: :request
@@ -419,7 +426,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         pipeline = %{pipeline | steps: Enum.take(pipeline.steps, index)}
 
         with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
-             {:ok, source} <- Starter.from_body(body) do
+             {:ok, source} <- Starter.from_body(body, side) do
           {:ok, source}
         else
           {:error, reason} -> {:none, reason}
@@ -463,7 +470,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
           {:none, why} ->
             Logger.info("PipelinesLive.Editor: no Script starter for step #{index + 1}: #{why}")
-            Starter.default_source()
+            Starter.default_source(if direction == "response", do: :response, else: :request)
         end
 
       {Map.put(settings, "source", source), source}
@@ -537,12 +544,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp initial_settings("map", exchange),
     do: %{"direction" => transform_direction(exchange), "fields" => []}
 
-  defp initial_settings("script", exchange),
-    do: %{
-      "direction" => transform_direction(exchange),
+  defp initial_settings("script", exchange) do
+    direction = transform_direction(exchange)
+
+    %{
+      "direction" => direction,
       "language" => "lua",
-      "source" => Starter.default_source()
+      "source" =>
+        Starter.default_source(if direction == "response", do: :response, else: :request)
     }
+  end
 
   defp initial_settings(_id, _exchange), do: %{}
 
@@ -1903,13 +1914,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           data-plugin={step.plugin}
           data-disabled={not step_enabled?(step) && "true"}
           data-collapsed={step_collapsed?(step, index, @step_errors, @field_errors) && "true"}
+          data-error={step_error?(index, @step_errors, @field_errors) && "true"}
           class={[
             "p-3 border rounded-md",
-            if(step_enabled?(step),
-              do: "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800",
-              else:
+            cond do
+              step_error?(index, @step_errors, @field_errors) ->
+                "border-red-400 ring-1 ring-red-400 bg-red-50/40 dark:border-red-500 dark:ring-red-500 dark:bg-red-900/10"
+
+              step_enabled?(step) ->
+                "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+
+              true ->
                 "border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 opacity-70"
-            )
+            end
           ]}
         >
           <div class={[
@@ -2005,6 +2022,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </div>
           </div>
 
+          <%!-- An error about a From or To shows at its row instead. --%>
+          <.step_errors
+            index={index}
+            errors={
+              Enum.reject(settings_errors(@step_errors, index), &LocationPicker.role_of_error/1)
+            }
+          />
+
           <p
             :if={step_collapsed?(step, index, @step_errors, @field_errors) and step_description(step)}
             id={"pipeline-step-#{index}-summary"}
@@ -2061,7 +2086,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
                   </p>
                 </div>
-                <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
               <% :unavailable -> %>
                 <p
                   id={"pipeline-step-#{index}-unavailable"}
@@ -2069,7 +2093,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 >
                   The plugin "{step.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
                 </p>
-                <.step_errors index={index} errors={settings_errors(@step_errors, index)} />
             <% end %>
           </div>
         </div>
@@ -2077,6 +2100,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     </div>
     """
   end
+
+  # A step with an error to show: its own fields' (the live check) or the
+  # last save's. The whole card is marked, so it can be found in a long
+  # list.
+  defp step_error?(index, step_errors, field_errors),
+    do: Map.has_key?(step_errors, index) or Map.has_key?(field_errors, index)
 
   # A collapsed step shows only its header, unless it has an error to show:
   # a field's (the live check) or the last save's.
@@ -2229,6 +2258,45 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       >
         {render_slot(@inner_block)}
       </div>
+    </div>
+    """
+  end
+
+  @doc """
+  A step editor's direction (`<prefix>-direction`): labelled **Runs on**,
+  with a note after it saying when that is, before the request is
+  forwarded or before the response is returned. It reports through
+  `event` on `target`, as the editor's own select did.
+  """
+  attr :prefix, :string, required: true
+  attr :value, :string, required: true
+  attr :event, :string, required: true
+  attr :target, :any, required: true
+
+  def direction_field(assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-center gap-2">
+      <label
+        for={"#{@prefix}-direction"}
+        class="text-xs font-medium text-gray-700 dark:text-gray-300"
+      >
+        Runs on
+      </label>
+      <select
+        id={"#{@prefix}-direction"}
+        name={"#{@prefix}-direction"}
+        phx-change={@event}
+        phx-target={@target}
+        class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+      >
+        <option value="request" selected={@value == "request"}>Request</option>
+        <option value="response" selected={@value == "response"}>Response</option>
+      </select>
+      <span id={"#{@prefix}-direction-hint"} class="text-xs text-gray-500 dark:text-gray-300">
+        {if @value == "response",
+          do: "before the response is returned to the client",
+          else: "before the request is forwarded upstream"}
+      </span>
     </div>
     """
   end
@@ -2401,22 +2469,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   @doc """
-  The save errors of one step, under the step. Plugin editors render this
-  with their `index` and `errors` so the message sits at the step it names.
+  The save errors of one step's settings, in a red box under the step's
+  header (the pipeline editor renders it there, for every plugin), so the
+  message is the first thing in the marked step, however long its editor.
   """
   attr :index, :integer, required: true
   attr :errors, :list, required: true
 
   def step_errors(assigns) do
     ~H"""
-    <ul
+    <div
       :if={@errors != []}
       id={"pipeline-step-#{@index}-errors"}
       role="alert"
-      class="mt-2 text-xs text-red-600 dark:text-red-400 space-y-1"
+      class="mb-2 flex items-start gap-2 p-2 rounded border border-red-300 bg-red-50 text-sm text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200"
     >
-      <li :for={error <- @errors}>{error}</li>
-    </ul>
+      <.icon name="hero-exclamation-triangle" class="mt-0.5 h-4 w-4 shrink-0" />
+      <ul class="space-y-1 break-words">
+        <li :for={error <- @errors}>{error}</li>
+      </ul>
+    </div>
     """
   end
 

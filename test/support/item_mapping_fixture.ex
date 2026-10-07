@@ -47,7 +47,7 @@ defmodule ReactiveProxy.ItemMappingFixture do
     pairs = Enum.map_join(@mapping, ",\n", fn {to, from} -> ~s(    "#{to}", item.#{from}) end)
 
     """
-    local payload = json.decode(body)
+    local payload = json.decode(res.body)
 
     return json.encode(map(payload.resultSet1, function(item)
       return obj(

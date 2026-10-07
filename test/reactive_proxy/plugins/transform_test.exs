@@ -246,11 +246,21 @@ defmodule ReactiveProxy.Plugins.TransformTest do
       assert headers == %{"X-Seen" => ["GET"]}
     end
 
-    test "Rewrite has no body phase, Transform no head phase" do
+    test "Rewrite has no body phase; Transform runs on a head only when it names no body" do
       refute function_exported?(Rewrite, :request_body, 3)
       refute function_exported?(Rewrite, :response_body, 3)
-      refute function_exported?(Transform, :request, 3)
-      refute function_exported?(Transform, :response, 3)
+
+      {:ok, in_body} = Transform.init(%{"direction" => "request", "actions" => [@request_body]})
+      assert Transform.requirements(in_body) == [:request_body]
+
+      {:ok, head_only} =
+        Transform.init(%{
+          "direction" => "request",
+          "source" => %{"in" => "request_headers", "name" => "X-A"},
+          "target" => %{"in" => "vars", "name" => "a"}
+        })
+
+      assert Transform.requirements(head_only) == [:request]
     end
   end
 
@@ -382,7 +392,9 @@ defmodule ReactiveProxy.Plugins.TransformTest do
     end
 
     test "Transform: lists every body action init/1 takes" do
-      assert Enum.map(Transform.settings_schema(), & &1.key) == ["direction", "actions"]
+      assert Enum.map(Transform.settings_schema(), & &1.key) ==
+               ["direction", "source", "target", "actions"]
+
       variants = check_list_schema(Transform, "actions")
 
       assert Enum.map(variants, & &1.value) ==

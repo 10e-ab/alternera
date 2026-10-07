@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
@@ -170,7 +171,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
     :record_execution,
     :pipelines_applied,
     :matching_pipelines,
-    :directives
+    :directives,
+    # The variables request steps set (`Pipelines.Runner`): exchange state,
+    # not part of the wire form.
+    :pipeline_vars
   ]
 
   defp transformed_equivalent?(transformed, request) do
@@ -558,8 +562,16 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
     base = if outcome.error, do: Map.put(base, :error, outcome.error), else: base
 
+    base =
+      case outcome do
+        %{skipped_entries: [_ | _] = skipped} -> Map.put(base, :skipped_entries, skipped)
+        _outcome -> base
+      end
+
+    # The variables after a step that wrote (`Pipelines.Runner`), redacted
+    # when the execution is recorded (`StepVars.redact_summary/2`).
     case outcome do
-      %{skipped_entries: [_ | _] = skipped} -> Map.put(base, :skipped_entries, skipped)
+      %{vars: vars} -> Map.put(base, :vars, vars)
       _outcome -> base
     end
   end
@@ -689,6 +701,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
       execution_data ->
         execution_id = Uniq.UUID.uuid7()
+        summary = StepVars.redact_summary(execution_data[:summary] || %{}, tenant_id)
 
         db_record = %{
           id: Ecto.UUID.dump!(execution_id),
@@ -700,7 +713,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
           original_url: execution_data[:original_url],
           transformed_url: execution_data[:transformed_url],
           conditions_matched: execution_data[:conditions_matched],
-          summary: execution_data[:summary] || %{},
+          summary: summary,
           execution_time_us: execution_data[:execution_time_us],
           success: execution_data[:success],
           error_message: execution_data[:error_message],
@@ -718,7 +731,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
           original_url: execution_data[:original_url],
           transformed_url: execution_data[:transformed_url],
           conditions_matched: execution_data[:conditions_matched],
-          summary: execution_data[:summary] || %{},
+          summary: summary,
           execution_time_us: execution_data[:execution_time_us],
           success: execution_data[:success],
           error_message: execution_data[:error_message],

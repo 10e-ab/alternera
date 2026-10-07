@@ -132,7 +132,7 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
               <div
                 id={"#{@id}-body"}
                 class={[
-                  "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-center sm:px-6 sm:text-left",
+                  "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-left sm:px-6",
                   if(@has_title, do: "pt-4", else: "pt-8 sm:pt-6"),
                   if(@actions != [], do: "pb-28 sm:pb-20", else: "pb-4")
                 ]}

@@ -51,11 +51,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
   defp map_step(direction, settings),
     do: %{"plugin" => "map", "settings" => Map.put(settings, "direction", direction)}
 
-  defp script_step(direction, source),
-    do: %{
+  # The snippets read the body as `body` and its type as `content_type`,
+  # locals the first line binds from the step's side (`req` or `res`), as
+  # the migration of stored scripts does.
+  defp script_step(direction, source) do
+    side = if direction == "request", do: "req", else: "res"
+
+    %{
       "plugin" => "script",
-      "settings" => %{"direction" => direction, "language" => "lua", "source" => source}
+      "settings" => %{
+        "direction" => direction,
+        "language" => "lua",
+        "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
+      }
     }
+  end
 
   # An upstream that records the request it got and answers `response`.
   defp start_upstream(response) do
@@ -87,6 +97,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
       _ ->
         acc
     end
+  end
+
+  defp read_head(sock, acc \\ <<>>) do
+    case :binary.split(acc, "\r\n\r\n") do
+      [head, rest] ->
+        {head, rest}
+
+      [_] ->
+        {:ok, bytes} = :gen_tcp.recv(sock, 0, 3_000)
+        read_head(sock, acc <> bytes)
+    end
+  end
+
+  defp read_body(_sock, acc, length) when byte_size(acc) >= length, do: acc
+
+  defp read_body(sock, acc, length) do
+    {:ok, bytes} = :gen_tcp.recv(sock, 0, 3_000)
+    read_body(sock, acc <> bytes, length)
   end
 
   defp request_complete?(bytes) do
@@ -470,6 +498,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
                step["response_body"]
     end
 
+    # A request step that does not read `req.body` runs in the head phase
+    # (`Script.Reads`), so the forwarder holds nothing: the head, with the
+    # step's write, reaches the upstream before the client has sent the
+    # body.
+    test "a request script that does not read the body forwards the head before the body",
+         %{tenant: tenant} do
+      create_pipeline(tenant, [
+        %{
+          "plugin" => "script",
+          "settings" => %{
+            "direction" => "request",
+            "language" => "lua",
+            "source" => ~s|return "web"|,
+            "target" => %{"in" => "request_headers", "name" => "X-Source"}
+          }
+        }
+      ])
+
+      {:ok, upstream_listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(upstream_listener)
+      parent = self()
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(upstream_listener, 5_000)
+        {head, rest} = read_head(sock)
+        send(parent, {:upstream_head, head})
+        send(parent, {:upstream_body, read_body(sock, rest, 11)})
+        :gen_tcp.send(sock, ok_response("upstream"))
+        :gen_tcp.close(sock)
+      end)
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+      {:ok, inbound} = :gen_tcp.accept(listener, 2_000)
+      :gen_tcp.close(listener)
+
+      task =
+        Task.async(fn ->
+          H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+        end)
+
+      :ok = :gen_tcp.controlling_process(inbound, task.pid)
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Content-Type: text/plain\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello"
+        )
+
+      assert_receive {:upstream_head, head}, 3_000
+      assert head =~ ~r/\r\nx-source: web(\r\n|$)/i
+      refute_received {:upstream_body, _}
+
+      :ok = :gen_tcp.send(client, " world")
+      assert_receive {:upstream_body, "hello world"}, 3_000
+
+      {response_head, "upstream"} =
+        client |> recv_all() |> :binary.split("\r\n\r\n") |> List.to_tuple()
+
+      assert response_head =~ "200 OK"
+      assert Task.await(task, 5_000) == :ok
+
+      [step] = await_execution_steps(tenant.id)
+
+      assert %{"outcome" => "applied", "summary" => %{"target" => "request header X-Source"}} =
+               step
+
+      refute Map.has_key?(step, "request_body")
+    end
+
     test "a script that fails leaves the response as it was and records why", %{tenant: tenant} do
       create_pipeline(tenant, [script_step("response", "local t = nil\nreturn t.x")])
 
@@ -478,7 +578,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       [step] = await_execution_steps(tenant.id)
 
-      assert %{"outcome" => "skipped", "summary" => %{"reason" => "error: line 2: " <> _}} =
+      assert %{"outcome" => "skipped", "summary" => %{"reason" => "error: line 3: " <> _}} =
                step["response_body"]
     end
   end

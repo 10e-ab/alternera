@@ -1,26 +1,41 @@
 defmodule ReactiveProxy.Plugins.Script do
   @moduledoc """
-  Hands the body of the request or of the response to a Lua script as a
-  string and sends on the string the script returns: for a change
-  Transform's actions cannot express, on a JSON body or any other.
+  Runs a Lua script that reads the exchange and writes one place of it:
+  for a change Transform's actions cannot express, on a JSON body or any
+  other.
 
       %{"direction" => "response", "language" => "lua",
-        "source" => "local payload = json.decode(body)\\n" <>
-          "return json.encode(map(payload.items, function(item) return obj(\\"id\\", item.Id) end))"}
+        "source" => "local input = json.decode(res.body)\\n" <>
+          "return json.encode(map(input.items, function(item) return obj(\\"id\\", item.Id) end))"}
 
-  String in, string out. The script gets two globals: `body`, the body as
-  a Lua string, always, and `content_type`, the body's `Content-Type`
-  value or nil (the body phase's context, `ReactiveProxy.Plugin`, as an
-  earlier body step left it; assigning to it changes nothing). The plugin
-  never decodes the body: JSON is the script's own business, with
-  `json.decode(body)` and `json.encode(value)` (key order kept). The chunk
-  must return a string, sent byte for byte, or nothing (or nil), which
-  leaves the body as it was (`{:skip, :no_result}`). Anything else it
-  returns (a table, a number, a boolean, `json.null`, a function) is the
-  step's failure: the runner logs and records it, and the exchange goes on
-  with the body unchanged.
+  The script reads what its direction allows (`Plugins.Location`): `req`,
+  the request, and in a response step `res`, the response, each with
+  `headers` (lower-case names), `body` (a string, or nil when the body is
+  not held), `content_type` and, for `req`, `query`; and `vars`, the
+  exchange's variables (`Script.Lua`). It writes one `target`, the
+  direction's whole body when the step names none: what it returns is
+  written there, and nothing else changes. A body target is the whole
+  body (no path: a script that changes one field decodes and encodes the
+  body itself). For a body, a header or a query parameter the script
+  returns a string, sent byte for byte; for a variable, any value JSON
+  holds. Nothing (or nil) leaves
+  the target as it was (`{:skip, :no_result}`); anything the target cannot
+  take is the step's failure: the runner logs and records it, and the
+  exchange goes on unchanged. The plugin never decodes a body: JSON is the
+  script's business, with `json.decode(req.body)` and `json.encode(value)`
+  (key order kept).
 
-  A second return value sets the message's `Content-Type`:
+  Which bodies a step holds is decided from its text, once
+  (`Script.Reads`): a step runs in its direction's body phase when it
+  reads that body (`req.body` on the request, `res.body` on the response)
+  or writes it, and in the head phase otherwise, holding no body; a
+  response step that reads `req.body` has the request body kept until the
+  response (`keeps_request_body?/1`). Only a step that reads or writes
+  more than its own body gets the exchange view.
+
+  For a body target, a second return value sets the message's
+  `Content-Type`; for any other target it is ignored, so a script written for a body can be pointed at a variable as
+  it is:
 
       return json.encode(rows), "application/json"
 
@@ -60,6 +75,8 @@ defmodule ReactiveProxy.Plugins.Script do
 
   require Logger
 
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Plugins.Script.Settings
 
@@ -68,14 +85,62 @@ defmodule ReactiveProxy.Plugins.Script do
 
   @impl true
   def requirements(%{source: nil}), do: []
-  def requirements(%{direction: :request}), do: [:request_body]
-  def requirements(%{direction: :response}), do: [:response_body]
+
+  def requirements(%{direction: direction} = opts) do
+    own = Settings.own_body(direction)
+
+    if Reads.reads_body?(reads(opts), base(direction)) or Location.body(target(opts)) == own,
+      do: [own],
+      else: [direction]
+  end
+
+  @impl true
+  def exchange?(%{source: nil}), do: false
+
+  def exchange?(%{direction: direction} = opts) do
+    own_fields = ["#{base(direction)}.body", "#{base(direction)}.content_type"]
+    %{fields: fields, unknown: unknown} = reads(opts)
+
+    not (target(opts) == %{in: Settings.own_body(direction), path: nil} and not unknown and
+           Enum.all?(fields, &(&1 in own_fields)))
+  end
+
+  @impl true
+  def keeps_request_body?(%{direction: :response, source: source} = opts) when is_binary(source),
+    do: Reads.reads_body?(reads(opts), "req")
+
+  def keeps_request_body?(_opts), do: false
+
+  # A step prepared (and embedded by a compile) before reads and target:
+  # it reads anything, and writes its direction's whole body.
+  defp reads(opts), do: Map.get(opts, :reads) || %{fields: [], unknown: true}
+
+  defp target(%{direction: direction} = opts),
+    do: Map.get(opts, :target) || %{in: Settings.own_body(direction), path: nil}
+
+  defp base(:request), do: "req"
+  defp base(:response), do: "res"
+
+  @impl true
+  def request(request, opts, context), do: run_head(request, opts, context)
+
+  @impl true
+  def response(response, opts, context), do: run_head(response, opts, context)
 
   @impl true
   def request_body(body, opts, context), do: run(body, opts, context)
 
   @impl true
   def response_body(body, opts, context), do: run(body, opts, context)
+
+  # A head phase: no body of its direction is held; the result is written
+  # to the target.
+  defp run_head(message, opts, context) do
+    case run(nil, opts, context) do
+      {:ok, nil, summary, extras} -> {:cont, message, Map.put(extras, :summary, summary)}
+      {:skip, reason} -> {:skip, reason}
+    end
+  end
 
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor
@@ -91,7 +156,8 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :enum,
         required: true,
         values: Settings.directions(),
-        description: "The body the script gets, and so the one phase it runs in."
+        description:
+          "When the script runs: on the request, where it reads the request and the variables, or on the response, where it reads the response too."
       },
       %{
         key: "language",
@@ -105,8 +171,13 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. The body is the global `body` (a string) and its Content-Type the global `content_type` (or nil). The script returns the new body as a string, or nil to leave it unchanged; any other result fails the step. A second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays. JSON goes through `json.decode(body)` and `json.encode(value)`, XML through `xml.decode(body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. Each call has a 1 s and a memory limit. Without a source the step does nothing."
-      }
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and on a response step `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. Each call has a 1 s and a memory limit. Without a source the step does nothing."
+      },
+      Location.schema_field(
+        "target",
+        "Where the returned value goes. Defaults to the whole body of the step's direction. A request step writes the request and the variables; a response step the response and the variables.",
+        false
+      )
     ]
   end
 
@@ -115,24 +186,34 @@ defmodule ReactiveProxy.Plugins.Script do
   (`Script.Sandbox.run/5`) replaces the sandbox's heap and time limits; a
   body phase passes none, tests pass their own.
   """
-  @spec run(binary(), Settings.opts(), map(), keyword()) ::
+  @spec run(binary() | nil, Settings.opts(), map(), keyword()) ::
           ReactiveProxy.Plugin.body_result()
   def run(body, opts, context, limits \\ [])
 
   def run(_body, %{source: nil}, _context, _limits), do: {:skip, :no_script}
 
-  def run(body, %{source: source, hash: hash}, context, limits) do
+  def run(body, %{source: source, hash: hash} = opts, context, limits) do
+    target = target(opts)
+    whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
+    env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
+
     started = System.monotonic_time(:microsecond)
-    result = Sandbox.run(source, hash, body, content_type(context), limits)
+    result = Sandbox.run(source, hash, env, limits)
     elapsed = System.monotonic_time(:microsecond) - started
 
     case result do
-      {:ok, new_body, nil} ->
+      {:ok, new_body, nil} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed}}
 
-      {:ok, new_body, content_type} ->
+      {:ok, new_body, content_type} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed, content_type: content_type},
          %{content_type: content_type}}
+
+      # A content type goes with a body: ignored for a header, a query
+      # parameter or a variable.
+      {:ok, value, _content_type} ->
+        {:ok, body, %{time_us: elapsed, target: Location.describe(target)},
+         %{writes: [{target, value}]}}
 
       {:skip, reason} ->
         {:skip, reason}
@@ -158,10 +239,66 @@ defmodule ReactiveProxy.Plugins.Script do
     end
   end
 
-  defp content_type(%{content_type: content_type}) when is_binary(content_type),
-    do: content_type
+  # A body, a header or a query parameter takes a string; a variable any
+  # JSON value.
+  defp string_target?(%{in: :vars}), do: false
+  defp string_target?(_target), do: true
 
-  defp content_type(_context), do: nil
+  # What the script reads (`Script.Lua.env/0`). With the exchange view, the
+  # request and the response from it; the body of the step's own phase is
+  # the one the phase hands over (nil in a head phase), with the content
+  # type an earlier body step left. Without a view (a step that reads only
+  # its own body), its own side alone.
+  defp env(body, %{direction: direction}, context, mode) do
+    view = Map.get(context, :view)
+    own = own_message(body, context, view && own_head(view, direction))
+
+    {req, res} =
+      case direction do
+        :request -> {own, nil}
+        :response -> {other_message(view), own}
+      end
+
+    %{req: req, res: res, vars: (view && view.vars) || %{}, mode: mode}
+  end
+
+  defp own_head(view, :request), do: view.request
+  defp own_head(view, :response), do: view.response
+
+  defp own_message(body, context, head) do
+    headers = Location.headers(head)
+
+    content_type =
+      case Map.fetch(context, :content_type) do
+        {:ok, value} when is_binary(value) or (is_nil(value) and is_binary(body)) -> value
+        _none -> Map.get(headers, "content-type")
+      end
+
+    message = %{body: body, content_type: content_type}
+
+    case head do
+      nil -> message
+      head -> Map.merge(message, %{headers: headers, query: query_of(head)})
+    end
+  end
+
+  # The request as a response step reads it: as forwarded, with the body
+  # when it was kept for the response.
+  defp other_message(nil), do: %{}
+
+  defp other_message(view) do
+    headers = Location.headers(view.request)
+
+    %{
+      headers: headers,
+      query: Location.query(view.request),
+      body: view.request_body,
+      content_type: Map.get(headers, "content-type")
+    }
+  end
+
+  defp query_of(%{status: _}), do: nil
+  defp query_of(head), do: Location.query(head)
 
   defp warn(context, what) do
     Logger.warning(

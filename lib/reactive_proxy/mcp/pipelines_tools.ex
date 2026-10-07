@@ -141,25 +141,57 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       are still checked, so it can be enabled again as it is. A disabled
       step is stored as "enabled": false; an enabled one without the key.
 
+      ## Locations and variables
+      A Transform or Script step reads and writes places of the exchange,
+      each an object {"in": <kind>, "name" | "path": ...}: "query" (a
+      query parameter, by name; without a name all of them as one JSON
+      object, as a source only), "request_headers" / "response_headers" (a
+      header, by name, any case; without a name all of them, likewise), "request_body" / "response_body" (the
+      whole body, or with "path" the JSON value at a dot path like
+      "user.id"), "vars" (a variable of the exchange, by name: letters,
+      digits and _, at most 64). A variable lives for one exchange: set on
+      the request, it is read on the response; at most 64 per exchange,
+      64 KiB each as JSON. A request step reads and writes the request and
+      the variables; a response step reads everything and writes the
+      response and the variables. A header or query parameter sent twice
+      reads as its values joined with ", ". Content-Length and
+      Transfer-Encoding cannot be written.
+
       ## Plugins
       - rewrite: changes the head of the request or of the response.
         settings: {"direction": "request|response", "rewrites": [<rewrite>...]}
         direction is required. On the request: headers, query, path,
-        rewrite_host, protocol. On the response: headers only.
-      - transform: changes the body of the request or of the response.
-        settings: {"direction": "request|response", "actions": [<body action>...]}
-        direction is required; an action has no "type".
-      - script: runs a Lua 5.3 script on the body as a string; the string it
-        returns is the new body.
-        settings: {"direction": "request|response", "language": "lua", "source": "<Lua>"}
-        Globals: body (the body as a string, always) and content_type (the
-        Content-Type, or nil). The script must return a string (sent as it is)
-        or nil (body unchanged); any other result fails the step. JSON is the
-        script's own job: local payload = json.decode(body) ... return
-        json.encode(value). A second return value, a string, replaces the
-        message's Content-Type (return json.encode(v), "application/json");
-        without one it is unchanged. An invalid value (control characters,
-        empty, over 256 bytes) fails the step.
+        rewrite_host, protocol. On the response: headers only. A value may
+        name a variable: "${var.user}" (a JSON value as JSON text, nothing
+        when unset).
+      - transform: reads one value, runs its actions on it, writes the result.
+        settings: {"direction": "request|response", "source": <location>,
+                   "target": <location>, "actions": [<body action>...]}
+        direction is required; source and target default to the direction's
+        whole body (so without them it changes the body as it always did);
+        no actions copies the value; an action has no "type". A value that
+        is not a string goes through the actions as JSON. A source with
+        nothing there skips the step.
+      - script: runs a Lua 5.3 script that reads the exchange and writes one
+        target.
+        settings: {"direction": "request|response", "language": "lua",
+                   "source": "<Lua>", "target": <location>}
+        target defaults to the direction's whole body. The script reads
+        req (the request) and, on a response step, res (the response), each
+        with headers (lower-case names), body (a string, nil when not held)
+        and content_type, req.query (parameters by name), and vars. It
+        returns a string for a body, a header or a query parameter, any
+        JSON value for a variable; a body target is the whole body, never a
+        path in it; nil leaves the target
+        unchanged; anything else fails the step. JSON is the script's own
+        job: local input = json.decode(req.body) ... return
+        json.encode(value). For a body target (the whole body or a path in
+        it), a second return value, a string, replaces the message's
+        Content-Type (return json.encode(v), "application/json"); without
+        one it is unchanged; for any other target it is ignored. An invalid value
+        (control characters, empty, over 256 bytes) fails the step. The
+        bodies a step holds follow from what its text reads: a request
+        script that never names req.body holds no request body.
         Helpers: obj(k1, v1, ...) (ordered
         object, nil is null), arr(...), map(list, fn) (nil drops the element),
         json.null, json.decode, json.encode. XML: xml.decode(s) gives an
@@ -170,7 +202,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         xml.attr(node, name), xml.totable(node[, {arrays = {"item"}}]) (for
         JSON: "@attr", "#text", repeated names as arrays).
         Limits: 1 s and a memory cap per call;
-        a script stopped by either, or that errors, leaves the body as it was.
+        a script stopped by either, or that errors, leaves its target as it was.
       - configuration: replaces tenant settings for matched requests.
         settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
                    "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}

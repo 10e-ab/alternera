@@ -93,11 +93,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
   defp map_step(direction, settings),
     do: %{"plugin" => "map", "settings" => Map.put(settings, "direction", direction)}
 
-  defp script_step(direction, source),
-    do: %{
+  # The snippets read the body as `body` and its type as `content_type`,
+  # locals the first line binds from the step's side (`req` or `res`), as
+  # the migration of stored scripts does.
+  defp script_step(direction, source) do
+    side = if direction == "request", do: "req", else: "res"
+
+    %{
       "plugin" => "script",
-      "settings" => %{"direction" => direction, "language" => "lua", "source" => source}
+      "settings" => %{
+        "direction" => direction,
+        "language" => "lua",
+        "source" => "local body, content_type = #{side}.body, #{side}.content_type\n" <> source
+      }
     }
+  end
 
   defp post(ctx, body, answer, opts \\ []) do
     {response_body, _headers} = post_with_headers(ctx, body, answer, opts)

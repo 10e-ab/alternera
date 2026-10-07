@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   included; the XML starter (`xml.decode`, the structure spelled out with
   `xml.element`, `xml.encode`) and its round trip to the normalised
   document; and `from_body/1`, which gives any other body
-  that is not empty `return body`, and the default source, `return body`.
+  that is not empty `return res.body`, and the default source, `return res.body`.
   """
   use ExUnit.Case, async: true
 
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       ~s({"latitude": 1.5, "current_units": {"time": "x"}, "items": [{"id": 1, "name": "a"}]})
 
     assert starter!(body) == """
-           local input = json.decode(body)
+           local input = json.decode(res.body)
            local current_units = input.current_units or {}
 
            local output = obj(
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
              end)
            )
 
-           return json.encode(output), content_type
+           return json.encode(output), res.content_type
            """
 
     assert_round_trip(body)
@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(body)
 
     assert source =~
-             "local input = json.decode(body)\nlocal a = input.a or {}\n" <>
+             "local input = json.decode(res.body)\nlocal a = input.a or {}\n" <>
                "local b = a.b or {}\nlocal c = b.c or {}\n\nlocal output = obj("
 
     # An empty object and an array of scalars are read as they are.
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = assert_round_trip(~s([{"id": 1, "tags": ["a", "b"]}, {"id": 2, "tags": []}]))
 
     assert source == """
-           local input = json.decode(body)
+           local input = json.decode(res.body)
 
            local output = map(input, function(item)
              return obj(
@@ -126,7 +126,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
              )
            end)
 
-           return json.encode(output), content_type
+           return json.encode(output), res.content_type
            """
   end
 
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
   test "a body with nothing to spell out returns body" do
     for body <- [~s({}), ~s([]), ~s([1, 2]), ~s([{}]), ~s([{"a": 1}, 2])] do
-      assert Starter.from_json(body) == {:ok, "return body\n"}
+      assert Starter.from_json(body) == {:ok, "return res.body\n"}
     end
   end
 
@@ -172,12 +172,12 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     source = starter!(~s({"a": 1}))
 
     assert source ==
-             "local input = json.decode(body)\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
-               "\nreturn json.encode(output), content_type\n"
+             "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
+               "\nreturn json.encode(output), res.content_type\n"
   end
 
-  test "a step without a sample starts with return body, which changes no byte" do
-    assert Starter.default_source() == "return body\n"
+  test "a step without a sample starts with return res.body, which changes no byte" do
+    assert Starter.default_source() == "return res.body\n"
 
     assert {:ok, opts} =
              Script.init(%{"direction" => "response", "source" => Starter.default_source()})
@@ -187,17 +187,17 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     end
   end
 
-  test "from_body: the JSON starter for JSON, return body for any other body" do
+  test "from_body: the JSON starter for JSON, return res.body for any other body" do
     json = ~s({"a": {"b": 1}})
     assert Starter.from_body(json) == Starter.from_json(json)
 
     for body <- ["not json", "a=1&b=2", "42", ~s("text"), "null", <<0, 255, 254>>] do
-      assert Starter.from_body(body) == {:ok, "return body\n"}
+      assert Starter.from_body(body) == {:ok, "return res.body\n"}
     end
 
     # A JSON body whose starter would be too large still gets a pass-through.
     keys = Enum.map_join(1_000..4_999, ",", &~s("k#{&1}":0))
-    assert Starter.from_body("{" <> keys <> "}") == {:ok, "return body\n"}
+    assert Starter.from_body("{" <> keys <> "}") == {:ok, "return res.body\n"}
 
     assert Starter.from_body("") == :error
     assert Starter.from_body(nil) == :error
@@ -282,7 +282,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       """
 
       assert assert_xml_round_trip(body) == """
-             local input = xml.decode(body)
+             local input = xml.decode(res.body)
              local customer = xml.find(input, "customer")
              local name = customer and xml.find(customer, "name")
              local items = xml.find(input, "items")
@@ -304,7 +304,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
                xml.find(input, "flag") and xml.element("flag")
              })
 
-             return xml.encode(output), content_type
+             return xml.encode(output), res.content_type
              """
 
       assert run_starter(xml_starter!(body), body) ==
@@ -317,7 +317,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
         ~s(<r><row id="1"><v>1</v></row><row id="2" k="x"><v>2</v><v>3</v><w>4</w></row></r>)
 
       assert assert_xml_round_trip(body) == """
-             local input = xml.decode(body)
+             local input = xml.decode(res.body)
 
              local output = xml.element("r", nil, map(xml.findall(input, "row"), function(item)
                local w = xml.find(item, "w")
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
                })
              end))
 
-             return xml.encode(output), content_type
+             return xml.encode(output), res.content_type
              """
     end
 
@@ -367,7 +367,8 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
       body = ~s(<?xml version="1.0" encoding="utf-8"?>\n<a k="1">\n  <b>t</b>\n</a>\n)
       source = assert_xml_round_trip(body, declaration: true)
-      assert source =~ "return xml.encode(output, {declaration = true}), content_type\n"
+      assert source =~ "return xml.encode(output, {declaration = true}), res.content_type
+"
     end
 
     test "names that are not Lua names make Lua names for locals and literals for strings" do
@@ -387,18 +388,21 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       assert {:ok, source} = Starter.from_xml(body)
 
       assert source ==
-               "local input = xml.decode(body)\n\nlocal output = input\n\n" <>
-                 "return xml.encode(output), content_type\n"
+               "local input = xml.decode(res.body)\n\nlocal output = input\n\n" <>
+                 "return xml.encode(output), res.content_type
+"
 
       assert run_starter(source, body) == body
     end
 
-    test "JSON first; a body that is not XML is return body" do
-      assert {:ok, "local input = json.decode(body)" <> _rest} = Starter.from_body(~s({"a": 1}))
+    test "JSON first; a body that is not XML is return res.body" do
+      assert {:ok, "local input = json.decode(res.body)" <> _rest} =
+               Starter.from_body(~s({"a": 1}))
+
       assert Starter.from_xml("not xml") == :error
       assert Starter.from_xml("<!DOCTYPE a><a/>") == :error
-      assert Starter.from_body("<!DOCTYPE a><a/>") == {:ok, "return body\n"}
-      assert Starter.from_body("<a>") == {:ok, "return body\n"}
+      assert Starter.from_body("<!DOCTYPE a><a/>") == {:ok, "return res.body\n"}
+      assert Starter.from_body("<a>") == {:ok, "return res.body\n"}
       assert Starter.from_xml(nil) == :error
     end
   end

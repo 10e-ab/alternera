@@ -69,7 +69,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   """
   def validate(data, tenant_id, opts \\ []) do
     with {:ok, parsed} <- parse_input(data),
-         {:ok, _version} <- validate_format_version(parsed) do
+         {:ok, version} <- validate_format_version(parsed),
+         {:ok, parsed} <- migrate_format(parsed, version) do
       build_preview(parsed, tenant_id, opts)
     end
   end
@@ -83,7 +84,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     actor = opts[:actor]
 
     with {:ok, parsed} <- parse_input(data),
-         {:ok, _version} <- validate_format_version(parsed),
+         {:ok, version} <- validate_format_version(parsed),
+         {:ok, parsed} <- migrate_format(parsed, version),
          :ok <- refuse_unrecognised(parsed) do
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
@@ -364,6 +366,14 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp refuse_unrecognised(%{errors: errors}), do: {:error, errors}
 
   # Validation
+
+  # An older document upgraded to the current format (`Format.migrate/2`).
+  defp migrate_format(parsed, version) do
+    case Format.migrate(parsed, version) do
+      {:ok, migrated} -> {:ok, migrated}
+      {:error, message} -> {:error, [message]}
+    end
+  end
 
   defp validate_format_version(%{format_version: version}) do
     case Format.validate_version(%{"format_version" => version}) do

@@ -123,6 +123,59 @@ key. Like the id and description, switching a step on or off does not
 change it: a step whose plugin is not licensed or not installed can be
 disabled or enabled again.
 
+## Sources, targets and variables
+
+A [Transform](#from-and-to) step reads a value from a **source** and
+writes the result to a **target**; a [Script](#the-script-plugin) step
+reads the whole exchange and writes one target. Both name places of the
+exchange the same way, as a kind and, where the kind needs one, a name
+or a JSON path:
+
+| Kind | Where | Stored as |
+|------|-------|-----------|
+| Query parameter | a parameter of the request's query, by name; without a name, all of them | `{"in": "query", "name": "page"}` |
+| Request header, Response header | a header, by name, whatever its case; without a name, all of them | `{"in": "request_headers", "name": "X-User-Id"}` |
+| Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
+| Variable | a variable of the exchange, by name | `{"in": "vars", "name": "order_id"}` |
+
+A header or query parameter sent more than once reads as its values
+joined with `, `. All the query parameters, or all of a message's
+headers, read as one JSON object of name to value (header names in
+lower case), for a source only: a target names one. A header that is written keeps its spelling when the
+message has it and takes the name you typed when it does not; a header
+or query parameter written with a value that is not a string gets it as
+JSON text. `Content-Length` and `Transfer-Encoding` are the proxy's and
+cannot be written. A Script's target is always a whole body, never a
+path in it: a script that changes one field decodes and encodes the body
+itself. A Transform's body path is written into a JSON body (an empty one
+starts as an object), with missing objects along the path created, as
+**JSON set** does.
+
+The step's direction bounds what it may name. A **Request** step reads
+and writes the request and the variables: there is no response yet. A
+**Response** step reads everything, the request as it was forwarded
+included, and writes the response and the variables: the request has
+already gone. A step that names anything else is refused on save
+("a request step cannot read the response body: there is no response
+yet"). A request body step cannot write a query parameter, since the
+request line is set before the body is read.
+
+A **variable** carries a value from one step to a later one for one
+exchange: set on the request, it is read on the response, by later
+steps of the same pipeline and of pipelines that run after it. It holds
+any JSON value, at most 64 KiB as JSON, and an exchange holds at most 64
+of them; a step that would go over either fails. Its name is letters,
+digits and `_`, starting with a letter or `_`, at most 64 characters.
+Nothing outlives the exchange. A [Rewrite](#the-rewrite-and-transform-plugins)
+value reads one as `${var.order_id}`.
+
+A variable is shown and recorded like a header of the same name: the
+tenant's header [masking](recording.md#masking) and
+[redaction](recording.md#redaction) apply
+to its name. The [preview](#previewing-against-the-recorded-exchange)
+and the [executions](#step-outcomes) list, under a step that wrote, the
+variables as they stood after it.
+
 ## Conditions
 
 Every pipeline has a **Host Pattern** (required) and any number of match
@@ -204,9 +257,11 @@ regex host could match every request and have every body read.
 ## The Rewrite and Transform plugins
 
 A **Rewrite** step changes the head of a message, a **Transform** step
-its body. Each works on one side, its **Direction**: **Request** (before
-the request is forwarded) or **Response** (before the response is
-returned). A new Rewrite step starts on the request. A new Transform
+its body, or any other place of the exchange it is pointed at
+([From and To](#from-and-to)). Each works on one side, its direction,
+**Runs on** in the editor: **Request** (before the request is forwarded)
+or **Response** (before the response is returned); the editor says which
+next to the select. A new Rewrite step starts on the request. A new Transform
 step starts on the response when the pipeline was made from an exchange
 whose request had no body, and on the request otherwise. The select at
 the top of the step's **Configuration** switches it. A Rewrite step holds a list of `rewrites`, each
@@ -276,9 +331,11 @@ What each one does exactly:
   header that is already there, found case-insensitively, and stores it
   under the name you typed. Remove is case-insensitive. Add and Modify
   values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
-  seconds), `${method}` and `${path}`; these are the only placeholders
-  pipelines support, and they are not the `{{VAR}}` syntax of
-  [variables](variables-and-auth-profiles.md). A header name has to be a
+  seconds), `${method}`, `${path}` and `${var.<name>}`, an exchange
+  [variable](#sources-targets-and-variables) an earlier step set (a JSON
+  value as JSON text, nothing when no step set it); these are the only
+  placeholders pipelines support, and they are not the `{{VAR}}` syntax
+  of [tenant variables](variables-and-auth-profiles.md). A header name has to be a
   valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
   colon — or the pipeline is refused with "is not a valid header name". A
   step cannot change `Content-Length` or `Transfer-Encoding` of a
@@ -325,6 +382,32 @@ WebSocket.
 **Response Rewrite transformations** offer Header Manipulation only,
 applied to the header list as it arrives so duplicate headers such as
 `Set-Cookie` survive. A response has no host, path or query of its own.
+`${var.<name>}` reads a variable here too.
+
+### From and To
+
+A Transform step reads one value from its **From** and writes the
+result of its actions to its **To**, two
+[locations](#sources-targets-and-variables) picked under the direction
+(a kind, and a name or a JSON path, with the recorded exchange's header
+and query names or body paths as suggestions). Both start as the
+direction's whole body, which is the step that changes the body; a step
+that keeps them is stored without them, as before:
+
+```json
+{"plugin": "transform", "settings": {"direction": "request",
+  "source": {"in": "request_headers", "name": "X-User-Id"},
+  "target": {"in": "request_body", "path": "user.id"}}}
+```
+
+Without actions the value is copied. With actions they run on the value
+read: a string as it is, any other JSON value (read from a body path or
+a variable) as JSON text, read back as JSON when it still is. A source
+with nothing there (no such header, field or variable) skips the step,
+saying which. A step that names its direction's body runs on the body,
+which the proxy then holds; any other step runs on the head and holds
+none. A response step whose source is the request body has the request
+body kept until the response.
 
 ### Body transformations
 
@@ -385,16 +468,15 @@ are masked like any recorded body.
 
 ## The Script plugin
 
-A **Script** step hands the body of the request or of the response to a
-script in Lua as a string, and sends on the string the script returns.
-It is for what Transform's actions cannot express: renaming and
-projecting fields, conditions, computed values, filtering, reshaping by
-data, and edits to a body that is not JSON at all (XML, text, a form,
-CSV).
+A **Script** step runs a script in Lua that reads the exchange and
+writes one place of it. It is for what Transform's actions cannot
+express: renaming and projecting fields, conditions, computed values,
+filtering, reshaping by data, values built from several headers, and
+edits to a body that is not JSON at all (XML, text, a form, CSV).
 
 ```json
 {"plugin": "script", "settings": {"direction": "response", "language": "lua",
-  "source": "return string.upper(body)"}}
+  "source": "return string.upper(res.body)"}}
 ```
 
 `language` is `lua`, the only language today. The source is a Lua 5.3
@@ -403,47 +485,75 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
-A short summary of the globals and helpers sits under **Help** above the
-controls, closed until you open it; your browser remembers whether you
-left it open. The source is edited in a code editor with line numbers and Lua
-colouring; the line a syntax error names is marked in it. **Ctrl-Space**
-lists completions: the globals and helpers below, the members of `json`,
-`xml`, `string`, `table`, `math` and `utf8` after their dot, a few
-snippets (`pairs` and `ipairs` loops, `if`, `function`, `local input =
-json.decode(body)`), and, when the pipeline has an exchange to
-[preview](#previewing-against-the-recorded-exchange) against, the field
-names of that exchange's JSON body on the step's side after `input.`
-(key names only, as recorded, before any step). The list also opens by
-itself after such a dot. **Enter** or **Tab** takes the highlighted
-completion. Otherwise **Tab** indents; to move the focus out of the
-editor with the keyboard, press **Esc** and then **Tab**.
+A short summary of what a script reads and returns sits under **Help**
+above the controls, closed until you open it; your browser remembers
+whether you left it open. The source is edited in a code editor with
+line numbers and Lua colouring; the line a syntax error names is marked
+in it. **Ctrl-Space** lists completions: `req`, `res`, `vars` and the
+helpers below, the members of `req`, `res`, `json`, `xml`, `string`,
+`table`, `math` and `utf8` after their dot, a few snippets (`pairs` and
+`ipairs` loops, `if`, `function`), and, when the pipeline has an
+exchange to [preview](#previewing-against-the-recorded-exchange)
+against, the field names of that exchange's JSON body on the step's side
+after `input.` (key names only, as recorded, before any step). The list
+also opens by itself after such a dot. **Enter** or **Tab** takes the
+highlighted completion. Otherwise **Tab** indents; to move the focus out
+of the editor with the keyboard, press **Esc** and then **Tab**.
 
-A script is string in, string out. It gets two globals:
+### What a script reads
+
+The step's **Direction** says when it runs, as for a Transform step: on
+the **Request**, where it reads the request and the variables, or on the
+**Response**, where it reads the response too. A script gets three
+globals:
 
 | Global | What it holds |
 |--------|---------------|
-| `body` | The body as a Lua string: its bytes as they are, whatever the content type (Lua strings hold any bytes) |
-| `content_type` | The `Content-Type` header of the request or response, such as `text/csv; charset=utf-8`, or `nil` without one; after an earlier body step that set one, that one. Assigning to it changes nothing: return a second value instead |
+| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`. On a response step, the request as it was forwarded |
+| `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
+| `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
 
-The body is the one the proxy holds for body steps: decompressed when it
-came compressed, and within the tenant's `body_inspect_max_bytes` (a
-larger body is not handed to the step at all). The proxy never decodes
-it for the script; a script that works on JSON decodes it itself.
+A body is a Lua string: its bytes as they are, whatever the content type
+(Lua strings hold any bytes). It is the one the proxy holds for body
+steps: decompressed when it came compressed, and within the tenant's
+`body_inspect_max_bytes`. The proxy never decodes it for the script; a
+script that works on JSON decodes it itself. `content_type` is the
+`Content-Type` header, such as `text/csv; charset=utf-8`, or `nil`
+without one; after an earlier body step that set one, that one.
+Changing any of these tables changes nothing: what the script returns is
+what is written.
 
-What the chunk returns is the new body:
+Which bodies a step holds is worked out from its text when it is saved,
+not by running it. A step holds its direction's body when its text
+names `req.body` (on the request) or `res.body` (on the response), or
+when it writes that body; otherwise it runs before the body is read and
+holds none, so a request script that sets a header from `req.headers`
+does not hold or delay the request. A response script that names
+`req.body` has the request body kept until the response. When the text
+uses `req` or `res` in a way that cannot be followed (`local r = req`,
+`req[name]`) the step holds every body its direction allows. Under the
+code, **Reads** says what the step reads: `req.headers, res.body`, or
+"anything" for one that cannot be followed. `req.body` is `nil` when the
+body is not held.
+
+### What a script writes
+
+**To**, under the direction, is where the result goes: the direction's
+whole body unless you pick another [location](#sources-targets-and-variables),
+stored as `target`. What the chunk returns is written there:
 
 | Returned | Result |
 |----------|--------|
-| a string | the new body, byte for byte: nothing is quoted or encoded |
-| a string and a second string | the new body, and the message's new `Content-Type` |
-| nothing, or `nil` | the body as it was |
-| anything else (a table, a number, a boolean, `json.null`, a function) | the step fails: `script must return a string (use json.encode(...) for JSON) or nil; got a table`. The body goes on as it was |
+| a string | written as it is, byte for byte, to a body, a header or a query parameter; to a variable as a JSON string |
+| a table, a number, a boolean | to a variable, as the JSON value; to anything else the step fails (`script must return a string (use json.encode(...) for JSON) or nil; got a table`) |
+| a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
+| nothing, or `nil` | the target as it was |
 
-`return body` sends the body on unchanged. The proxy writes a new
-`Content-Length` for the new body, and compresses it again when the body
-came compressed. Without a second value the `Content-Type` header stays
-what it was, so a script that turns one format into another names the
-new one:
+`return res.body` on a response step sends the body on unchanged. The
+proxy writes a new `Content-Length` for a new body, and compresses it
+again when the body came compressed. Without a second value the
+`Content-Type` header stays what it was, so a script that turns one
+format into another names the new one:
 
 ```
 return json.encode(rows), "application/json"
@@ -455,34 +565,41 @@ The value must be one header value: not empty, at most 256 bytes, no
 line break, tab or other control character, no leading or trailing
 space. Anything else fails the step, as does a second value that is not
 a string or `nil`, or a content type returned with a `nil` body
-(`a content type needs a body string`); the message then goes on with
-its body and its `Content-Type` as they were. When several body steps
-set one, the last one wins, and each later step's `content_type` is the
-one set before it. On the request side the head is held until the body
-steps have run on every path, so the upstream always gets the new
-header. The exchange records the head as it was sent, with the
-`Content-Type` before the steps kept as the original, so
+(`a content type needs a body string`); the message then goes on as it
+was. When several
+body steps set one, the last one wins, and each later step's
+`content_type` is the one set before it. On the request side the head is
+held until the body steps have run on every path, so the upstream always
+gets the new header. The exchange records the head as it was sent, with
+the `Content-Type` before the steps kept as the original, so
 [**Changes on this exchange**](#step-outcomes) shows it as a changed
 header; as with a [Rewrite](#the-rewrite-and-transform-plugins) step
 that sets the header, the recorded body is still the one that came in.
 
+A request header built from two others, with **To** set to a request
+header (the step holds no body):
+
+```
+return req.headers["x-tenant"] .. "/" .. req.headers["x-user-id"]
+```
+
 A plain-text body made upper case:
 
 ```
-return string.upper(body)
+return string.upper(res.body)
 ```
 
 A form field changed in place (`string.gsub` returns the new string and
 a count; the parentheses keep the string only):
 
 ```
-return (string.gsub(body, "qty=%d+", "qty=5"))
+return (string.gsub(res.body, "qty=%d+", "qty=5"))
 ```
 
 The second column of a CSV body doubled, line by line:
 
 ```
-return (string.gsub(body, "([^,\n]*),(%d+)", function(name, n)
+return (string.gsub(res.body, "([^,\n]*),(%d+)", function(name, n)
   return name .. "," .. string.format("%d", tonumber(n) * 2)
 end))
 ```
@@ -493,7 +610,7 @@ A CSV body of `name,count` lines turned into JSON, with its new type
 
 ```
 local rows = {}
-string.gsub(body, "([^,\n]+),(%d+)", function(name, count)
+string.gsub(res.body, "([^,\n]+),(%d+)", function(name, count)
   rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
 end)
 return json.encode(rows), "application/json"
@@ -501,12 +618,12 @@ return json.encode(rows), "application/json"
 
 ### JSON in a script
 
-`json.decode(body)` turns a JSON body into Lua values, and
+`json.decode(res.body)` turns a JSON body into Lua values, and
 `json.encode(value)` turns them back into the string to return. A
 weather response reduced to the temperature series, renamed:
 
 ```
-local payload = json.decode(body)
+local payload = json.decode(res.body)
 local hourly = payload.hourly or {}
 
 return json.encode(obj(
@@ -518,12 +635,12 @@ return json.encode(obj(
 ```
 
 A body that is not JSON makes `json.decode` raise an error, which skips
-the step; test `content_type`, or call `json.decode` under `pcall`, when
+the step; test `res.content_type`, or call `json.decode` under `pcall`, when
 a step sees both kinds:
 
 ```
-local ok, payload = pcall(json.decode, body)
-if not ok then return body end
+local ok, payload = pcall(json.decode, res.body)
+if not ok then return res.body end
 payload.seen = true
 return json.encode(payload)
 ```
@@ -558,7 +675,7 @@ A mapping that turns each element of the `resultSet1` array into an
 object of three renamed fields, and makes that array the body:
 
 ```
-local payload = json.decode(body)
+local payload = json.decode(res.body)
 
 return json.encode(map(payload.resultSet1, function(item)
   return obj(
@@ -570,7 +687,7 @@ end))
 
 ### XML in a script
 
-`xml.decode(body)` parses an XML body into an element tree, and
+`xml.decode(res.body)` parses an XML body into an element tree, and
 `xml.encode(tree)` writes one back as the string to return. An element
 is a table of three fields:
 
@@ -608,7 +725,7 @@ change one and `xml.encode` writes the change. An order's `id` changed,
 its total replaced, and an element added:
 
 ```
-local input = xml.decode(body)
+local input = xml.decode(res.body)
 input.attrs.id = "8"
 local total = xml.find(input, "total")
 total.children = { "6" }
@@ -627,7 +744,7 @@ Lua's order; use `obj` to choose it.
 XML response can be served as JSON:
 
 ```
-local input = xml.decode(body)
+local input = xml.decode(res.body)
 return json.encode(xml.totable(input)), "application/json"
 ```
 
@@ -657,7 +774,7 @@ becomes
 {"order":{"@id":"7","item":[{"@sku":"a","#text":"2"},{"@sku":"b","#text":"3"}],"total":"5"}}
 ```
 
-`xml.encode(xml.decode(body))` gives the body back byte for byte when
+`xml.encode(xml.decode(res.body))` gives the body back byte for byte when
 it is written the way `xml.encode` writes, and otherwise normalises it:
 
 - The XML declaration is gone; `{declaration = true}` writes the
@@ -692,24 +809,24 @@ and for text with characters XML cannot hold.
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
 `loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
-`collectgarbage` and `string.dump`: it sees the body and its content type and nothing
-else, not the other headers, the method, the path or the status, and
-the content type is the only header it can change. Each
+`collectgarbage` and `string.dump`: it sees `req`, `res` and `vars` and
+nothing else, not the method, the path or the status, and it writes its
+**To** and, for a body, the content type. Each
 call starts from the prepared script, so a global one request sets is
 gone in the next. A call has limits:
 
 - **Time**: one second. A script still running then is stopped.
-- **Memory**: sixteen machine words per byte of the body, at least
+- **Memory**: sixteen machine words per byte of the bodies it gets, at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
   `json.encode`, `xml.encode`) that would build a string larger than a quarter of that
   stops with an error before it starts, and so does a returned string
   that large. The body itself counts once against the limit, and the
-  string limit is at least 32 times the body, so `body` and a result
+  string limit is at least 32 times the body, so the body and a result
   several times its size always fit.
 
 A script stopped by a limit, or by a runtime error (reported with its
-line, `error: line 3: …`), leaves the body as it was; the
+line, `error: line 3: …`), leaves its target as it was; the
 [execution](#step-outcomes) records the reason (`timeout`,
 `memory_limit`, `no_result`, or the error) and the proxy's log names the
 tenant, the pipeline and the step, never the body. A result that is not
@@ -720,7 +837,10 @@ ran, the step records its run time (`time_us`).
 
 When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
 against, a new Script step starts with a script generated from its
-input instead of `return body`. The input is the body the step will
+input instead of `return req.body` (`return res.body` on the response).
+A starter reads its own side, `req` on a request step and `res` on a
+response step; the examples here are a response step's. The input is
+the body the step will
 get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
@@ -728,7 +848,7 @@ and neither does the script, so there is no input to build from). For a
 JSON object or array the script decodes the body into `local input`,
 builds `local output` with an `obj(...)` per object, keys in the input's
 order, and a `map(...)` per array of objects, and returns it through
-`json.encode` with the incoming `content_type`, so that as written it
+`json.encode` with the incoming `res.content_type`, so that as written it
 returns its input unchanged and every field is there to rename, drop or
 compute. Only key names go into it, never values. A key that is not a
 Lua name is read with brackets (`input["temperature 2m"]`), and each
@@ -738,7 +858,7 @@ without it gives nulls rather than an error.
 For an XML input the script decodes it with `xml.decode` and rebuilds
 the document's structure with `xml.element`, element names and
 attribute names only, never text or values, and returns
-`xml.encode(output)` with the incoming `content_type`:
+`xml.encode(output)` with the incoming `res.content_type`:
 
 ```
 <order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
@@ -747,7 +867,7 @@ attribute names only, never text or values, and returns
 gives
 
 ```
-local input = xml.decode(body)
+local input = xml.decode(res.body)
 local customer = xml.find(input, "customer")
 
 local output = xml.element("order", obj("id", xml.attr(input, "id")), {
@@ -757,7 +877,7 @@ local output = xml.element("order", obj("id", xml.attr(input, "id")), {
   end)
 })
 
-return xml.encode(output), content_type
+return xml.encode(output), res.content_type
 ```
 
 - Attributes are `obj(...)` of `xml.attr` reads, in the document's
@@ -785,24 +905,24 @@ Elements one `map` rebuilds share one attribute list, so their
 attributes come in the order first seen. A document whose script would
 be over the 64 KiB a step takes gets `local output = input` instead,
 which returns the tree as it is. An input that is not XML, or has a
-`DOCTYPE`, gets `return body`. For any other input (text, a form,
+`DOCTYPE`, gets `return res.body`. For any other input (text, a form,
 bytes that are not text, JSON with no object in it) the script is
-`return body`, which sends it on as it is, and so it is when there is
+`return res.body`, which sends it on as it is, and so it is when there is
 no input body at all.
 
 **Generate from step input**, beside the language, builds that script
 again from the step's input as the steps before it are now; it asks
 first when the source holds something else, and says why under the
 button when there is no input body (none recorded, empty, over the cap,
-or body transformations off). Switching **Request body** and
-**Response body** swaps the generated script for the other side's (or
-`return body`, when that side has no body) as long as you have not
+or body transformations off). Switching **Request** and
+**Response** swaps the generated script for the other side's (or
+`return res.body`, when that side has no body) as long as you have not
 edited it; an edited source stays.
 
 On a JSON body a Script step that decodes and encodes it costs about
 twice what decoding and writing the JSON costs, most of it moving the
 data into Lua and back, so prefer a Transform step where its actions
-are enough. A script that works on `body` as a string pays for no
+are enough. A script that works on `res.body` as a string pays for no
 decoding.
 
 ## The Configuration plugin [pro]
@@ -1134,8 +1254,13 @@ previews against the exchange it was made from, if any.
 The preview runs when the editor opens and again after every change to
 the form, the conditions or the steps, on the pipeline as it stands in
 the editor, saved or not. It uses the same code live traffic uses and
-sends, records and saves nothing. The exchange is read once; **Refresh**
-reads it again. The exchange it runs on also gives the step editors
+sends, records and saves nothing. It runs the phases in the order
+traffic does (the request head, the request body, the response head, the
+response body) and carries the exchange's
+[variables](#sources-targets-and-variables) from one to the next, so a
+variable set on the request shows its effect on the response and a
+header a body step writes shows in the head after it. The exchange is
+read once; **Refresh** reads it again. The exchange it runs on also gives the step editors
 their suggestions (JSON paths, header and query parameter names) and a
 new Rewrite or Transform step its starting side.
 
@@ -1354,7 +1479,10 @@ outcomes:
 
 A step that also changed the response head shows that outcome on a
 **Response** line beneath it; a failed response step marks the execution
-as failed with its error, unless the request already did.
+as failed with its error, unless the request already did. A step that
+wrote [variables](#sources-targets-and-variables) lists them on a
+**Variables** line, as they stood after its last phase, masked as headers
+of those names are; one the tenant redacts was recorded redacted.
 
 For a pipeline with body transformations, the list also says per side
 whether they were **applied**, left the body **unchanged** or were

@@ -5,7 +5,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
 
   describe "current_version/0" do
     test "returns 1" do
-      assert Format.current_version() == 1
+      assert Format.current_version() == 2
     end
   end
 
@@ -15,7 +15,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
     end
 
     test "returns false for version higher than current" do
-      refute Format.supported?(2)
+      assert Format.supported?(2)
+      refute Format.supported?(3)
     end
 
     test "returns false for version 0" do
@@ -31,6 +32,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   describe "migrate/2" do
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
+      assert {:ok, ^data} = Format.migrate(data, 2)
       assert {:ok, ^data} = Format.migrate(data, 1)
     end
 
@@ -61,6 +63,39 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
 
     test "rejects missing format_version" do
       assert {:error, _} = Format.validate_version(%{})
+    end
+  end
+
+  describe "migrate/2 from version 1" do
+    test "a script naming the old globals gets them bound from its side" do
+      script = fn direction, source ->
+        %{
+          "plugin" => "script",
+          "settings" => %{"direction" => direction, "language" => "lua", "source" => source}
+        }
+      end
+
+      data = %{
+        pipelines: [
+          %{
+            "name" => "p",
+            "steps" => [
+              script.("request", "return string.upper(body)"),
+              script.("response", "return res.body"),
+              %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}}
+            ]
+          }
+        ]
+      }
+
+      assert {:ok, %{pipelines: [%{"steps" => [request, response, rewrite]}]}} =
+               Format.migrate(data, 1)
+
+      assert request["settings"]["source"] ==
+               "local body, content_type = req.body, req.content_type\nreturn string.upper(body)"
+
+      assert response["settings"]["source"] == "return res.body"
+      assert rewrite == %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}}
     end
   end
 end

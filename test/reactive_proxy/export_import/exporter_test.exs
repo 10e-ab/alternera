@@ -4,6 +4,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Exporter
+  alias ReactiveProxy.ExportImport.Format
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -18,7 +19,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       {:ok, test} = create_test_resource(tenant, user)
       result = Exporter.export_test(test)
 
-      assert result["format_version"] == 1
+      assert result["format_version"] == Format.current_version()
       assert result["resource_type"] == "test"
       assert result["id"] == test.id
       assert result["name"] == test.name
@@ -120,7 +121,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       yaml = test |> Exporter.export_test() |> Exporter.to_yaml()
 
       assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
-      assert parsed["format_version"] == 1
+      assert parsed["format_version"] == Format.current_version()
       assert parsed["resource_type"] == "test"
     end
   end
@@ -130,7 +131,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       {:ok, pipeline} = create_pipeline_resource(tenant, user)
       result = Exporter.export_pipeline(pipeline)
 
-      assert result["format_version"] == 1
+      assert result["format_version"] == Format.current_version()
       assert result["resource_type"] == "pipeline"
       assert result["name"] == pipeline.name
       assert result["host_pattern"] == "example\\.com"
@@ -170,7 +171,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       yaml = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
 
       assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
-      assert parsed["format_version"] == 1
+      assert parsed["format_version"] == Format.current_version()
       assert parsed["resource_type"] == "pipeline"
     end
   end
@@ -179,7 +180,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
     test "exports tenant settings grouped by category", %{tenant: tenant} do
       result = Exporter.export_settings(tenant)
 
-      assert result["format_version"] == 1
+      assert result["format_version"] == Format.current_version()
       assert result["resource_type"] == "tenant_settings"
       assert is_map(result["recording"])
       assert is_map(result["protocol"])
@@ -228,7 +229,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
 
       assert {:ok, parsed} = YamlElixir.read_from_string(yaml)
-      assert parsed["format_version"] == 1
+      assert parsed["format_version"] == Format.current_version()
       assert parsed["resource_type"] == "tenant_settings"
     end
   end

@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.JsonPath do
   @moduledoc """
   The JSON paths and literals the body plugins share (`Plugins.Transform`,
-  `Plugins.Map`).
+  `Plugins.Map`, `Plugins.Location`).
 
   A path is dot-separated keys (`user.address.city`); a leading `$.` is
   accepted and ignored, and `""` or `$` alone name the root. A segment that
@@ -88,6 +88,55 @@ defmodule ReactiveProxy.Plugins.JsonPath do
   end
 
   def fetch(_scalar, _segments), do: :error
+
+  @doc """
+  Sets the value at `segments` under `json`: `{:ok, json}`, or
+  `{:error, reason}`. A missing or null key on the way gets an object to
+  set into; a key holding any other value is walked into as it is, so a
+  string or a number in the way is an error instead of being replaced, as
+  is an array index that does not exist. A key that is there is replaced
+  where it stands (the first occurrence of a duplicate), a new one is
+  appended, so key order is kept. The root (`[]`) cannot be set.
+  """
+  @spec put(term(), segments(), term()) :: {:ok, term()} | {:error, String.t()}
+  def put(_json, [], _value), do: {:error, "no field"}
+
+  def put(%OrderedObject{} = object, [key], value), do: {:ok, put_key(object, key, value)}
+
+  def put(%OrderedObject{} = object, [key | rest], value) do
+    child =
+      case fetch(object, [key]) do
+        {:ok, nil} -> %OrderedObject{values: []}
+        {:ok, nested} -> nested
+        :error -> %OrderedObject{values: []}
+      end
+
+    with {:ok, child} <- put(child, rest, value), do: {:ok, put_key(object, key, child)}
+  end
+
+  def put(list, [segment | rest], value) when is_list(list) do
+    case index(segment, list) do
+      {:ok, i} when rest == [] ->
+        {:ok, List.replace_at(list, i, value)}
+
+      {:ok, i} ->
+        with {:ok, child} <- put(Enum.at(list, i), rest, value),
+             do: {:ok, List.replace_at(list, i, child)}
+
+      :error ->
+        {:error, "no array element #{segment}"}
+    end
+  end
+
+  def put(_scalar, [segment | _rest], _value),
+    do: {:error, "#{segment} is not inside an object or array"}
+
+  # Replaces the key where it stands, or appends it.
+  defp put_key(%OrderedObject{values: values} = object, key, value) do
+    if List.keymember?(values, key, 0),
+      do: %{object | values: List.keyreplace(values, key, 0, {key, value})},
+      else: %{object | values: values ++ [{key, value}]}
+  end
 
   @doc """
   The list position a segment names in `list`: `{:ok, index}` for an

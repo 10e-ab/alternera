@@ -54,6 +54,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   the step's error message. Switching back makes the rows valid again. A
   Transform step's actions work on both sides and are never flagged.
 
+  A Transform step also has a source and a target (`Plugins.Location`):
+  under the direction, **From** and **To** (`LocationPicker`), reported
+  through `location`.
+
   Under the list, one note says what a body transformation costs, or that
   the tenant has body transformations off.
   """
@@ -63,6 +67,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   alias ReactiveProxy.Plugins.Rewrite
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
   # The body actions in the order the action select offers them, with the
   # fields each one reads (`Plugins.Transform.Body`).
@@ -176,6 +181,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     else
       :error ->
         Logger.warning("TransformEditor ignored a field change: #{inspect(params)}")
+        {:noreply, socket}
+    end
+  end
+
+  # A Transform step's From or To (`location_picker/1`): the kind select
+  # or the name/path field. Both are in the form's payload; `_target` says
+  # which changed.
+  def handle_event("location", params, socket) do
+    %{prefix: prefix, settings: settings} = socket.assigns
+
+    case LocationPicker.changed(params, prefix, settings || %{}, side_for(settings)) do
+      {:ok, settings} ->
+        Editor.notify_step_settings_changed(socket.assigns, settings)
+        {:noreply, assign(socket, :settings, settings)}
+
+      :error ->
+        Logger.warning("TransformEditor ignored a location change: #{inspect(params)}")
         {:noreply, socket}
     end
   end
@@ -624,6 +646,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         "query" => name_hint(query_hints, :exact)
       })
       |> assign(:input_class, @input_class)
+      |> assign(:location_hints, LocationPicker.hints(hints, assigns.json_paths || %{}))
 
     assigns =
       assign(
@@ -649,19 +672,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         <Editor.section_toggle id={"#{@prefix}-list"}>Configuration</Editor.section_toggle>
         <div id={"#{@prefix}-list-content"} class="mt-2 group-data-[collapsed]/code:hidden">
           <div class="flex items-center justify-between mb-2">
-            <div class="flex items-center gap-2">
-              <select
-                id={"#{@prefix}-direction"}
-                name={"#{@prefix}-direction"}
-                phx-change="direction"
-                phx-target={@myself}
-                aria-label="Direction"
-                class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              >
-                <option value="request" selected={@side == "request"}>Request</option>
-                <option value="response" selected={@side == "response"}>Response</option>
-              </select>
-            </div>
+            <Editor.direction_field
+              prefix={@prefix}
+              value={@side}
+              event="direction"
+              target={@myself}
+            />
             <select
               id={"#{@prefix}-add-#{@side}"}
               name={"#{@prefix}-add-#{@side}"}
@@ -676,6 +692,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
               </option>
             </select>
           </div>
+
+          <LocationPicker.grid :if={@plugin == "transform"} id={"#{@prefix}-locations"}>
+            <LocationPicker.picker
+              prefix={@prefix}
+              role="source"
+              label="From"
+              error={LocationPicker.error_for(@errors, "source")}
+              side={@side}
+              settings={@settings || %{}}
+              hints={@location_hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+            <LocationPicker.picker
+              prefix={@prefix}
+              role="target"
+              label="To"
+              error={LocationPicker.error_for(@errors, "target")}
+              side={@side}
+              settings={@settings || %{}}
+              hints={@location_hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </LocationPicker.grid>
 
           <div
             :if={MapSet.size(@disallowed) > 0}
@@ -767,8 +808,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         enabled={@body_transformations_enabled}
         tenant_id={@tenant_id}
       />
-
-      <Editor.step_errors index={@index} errors={@errors} />
     </div>
     """
   end
