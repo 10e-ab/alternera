@@ -394,11 +394,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       assert body == ~s([{"name":"a","n":"1"},{"name":"b","n":"22"}])
       assert declared_length(head) == byte_size(body)
-      # The header keeps the name the forwarder's head list has for it (the
-      # buffered response path hands it over lower-cased), and is not
-      # doubled.
+      # The header keeps the name as the upstream wrote it (the buffered
+      # response path keeps upstream casing), and is not doubled.
       assert [_one] = Regex.scan(~r/\r\ncontent-type: /i, head)
-      assert head =~ ~r/\r\ncontent-type: application\/json(\r\n|$)/
+      assert head =~ ~r/\r\nContent-TYPE: application\/json(\r\n|$)/
       refute head =~ "text/csv"
 
       recorded = await_exchange(tenant.id)
