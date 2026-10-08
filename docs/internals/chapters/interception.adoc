@@ -341,7 +341,13 @@ versions embed prepared steps, so they are deleted with their status rows
 and proxy-user pins to a compiled version cleared: each tenant runs
 interpreted until it compiles again. `Sections.split_flat/2` applies the
 same rule to an export of format 2 (`ExportImport.Format.migrate/2`) and to
-a flat list handed to `Runner.prepare/2`.
+a flat list handed to `Runner.prepare/2`. `down` writes the sections back
+as one flat list, On receive first: Rewrite, Transform, Script and Map
+steps get their section's direction, and every On send step gets
+`response`, so a later `up` files each one back where it was. It cannot
+keep what a flat list has no place for: containers, On error, the
+`on_error` and `timeout_ms` keys and `deadline_ms` are dropped, and `up`
+again marks every step `continue`.
 
 What a pipeline step writes ends up in the head of a request on a pooled
 upstream connection, so three things are held to the grammar of that head.

@@ -217,4 +217,30 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
       refute Map.has_key?(changes, "on_receive")
     end
   end
+
+  test "a step of any plugin in On send comes back to On send after down and up" do
+    pipeline = insert_pipeline(%{tenant_id: create_tenant().id})
+    store_flat(pipeline.id, @flat)
+    run(:up)
+
+    respond = %{
+      "id" => "respond-1",
+      "plugin" => "respond",
+      "settings" => %{"status" => 418, "body" => "short and stout"}
+    }
+
+    %{on_send: on_send} = row(pipeline.id)
+    id = Ecto.UUID.dump!(pipeline.id)
+    Repo.query!("UPDATE pipelines SET on_send = $1 WHERE id = $2", [on_send ++ [respond], id])
+
+    run(:down)
+    %{steps: steps} = row(pipeline.id)
+    assert %{"settings" => %{"direction" => "response"}} = List.last(steps)
+
+    run(:up)
+    %{on_receive: on_receive, on_send: on_send} = row(pipeline.id)
+    assert Enum.map(on_send, & &1["id"]) == ["rewrite-1", "rewrite-3", "respond-1"]
+    refute Enum.any?(on_receive, &(&1["id"] == "respond-1"))
+    refute Map.has_key?(List.last(on_send)["settings"], "direction")
+  end
 end

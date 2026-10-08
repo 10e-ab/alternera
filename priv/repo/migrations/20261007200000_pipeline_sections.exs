@@ -30,7 +30,9 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   forcing interpreted evaluation (0) is kept.
 
   `down` puts the steps back into `steps`, `on_receive` first, a Rewrite,
-  Transform, Script or Map step with the `direction` of its section. A flat list cannot hold a container: a
+  Transform, Script or Map step with the `direction` of its section and
+  every On send step with `response`, so a later `up` files each one back
+  under its section. A flat list cannot hold a container: a
   `choice` or a `try` is dropped with everything in it, and so is
   `on_error`; `on_error` and `timeout_ms` keys come off every step.
   """
@@ -148,7 +150,19 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
     """
   end
 
-  # Only the plugins whose settings take a direction get one back.
+  # The plugins whose settings take a direction get one back. An On send
+  # step of any other plugin (Respond, Fail, Call) is marked `response`
+  # too: `up` files a step without one under On receive, so it would come
+  # back on the wrong side. Code from before sections does not know those
+  # plugins and keeps them as they are.
+  defp directed(step, "response") do
+    """
+    (CASE WHEN jsonb_typeof((#{step}) -> 'settings') = 'object'
+          THEN jsonb_set(#{step}, '{settings,direction}', '"response"')
+          ELSE #{step} END)
+    """
+  end
+
   defp directed(step, direction) do
     """
     (CASE WHEN (#{step}) ->> 'plugin' IN ('rewrite', 'transform', 'script', 'map')
