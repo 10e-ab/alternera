@@ -886,7 +886,11 @@ any section (`callers/1`), and `ValidateSections` refuses a call to an id
 the tenant does not have, except on import, which writes every pipeline
 first and remaps the calls afterwards (`Importer.remap_calls/2`, by the
 document id the callee landed as, else by `pipeline_name`, which the
-exporter writes next to `pipeline_id`).
+exporter writes next to `pipeline_id`). A call neither finds keeps the
+exported id and fails with `not_found` when it runs. A later import that
+lands the pipeline with that exported id under an id of its own remaps
+those calls in the tenant's other pipelines too, so importing a caller
+before its callee, one file at a time, ends with the call working.
 
 [[the-exchange]]
 ==== The exchange

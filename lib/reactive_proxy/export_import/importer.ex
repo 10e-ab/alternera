@@ -1035,6 +1035,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       end)
 
     fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
+    fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
     results
   end
 
@@ -1058,7 +1059,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # one the document pipeline with that id landed as (matched or created),
   # else the tenant's pipeline named as the export named it
   # (`pipeline_name`). An id neither finds is kept: the call fails with
-  # `not_found` when it runs, until the pipeline exists.
+  # `not_found` when it runs, until a later import brings the pipeline it
+  # means (`fix_earlier_imports/5`). A pipeline made by hand under that
+  # name does not fix it; the call is re-pointed in the editor.
   def remap_calls(data, targets) do
     Enum.reduce(Sections.names(), data, fn name, acc ->
       case Map.get(acc, name) do
@@ -1109,6 +1112,43 @@ defmodule ReactiveProxy.ExportImport.Importer do
         end
       end
     end)
+  end
+
+  # A pipeline an earlier import wrote holds the exported id of a callee
+  # that file did not bring: the id of a pipeline in another tenant. When a
+  # later import lands that callee under an id of its own, those calls are
+  # remapped to it. An exported id that differs from the id it landed as is
+  # not a pipeline of this tenant (a match by id keeps the id), so a call
+  # naming it can mean nothing else.
+  defp fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor) do
+    arrived = Map.reject(targets.ids, fn {exported, landed} -> exported == landed end)
+    written_ids = MapSet.new(written, fn {record, _data} -> record.id end)
+
+    if map_size(arrived) > 0 do
+      existing_pipelines
+      |> Enum.reject(&MapSet.member?(written_ids, &1.id))
+      |> Enum.each(&remap_earlier_import(&1, arrived, tenant_id, actor))
+    end
+  end
+
+  defp remap_earlier_import(record, arrived, tenant_id, actor) do
+    stored = Map.new(Sections.names(), &{&1, Map.get(record, String.to_existing_atom(&1)) || []})
+
+    if Enum.any?(call_ids(stored), &Map.has_key?(arrived, &1)) do
+      remapped = remap_calls(stored, %{ids: arrived, names: %{}})
+      params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+
+      case write_pipeline(record, params, tenant_id, actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to remap the calls of pipeline '#{record.name}' to an imported pipeline: " <>
+              inspect(error)
+          )
+      end
+    end
   end
 
   defp clean_sections(sections),
