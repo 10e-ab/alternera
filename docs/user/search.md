@@ -292,8 +292,9 @@ either side of the error.
 ## Simple search
 
 [Simple search](app:/search?search_tab=simple) is a flat form, the
-monitor's filter panel without its Direction and Termination fields
-(both are fields of [advanced search](app:/search?search_tab=advanced)):
+monitor's filter panel without its Direction, Termination and Answered
+by fields (Direction and Termination are fields of
+[advanced search](app:/search?search_tab=advanced)):
 **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
 **Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
 (ms)** / **Max Time (ms)**, **Req Size** / **Resp Size**, **Exchange

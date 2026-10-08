@@ -312,9 +312,10 @@ On error.
 
 A pipeline's answer, from On error or a Respond step, is recorded with
 the exchange marked **Answered by pipeline** in the monitor's
-[HTTP](app:/monitor?monitor_tab=http) tab, and its execution names the
-pipeline and the step that answered and, when On error handled an
-error, the pipeline whose On error did.
+[HTTP](app:/monitor?monitor_tab=http) tab, where the **Answered by**
+filter set to **Pipeline** lists only those exchanges. Its execution
+names the pipeline and the step that answered and, when On error
+handled an error, the pipeline whose On error did.
 
 ## Timeouts and the deadline
 

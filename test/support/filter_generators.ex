@@ -41,6 +41,9 @@ defmodule ReactiveProxy.FilterGenerators do
   @path_words ~w(metrics ping v1 v2 export session)
   @statuses [200, 201, 302, 404, 500]
   @terminations [nil, :client_aborted, :upstream_aborted, :proxy_refused, :proxy_error]
+  # As stored on the row: "pipeline" when a pipeline step answered, NULL
+  # when the upstream did. The filter offers "pipeline" and "upstream".
+  @answered_bys [nil, "pipeline"]
   # As stored on the row. The proxy writes the wire version.
   @protocols ["HTTP/1.0", "HTTP/1.1", "HTTP/2"]
   # As offered by the two protocol selects, which is a different vocabulary
@@ -77,6 +80,7 @@ defmodule ReactiveProxy.FilterGenerators do
           query_word <- member_of(@path_words),
           status <- member_of(@statuses),
           termination <- member_of(@terminations),
+          answered_by <- member_of(@answered_bys),
           client_protocol <- member_of(@protocols),
           upstream_protocol <- member_of(@protocols),
           request_body_size <- member_of(@body_sizes),
@@ -93,6 +97,7 @@ defmodule ReactiveProxy.FilterGenerators do
         status_code: status,
         termination: termination,
         termination_phase: if(termination, do: :response_body),
+        answered_by: answered_by,
         client_protocol: client_protocol,
         upstream_protocol: upstream_protocol,
         request_body_size: request_body_size,
@@ -133,7 +138,7 @@ defmodule ReactiveProxy.FilterGenerators do
   end
 
   defp filter_fields do
-    ~w(methods url status protocol client_protocol termination query_params headers body
+    ~w(methods url status protocol client_protocol termination answered_by query_params headers body
        response_time_min response_time_max request_body_size response_body_size
        id connection_id)
   end
@@ -191,6 +196,8 @@ defmodule ReactiveProxy.FilterGenerators do
       member_of(
         ~w(completed terminated client_aborted upstream_aborted proxy_refused proxy_error)
       )
+
+  defp value_gen("answered_by"), do: member_of(~w(pipeline upstream))
 
   defp value_gen("query_params"), do: member_of(@path_words)
   defp value_gen("headers"), do: member_of(["content-type", "X-Request-Id", "x-load-test-run"])

@@ -1012,6 +1012,32 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
+  Filter exchanges by who answered them (feature 043).
+
+      apply_answered_by_filter(query, "pipeline")  # a pipeline step answered
+      apply_answered_by_filter(query, "upstream")  # NULL — the upstream did
+      apply_answered_by_filter(query, "")          # all traffic
+
+  `answered_by` is `"pipeline"` when a Respond step, or On error, answered
+  the exchange instead of the upstream, and NULL otherwise. Unknown values
+  are ignored rather than raised so a stale URL param can never break the
+  monitor query.
+  """
+  def apply_answered_by_filter(query, nil), do: query
+  def apply_answered_by_filter(query, ""), do: query
+
+  def apply_answered_by_filter(query, "pipeline"),
+    do: filter(query, answered_by == "pipeline")
+
+  def apply_answered_by_filter(query, "upstream"),
+    do: filter(query, is_nil(answered_by))
+
+  def apply_answered_by_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown answered_by filter value: #{inspect(other)}")
+    query
+  end
+
+  @doc """
   Filter by request ID: one full UUID. See `apply_uuid_filter/3`.
 
   ## Examples

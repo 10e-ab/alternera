@@ -526,7 +526,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     websocket_messages_tab:
       ~w(session_id msg_url msg_direction message_type payload size_min size_max ws_messages_page),
     http_tab:
-      ~w(id methods status protocol client_protocol direction termination url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to http_page),
+      ~w(id methods status protocol client_protocol direction termination answered_by url query_params headers body response_time_min response_time_max request_body_size response_body_size connection_id time_range date_from date_to http_page),
     ssl_errors_tab:
       ~w(error_host error_message error_direction inbound_connection_id time_range date_from date_to errors_page)
   }
