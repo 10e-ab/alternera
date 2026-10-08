@@ -50,7 +50,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
   defp add_step(view, plugin) do
     view
     |> element("#pipeline-add-step-on_receive")
-    |> render_change(%{"_target" => ["add_step", "on_receive"], "add_step" => %{"on_receive" => plugin}})
+    |> render_change(%{
+      "_target" => ["add_step", "on_receive"],
+      "add_step" => %{"on_receive" => plugin}
+    })
   end
 
   defp save(view, pipeline) do

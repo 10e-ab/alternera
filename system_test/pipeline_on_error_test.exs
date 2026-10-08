@@ -37,27 +37,20 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
   end
 
   test "1. an unhandled failure fails closed", %{ctx: ctx} do
-    {:ok, _} = TestServer.start(scheme: :http)
-    parent = self()
-
-    TestServer.add("/onerror-closed",
-      via: :get,
-      to: fn conn ->
-        send(parent, :forwarded)
-        Plug.Conn.send_resp(conn, 200, "upstream")
-      end
-    )
-
+    # A dead upstream: forwarding would fail to connect, which answers
+    # with a different body. (A TestServer route that must not be called
+    # fails its own exit check.)
     H.create_pipeline!(ctx, "closed", "/onerror-closed", %{
       on_receive: [H.fail("not_allowed", "blocked ${path}")]
     })
 
     {response, test_id} =
-      SystemTestHelper.make_proxy_request(to: TestServer.url("/onerror-closed"))
+      SystemTestHelper.make_proxy_request(
+        to: "http://localhost:#{H.unused_port()}/onerror-closed"
+      )
 
     assert response.status == 502
     assert response.body == ~s({"error":"pipeline_failed"})
-    refute_received :forwarded
     assert H.recorded!(ctx, test_id).status_code == 502
   end
 

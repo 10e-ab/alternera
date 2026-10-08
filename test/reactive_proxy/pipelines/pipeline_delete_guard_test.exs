@@ -75,7 +75,9 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
   end
 
   test "a call to a pipeline the tenant does not have is refused", %{tenant_id: t} do
-    assert {:error, error} = create_named(t, "checkout", %{on_receive: [call(Ecto.UUID.generate())]})
+    assert {:error, error} =
+             create_named(t, "checkout", %{on_receive: [call(Ecto.UUID.generate())]})
+
     assert Exception.message(error) =~ "on_receive step"
   end
 end

@@ -126,7 +126,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
           >
             {pipeline.name}
           </option>
-          <option :if={@selected && not @known? && @selected == @pipeline_id} value={@selected} selected>
+          <option
+            :if={@selected && not @known? && @selected == @pipeline_id}
+            value={@selected}
+            selected
+          >
             This pipeline
           </option>
           <option

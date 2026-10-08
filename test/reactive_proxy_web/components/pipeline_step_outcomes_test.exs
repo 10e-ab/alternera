@@ -251,7 +251,14 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
             "error" => "took too long",
             "summary" => %{}
           },
-          %{id: "none", type: :choice, path: "on_receive/2", outcome: :branched, branch: nil, summary: %{}},
+          %{
+            id: "none",
+            type: :choice,
+            path: "on_receive/2",
+            outcome: :branched,
+            branch: nil,
+            summary: %{}
+          },
           %{
             id: "fallback",
             type: :choice,
@@ -271,7 +278,11 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
         ])
 
       assert text(doc, "#steps-1") =~ "1. by-method · Choice"
-      assert doc |> LazyHTML.query("#steps-1[data-step-outcome='branched'][data-depth='0']") |> Enum.count() == 1
+
+      assert doc
+             |> LazyHTML.query("#steps-1[data-step-outcome='branched'][data-depth='0']")
+             |> Enum.count() == 1
+
       assert text(doc, "#steps-1-note") =~ "branch 2"
       assert doc |> LazyHTML.query("#steps-2[data-depth='1'].ml-4") |> Enum.count() == 1
       assert text(doc, "#steps-3") =~ "guard · Try"
@@ -280,7 +291,11 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
       assert text(doc, "#steps-4") =~ "timeout: took too long"
       assert text(doc, "#steps-5-note") =~ "no branch held"
       assert text(doc, "#steps-6-note") =~ "otherwise"
-      assert doc |> LazyHTML.query("#steps-7[data-step-outcome='responded'][data-section='on_error']") |> Enum.count() == 1
+
+      assert doc
+             |> LazyHTML.query("#steps-7[data-step-outcome='responded'][data-section='on_error']")
+             |> Enum.count() == 1
+
       assert text(doc, "#steps-7") =~ "On error"
       assert text(doc, "#steps-7") =~ "status: 503"
     end
@@ -295,7 +310,13 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
             outcome: :called,
             summary: %{},
             calls: [
-              %{id: "add-tax", plugin: "rewrite", path: "on_receive/0", outcome: :applied, summary: %{}}
+              %{
+                id: "add-tax",
+                plugin: "rewrite",
+                path: "on_receive/0",
+                outcome: :applied,
+                summary: %{}
+              }
             ]
           }
         ])
@@ -303,7 +324,9 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
       assert doc |> LazyHTML.query("#steps-1[data-step-outcome='called']") |> Enum.count() == 1
 
       assert doc
-             |> LazyHTML.query("#steps-1-calls #steps-1-calls-list-1[data-step-outcome='applied']")
+             |> LazyHTML.query(
+               "#steps-1-calls #steps-1-calls-list-1[data-step-outcome='applied']"
+             )
              |> Enum.count() == 1
 
       assert text(doc, "#steps-1-calls-list-1") =~ "add-tax · Rewrite"
@@ -327,7 +350,9 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
           "handled_by" => "p2"
         })
 
-      assert text(doc, "#stop [data-stop='answered']") =~ "Answered by step fallback of pipeline p2"
+      assert text(doc, "#stop [data-stop='answered']") =~
+               "Answered by step fallback of pipeline p2"
+
       assert text(doc, "#stop [data-stop='error']") =~ "Error connection: refused, status 502"
       assert text(doc, "#stop [data-stop='handled']") =~ "Handled by the On error of pipeline p2"
     end

@@ -849,7 +849,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
             {:answered,
              "Answered by #{if step, do: "step #{step}", else: "a step"}" <>
-               if(pipeline && to_string(pipeline) != own_id, do: " of #{name.(pipeline)}", else: "")}
+               if(pipeline && to_string(pipeline) != own_id,
+                 do: " of #{name.(pipeline)}",
+                 else: ""
+               )}
 
           _ ->
             nil

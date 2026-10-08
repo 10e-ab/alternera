@@ -39,6 +39,11 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
 
   defp echo_header(path, header) do
     {:ok, _} = TestServer.start(scheme: :http)
+    echo_route(path, header)
+  end
+
+  # One more answer from the running TestServer: each route answers once.
+  defp echo_route(path, header) do
     parent = self()
 
     TestServer.add(path,
@@ -66,8 +71,10 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
       ]
     })
 
+    {:ok, _} = TestServer.start(scheme: :http)
+
     for {tier, expected} <- [{"gold", "gold"}, {"lead", "other"}] do
-      echo_header("/choice-header", "x-branch")
+      echo_route("/choice-header", "x-branch")
 
       {response, _} =
         SystemTestHelper.make_proxy_request(

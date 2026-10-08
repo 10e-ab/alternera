@@ -484,7 +484,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col :let={exchange} label="Size" class="hidden xl:block w-36">
         <.body_sizes exchange={exchange} />
       </:col>
-      <:col :let={exchange} label="Pipelines" class="hidden xl:flex xl:flex-col xl:items-start gap-0.5 w-24">
+      <:col
+        :let={exchange}
+        label="Pipelines"
+        class="hidden xl:flex xl:flex-col xl:items-start gap-0.5 w-24"
+      >
         <.pipelines_applied_badge
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
           pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}

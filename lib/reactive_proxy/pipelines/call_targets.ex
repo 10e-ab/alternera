@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Pipelines.CallTargets do
   disabled or deleted callee is not found.
   """
 
+  alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Runner
 
   @doc "`{:ok, prepared_pipeline}` or `:error` when no enabled pipeline of the tenant is `target`."
@@ -43,7 +44,7 @@ defmodule ReactiveProxy.Pipelines.CallTargets do
   defp cached(tenant_id) do
     case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
       [{_key, pipelines}] -> pipelines
-      [] -> ReactiveProxy.Pipelines.Engine.tenant_pipelines(tenant_id)
+      [] -> Engine.tenant_pipelines(tenant_id)
     end
   end
 end

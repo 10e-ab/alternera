@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Plugins.Respond do
 
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
 
   @keys ~w(status headers body body_from content_type)
   @max_body_bytes 1_048_576
@@ -85,7 +86,7 @@ defmodule ReactiveProxy.Plugins.Respond do
         name = String.trim(name)
 
         cond do
-          not ReactiveProxy.Proxy.Streaming.H1Grammar.token?(name) ->
+          not H1Grammar.token?(name) ->
             {:halt, {:error, "header name #{inspect(name)} is not valid"}}
 
           String.downcase(name) in ["content-length", "transfer-encoding"] ->

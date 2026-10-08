@@ -720,4 +720,51 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert transformed2.headers["X-Route"] == "default"
     end
   end
+
+  describe "an On receive answer" do
+    # The request phase's own stop carries no On error handler; the
+    # execution row read `stop.handled_by` and crashed, and the engine
+    # error sent the request to the upstream instead of answering it.
+    test "is the cascade's result and is recorded as answered by the step", %{tenant: tenant} do
+      {:ok, pipeline} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Answering Pipeline",
+            host_pattern: "*.test.com",
+            tenant_id: tenant.id,
+            on_receive: [
+              %{
+                "plugin" => "respond",
+                "id" => "health",
+                "settings" => %{"status" => 200, "body" => "UP"}
+              }
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      request = %{
+        host: "api.test.com",
+        method: "GET",
+        path: "/health",
+        url: "https://api.test.com/health",
+        headers: %{},
+        query_string: "",
+        request_id: "test-#{System.unique_integer([:positive])}"
+      }
+
+      {:ok, transformed, [applied]} = Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      assert %{status: :respond, answer: %{status: 200, body: "UP"}} =
+               transformed.pipeline_result
+
+      assert applied.execution_data.summary.answered_by == %{
+               pipeline_id: pipeline.id,
+               step_id: "health"
+             }
+    end
+  end
 end

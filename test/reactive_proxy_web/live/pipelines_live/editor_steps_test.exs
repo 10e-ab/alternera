@@ -152,7 +152,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       assert has_element?(view, "#pipeline-add-step-on_receive option[value='transform']")
       assert has_element?(view, "#pipeline-add-step-on_receive option[value='configuration']")
       refute has_element?(view, "#pipeline-add-step-on_receive option[value='request_transform']")
-      refute has_element?(view, "#pipeline-add-step-on_receive option[value='response_transform']")
+
+      refute has_element?(
+               view,
+               "#pipeline-add-step-on_receive option[value='response_transform']"
+             )
     end
 
     test "adding Rewrite mounts the transform editor on the request, head types only", %{
@@ -171,7 +175,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       refute has_element?(view, "#pipeline-step-on_receive-0-add-response")
 
       for type <- ~w(protocol host headers path query) do
-        assert has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='#{type}']")
+        assert has_element?(
+                 view,
+                 "#pipeline-step-on_receive-0-add-request option[value='#{type}']"
+               )
       end
 
       refute has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='body']")
@@ -205,11 +212,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert has_element?(view, "#pipeline-step-on_receive-0 [data-step-editor='transform']")
       assert has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='append']")
-      assert has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='json_set']")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-add-request option[value='json_set']"
+             )
+
       refute has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='headers']")
 
       add_step(view, "transform", "on_send")
-      assert has_element?(view, "#pipeline-step-on_send-0-add-response option[value='json_merge']")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_send-0-add-response option[value='json_merge']"
+             )
     end
 
     test "adding Configuration mounts the Configuration editor", %{conn: conn, tenant: tenant} do
@@ -246,7 +262,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       assert step_plugins(view) == ["configuration", "rewrite"]
-      assert has_element?(view, "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]"
+             )
+
       assert has_element?(view, "#pipeline-step-on_receive-1 [data-step-editor='rewrite']")
       assert has_element?(view, "#pipeline-step-on_receive-1-request-0-new_path[value='/v2']")
     end
@@ -381,7 +402,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       type_into(view, "pipeline-step-on_receive-0-request-0-add-0-value", "1")
 
       # The inputs keep the text as typed.
-      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-add-0-name[value='X-Mixed-Case']")
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-add-0-name[value='X-Mixed-Case']"
+             )
+
       assert has_element?(view, "#pipeline-step-on_receive-0-request-0-add-0-value[value='1']")
 
       assert %{"add" => %{"X-Mixed-Case" => "1"}, "modify" => %{}, "remove" => []} =
@@ -404,8 +429,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       type_into(view, "pipeline-step-on_receive-0-request-0-modify-1-name", "Accept")
       type_into(view, "pipeline-step-on_receive-0-request-0-modify-1-value", "text/plain")
 
-      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-modify-0-value[value='draft']")
-      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-modify-1-name[value='Accept']")
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-modify-0-value[value='draft']"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-modify-1-name[value='Accept']"
+             )
 
       assert %{"modify" => %{"Accept" => "text/plain"}} = transformation(view, pipeline, tenant)
     end
@@ -508,8 +540,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       assert has_element?(view, "#pipeline-step-on_receive-0-request-0-add-0-name[value='X-Env']")
-      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-add-0-value[value='staging']")
-      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-remove-0-name[value='Cookie']")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-add-0-value[value='staging']"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-remove-0-name[value='Cookie']"
+             )
 
       click(view, "pipeline-step-on_receive-0-request-0-remove-0-remove")
 
@@ -537,7 +577,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       capture_log(fn -> save(view, pipeline) end)
 
-      assert view |> element("#pipeline-step-on_receive-1-errors") |> render() =~ "does not compile"
+      assert view |> element("#pipeline-step-on_receive-1-errors") |> render() =~
+               "does not compile"
+
       refute has_element?(view, "#pipeline-step-on_receive-0-errors")
       assert stored(pipeline, tenant).on_receive == []
     end

@@ -35,8 +35,9 @@ defmodule ReactiveProxy.PluginContractTest do
   # message}` or `{:error, type, message, status}`.
   defp stops?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
 
-  defp stops?({:error, type, message}) when (is_atom(type) or is_binary(type)) and is_binary(message),
-    do: true
+  defp stops?({:error, type, message})
+       when (is_atom(type) or is_binary(type)) and is_binary(message),
+       do: true
 
   defp stops?({:error, type, message, status})
        when (is_atom(type) or is_binary(type)) and is_binary(message) and status in 100..599,

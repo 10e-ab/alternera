@@ -43,6 +43,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.PipelineFromExchange
+  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
@@ -3952,9 +3953,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # Every plugin step of the pipeline's sections, depth first, each with
   # its section's side (`with_side/2`).
   defp all_steps(pipeline) do
-    Enum.flat_map(ReactiveProxy.Pipelines.Sections.keys(), fn section ->
+    Enum.flat_map(Sections.keys(), fn section ->
       pipeline
-      |> ReactiveProxy.Pipelines.Sections.get(section)
+      |> Sections.get(section)
       |> ReactiveProxy.Pipelines.Node.steps_in()
       |> Enum.map(&with_side(&1, section))
     end)
@@ -3964,7 +3965,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # section's side in `settings.direction`, as its plugin describes it: the
   # section is the step's phase, so the stored settings carry none.
   defp with_side(step, section) when is_map(step) do
-    side = ReactiveProxy.Pipelines.Sections.direction(section)
+    side = Sections.direction(section)
 
     directional? =
       case Plugins.fetch(step_plugin_id(step)) do
@@ -3993,9 +3994,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   # Every node of every section with its path, depth first.
   defp section_nodes(pipeline) do
-    Enum.flat_map(ReactiveProxy.Pipelines.Sections.keys(), fn section ->
+    Enum.flat_map(Sections.keys(), fn section ->
       pipeline
-      |> ReactiveProxy.Pipelines.Sections.get(section)
+      |> Sections.get(section)
       |> ReactiveProxy.Pipelines.Node.flatten(section)
       |> Enum.filter(fn {node, _path} -> is_map(node) end)
     end)

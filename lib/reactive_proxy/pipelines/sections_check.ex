@@ -39,6 +39,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Condition
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner.Error
@@ -272,30 +273,8 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     where = "catch #{index + 1}"
     errors = keys_errors(handler, @catch_keys, path, ctx, where)
 
-    {types, type_errors} =
-      case Map.get(handler, "errors") do
-        nil ->
-          {nil, []}
-
-        list when is_list(list) ->
-          bad = Enum.reject(list, &(&1 == "*" or Error.valid_type?(&1)))
-
-          {list,
-           Enum.map(
-             bad,
-             &err(ctx, node, path, "#{where}: error type #{inspect(&1)} is not a slug (or *)")
-           )}
-
-        _ ->
-          {nil, [err(ctx, node, path, "#{where}: errors must be a list of error types")]}
-      end
-
-    {conditions, condition_errors} =
-      case Map.get(handler, "when") do
-        nil -> {nil, []}
-        list when is_list(list) -> {list, conditions_errors(list, node, path, ctx, where)}
-        _ -> {nil, [err(ctx, node, path, "#{where}: when must be a list of conditions")]}
-      end
+    {types, type_errors} = catch_types(Map.get(handler, "errors"), node, path, ctx, where)
+    {conditions, condition_errors} = catch_when(Map.get(handler, "when"), node, path, ctx, where)
 
     then_errors =
       if Map.get(handler, "then") in ["continue", "propagate"],
@@ -320,6 +299,29 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     do:
       {%{"steps" => [], "then" => "continue"},
        [err(ctx, node, path, "catch #{index + 1} must be an object")]}
+
+  defp catch_types(nil, _node, _path, _ctx, _where), do: {nil, []}
+
+  defp catch_types(list, node, path, ctx, where) when is_list(list) do
+    bad = Enum.reject(list, &(&1 == "*" or Error.valid_type?(&1)))
+
+    {list,
+     Enum.map(
+       bad,
+       &err(ctx, node, path, "#{where}: error type #{inspect(&1)} is not a slug (or *)")
+     )}
+  end
+
+  defp catch_types(_other, node, path, ctx, where),
+    do: {nil, [err(ctx, node, path, "#{where}: errors must be a list of error types")]}
+
+  defp catch_when(nil, _node, _path, _ctx, _where), do: {nil, []}
+
+  defp catch_when(list, node, path, ctx, where) when is_list(list),
+    do: {list, conditions_errors(list, node, path, ctx, where)}
+
+  defp catch_when(_other, node, path, ctx, where),
+    do: {nil, [err(ctx, node, path, "#{where}: when must be a list of conditions")]}
 
   defp keys_errors(map, allowed, path, ctx, where \\ nil) do
     case Map.keys(map) -- allowed do
@@ -487,7 +489,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   end
 
   defp match_condition_error(condition) do
-    case ReactiveProxy.Pipelines.Condition.changeset(
+    case Condition.changeset(
            %ReactiveProxy.Pipelines.Condition{},
            condition
          ) do
@@ -646,49 +648,65 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
         unchanged
         |> Sections.get(section)
         |> Node.flatten(Atom.to_string(section))
-        |> Enum.flat_map(fn {node, path} ->
-          case is_map(node) && Node.id(node) do
-            id when is_binary(id) -> [{id, "#{section} step #{path}"}]
-            _ -> []
-          end
-        end)
+        |> Enum.flat_map(fn {node, path} -> stored_id(node, "#{section} step #{path}") end)
       end)
       |> Map.new()
 
-    written =
-      Enum.flat_map(Sections.keys(), fn section ->
-        case Map.fetch(normalized, Atom.to_string(section)) do
-          {:ok, nodes} ->
-            nodes
-            |> Node.flatten(Atom.to_string(section))
-            |> Enum.map(fn {node, path} -> {section, node, path} end)
-
-          :error ->
-            []
-        end
-      end)
-
     {errors, _seen} =
-      Enum.reduce(written, {[], stored_seen}, fn {section, node, path}, {errors, seen} ->
-        case is_map(node) && Node.id(node) do
-          id when is_binary(id) ->
-            case Map.fetch(seen, id) do
-              {:ok, earlier} ->
-                {errors ++
-                   [
-                     {section,
-                      "#{section} step #{path}: id #{inspect(id)} is already used by #{earlier}"}
-                   ], seen}
-
-              :error ->
-                {errors, Map.put(seen, id, "#{section} step #{path}")}
-            end
-
-          _ ->
-            {errors, seen}
-        end
-      end)
+      normalized
+      |> written_nodes()
+      |> Enum.reduce({[], stored_seen}, &check_id/2)
 
     errors
+  end
+
+  defp stored_id(node, where) do
+    case node_id(node) do
+      nil -> []
+      id -> [{id, where}]
+    end
+  end
+
+  defp node_id(node) when is_map(node) do
+    case Node.id(node) do
+      id when is_binary(id) -> id
+      _ -> nil
+    end
+  end
+
+  defp node_id(_node), do: nil
+
+  defp written_nodes(normalized) do
+    Enum.flat_map(Sections.keys(), fn section ->
+      case Map.fetch(normalized, Atom.to_string(section)) do
+        {:ok, nodes} ->
+          nodes
+          |> Node.flatten(Atom.to_string(section))
+          |> Enum.map(fn {node, path} -> {section, node, path} end)
+
+        :error ->
+          []
+      end
+    end)
+  end
+
+  # A written node's id against the ones seen so far.
+  defp check_id({section, node, path}, {errors, seen}) do
+    where = "#{section} step #{path}"
+
+    case node_id(node) do
+      nil ->
+        {errors, seen}
+
+      id ->
+        case Map.fetch(seen, id) do
+          {:ok, earlier} ->
+            {errors ++ [{section, "#{where}: id #{inspect(id)} is already used by #{earlier}"}],
+             seen}
+
+          :error ->
+            {errors, Map.put(seen, id, where)}
+        end
+    end
   end
 end

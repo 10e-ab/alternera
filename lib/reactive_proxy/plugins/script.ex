@@ -84,6 +84,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
@@ -386,7 +387,7 @@ defmodule ReactiveProxy.Plugins.Script do
   defp error_table(nil), do: nil
 
   defp error_table(error),
-    do: error |> ReactiveProxy.Pipelines.Runner.Error.to_map() |> Map.delete("pipeline_id")
+    do: error |> Error.to_map() |> Map.delete("pipeline_id")
 
   defp own_head(view, :request), do: view.request
   defp own_head(view, :response), do: view.response

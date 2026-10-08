@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Pipelines.Node do
     end
   end
 
-  @doc "A path from its section and segments: `path(\"on_receive\", [2, \"branch:0\", 1])`."
+  @doc ~s{A path from its section and segments: `path("on_receive", [2, "branch:0", 1])`.}
   @spec path(String.t() | atom(), [String.t() | non_neg_integer()]) :: path()
   def path(section, segments), do: Enum.map_join([section | segments], "/", &to_string/1)
 

@@ -2897,21 +2897,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     new_status =
       written_status(parsed, status, ResponsePipelineTransforms.status(exchange, status))
 
-    cond do
-      new_headers == resp_headers and new_status == status ->
-        {parsed, status, resp_headers, raw_resp_head}
+    if new_headers == resp_headers and new_status == status do
+      {parsed, status, resp_headers, raw_resp_head}
+    else
+      parsed =
+        if new_status == status,
+          do: put_original_response(parsed, resp_headers, new_headers),
+          else: put_original_status(parsed, resp_headers, status)
 
-      true ->
-        parsed =
-          if new_status == status,
-            do: put_original_response(parsed, resp_headers, new_headers),
-            else: put_original_status(parsed, resp_headers, status)
+      head =
+        rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, new_headers))
 
-        head =
-          rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, new_headers))
-
-        head = if new_status == status, do: head, else: replace_status_line(head, new_status)
-        {parsed, new_status, new_headers, head}
+      head = if new_status == status, do: head, else: replace_status_line(head, new_status)
+      {parsed, new_status, new_headers, head}
     end
   end
 

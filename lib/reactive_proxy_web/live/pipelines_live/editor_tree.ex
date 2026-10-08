@@ -598,7 +598,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  @doc "Moves the node `key` one place up (`\"up\"`) or down (`\"down\"`) within its list."
+  @doc ~s[Moves the node `key` one place up (`"up"`) or down (`"down"`) within its list.]
   @spec shift(sections(), String.t(), String.t()) :: {:ok, sections()} | :error
   def shift(sections, key, direction) when direction in ["up", "down"] do
     with {:ok, node, list, at} <- find(sections, key) do

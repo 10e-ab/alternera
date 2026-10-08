@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
           optional(:content_type) => String.t() | nil
         }
 
-  @doc "The answer of an exchange that fails closed: 502, `{\"error\":\"pipeline_failed\"}`."
+  @doc ~s[The answer of an exchange that fails closed: 502, `{"error":"pipeline_failed"}`.]
   @spec fail_closed() :: answer()
   def fail_closed do
     %{

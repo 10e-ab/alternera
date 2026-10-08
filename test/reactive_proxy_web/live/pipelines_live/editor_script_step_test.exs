@@ -55,7 +55,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   end
 
   defp stored_steps(pipeline, tenant, section \\ :on_receive),
-    do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id) |> Map.fetch!(section)
+    do:
+      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id) |> Map.fetch!(section)
 
   defp open(conn, pipeline, list \\ "on_receive") do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
@@ -226,7 +227,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     view = open(conn, pipeline)
 
     assert has_element?(view, "label[for='#{@card}-timeout']", "Timeout (ms)")
-    [name] = view |> element("##{@card}-timeout") |> render() |> LazyHTML.from_fragment() |> LazyHTML.attribute("name")
+
+    [name] =
+      view
+      |> element("##{@card}-timeout")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("name")
+
     [_, key] = Regex.run(~r/^step_timeout\[(.+)\]$/, name)
 
     view
@@ -318,7 +326,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert source(view) =~ ~r/\nreturn json.encode\(output\), req.content_type\n\z/
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
-      assert has_element?(view, "#pipeline-step-on_receive-0-generate", "Generate from step input")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-generate",
+               "Generate from step input"
+             )
+
       refute has_element?(view, "#pipeline-step-on_receive-0-generate[data-confirm]")
     end
 

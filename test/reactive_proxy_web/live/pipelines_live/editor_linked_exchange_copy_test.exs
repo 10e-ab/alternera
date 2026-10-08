@@ -169,7 +169,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
       "add_step" => %{"on_send" => "transform"}
     })
 
-    assert has_element?(view, "#pipeline-step-on_send-0 [data-step-editor='transform'][data-side='response']")
+    assert has_element?(
+             view,
+             "#pipeline-step-on_send-0 [data-step-editor='transform'][data-side='response']"
+           )
   end
 
   test "a stored linked exchange is previewed itself, not the copy",

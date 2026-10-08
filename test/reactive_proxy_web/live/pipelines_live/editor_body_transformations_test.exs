@@ -48,7 +48,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
         priority: 50,
         conditions: [@method],
         on_receive: [
-          %{"plugin" => "transform", "settings" => %{"actions" => Map.get(by_side, "request", [])}}
+          %{
+            "plugin" => "transform",
+            "settings" => %{"actions" => Map.get(by_side, "request", [])}
+          }
         ],
         on_send: [
           %{

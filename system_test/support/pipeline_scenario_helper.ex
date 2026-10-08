@@ -13,6 +13,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @restored_settings [
@@ -39,7 +40,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
     unless proxy_running, do: raise("Proxy server must be running on port 8888")
     unless phoenix_running, do: raise("Phoenix server must be running on port 4000")
 
-    ReactiveProxy.Proxy.Authenticator.init_cache()
+    Authenticator.init_cache()
 
     tenant = SystemTestHelper.get_system_test_tenant()
     api_key = SystemTestHelper.get_system_test_api_key()

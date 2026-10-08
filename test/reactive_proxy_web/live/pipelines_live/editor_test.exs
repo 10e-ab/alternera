@@ -250,7 +250,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]")
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]"
+             )
+
       assert has_element?(view, "#pipeline-step-on_receive-0-timeout-ms[value='2000']")
 
       assert has_element?(

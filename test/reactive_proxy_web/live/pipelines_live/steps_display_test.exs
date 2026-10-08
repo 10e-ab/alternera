@@ -136,7 +136,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
 
     render_click(view, "toggle_expand", %{"id" => disabled.id})
 
-    assert view |> element("#pipeline-#{disabled.id}-step-on_receive-0[data-disabled='true']") |> render() =~
+    assert view
+           |> element("#pipeline-#{disabled.id}-step-on_receive-0[data-disabled='true']")
+           |> render() =~
              "On receive · off · Rewrite (disabled)"
   end
 

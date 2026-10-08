@@ -457,7 +457,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
   calculations do
     calculate :conditions_count, :integer, expr(length(conditions))
-    calculate :steps_count, :integer, expr(length(on_receive) + length(on_send) + length(on_error))
+
+    calculate :steps_count,
+              :integer,
+              expr(length(on_receive) + length(on_send) + length(on_error))
   end
 
   identities do

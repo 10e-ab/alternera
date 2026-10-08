@@ -57,6 +57,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.{Matcher, Runner, StepVars}
+  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -391,7 +392,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # `on_send`, `on_error`, stored form), prepared as the cache prepares
   # them. Calls run against the tenant's saved pipelines.
   defp prepare(pipeline, tenant_id) do
-    sections = Map.take(pipeline, ReactiveProxy.Pipelines.Sections.keys())
+    sections = Map.take(pipeline, Sections.keys())
 
     Map.merge(
       %{

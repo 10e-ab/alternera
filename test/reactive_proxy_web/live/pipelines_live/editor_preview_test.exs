@@ -283,7 +283,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-step-on_receive-0-request-0-field[phx-hook='SuggestInput'][data-suggestions*='$.qty']"
              )
 
-      refute has_element?(view, "#pipeline-step-on_receive-0-request-0-field[data-suggestions*='$.ok']")
+      refute has_element?(
+               view,
+               "#pipeline-step-on_receive-0-request-0-field[data-suggestions*='$.ok']"
+             )
+
       # The hook's list goes in a container LiveView leaves alone.
       assert has_element?(
                view,
@@ -302,7 +306,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-step-on_send-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.ok']"
              )
 
-      refute has_element?(view, "#pipeline-step-on_send-0-response-0-field[data-suggestions*='$.qty']")
+      refute has_element?(
+               view,
+               "#pipeline-step-on_send-0-response-0-field[data-suggestions*='$.qty']"
+             )
     end
 
     test "a Transform step in On send on a GET exchange offers the response's paths",

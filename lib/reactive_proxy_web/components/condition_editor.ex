@@ -125,7 +125,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   def default_condition("headers"),
     do: %{"type" => "headers", "pattern" => "", "operator" => "exists"}
 
-  def default_condition("query"), do: %{"type" => "query", "pattern" => "", "operator" => "exists"}
+  def default_condition("query"),
+    do: %{"type" => "query", "pattern" => "", "operator" => "exists"}
+
   def default_condition("port"), do: %{"type" => "port", "value" => ""}
 
   def default_condition("client_ip"),
@@ -476,8 +478,23 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     ~H"""
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-      <.field_input key={@key} field="name" condition={@condition} target={@target} label="Variable" placeholder="name" />
-      <.field_select key={@key} field="operator" condition={@condition} target={@target} label="Operator" options={@operators} default="equals" />
+      <.field_input
+        key={@key}
+        field="name"
+        condition={@condition}
+        target={@target}
+        label="Variable"
+        placeholder="name"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        target={@target}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
       <.field_input
         :if={Map.get(@condition, "operator", "equals") != "exists"}
         key={@key}
@@ -496,7 +513,15 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     ~H"""
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      <.field_select key={@key} field="operator" condition={@condition} target={@target} label="Operator" options={@operators} default="equals" />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        target={@target}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
       <.field_input
         key={@key}
         field="value"
@@ -517,8 +542,24 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     ~H"""
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-      <.field_select key={@key} field="name" condition={@condition} target={@target} label="Error field" options={@names} default="type" />
-      <.field_select key={@key} field="operator" condition={@condition} target={@target} label="Operator" options={@operators} default="equals" />
+      <.field_select
+        key={@key}
+        field="name"
+        condition={@condition}
+        target={@target}
+        label="Error field"
+        options={@names}
+        default="type"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        target={@target}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
       <.field_input
         :if={Map.get(@condition, "operator", "equals") != "exists"}
         key={@key}
@@ -536,7 +577,10 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     assigns =
       assigns
       |> assign(:input_class, @input_class)
-      |> assign(:field, if(Map.get(assigns.condition, "type") == "port", do: "value", else: "pattern"))
+      |> assign(
+        :field,
+        if(Map.get(assigns.condition, "type") == "port", do: "value", else: "pattern")
+      )
 
     ~H"""
     <input

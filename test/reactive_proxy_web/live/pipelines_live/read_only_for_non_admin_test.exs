@@ -286,7 +286,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
               {"add_condition", %{"condition_type" => "path"}},
               {"remove_condition", %{"key" => "item_0"}},
               {"add_step",
-               %{"_target" => ["add_step", "on_receive"], "add_step" => %{"on_receive" => "rewrite"}}},
+               %{
+                 "_target" => ["add_step", "on_receive"],
+                 "add_step" => %{"on_receive" => "rewrite"}
+               }},
               {"add_container", %{"type" => "choice", "list" => "on_receive"}},
               {"move_node", %{"key" => "n1", "direction" => "down"}},
               {"drop_node", %{"key" => "n1", "list" => "on_send", "index" => "0"}},

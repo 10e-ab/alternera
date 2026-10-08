@@ -59,7 +59,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
              "#pipeline-step-on_send-0-loc-target-in option[selected][value='response_body']"
            )
 
-    assert view |> element("#pipeline-step-on_send-0-reads") |> render() =~ "req.headers, res.body"
+    assert view |> element("#pipeline-step-on_send-0-reads") |> render() =~
+             "req.headers, res.body"
+
     refute has_element?(view, "#pipeline-step-on_send-0-loc-source-in")
   end
 

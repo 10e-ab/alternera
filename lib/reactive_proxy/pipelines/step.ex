@@ -55,6 +55,8 @@ defmodule ReactiveProxy.Pipelines.Step do
   change the step.
   """
 
+  alias ReactiveProxy.Pipelines.Sections
+
   @type t :: %{required(String.t()) => term()}
 
   @max_id_length 64
@@ -297,10 +299,10 @@ defmodule ReactiveProxy.Pipelines.Step do
   """
   @spec assign_section_ids(map(), map()) :: map()
   def assign_section_ids(sections, previous \\ %{}) do
-    names = Enum.filter(ReactiveProxy.Pipelines.Sections.names(), &Map.has_key?(sections, &1))
+    names = Enum.filter(Sections.names(), &Map.has_key?(sections, &1))
 
     previous_nodes =
-      Enum.flat_map(ReactiveProxy.Pipelines.Sections.names(), fn name ->
+      Enum.flat_map(Sections.names(), fn name ->
         case Map.get(
                previous || %{},
                name,

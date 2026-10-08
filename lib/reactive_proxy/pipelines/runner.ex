@@ -115,6 +115,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.CallTargets
+  alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
@@ -122,6 +124,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
 
   @phases [:request, :response, :request_body, :response_body]
   @default_timeout_ms 10_000
@@ -264,8 +267,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     %{
       on_receive:
         prepare_section(Sections.get(sections, :on_receive), :on_receive, "request", identity),
-      on_send:
-        prepare_section(Sections.get(sections, :on_send), :on_send, "response", identity),
+      on_send: prepare_section(Sections.get(sections, :on_send), :on_send, "response", identity),
       on_error: %{
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
@@ -1328,7 +1330,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       node.branches
       |> Enum.with_index()
       |> Enum.find_value(fn {branch, index} ->
-        if ReactiveProxy.Pipelines.Matcher.node_matches?(branch.when, subject), do: index
+        if Matcher.node_matches?(branch.when, subject), do: index
       end)
 
     cond do
@@ -1369,7 +1371,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Enum.with_index()
       |> Enum.find(fn {handler, _index} ->
         (is_nil(handler.errors) or error.type in handler.errors) and
-          ReactiveProxy.Pipelines.Matcher.node_matches?(handler.when, subject)
+          Matcher.node_matches?(handler.when, subject)
       end)
 
     case found do
@@ -1925,7 +1927,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     Enum.reduce_while(headers, :ok, fn
       {name, value}, :ok when (is_binary(name) or is_atom(name)) and is_binary(value) ->
         cond do
-          not ReactiveProxy.Proxy.Streaming.H1Grammar.token?(to_string(name)) ->
+          not H1Grammar.token?(to_string(name)) ->
             {:halt, {:error, "header name #{inspect(name)} is not a token"}}
 
           String.match?(value, ~r/[\x00-\x08\x0A-\x1F\x7F]/) ->
@@ -1958,30 +1960,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
     depth = Map.get(frame.ex, :call_depth, 0)
     callee_id = call_target(step)
 
-    cond do
-      depth >= @max_call_depth ->
-        {:failed,
-         step_error(
-           step,
-           frame,
-           "depth_exceeded",
-           "pipeline calls nest deeper than #{@max_call_depth}"
-         ), frame}
+    if depth >= @max_call_depth do
+      {:failed,
+       step_error(
+         step,
+         frame,
+         "depth_exceeded",
+         "pipeline calls nest deeper than #{@max_call_depth}"
+       ), frame}
+    else
+      case CallTargets.fetch(tenant_of(frame), callee_id) do
+        {:ok, callee} ->
+          run_callee(step, callee, frame, depth)
 
-      true ->
-        case ReactiveProxy.Pipelines.CallTargets.fetch(tenant_of(frame), callee_id) do
-          {:ok, callee} ->
-            run_callee(step, callee, frame, depth)
-
-          :error ->
-            {:failed,
-             step_error(
-               step,
-               frame,
-               "not_found",
-               "pipeline #{callee_id} is not enabled or does not exist"
-             ), frame}
-        end
+        :error ->
+          {:failed,
+           step_error(
+             step,
+             frame,
+             "not_found",
+             "pipeline #{callee_id} is not enabled or does not exist"
+           ), frame}
+      end
     end
   end
 
@@ -1999,8 +1999,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       %{
         frame
         | pipeline: callee,
-          section:
-            if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send),
+          section: if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send),
           outcomes: [],
           scope: "#{frame.scope}>#{Map.get(step, :path)}",
           handler?: false,
@@ -2161,30 +2160,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
 
     outcome =
-      cond do
-        depth >= @max_call_depth ->
-          {:failed,
-           step_error(
-             step,
-             frame,
-             "depth_exceeded",
-             "pipeline calls nest deeper than #{@max_call_depth}"
-           ), frame}
+      if depth >= @max_call_depth do
+        {:failed,
+         step_error(
+           step,
+           frame,
+           "depth_exceeded",
+           "pipeline calls nest deeper than #{@max_call_depth}"
+         ), frame}
+      else
+        case CallTargets.fetch(tenant_id, target) do
+          {:ok, callee} ->
+            run_callee(step, callee, frame, depth)
 
-        true ->
-          case ReactiveProxy.Pipelines.CallTargets.fetch(tenant_id, target) do
-            {:ok, callee} ->
-              run_callee(step, callee, frame, depth)
-
-            :error ->
-              {:failed,
-               step_error(
-                 step,
-                 frame,
-                 "not_found",
-                 "pipeline #{inspect(target)} is not enabled or does not exist"
-               ), frame}
-          end
+          :error ->
+            {:failed,
+             step_error(
+               step,
+               frame,
+               "not_found",
+               "pipeline #{inspect(target)} is not enabled or does not exist"
+             ), frame}
+        end
       end
 
     case outcome do
@@ -2344,7 +2341,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
            |> Map.get(:contexts, %{})
            |> Map.values()
            |> Enum.find_value(&Map.get(&1, :tenant_id)),
-         {:ok, callee} <- ReactiveProxy.Pipelines.CallTargets.fetch(tenant_id, call_target(step)) do
+         {:ok, callee} <- CallTargets.fetch(tenant_id, call_target(step)) do
       Process.put(:runner_needs_depth, depth + 1)
 
       try do

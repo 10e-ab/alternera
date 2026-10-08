@@ -858,7 +858,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # installed plugin this installation may use is added: the picker offers
   # no other, so anything else came from outside the page.
   @impl true
-  def handle_event("add_step", %{"_target" => ["add_step", list_key], "add_step" => picked}, socket)
+  def handle_event(
+        "add_step",
+        %{"_target" => ["add_step", list_key], "add_step" => picked},
+        socket
+      )
       when is_map(picked) do
     case Map.get(picked, list_key) do
       id when is_binary(id) and id != "" -> add_step(socket, list_key, id)
@@ -1033,8 +1037,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # (`catch_then[<catch key>]`).
   def handle_event("set_catch_errors", %{"_target" => ["catch_errors", key]} = params, socket) do
     case get_in(params, ["catch_errors", key]) do
-      text when is_binary(text) -> change_part(socket, key, "set_catch_errors", &%{&1 | errors: text})
-      _ -> ignore_part(socket, "set_catch_errors", params)
+      text when is_binary(text) ->
+        change_part(socket, key, "set_catch_errors", &%{&1 | errors: text})
+
+      _ ->
+        ignore_part(socket, "set_catch_errors", params)
     end
   end
 
@@ -1407,8 +1414,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp drop_typed_timeouts(nodes) do
     Node.map_tree(nodes, "", fn
-      %{"timeout_ms" => ms} = node, _path when not is_integer(ms) -> Map.delete(node, "timeout_ms")
-      node, _path -> node
+      %{"timeout_ms" => ms} = node, _path when not is_integer(ms) ->
+        Map.delete(node, "timeout_ms")
+
+      node, _path ->
+        node
     end)
   end
 
@@ -1556,7 +1566,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         |> Enum.map(& &1.id)
         |> Enum.reject(&is_nil/1)
 
-      step = EditorTree.new_step(id, initial_settings(id, section), Pipelines.Step.default_id(id, taken))
+      step =
+        EditorTree.new_step(
+          id,
+          initial_settings(id, section),
+          Pipelines.Step.default_id(id, taken)
+        )
+
       index = length(EditorTree.list_nodes(sections, list_key))
       sections = EditorTree.insert(sections, list_key, index, step)
       sections = with_starter(socket, sections, step)
@@ -1612,7 +1628,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The section a branch or catch lies in.
   defp section_of_part(sections, part_key) do
     case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
-           Enum.any?(Map.get(node, :branches, []) ++ Map.get(node, :catches, []), &(&1.key == part_key))
+           Enum.any?(
+             Map.get(node, :branches, []) ++ Map.get(node, :catches, []),
+             &(&1.key == part_key)
+           )
          end) do
       {node, _list, _index} -> EditorTree.section_of(sections, node.key)
       nil -> nil
@@ -1823,7 +1842,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       conditions: :map
     }
 
-    pipeline = Map.put(pipeline, :deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
+    pipeline =
+      Map.put(pipeline, :deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
 
     {pipeline, types}
     |> Ecto.Changeset.cast(params, Map.keys(types))
@@ -2646,7 +2666,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <div class="space-y-3">
-      <div id={"#{@dom}-try"} class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2">
+      <div
+        id={"#{@dom}-try"}
+        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
+      >
         <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Try</span>
         <.node_list
           nodes={@node.steps}

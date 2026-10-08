@@ -90,7 +90,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     assert has_element?(view, "#pipeline-step-on_receive-0-enabled[role='switch']")
-    assert has_element?(view, "#pipeline-step-on_receive-0-enabled[aria-label='rewrite-1 enabled']")
+
+    assert has_element?(
+             view,
+             "#pipeline-step-on_receive-0-enabled[aria-label='rewrite-1 enabled']"
+           )
+
     assert checked(view, 0) == "true"
     refute has_element?(view, "#pipeline-step-on_receive-0-disabled")
     refute has_element?(view, "#pipeline-step-on_receive-0[data-disabled]")
@@ -176,14 +181,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
       assert has_element?(view, "##{section}-content")
     end
 
-    assert view |> element("#pipeline-step-on_receive-0-list-toggle") |> render() =~ "Configuration"
-    assert has_element?(view, "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-request-0")
+    assert view |> element("#pipeline-step-on_receive-0-list-toggle") |> render() =~
+             "Configuration"
+
+    assert has_element?(
+             view,
+             "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-request-0"
+           )
+
     # The section is the step's side: no direction field.
     refute has_element?(view, "#pipeline-step-on_receive-0-direction")
-    assert has_element?(view, "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-add-request")
+
+    assert has_element?(
+             view,
+             "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-add-request"
+           )
+
     assert view |> element("#pipeline-step-on_send-0-code-toggle") |> render() =~ "Configuration"
     refute has_element?(view, "#pipeline-step-on_send-0-direction")
-    assert has_element?(view, "#pipeline-step-on_send-0-code-content #pipeline-step-on_send-0-source")
+
+    assert has_element?(
+             view,
+             "#pipeline-step-on_send-0-code-content #pipeline-step-on_send-0-source"
+           )
   end
 
   test "a new step can be added disabled", %{conn: conn, tenant: tenant} do
@@ -192,7 +212,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
 
     view
     |> element("#pipeline-add-step-on_receive")
-    |> render_change(%{"_target" => ["add_step", "on_receive"], "add_step" => %{"on_receive" => "rewrite"}})
+    |> render_change(%{
+      "_target" => ["add_step", "on_receive"],
+      "add_step" => %{"on_receive" => "rewrite"}
+    })
 
     toggle(view, 0)
     save(view, pipeline)

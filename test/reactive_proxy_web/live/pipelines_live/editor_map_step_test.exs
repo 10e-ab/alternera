@@ -45,7 +45,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorMapStepTest do
   end
 
   defp stored_steps(pipeline, tenant, section \\ :on_receive),
-    do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id) |> Map.fetch!(section)
+    do:
+      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id) |> Map.fetch!(section)
 
   defp open(conn, pipeline, list \\ "on_receive") do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

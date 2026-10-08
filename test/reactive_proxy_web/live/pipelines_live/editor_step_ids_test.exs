@@ -60,11 +60,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
   defp add_step(view, plugin) do
     view
     |> element("#pipeline-add-step-on_receive")
-    |> render_change(%{"_target" => ["add_step", "on_receive"], "add_step" => %{"on_receive" => plugin}})
+    |> render_change(%{
+      "_target" => ["add_step", "on_receive"],
+      "add_step" => %{"on_receive" => plugin}
+    })
   end
 
   defp id_input(view, index),
-    do: view |> element("#pipeline-step-on_receive-#{index}-id") |> render() |> LazyHTML.from_fragment()
+    do:
+      view
+      |> element("#pipeline-step-on_receive-#{index}-id")
+      |> render()
+      |> LazyHTML.from_fragment()
 
   defp attribute(view, index, attribute) do
     case view |> id_input(index) |> LazyHTML.attribute(attribute) do
@@ -184,7 +191,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     set_id(view, 1, "Not A Slug")
-    assert view |> element("#pipeline-step-on_receive-1-id-error") |> render() =~ "must be lowercase"
+
+    assert view |> element("#pipeline-step-on_receive-1-id-error") |> render() =~
+             "must be lowercase"
+
     refute has_element?(view, "#pipeline-step-on_receive-0-id-error")
 
     set_id(view, 1, "rewrite-1")
@@ -193,7 +203,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
              ~s(Id &quot;rewrite-1&quot; is already used by another step)
 
     capture_log(fn -> save(view, pipeline) end)
-    assert view |> element("#pipeline-step-on_receive-1-id-error") |> render() =~ "already used by another step"
+
+    assert view |> element("#pipeline-step-on_receive-1-id-error") |> render() =~
+             "already used by another step"
+
     # Shown under the id, not among the step's settings errors.
     refute has_element?(view, "#pipeline-step-on_receive-1-errors")
     assert render(view) =~ "The pipeline was not saved: a step needs attention."
@@ -206,7 +219,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
 
     view
     |> element("#pipeline-add-step-on_send")
-    |> render_change(%{"_target" => ["add_step", "on_send"], "add_step" => %{"on_send" => "rewrite"}})
+    |> render_change(%{
+      "_target" => ["add_step", "on_send"],
+      "add_step" => %{"on_send" => "rewrite"}
+    })
 
     # Counted across the sections: the new step is the second Rewrite.
     assert view |> element("#pipeline-step-on_send-0-id") |> render() =~ ~s(value="rewrite-2")
@@ -326,13 +342,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
       pipeline = create_pipeline(tenant, [Map.put(@header, "id", "add-header"), @header])
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert view |> element("#pipeline-step-on_receive-0-title") |> render() =~ "1. add-header · Rewrite"
-      assert view |> element("#pipeline-step-on_receive-1-title") |> render() =~ "2. rewrite-1 · Rewrite"
+      assert view |> element("#pipeline-step-on_receive-0-title") |> render() =~
+               "1. add-header · Rewrite"
+
+      assert view |> element("#pipeline-step-on_receive-1-title") |> render() =~
+               "2. rewrite-1 · Rewrite"
 
       doc = section(view, 0)
       assert attr(doc, "#pipeline-step-on_receive-0-meta", "data-error") == nil
       assert attr(doc, "#pipeline-step-on_receive-0-meta-toggle", "aria-expanded") == "false"
-      assert attr(doc, "#pipeline-step-on_receive-0-meta-fields", "class") =~ ~r/(^|\s)hidden(\s|$)/
+
+      assert attr(doc, "#pipeline-step-on_receive-0-meta-fields", "class") =~
+               ~r/(^|\s)hidden(\s|$)/
 
       # The toggle is a client-side JS command on the section, no event.
       click = attr(doc, "#pipeline-step-on_receive-0-meta-toggle", "phx-click")
@@ -342,8 +363,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
       refute click =~ "push"
 
       # The inputs keep their ids inside the section.
-      assert has_element?(view, "#pipeline-step-on_receive-0-meta-fields #pipeline-step-on_receive-0-id")
-      assert has_element?(view, "#pipeline-step-on_receive-0-meta-fields #pipeline-step-on_receive-0-description")
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-meta-fields #pipeline-step-on_receive-0-id"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-meta-fields #pipeline-step-on_receive-0-description"
+             )
     end
 
     test "opens on its own while a field has an error, typed or from a save",
@@ -364,7 +392,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
       describe_step(view, 0, "tab\there")
       assert attr(section(view, 0), "#pipeline-step-on_receive-0-meta", "data-error") == "true"
       # The header shows the id as typed.
-      assert view |> element("#pipeline-step-on_receive-1-title") |> render() =~ "2. second · Rewrite"
+      assert view |> element("#pipeline-step-on_receive-1-title") |> render() =~
+               "2. second · Rewrite"
     end
 
     test "a refused save opens the section of the step it names", %{conn: conn, tenant: tenant} do
@@ -386,7 +415,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
       end)
 
       assert attr(section(view, 0), "#pipeline-step-on_receive-0-meta", "data-error") == "true"
-      assert view |> element("#pipeline-step-on_receive-0-id-error") |> render() =~ "must be lowercase"
+
+      assert view |> element("#pipeline-step-on_receive-0-id-error") |> render() =~
+               "must be lowercase"
     end
   end
 end

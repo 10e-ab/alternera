@@ -85,8 +85,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
       "header-" <> rest ->
         case String.split(rest, "-", parts: 2) do
-          [row, part] when part in ["name", "value"] -> header_change(socket, settings, row, part, value)
-          _ -> ignore(socket, name)
+          [row, part] when part in ["name", "value"] ->
+            header_change(socket, settings, row, part, value)
+
+          _ ->
+            ignore(socket, name)
         end
 
       _other ->

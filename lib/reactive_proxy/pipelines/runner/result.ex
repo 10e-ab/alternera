@@ -54,7 +54,9 @@ defmodule ReactiveProxy.Pipelines.Runner.Result do
   @doc """
   The part of a result the codecs act on, as it travels in a request's
   `:pipeline_result` and in `pipeline_meta.result`: `status`, `answer`,
-  `error` and the id of the pipeline (and step) it happened in.
+  `error`, the id of the pipeline (and step) it happened in, and
+  `handled_by`, the pipeline whose On error answered (nil here: a walk's
+  own result was not handled).
   """
   @spec summary(t(), String.t() | nil) :: map()
   def summary(%__MODULE__{} = result, pipeline_id) do
@@ -63,7 +65,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Result do
       answer: result.answer,
       error: result.error,
       pipeline_id: pipeline_id,
-      step_id: step_id(result)
+      step_id: step_id(result),
+      handled_by: nil
     }
   end
 
