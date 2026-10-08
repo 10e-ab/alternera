@@ -100,7 +100,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   Previews `pipeline` against `exchange`.
 
   `pipeline` needs `:host_pattern`, `:conditions` and its sections
-  (`:on_request`, `:on_response`, `:on_error`, stored form); `:id`,
+  (`:on_receive`, `:on_send`, `:on_error`, stored form); `:id`,
   `:name` and `:tenant_id` go into the step contexts. The request and the
   response results carry `stop` (`request_stop`): the answer a step gave,
   or the failure that ended the phase's steps.
@@ -387,8 +387,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
     %{matched?: host? and Enum.all?(results, & &1.holds?), host?: host?, conditions: results}
   end
 
-  # The pipeline's sections as the editor holds them (`on_request`,
-  # `on_response`, `on_error`, stored form), prepared as the cache prepares
+  # The pipeline's sections as the editor holds them (`on_receive`,
+  # `on_send`, `on_error`, stored form), prepared as the cache prepares
   # them. Calls run against the tenant's saved pipelines.
   defp prepare(pipeline, tenant_id) do
     sections = Map.take(pipeline, ReactiveProxy.Pipelines.Sections.keys())

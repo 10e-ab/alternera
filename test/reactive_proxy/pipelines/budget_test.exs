@@ -56,8 +56,8 @@ defmodule ReactiveProxy.Pipelines.BudgetTest do
         extra
       )
 
-  defp pipeline(on_request, extra \\ %{}),
-    do: Map.merge(%{id: "p", name: "p", tenant_id: "t", on_request: on_request}, extra)
+  defp pipeline(on_receive, extra \\ %{}),
+    do: Map.merge(%{id: "p", name: "p", tenant_id: "t", on_receive: on_receive}, extra)
 
   test "the budget starts at the deadline and each step's time is subtracted" do
     result =
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Pipelines.BudgetTest do
 
   test "the wait between the phases is not charged; the response phase spends what is left" do
     p =
-      Map.put(pipeline([sleeper(20, "a")], %{deadline_ms: 100}), :on_response, [sleeper(20, "r")])
+      Map.put(pipeline([sleeper(20, "a")], %{deadline_ms: 100}), :on_send, [sleeper(20, "r")])
 
     request_result = Runner.run_request(p, @request)
 

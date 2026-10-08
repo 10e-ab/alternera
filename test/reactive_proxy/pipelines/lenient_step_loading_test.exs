@@ -18,7 +18,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
   alias ReactiveProxy.Plugins.Configuration
   alias ReactiveProxy.Plugins.Rewrite
 
-  # Stored in On request: the section gives it its direction.
+  # Stored in On receive: the section gives it its direction.
   @rewrite %{
     "plugin" => "rewrite",
     "settings" => %{
@@ -115,12 +115,12 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
       log =
         capture_log(fn ->
           sections =
-            Runner.prepare(%{on_request: [@rewrite]}, %{
+            Runner.prepare(%{on_receive: [@rewrite]}, %{
               pipeline_id: "p-1",
               pipeline_name: "Legacy"
             })
 
-          assert %{on_request: [step]} = sections
+          assert %{on_receive: [step]} = sections
           assert step.error == nil
           assert [skipped] = step.skipped
           assert skipped =~ "prefix"
@@ -137,15 +137,15 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
 
       assert log =~ "Legacy"
       assert log =~ "p-1"
-      assert log =~ "step on_request/0"
+      assert log =~ "step on_receive/0"
       assert log =~ "request rewrite 2"
     end
 
     test "a step with nothing usable is unavailable" do
       capture_log(fn ->
-        assert %{on_request: [%{error: [_ | _]}]} =
+        assert %{on_receive: [%{error: [_ | _]}]} =
                  Runner.prepare(%{
-                   on_request: [
+                   on_receive: [
                      %{"plugin" => "configuration", "settings" => %{"retry_policy" => "bogus"}}
                    ]
                  })
@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
         "continue" => false,
         "host_pattern" => "api.example.com",
         "conditions" => [],
-        "on_request" => [@rewrite, @configuration]
+        "on_receive" => [@rewrite, @configuration]
       }
     end
 
@@ -176,7 +176,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
         continue: false,
         host_pattern: "api.example.com",
         conditions: [],
-        on_request: pipeline["on_request"]
+        on_receive: pipeline["on_receive"]
       }
     end
 
@@ -204,12 +204,12 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
 
           assert [
                    %{
-                     path: "on_request/0",
+                     path: "on_receive/0",
                      outcome: :applied,
                      skipped_entries: [rewrite_skipped]
                    },
                    %{
-                     path: "on_request/1",
+                     path: "on_receive/1",
                      outcome: :applied,
                      skipped_entries: [configuration_skipped]
                    }
@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
         tenant_id: tenant_id,
         name: "Strict #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
-        on_request: steps
+        on_receive: steps
       })
       |> Ash.create(authorize?: false, tenant: tenant_id)
     end
@@ -251,7 +251,7 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
       for step <- [@rewrite, @configuration] do
         assert {:error, error} = with_log_result(fn -> create_pipeline(tenant_id, [step]) end)
         {:error, [message]} = Pipelines.Step.normalize(step) |> elem(1) |> init_messages()
-        assert Exception.message(error) =~ "on_request step on_request/0: #{message}"
+        assert Exception.message(error) =~ "on_receive step on_receive/0: #{message}"
       end
     end
 
@@ -266,23 +266,23 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
 
       {1, _} =
         from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
-        |> Repo.update_all(set: [on_request: [@rewrite, header]])
+        |> Repo.update_all(set: [on_receive: [@rewrite, header]])
 
       pipeline = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant_id)
 
       assert {:ok, %{description: "edited"}} = edit(pipeline, %{description: "edited"})
 
-      assert {:ok, %{on_request: steps}} =
-               with_log_result(fn -> edit(pipeline, %{on_request: [header, @rewrite]}) end)
+      assert {:ok, %{on_receive: steps}} =
+               with_log_result(fn -> edit(pipeline, %{on_receive: [header, @rewrite]}) end)
 
       # Given an id on the way, as every step without a step id is.
       assert Enum.map(steps, &Map.delete(&1, "id")) == [header, @rewrite]
 
       changed = put_in(@rewrite, ["settings", "rewrites"], [%{"type" => "prefix"}])
-      assert {:error, _} = with_log_result(fn -> edit(pipeline, %{on_request: [changed]}) end)
+      assert {:error, _} = with_log_result(fn -> edit(pipeline, %{on_receive: [changed]}) end)
     end
 
-    # The plugin's own refusal, given the direction On request gives it.
+    # The plugin's own refusal, given the direction On receive gives it.
     defp init_messages(%{"plugin" => id, "settings" => settings}) do
       {:ok, plugin} = ReactiveProxy.Plugins.fetch(id)
 

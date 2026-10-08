@@ -530,7 +530,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
 
       # A version 1 document's flat steps land in sections, each under the
       # `continue` policy (`Format.migrate/2`).
-      assert pipeline.on_request == [
+      assert pipeline.on_receive == [
                %{
                  "id" => "configuration-1",
                  "plugin" => "configuration",
@@ -539,7 +539,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
                }
              ]
 
-      assert pipeline.on_response == []
+      assert pipeline.on_send == []
       assert pipeline.on_error == []
     end
 
@@ -572,8 +572,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Version 2 Pipeline"))
 
-      assert [%{"settings" => request, "on_error" => "continue"}] = pipeline.on_request
-      assert [%{"settings" => response, "on_error" => "continue"}] = pipeline.on_response
+      assert [%{"settings" => request, "on_error" => "continue"}] = pipeline.on_receive
+      assert [%{"settings" => response, "on_error" => "continue"}] = pipeline.on_send
       assert request == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-In" => "1"}}]}
       assert response == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Out" => "1"}}]}
       assert pipeline.on_error == []

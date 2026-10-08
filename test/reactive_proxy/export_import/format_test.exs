@@ -95,7 +95,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
       assert {:ok,
               %{
                 pipelines: [
-                  %{"on_request" => [request, rewrite], "on_response" => [response]} = pipeline
+                  %{"on_receive" => [request, rewrite], "on_send" => [response]} = pipeline
                 ]
               }} = Format.migrate(data, 1)
 
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
       assert pipeline == %{
                "name" => "p",
                "conditions" => [],
-               "on_request" => [
+               "on_receive" => [
                  %{
                    "plugin" => "rewrite",
                    "settings" => %{"rewrites" => []},
@@ -153,7 +153,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
                    "on_error" => "continue"
                  }
                ],
-               "on_response" => [
+               "on_send" => [
                  %{
                    "plugin" => "rewrite",
                    "settings" => %{"rewrites" => []},
@@ -165,12 +165,12 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
     end
 
     test "a single pipeline's map is split too" do
-      assert {:ok, %{"name" => "p", "on_request" => [], "on_response" => [], "on_error" => []}} =
+      assert {:ok, %{"name" => "p", "on_receive" => [], "on_send" => [], "on_error" => []}} =
                Format.migrate(%{"name" => "p", "steps" => []}, 2)
     end
 
     test "a version 3 document is left as it is" do
-      data = %{pipelines: [%{"name" => "p", "on_request" => [%{"plugin" => "rewrite"}]}]}
+      data = %{pipelines: [%{"name" => "p", "on_receive" => [%{"plugin" => "rewrite"}]}]}
       assert {:ok, ^data} = Format.migrate(data, 3)
     end
   end

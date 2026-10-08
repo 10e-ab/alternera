@@ -54,7 +54,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
   test "only the first branch that holds runs" do
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           choice(
             [
               {[header_is("X-Type", "priority")], [set("X-Branch", "priority")]},
@@ -70,14 +70,14 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     assert [
              %{id: "choice-1", type: :choice, outcome: :branched, branch: 0},
-             %{path: "on_request/0/branch:0/0", outcome: :applied}
+             %{path: "on_receive/0/branch:0/0", outcome: :applied}
            ] = result.outcomes
   end
 
   test "otherwise runs when no branch holds" do
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           choice([{[header_is("X-Type", "priority")], [set("X-Branch", "priority")]}], [
             set("X-Branch", "otherwise")
           ])
@@ -86,13 +86,13 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     result = Runner.run_request(p, @request)
     assert result.message.headers["X-Branch"] == "otherwise"
-    assert [%{branch: "otherwise"}, %{path: "on_request/0/otherwise/0"}] = result.outcomes
+    assert [%{branch: "otherwise"}, %{path: "on_receive/0/otherwise/0"}] = result.outcomes
   end
 
   test "no branch and no otherwise: nothing runs and the steps after the choice do" do
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           choice([{[header_is("X-Type", "priority")], [set("X-Branch", "priority")]}]),
           set("X-After", "1")
         ]
@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           set_var("kind", "X-Kind"),
           choice([{[var_is], [set("X-Branch", "gold")]}], [set("X-Branch", "other")])
         ]
@@ -125,7 +125,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
   test "the head phase's decision is followed in the body phase" do
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           choice([
             {[header_is("X-Type", "a")], [set("X-Branch", "a"), append("A")]},
             {[], [append("B")]}
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
   test "a choice reached first in the body phase decides there" do
     p =
       pipeline(%{
-        on_request: [choice([{[header_is("X-Type", "a")], [append("A")]}], [append("O")])]
+        on_receive: [choice([{[header_is("X-Type", "a")], [append("A")]}], [append("O")])]
       })
 
     exchange = Runner.exchange(with_header("X-Type", "a"))
@@ -155,7 +155,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
   test "a disabled choice skips everything in it" do
     node = choice([{[], [set("X-Branch", "a")]}]) |> Map.put("enabled", false)
-    result = Runner.run_request(pipeline(%{on_request: [node, set("X-After", "1")]}), @request)
+    result = Runner.run_request(pipeline(%{on_receive: [node, set("X-After", "1")]}), @request)
 
     refute Map.has_key?(result.message.headers, "X-Branch")
     assert [%{type: :choice, outcome: :disabled}, %{outcome: :applied}] = result.outcomes
@@ -167,19 +167,19 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     outer = choice([{[], [inner]}]) |> Map.put("id", "outer")
 
-    result = Runner.run_request(pipeline(%{on_request: [outer]}), with_header("X-Type", "a"))
+    result = Runner.run_request(pipeline(%{on_receive: [outer]}), with_header("X-Type", "a"))
     assert result.message.headers["X-Inner"] == "a"
 
     assert Enum.map(result.outcomes, & &1.path) == [
-             "on_request/0",
-             "on_request/0/branch:0/0",
-             "on_request/0/branch:0/0/branch:0/0"
+             "on_receive/0",
+             "on_receive/0/branch:0/0",
+             "on_receive/0/branch:0/0/branch:0/0"
            ]
   end
 
-  test "a response_status branch in On response" do
+  test "a response_status branch in On send" do
     five = %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
-    p = pipeline(%{on_response: [choice([{[five], [set("X-Error", "yes")]}])]})
+    p = pipeline(%{on_send: [choice([{[five], [set("X-Error", "yes")]}])]})
 
     assert Runner.run_response([p], %{status: 503, headers: %{}}).message.headers["X-Error"] ==
              "yes"
@@ -193,7 +193,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
   test "response_status operators" do
     p = fn op, value ->
       pipeline(%{
-        on_response: [
+        on_send: [
           choice([
             {[%{"type" => "response_status", "operator" => op, "value" => value}],
              [set("X", "y")]}

@@ -634,7 +634,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         match_duration = System.monotonic_time(:microsecond) - match_start
 
         if matches do
-          # Run the pipeline's On request section (and measure it)
+          # Run the pipeline's On receive section (and measure it)
           transform_start = System.monotonic_time(:microsecond)
           {transformed, applied, continue?} = Runner.cascade_step(pipeline, acc_request)
           transform_duration = System.monotonic_time(:microsecond) - transform_start
@@ -681,8 +681,8 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       tenant_id: get_pipeline_field(pipeline_map, :tenant_id),
       priority: get_pipeline_field(pipeline_map, :priority, 100),
       continue: get_pipeline_field(pipeline_map, :continue, false),
-      on_request: get_pipeline_field(pipeline_map, :on_request, []),
-      on_response: get_pipeline_field(pipeline_map, :on_response, []),
+      on_receive: get_pipeline_field(pipeline_map, :on_receive, []),
+      on_send: get_pipeline_field(pipeline_map, :on_send, []),
       on_error: get_pipeline_field(pipeline_map, :on_error, %{request: [], response: []}),
       deadline_ms: get_pipeline_field(pipeline_map, :deadline_ms),
       directives: get_pipeline_field(pipeline_map, :directives, %{}),

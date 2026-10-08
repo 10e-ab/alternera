@@ -1535,6 +1535,69 @@ const SortableConditions = {
   }
 };
 
+// Pipeline editor node lists (PipelinesLive.Editor): every list of a
+// section, a choice's branches and otherwise, a try and its catches is one
+// Sortable in a shared group, so a node drags by its handle to any place of
+// any list. The drop is the server's: the hook puts the DOM back where it
+// was and pushes `drop_node` (the node's key, the target list's key, the
+// index there) to the editor component that rendered the list, which moves
+// the node in its tree and re-renders. Off when the editor is read only.
+const SortableNodes = {
+  _initSortable() {
+    if (this._sortable) {
+      this._sortable.destroy();
+    }
+
+    const hook = this;
+
+    this._sortable = new Sortable(this.el, {
+      group: 'pipeline-nodes',
+      animation: 150,
+      draggable: '[data-node-item]',
+      handle: '.node-drag-handle',
+      fallbackOnBody: true,
+      swapThreshold: 0.65,
+      ghostClass: 'opacity-50',
+      dragClass: 'opacity-75',
+      forceFallback: true,
+      disabled: this.el.dataset.readOnly === 'true',
+
+      onEnd: function(evt) {
+        const item = evt.item;
+        const from = evt.from;
+        const to = evt.to;
+        const key = item.dataset.nodeKey;
+        const list = to.dataset.nodeList;
+        const index = evt.newIndex;
+
+        if (from === to && evt.oldIndex === evt.newIndex) {
+          return;
+        }
+
+        // Undo Sortable's move: LiveView patches the lists from the tree.
+        // Taken out first, so the old index counts the list without it.
+        item.remove();
+        from.insertBefore(item, from.children[evt.oldIndex] || null);
+
+        if (key && list) {
+          hook.pushEventTo(hook.el, 'drop_node', {key: key, list: list, index: index});
+        }
+      }
+    });
+  },
+  mounted() {
+    this._initSortable();
+  },
+  updated() {
+    this._initSortable();
+  },
+  destroyed() {
+    if (this._sortable) {
+      this._sortable.destroy();
+    }
+  }
+};
+
 // Overflow Tabs Hook - dynamically shows tabs that fit and puts rest in dropdown
 const OverflowTabs = {
   mounted() {
@@ -2256,6 +2319,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ModalFocus: ModalFocus,
     ResetSelect: ResetSelect,
     SortableConditions: SortableConditions,
+    SortableNodes: SortableNodes,
     SortableGroupBy: SortableGroupBy,
     AddLabel: AddLabel,
     SortableSteps: SortableSteps,

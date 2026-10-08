@@ -117,8 +117,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
              %{"type" => "path", "pattern" => "/users/1", "operator" => "equals"}
            ]
 
-    assert attributes["on_request"] == []
-    assert attributes["on_response"] == []
+    assert attributes["on_receive"] == []
+    assert attributes["on_send"] == []
     assert attributes["on_error"] == []
     assert attributes["source_exchange_id"] == exchange.id
   end

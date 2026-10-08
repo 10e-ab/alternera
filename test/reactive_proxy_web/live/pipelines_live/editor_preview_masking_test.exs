@@ -69,11 +69,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
           enabled: true,
           source_exchange_id: exchange.id,
           conditions: [],
-          steps: [
+          on_receive: [
             %{
               "plugin" => "rewrite",
               "settings" => %{
-                "direction" => "request",
                 "rewrites" => [
                   # An empty value: the editor offers the recorded one as
                   # its placeholder (`NameHints`).
@@ -177,7 +176,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-value[placeholder='#{@mask}']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='#{@mask}']"
              )
 
       page = render(view)
@@ -217,7 +216,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-value[placeholder='recorded-secret']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='recorded-secret']"
              )
     end
   end

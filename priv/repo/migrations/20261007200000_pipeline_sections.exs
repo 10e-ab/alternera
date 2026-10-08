@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   @moduledoc """
   A pipeline's flat `steps` list becomes three sections (043 phase 1):
-  `on_request`, `on_response` and `on_error`, each a list of nodes, plus
+  `on_receive`, `on_send` and `on_error`, each a list of nodes, plus
   `deadline_ms`, the pipeline's budget of step time (`Pipelines.Runner`).
 
   The columns are the ones `mix ash.codegen pipeline_sections` writes for
@@ -12,9 +12,9 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   and the drop is by hand, the same rule `Pipelines.Sections.split_flat/2`
   applies to an older export:
 
-    * `on_request` gets every step whose `settings.direction` is not
+    * `on_receive` gets every step whose `settings.direction` is not
       `"response"` (Configuration and a step with no direction included),
-      `on_response` the rest, each in stored order;
+      `on_send` the rest, each in stored order;
     * each moved step loses `settings.direction` (the section is its
       phase) and gets `"on_error": "continue"`, so a release does not
       change how an existing pipeline handles a failing step (a new step
@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   again), and proxy-user pins to a compiled version are cleared; a pin
   forcing interpreted evaluation (0) is kept.
 
-  `down` puts the steps back into `steps`, `on_request` first, a Rewrite,
+  `down` puts the steps back into `steps`, `on_receive` first, a Rewrite,
   Transform, Script or Map step with the `direction` of its section. A flat list cannot hold a container: a
   `choice` or a `try` is dropped with everything in it, and so is
   `on_error`; `on_error` and `timeout_ms` keys come off every step.
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
   def up do
     # Plain `jsonb` arrays, as `steps` was (`{:array, :map}` in a migration
     # would make `jsonb[]`, which the data step below cannot write).
-    for section <- ~w(on_request on_response on_error) do
+    for section <- ~w(on_receive on_send on_error) do
       execute "ALTER TABLE pipelines ADD COLUMN #{section} jsonb NOT NULL DEFAULT '[]'::jsonb"
     end
 
@@ -71,8 +71,8 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
     alter table(:pipelines) do
       remove :deadline_ms
       remove :on_error
-      remove :on_response
-      remove :on_request
+      remove :on_send
+      remove :on_receive
     end
   end
 
@@ -81,8 +81,8 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
     do: [
       """
       UPDATE pipelines p
-         SET on_request = #{section("p.steps", :request)},
-             on_response = #{section("p.steps", :response)},
+         SET on_receive = #{section("p.steps", :request)},
+             on_send = #{section("p.steps", :response)},
              on_error = '[]'::jsonb,
              deadline_ms = #{@default_deadline_ms}
        WHERE jsonb_typeof(p.steps) = 'array'
@@ -90,8 +90,8 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
       """
       UPDATE pipelines_versions v
          SET changes = (v.changes - 'steps') || jsonb_build_object(
-               'on_request', #{section("v.changes -> 'steps'", :request)},
-               'on_response', #{section("v.changes -> 'steps'", :response)},
+               'on_receive', #{section("v.changes -> 'steps'", :request)},
+               'on_send', #{section("v.changes -> 'steps'", :response)},
                'on_error', '[]'::jsonb)
        WHERE jsonb_typeof(v.changes -> 'steps') = 'array'
       """
@@ -101,13 +101,13 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineSections do
     do: [
       """
       UPDATE pipelines p
-         SET steps = #{flat("p.on_request", "p.on_response")}
+         SET steps = #{flat("p.on_receive", "p.on_send")}
       """,
       """
       UPDATE pipelines_versions v
-         SET changes = (v.changes - 'on_request' - 'on_response' - 'on_error' - 'deadline_ms')
-               || jsonb_build_object('steps', #{flat("v.changes -> 'on_request'", "v.changes -> 'on_response'")})
-       WHERE v.changes ? 'on_request' OR v.changes ? 'on_response'
+         SET changes = (v.changes - 'on_receive' - 'on_send' - 'on_error' - 'deadline_ms')
+               || jsonb_build_object('steps', #{flat("v.changes -> 'on_receive'", "v.changes -> 'on_send'")})
+       WHERE v.changes ? 'on_receive' OR v.changes ? 'on_send'
       """
     ]
 

@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Plugins.ScriptLoggingTest do
         %{id: identity.pipeline_id, name: "logging", tenant_id: identity.tenant_id},
         Runner.prepare(
           %{
-            on_request: [
+            on_receive: [
               %{
                 "plugin" => "script",
                 "on_error" => "continue",

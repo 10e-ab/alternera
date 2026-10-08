@@ -50,7 +50,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
   defp stored(pipeline, tenant),
     do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
-  defp add_step(view, plugin, list \\ "on_request") do
+  defp add_step(view, plugin, list \\ "on_receive") do
     view
     |> element("#pipeline-add-step-#{list}")
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
@@ -74,7 +74,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
     |> render_submit()
   end
 
-  @card "pipeline-step-on_request-0"
+  @card "pipeline-step-on_receive-0"
 
   describe "Respond" do
     test "its fields are saved as the plugin reads them", %{
@@ -139,7 +139,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       save(view, pipeline)
 
-      assert [%{"settings" => settings}] = stored(pipeline, tenant).on_request
+      assert [%{"settings" => settings}] = stored(pipeline, tenant).on_receive
       assert settings["status"] == 201
       assert settings["body_from"] == %{"in" => "vars", "name" => "result"}
       refute Map.has_key?(settings, "body")
@@ -174,7 +174,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
                    %{"type" => "not_found", "message" => "no route for ${path}"} =
                      settings
                }
-             ] = stored(pipeline, tenant).on_request
+             ] = stored(pipeline, tenant).on_receive
 
       refute Map.has_key?(settings, "status")
     end
@@ -202,7 +202,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       save(view, pipeline)
 
       assert [%{"plugin" => "call", "settings" => %{"pipeline_id" => id}}] =
-               stored(pipeline, tenant).on_request
+               stored(pipeline, tenant).on_receive
 
       assert id == tax.id
     end
@@ -214,7 +214,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
     } do
       back =
         create_pipeline(tenant, "Back", %{
-          on_request: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
+          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
         })
 
       other = create_pipeline(tenant, "Other")
@@ -237,12 +237,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
     } do
       last =
         create_pipeline(tenant, "Last", %{
-          on_request: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
+          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
         })
 
       first =
         create_pipeline(tenant, "First", %{
-          on_response: [%{"plugin" => "call", "settings" => %{"pipeline_id" => last.id}}]
+          on_send: [%{"plugin" => "call", "settings" => %{"pipeline_id" => last.id}}]
         })
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
@@ -265,16 +265,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       for plugin <- ~w(script call respond fail rewrite), do: add_step(view, plugin)
 
-      assert has_element?(view, "#pipeline-step-on_request-0-timeout")
-      assert has_element?(view, "label[for='pipeline-step-on_request-0-timeout']", "Timeout (ms)")
-      assert has_element?(view, "#pipeline-step-on_request-1-timeout")
-      refute has_element?(view, "#pipeline-step-on_request-2-timeout")
-      refute has_element?(view, "#pipeline-step-on_request-3-timeout")
-      refute has_element?(view, "#pipeline-step-on_request-4-timeout")
+      assert has_element?(view, "#pipeline-step-on_receive-0-timeout")
+      assert has_element?(view, "label[for='pipeline-step-on_receive-0-timeout']", "Timeout (ms)")
+      assert has_element?(view, "#pipeline-step-on_receive-1-timeout")
+      refute has_element?(view, "#pipeline-step-on_receive-2-timeout")
+      refute has_element?(view, "#pipeline-step-on_receive-3-timeout")
+      refute has_element?(view, "#pipeline-step-on_receive-4-timeout")
 
       # Every step has its On failure policy.
       for index <- 0..4 do
-        assert has_element?(view, "#pipeline-step-on_request-#{index}-on-error")
+        assert has_element?(view, "#pipeline-step-on_receive-#{index}-on-error")
       end
     end
   end

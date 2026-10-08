@@ -10,9 +10,9 @@ defmodule ReactiveProxy.Plugins.Respond do
         "content_type" => "application/json"
       }
 
-  In On request the upstream is not contacted: the codec serves the answer
-  as it serves a mock, and every matched pipeline's On response runs on it.
-  In On response the answer replaces the upstream's response. In a catch
+  In On receive the upstream is not contacted: the codec serves the answer
+  as it serves a mock, and every matched pipeline's On send runs on it.
+  In On send the answer replaces the upstream's response. In a catch
   or On error it answers in whichever phase the error happened in
   (`any_phase?/1`), which is how On error shapes an error answer.
 
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Plugins.Respond do
     id: "respond",
     name: "Respond",
     description:
-      "Answers the exchange with a status, headers and a body. On request: the upstream is not contacted. On response: replaces the upstream's response. In a catch or On error: answers the error.",
+      "Answers the exchange with a status, headers and a body. On receive: the upstream is not contacted. On send: replaces the upstream's response. In a catch or On error: answers the error.",
     feature: nil
 
   alias ReactiveProxy.Plugins.Location

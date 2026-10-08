@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       ## Sections
       The steps sit in three sections, each a list of nodes:
-      "on_request" (run on the request, before the upstream), "on_response"
+      "on_receive" (run on the request, before the upstream), "on_send"
       (run on the response, also on an answer a pipeline gave) and
       "on_error" (run when an error no try caught reaches the pipeline, in
       the phase it happened in). The section is a step's phase: settings
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       catch conditions use the conditions below (no body conditions) plus
       {"type": "var", "name": "kind", "operator": "equals|not_equals|exists|contains|regex", "value": "x"},
       {"type": "response_status", "operator": "equals|in_list|class|range", "value": "5xx"}
-      (On response and On error only) and
+      (On send and On error only) and
       {"type": "error", "name": "type|message|status|step_id|attempt", "operator": ..., "value": ...}.
 
       ## Errors
@@ -196,7 +196,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       ## Plugins
       - rewrite: changes the head of the request or of the response.
         settings: {"rewrites": [<rewrite>...]}
-        In On request: headers, query, path, rewrite_host, protocol. In On
+        In On receive: headers, query, path, rewrite_host, protocol. In On
         response: headers only. A value may name a variable: "${var.user}"
         (a JSON value as JSON text, nothing when unset).
       - transform: reads one value, runs its actions on it, writes the result.
@@ -243,17 +243,17 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                    "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
         Licence-gated (configuration_plugin): on an installation without that
         feature a new or changed configuration step is refused, and stored ones
-        are not applied. On request only.
+        are not applied. On receive only.
       - respond: answers the exchange from the pipeline.
         settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
                    "body": "<template>" | "body_from": <location>, "content_type": "..."}
-        In On request the upstream is not contacted (every matched
-        pipeline's On response runs on the answer); in On response it
+        In On receive the upstream is not contacted (every matched
+        pipeline's On send runs on the answer); in On send it
         replaces the upstream's response; in a catch or On error it answers
         the error.
       - fail: fails on purpose.
         settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
-      - call: runs another pipeline's On request or On response (the
+      - call: runs another pipeline's On receive or On send (the
         current phase's) on the exchange; its failures are this step's.
         settings: {"pipeline_id": "<id>"}. Calls nest at most 8 deep; a
         pipeline another calls cannot be deleted.
@@ -346,13 +346,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default []
       end
 
-      argument :on_request, {:array, :map} do
-        description ~s(On request nodes (steps, choice, try); see Sections above)
+      argument :on_receive, {:array, :map} do
+        description "On receive nodes (steps, choice, try); see Sections above"
         default []
       end
 
-      argument :on_response, {:array, :map} do
-        description ~s(On response nodes; see Sections above)
+      argument :on_send, {:array, :map} do
+        description ~s(On send nodes; see Sections above)
         default []
       end
 
@@ -389,8 +389,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             enabled: input.arguments[:enabled],
             continue: input.arguments[:continue],
             conditions: input.arguments[:conditions] || [],
-            on_request: input.arguments[:on_request] || [],
-            on_response: input.arguments[:on_response] || [],
+            on_receive: input.arguments[:on_receive] || [],
+            on_send: input.arguments[:on_send] || [],
             on_error: input.arguments[:on_error] || [],
             deadline_ms: input.arguments[:deadline_ms],
             labels: input.arguments[:labels] || %{}
@@ -518,12 +518,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Updated conditions array"
       end
 
-      argument :on_request, {:array, :map} do
-        description ~s|Replacement On request nodes (see create_pipeline); omit to keep them. Send each node's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a node (it is kept but does not run)|
+      argument :on_receive, {:array, :map} do
+        description ~s|Replacement On receive nodes (see create_pipeline); omit to keep them. Send each node's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a node (it is kept but does not run)|
       end
 
-      argument :on_response, {:array, :map} do
-        description "Replacement On response nodes; omit to keep them"
+      argument :on_send, {:array, :map} do
+        description "Replacement On send nodes; omit to keep them"
       end
 
       argument :on_error, {:array, :map} do
@@ -1075,8 +1075,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       enabled: rule.enabled,
       continue: rule.continue,
       conditions_count: length(rule.conditions || []),
-      on_request: section_labels(rule.on_request),
-      on_response: section_labels(rule.on_response),
+      on_receive: section_labels(rule.on_receive),
+      on_send: section_labels(rule.on_send),
       on_error: section_labels(rule.on_error),
       deadline_ms: rule.deadline_ms,
       inserted_at: rule.inserted_at,
@@ -1095,8 +1095,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       enabled: rule.enabled,
       continue: rule.continue,
       conditions: rule.conditions,
-      on_request: rule.on_request,
-      on_response: rule.on_response,
+      on_receive: rule.on_receive,
+      on_send: rule.on_send,
       on_error: rule.on_error,
       deadline_ms: rule.deadline_ms,
       labels: rule.labels,

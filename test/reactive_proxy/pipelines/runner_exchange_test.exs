@@ -113,8 +113,8 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
       id: "p",
       name: "x",
       tenant_id: nil,
-      on_request: prepare_all(request, "on_request"),
-      on_response: prepare_all(response, "on_response")
+      on_receive: prepare_all(request, "on_receive"),
+      on_send: prepare_all(response, "on_send")
     }
   end
 

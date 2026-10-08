@@ -15,7 +15,7 @@ defmodule ReactiveProxy.ExportImport.Format do
       migration gives stored ones
       (`local body, content_type = req.body, req.content_type`, `res.` on a
       response step), so they import running as they were exported.
-    * 3 — a pipeline has sections (`on_request`, `on_response`,
+    * 3 — a pipeline has sections (`on_receive`, `on_send`,
       `on_error`, each a tree of nodes) and `deadline_ms` in place of the
       flat `steps` list; a step's settings carry no `direction`; a call
       step carries the called pipeline's `pipeline_name` next to its id.

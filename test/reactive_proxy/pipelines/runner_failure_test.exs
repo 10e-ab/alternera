@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       %{
         plugin: module.__plugin__().id,
         id: module.__plugin__().id <> "-1",
-        path: "on_request/0",
+        path: "on_receive/0",
         module: module,
         feature: nil,
         opts: %{},
@@ -162,8 +162,8 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
   defp continue(step), do: Map.put(step, :policy, :continue)
 
-  defp header_steps, do: Runner.prepare(%{on_request: [@header]}).on_request
-  defp append_steps, do: Runner.prepare(%{on_request: [@append]}).on_request
+  defp header_steps, do: Runner.prepare(%{on_receive: [@header]}).on_receive
+  defp append_steps, do: Runner.prepare(%{on_receive: [@append]}).on_receive
 
   defp attach_step_errors do
     test_pid = self()
@@ -194,7 +194,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
         log =
           capture_log(fn ->
-            result = Runner.run_request(pipeline(%{on_request: steps}), @request)
+            result = Runner.run_request(pipeline(%{on_receive: steps}), @request)
             assert result.status == :cont
             assert result.message.headers["X-After"] == "yes"
 
@@ -209,14 +209,14 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
         assert log =~ "failed in request"
 
         assert_received {:step_error,
-                         %{path: "on_request/0", phase: :request, error_type: "crashed"}}
+                         %{path: "on_receive/0", phase: :request, error_type: "crashed"}}
       end
 
       test "#{inspect(module)} in the request phase, under fail" do
         steps = [raw(unquote(module)) | header_steps()]
 
         capture_log(fn ->
-          result = Runner.run_request(pipeline(%{on_request: steps}), @request)
+          result = Runner.run_request(pipeline(%{on_receive: steps}), @request)
           assert result.status == :error
           assert result.error.type == "crashed"
           refute Map.has_key?(result.message.headers, "X-After")
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
         capture_log(fn ->
           assert %Result{message: ^response, outcomes: [[%{outcome: :failed}]]} =
                    Runner.run_response(
-                     [pipeline(%{on_response: [continue(raw(unquote(module)))]})],
+                     [pipeline(%{on_send: [continue(raw(unquote(module)))]})],
                      response
                    )
         end)
@@ -247,7 +247,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
                    outcomes: [[%{outcome: :failed}, %{outcome: :applied}]],
                    content_type: nil
                  } =
-                   Runner.run_body([pipeline(%{on_request: steps})], :request_body, "x")
+                   Runner.run_body([pipeline(%{on_receive: steps})], :request_body, "x")
         end)
 
         assert_received {:step_error, %{phase: :request_body}}
@@ -262,7 +262,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
                  body: "x!",
                  outcomes: [[%{outcome: :failed, error: "body boom"}, %{outcome: :applied}]]
                } =
-                 Runner.run_body([pipeline(%{on_request: steps})], :request_body, "x")
+                 Runner.run_body([pipeline(%{on_receive: steps})], :request_body, "x")
       end)
     end
 
@@ -270,7 +270,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       steps = [raw(Raiser) | append_steps()]
 
       capture_log(fn ->
-        result = Runner.run_body([pipeline(%{on_request: steps})], :request_body, "x")
+        result = Runner.run_body([pipeline(%{on_receive: steps})], :request_body, "x")
         assert result.status == :error
         assert result.body == "x"
         assert result.error.type == "crashed"
@@ -282,7 +282,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   describe "{:error, type, message}" do
     test "fails the step with the plugin's type and message" do
       capture_log(fn ->
-        result = Runner.run_request(pipeline(%{on_request: [raw(Failer)]}), @request)
+        result = Runner.run_request(pipeline(%{on_receive: [raw(Failer)]}), @request)
 
         assert %Error{
                  type: "quota",
@@ -299,7 +299,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       capture_log(fn ->
         result =
           Runner.run_request(
-            pipeline(%{on_request: [raw(Failer, %{opts: %{"status" => 429}})]}),
+            pipeline(%{on_receive: [raw(Failer, %{opts: %{"status" => 429}})]}),
             @request
           )
 
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       capture_log(fn ->
         result =
           Runner.run_request(
-            pipeline(%{on_request: [raw(Failer, %{opts: %{"type" => "Not A Slug!"}})]}),
+            pipeline(%{on_receive: [raw(Failer, %{opts: %{"type" => "Not A Slug!"}})]}),
             @request
           )
 
@@ -321,7 +321,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
     test "in a body phase" do
       capture_log(fn ->
-        result = Runner.run_body([pipeline(%{on_request: [raw(Failer)]})], :request_body, "x")
+        result = Runner.run_body([pipeline(%{on_receive: [raw(Failer)]})], :request_body, "x")
         assert %Error{type: "body_bad", message: "bad body"} = result.error
       end)
     end
@@ -330,7 +330,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   describe "{:respond, answer, extras}" do
     test "ends the request walk with the answer; later steps do not run" do
       result =
-        Runner.run_request(pipeline(%{on_request: [raw(Answerer) | header_steps()]}), @request)
+        Runner.run_request(pipeline(%{on_receive: [raw(Answerer) | header_steps()]}), @request)
 
       assert result.status == :respond
 
@@ -349,8 +349,8 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       result =
         Runner.run_response(
           [
-            pipeline(%{on_response: [raw(Answerer)]}),
-            pipeline(%{on_response: [raw(Thrower)]}, %{id: "later"})
+            pipeline(%{on_send: [raw(Answerer)]}),
+            pipeline(%{on_send: [raw(Thrower)]}, %{id: "later"})
           ],
           %{status: 200, headers: %{}}
         )
@@ -364,7 +364,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     end
 
     test "in a body phase" do
-      result = Runner.run_body([pipeline(%{on_request: [raw(Answerer)]})], :request_body, "x")
+      result = Runner.run_body([pipeline(%{on_receive: [raw(Answerer)]})], :request_body, "x")
       assert result.status == :respond
       assert result.answer.status == 418
     end
@@ -373,7 +373,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       capture_log(fn ->
         result =
           Runner.run_request(
-            pipeline(%{on_request: [raw(Answerer, %{opts: %{"answer" => %{status: 99}}})]}),
+            pipeline(%{on_receive: [raw(Answerer, %{opts: %{"answer" => %{status: 99}}})]}),
             @request
           )
 
@@ -388,7 +388,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
         result =
           Runner.run_request(
-            pipeline(%{on_request: [raw(Answerer, %{opts: %{"answer" => answer}})]}),
+            pipeline(%{on_receive: [raw(Answerer, %{opts: %{"answer" => answer}})]}),
             @request
           )
 
@@ -402,7 +402,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
         result =
           Runner.run_request(
-            pipeline(%{on_request: [raw(Answerer, %{opts: %{"answer" => answer}})]}),
+            pipeline(%{on_receive: [raw(Answerer, %{opts: %{"answer" => answer}})]}),
             @request
           )
 
@@ -415,7 +415,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     test "in the request phase, from the request's id" do
       log =
         capture_log(fn ->
-          Runner.run_request(pipeline(%{on_request: [raw(Thrower)]}), @request)
+          Runner.run_request(pipeline(%{on_receive: [raw(Thrower)]}), @request)
         end)
 
       assert log =~ @request.id
@@ -425,7 +425,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       exchange_id = "0192f0aa-0000-7000-8000-00000000e1d2"
 
       applied =
-        pipeline(%{on_request: [raw(Thrower)], on_response: [raw(Thrower)]}, %{
+        pipeline(%{on_receive: [raw(Thrower)], on_send: [raw(Thrower)]}, %{
           execution_data: %{exchange_id: exchange_id, summary: %{}}
         })
 
@@ -461,7 +461,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
           assert [message] = bad.error
           assert message =~ "cannot prepare"
 
-          result = Runner.run_request(pipeline(%{on_request: [bad | header_steps()]}), @request)
+          result = Runner.run_request(pipeline(%{on_receive: [bad | header_steps()]}), @request)
           assert result.message.headers["X-After"] == "yes"
           assert [%{outcome: :unavailable}, %{outcome: :applied}] = result.outcomes
         end)

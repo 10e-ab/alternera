@@ -233,7 +233,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
     ~H"""
     <div id={@id} data-step-editor="respond" class="space-y-3">
       <p class="text-xs text-gray-500 dark:text-gray-300">
-        Answers the exchange. In On request the upstream is not contacted; in On response the answer replaces the upstream's response; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.
+        Answers the exchange. In On receive the upstream is not contacted; in On send the answer replaces the upstream's response; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.
       </p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>

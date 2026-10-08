@@ -84,8 +84,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
       priority: 10,
       continue: true,
       conditions: [],
-      on_request: for({:on_request, node} <- steps, do: node),
-      on_response: for({:on_response, node} <- steps, do: node)
+      on_receive: for({:on_receive, node} <- steps, do: node),
+      on_send: for({:on_send, node} <- steps, do: node)
     })
 
     Pipelines.Engine.clear_cache(tenant.id)
@@ -93,8 +93,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
-  defp section("request"), do: :on_request
-  defp section("response"), do: :on_response
+  defp section("request"), do: :on_receive
+  defp section("response"), do: :on_send
 
   defp map_step(direction, settings),
     do: {section(direction), %{"plugin" => "map", "settings" => settings}}

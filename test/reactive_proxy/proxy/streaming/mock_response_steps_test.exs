@@ -85,13 +85,13 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
     end
 
     create_pipeline(tenant, %{
-      on_request: [
+      on_receive: [
         transform.(%{"in" => "request_headers", "name" => "x-trace"}, %{
           "in" => "vars",
           "name" => "trace"
         })
       ],
-      on_response: [
+      on_send: [
         transform.(%{"in" => "vars", "name" => "trace"}, %{
           "in" => "response_headers",
           "name" => "X-Trace-Echo"
@@ -256,7 +256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
   defp script_steps(tenant, source) do
     create_pipeline(tenant, %{
-      on_response: [
+      on_send: [
         %{"plugin" => "script", "settings" => %{"language" => "lua", "source" => source}}
       ]
     })
@@ -310,7 +310,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       # Format 2: the request phase visited no node, so the response
       # phase's outcome is an entry of its own.
       {%{"steps" => [step]}, success} = await_execution(ctx.tenant.id)
-      assert %{"outcome" => "applied", "phase" => "response", "section" => "on_response"} = step
+      assert %{"outcome" => "applied", "phase" => "response", "section" => "on_send"} = step
       assert success
     end
 

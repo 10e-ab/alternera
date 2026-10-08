@@ -8,12 +8,12 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
     * `:respond` — a step (Respond) or On error answered: the answer, its
       headers with its content type. A request-phase answer is served the
       way a mock is, with no upstream contact, and every applied
-      pipeline's On response runs on it (`Streaming.MockResponseSteps`);
+      pipeline's On send runs on it (`Streaming.MockResponseSteps`);
       a response-phase answer replaces the upstream's response as it
       stands.
     * `:error` — a failure no try and no On error answered: the exchange
       fails closed with `fail_closed/0`, 502 and a short JSON body that
-      names nothing internal; no On response runs on it. The step id, the
+      names nothing internal; no On send runs on it. The step id, the
       error type and the message go to the execution record only.
 
   When the response head has already gone to the client there is no

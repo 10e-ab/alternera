@@ -13,7 +13,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
     1. A choice on a header: each request gets its branch's rewrite, or
        `otherwise`.
     2. A choice on a variable an earlier Transform set.
-    3. On response, a choice on `response_status` class 5xx tags only
+    3. On send, a choice on `response_status` class 5xx tags only
        error responses.
     4. A try whose step fails: the catch runs and `then: continue` lets
        the request through.
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
 
   test "1. a choice on a header", %{ctx: ctx} do
     H.create_pipeline!(ctx, "header", "/choice-header", %{
-      on_request: [
+      on_receive: [
         %{
           "type" => "choice",
           "branches" => [
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
     var_is = %{"type" => "var", "name" => "kind", "operator" => "equals", "value" => "gold"}
 
     H.create_pipeline!(ctx, "var", "/choice-var", %{
-      on_request: [
+      on_receive: [
         copy,
         %{
           "type" => "choice",
@@ -121,7 +121,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
     five = %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
 
     H.create_pipeline!(ctx, "status", "/choice-status", %{
-      on_response: [
+      on_send: [
         %{
           "type" => "choice",
           "branches" => [%{"when" => [five], "steps" => [H.set_header("X-Error", "yes")]}]
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChoiceTryTest do
     echo_header("/try-continue", "x-caught")
 
     H.create_pipeline!(ctx, "try", "/try-continue", %{
-      on_request: [
+      on_receive: [
         %{
           "type" => "try",
           "steps" => [H.fail("flaky", "boom")],

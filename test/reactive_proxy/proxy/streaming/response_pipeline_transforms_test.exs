@@ -7,12 +7,12 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
   # Pipeline shape mirrors what the translators receive in `:applied_pipelines`:
   # a pipeline with its sections prepared (`Runner.prepare/2`). The tests
   # describe one header transformation as `%{headers: %{set: …, remove: …}}`;
-  # this builds a Rewrite step in On response from it.
+  # this builds a Rewrite step in On send from it.
   defp pipeline(%{headers: header_ops}) do
     transformation = Map.put(header_ops, :type, "headers")
 
     sections(%{
-      on_response: [
+      on_send: [
         %{"plugin" => "rewrite", "settings" => %{"rewrites" => [transformation]}}
       ]
     })
@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
       {_headers, _outcomes, exchange} =
         ResponsePipelineTransforms.apply_recorded(
           headers,
-          [sections(%{on_response: [@status_step]})],
+          [sections(%{on_send: [@status_step]})],
           exchange,
           200
         )

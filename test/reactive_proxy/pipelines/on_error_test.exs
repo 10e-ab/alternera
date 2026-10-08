@@ -64,7 +64,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   test "an uncaught request-phase error runs the failing pipeline's On error, which answers" do
     p =
       pipeline("route", %{
-        on_request: [fail("not_found", %{"status" => 404})],
+        on_receive: [fail("not_found", %{"status" => 404})],
         on_error: [
           respond("${error.status}", ~s({"error":"${error.type}","message":"${error.message}"}))
         ]
@@ -93,18 +93,18 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
     middleware =
       pipeline(
         "middleware",
-        %{on_request: [set("X-Mw", "1")], on_error: [respond(500, "from middleware")]},
+        %{on_receive: [set("X-Mw", "1")], on_error: [respond(500, "from middleware")]},
         %{continue: true}
       )
 
     other =
       pipeline(
         "other",
-        %{on_request: [set("X-Other", "1")], on_error: [respond(501, "from other")]},
+        %{on_receive: [set("X-Other", "1")], on_error: [respond(501, "from other")]},
         %{continue: true}
       )
 
-    route = pipeline("route", %{on_request: [fail("failed")]})
+    route = pipeline("route", %{on_receive: [fail("failed")]})
 
     {request, _applied} = cascade([middleware, other, route])
 
@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   end
 
   test "no On error anywhere: the failure stands (the codec fails closed)" do
-    {request, [applied]} = cascade([pipeline("route", %{on_request: [fail("failed")]})])
+    {request, [applied]} = cascade([pipeline("route", %{on_receive: [fail("failed")]})])
 
     assert %{status: :error, error: %Error{type: "failed", pipeline_id: "route"}, handled_by: nil} =
              request.pipeline_result
@@ -127,7 +127,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   end
 
   test "an On error that does not answer leaves the error" do
-    p = pipeline("route", %{on_request: [fail("failed")], on_error: [set("X-Seen", "1")]})
+    p = pipeline("route", %{on_receive: [fail("failed")], on_error: [set("X-Seen", "1")]})
     {request, _applied} = cascade([p])
     assert %{status: :error, handled_by: "route"} = request.pipeline_result
   end
@@ -140,7 +140,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
 
         p =
           pipeline("route", %{
-            on_request: [fail("original")],
+            on_receive: [fail("original")],
             on_error: [fail("again"), respond(200)]
           })
 
@@ -152,8 +152,8 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   end
 
   test "a Respond step answers the cascade too, and stops it" do
-    first = pipeline("first", %{on_request: [respond(200, "pong")]}, %{continue: true})
-    later = pipeline("later", %{on_request: [set("X-Later", "1")]})
+    first = pipeline("first", %{on_receive: [respond(200, "pong")]}, %{continue: true})
+    later = pipeline("later", %{on_receive: [set("X-Later", "1")]})
 
     {request, applied} = cascade([first, later])
     assert [%{id: "first"}] = applied
@@ -167,7 +167,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   test "On error runs in the response phase for a response-phase error" do
     p =
       pipeline("route", %{
-        on_response: [fail("bad_upstream", %{"status" => 502})],
+        on_send: [fail("bad_upstream", %{"status" => 502})],
         on_error: [respond("${error.status}", "replaced")]
       })
 
@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
       "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
     }
 
-    p = pipeline("route", %{on_request: [fail("x")], on_error: [append, respond(418)]})
+    p = pipeline("route", %{on_receive: [fail("x")], on_error: [append, respond(418)]})
 
     {request, [applied]} = cascade([p])
     assert %{status: :respond, answer: %{status: 418}} = request.pipeline_result
@@ -216,17 +216,17 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
       }
     ]
 
-    {request, _} = cascade([pipeline("a", %{on_request: [fail("quota")], on_error: on_error})])
+    {request, _} = cascade([pipeline("a", %{on_receive: [fail("quota")], on_error: on_error})])
     assert request.pipeline_result.answer.status == 429
 
-    {request, _} = cascade([pipeline("b", %{on_request: [fail("other")], on_error: on_error})])
+    {request, _} = cascade([pipeline("b", %{on_receive: [fail("other")], on_error: on_error})])
     assert request.pipeline_result.answer.status == 500
   end
 
   describe "upstream_failure/5" do
     test "runs On error of the last applied pipeline that has one, with the error and its status" do
       first = pipeline("first", %{on_error: [respond("${error.status}", "${error.type}")]})
-      last = pipeline("last", %{on_request: [set("X", "1")]})
+      last = pipeline("last", %{on_receive: [set("X", "1")]})
 
       assert {:respond, answer, %{handled_by: "first"}} =
                Runner.upstream_failure(

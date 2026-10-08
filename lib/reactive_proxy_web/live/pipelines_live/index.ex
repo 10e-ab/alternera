@@ -28,8 +28,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     :continue,
     :labels,
     :conditions,
-    :on_request,
-    :on_response,
+    :on_receive,
+    :on_send,
     :on_error,
     :deadline_ms,
     :source_exchange_id,
@@ -553,8 +553,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       priority: 100,
       enabled: true,
       conditions: %{},
-      on_request: [],
-      on_response: [],
+      on_receive: [],
+      on_send: [],
       on_error: [],
       deadline_ms: 10_000
     }
@@ -3983,11 +3983,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   defp section_of_path(path) do
     case String.split(path, "/", parts: 2) do
-      [section | _] when section in ["on_request", "on_response", "on_error"] ->
+      [section | _] when section in ["on_receive", "on_send", "on_error"] ->
         String.to_existing_atom(section)
 
       _ ->
-        :on_request
+        :on_receive
     end
   end
 
@@ -4003,8 +4003,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   defp dom_path(path), do: String.replace(path, ~r/[^a-z0-9_-]+/i, "-")
 
-  defp section_title("on_request" <> _rest), do: "On request"
-  defp section_title("on_response" <> _rest), do: "On response"
+  defp section_title("on_receive" <> _rest), do: "On receive"
+  defp section_title("on_send" <> _rest), do: "On send"
   defp section_title(_path), do: "On error"
 
   defp node_label(node) do

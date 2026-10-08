@@ -10,13 +10,13 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
   @moduledoc """
   A Respond step through the live proxy (quickstart §2):
 
-    1. HTTP/1.1, On request: the answer is served without contacting the
+    1. HTTP/1.1, On receive: the answer is served without contacting the
        upstream (a dead port), recorded with `answered_by: "pipeline"`.
-    2. On request answer + an On response step: On response runs on the
+    2. On receive answer + an On send step: On send runs on the
        answer.
-    3. HTTP/1.1, On response: the upstream's response is replaced; the
+    3. HTTP/1.1, On send: the upstream's response is replaced; the
        upstream's status survives as the original response.
-    4. HTTP/2 (CONNECT-MITM, ALPN h2), On request: the same answer.
+    4. HTTP/2 (CONNECT-MITM, ALPN h2), On receive: the same answer.
 
   Pipelines are named `Test: Respond …`, swept on entry and exit.
 
@@ -35,9 +35,9 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
     {:ok, ctx: H.setup_context!("Test: Respond")}
   end
 
-  test "1. On request answers without the upstream", %{ctx: ctx} do
+  test "1. On receive answers without the upstream", %{ctx: ctx} do
     H.create_pipeline!(ctx, "health", "/respond-health", %{
-      on_request: [H.respond(200, ~s({"status":"UP"}), %{"content_type" => "application/json"})]
+      on_receive: [H.respond(200, ~s({"status":"UP"}), %{"content_type" => "application/json"})]
     })
 
     {response, test_id} =
@@ -53,10 +53,10 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
     assert exchange.status_code == 200
   end
 
-  test "2. On response runs on a request-phase answer", %{ctx: ctx} do
+  test "2. On send runs on a request-phase answer", %{ctx: ctx} do
     H.create_pipeline!(ctx, "answer then tag", "/respond-tag", %{
-      on_request: [H.respond(200, "answered")],
-      on_response: [H.set_header("X-Tagged", "yes")]
+      on_receive: [H.respond(200, "answered")],
+      on_send: [H.set_header("X-Tagged", "yes")]
     })
 
     {response, _test_id} =
@@ -67,12 +67,12 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
     assert get_header(response, "x-tagged") == "yes"
   end
 
-  test "3. On response replaces the upstream's response", %{ctx: ctx} do
+  test "3. On send replaces the upstream's response", %{ctx: ctx} do
     {:ok, _} = TestServer.start(scheme: :http)
     TestServer.add("/respond-replace", via: :get, to: &Plug.Conn.send_resp(&1, 500, "upstream"))
 
     H.create_pipeline!(ctx, "replace", "/respond-replace", %{
-      on_response: [H.respond(503, "replaced")]
+      on_send: [H.respond(503, "replaced")]
     })
 
     {response, test_id} =
@@ -91,7 +91,7 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(ctx.tenant, ["localhost"])
     Process.sleep(500)
 
-    H.create_pipeline!(ctx, "h2", "/respond-h2", %{on_request: [H.respond(202, "h2 answer")]})
+    H.create_pipeline!(ctx, "h2", "/respond-h2", %{on_receive: [H.respond(202, "h2 answer")]})
 
     {:ok, response, test_id} =
       ProtocolRequestHelper.make_request(

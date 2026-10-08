@@ -82,15 +82,37 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       "\n\n" <>
       Markdown.table(["Plugin id", "Licence feature", "Phases"], [
         [Markdown.code(meta.id), feature, Enum.join(phases(plugin), ", ")]
-      ]) <> settings_section(meta.name, plugin.settings_schema())
+      ]) <> settings_section(meta, documented_fields(plugin, meta))
   end
+
+  @doc """
+  The settings fields the reference lists for `plugin`: its
+  `settings_schema/0`, without `direction` for a directional plugin, whose
+  direction is the section its step sits in (a stored step carries none).
+  """
+  @spec documented_fields(module(), map()) :: [map()]
+  def documented_fields(plugin, meta) do
+    fields = plugin.settings_schema()
+
+    if Map.get(meta, :directional),
+      do: Enum.reject(fields, &(&1.key == "direction")),
+      else: fields
+  end
+
+  defp direction_note(%{directional: true}),
+    do:
+      "The step takes its direction from its section (On receive or On send); " <>
+        "its settings name none.\n\n"
+
+  defp direction_note(_meta), do: ""
 
   @settings_headers ["Key", "Type", "Required", "Values", "Description"]
 
-  defp settings_section(_name, []), do: ""
+  defp settings_section(_meta, []), do: ""
 
-  defp settings_section(name, fields) do
-    "### #{name} settings\n\n" <>
+  defp settings_section(meta, fields) do
+    "### #{meta.name} settings\n\n" <>
+      direction_note(meta) <>
       fields_table(fields) <> Enum.map_join(fields, "", &variants_section/1)
   end
 

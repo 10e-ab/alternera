@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Pipelines.Sections do
   @moduledoc """
-  A pipeline's three sections: `on_request`, `on_response` and
+  A pipeline's three sections: `on_receive`, `on_send` and
   `on_error`, each a list of nodes (`Pipelines.Node`). The section a step
   sits in is its phase, so a step's settings carry no `direction`: the
   runner injects it from the section (`Pipelines.Runner.prepare/2`).
@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Pipelines.Sections do
   `Runner.prepare/2` (given a list) share it, so the three agree.
   """
 
-  @sections [:on_request, :on_response, :on_error]
+  @sections [:on_receive, :on_send, :on_error]
   @section_names Enum.map(@sections, &Atom.to_string/1)
 
   @type t :: %{required(String.t()) => [map()]}
@@ -25,19 +25,19 @@ defmodule ReactiveProxy.Pipelines.Sections do
   def names, do: @section_names
 
   @doc """
-  The direction a section's steps run in: `\"request\"` for `on_request`,
-  `\"response\"` for `on_response`; nil for `on_error`, whose steps take
+  The direction a section's steps run in: `\"request\"` for `on_receive`,
+  `\"response\"` for `on_send`; nil for `on_error`, whose steps take
   the phase of the error they handle.
   """
   @spec direction(atom() | String.t()) :: String.t() | nil
-  def direction(section) when section in [:on_request, "on_request"], do: "request"
-  def direction(section) when section in [:on_response, "on_response"], do: "response"
+  def direction(section) when section in [:on_receive, "on_receive"], do: "request"
+  def direction(section) when section in [:on_send, "on_send"], do: "response"
   def direction(_section), do: nil
 
   @doc """
   Splits a flat step list into sections by each step's
-  `settings.direction`: `\"response\"` goes to `on_response`, everything
-  else (Configuration, a step with no direction) to `on_request`, in
+  `settings.direction`: `\"response\"` goes to `on_send`, everything
+  else (Configuration, a step with no direction) to `on_receive`, in
   stored order. Each moved step loses `settings.direction`.
 
   Options:
@@ -57,23 +57,23 @@ defmodule ReactiveProxy.Pipelines.Sections do
       Enum.split_with(steps, fn step -> step_direction(step) != "response" end)
 
     %{
-      "on_request" => Enum.map(request, &strip(&1, continue?)),
-      "on_response" => Enum.map(response, &strip(&1, continue?)),
+      "on_receive" => Enum.map(request, &strip(&1, continue?)),
+      "on_send" => Enum.map(response, &strip(&1, continue?)),
       "on_error" => []
     }
   end
 
   @doc """
   Puts sections back into one flat list, each step's `direction` taken
-  from its section: `on_request` then `on_response`. Containers cannot be
+  from its section: `on_receive` then `on_send`. Containers cannot be
   expressed in a flat list: their plugin steps are kept in walk order and
   the containers dropped. `on_error` is dropped. Returns the list and the
   ids of the containers dropped (for the caller to log).
   """
   @spec flatten(map()) :: {[map()], [String.t()]}
   def flatten(sections) when is_map(sections) do
-    {request, dropped_request} = flatten_section(get(sections, :on_request), "request")
-    {response, dropped_response} = flatten_section(get(sections, :on_response), "response")
+    {request, dropped_request} = flatten_section(get(sections, :on_receive), "request")
+    {response, dropped_response} = flatten_section(get(sections, :on_send), "response")
     {request ++ response, dropped_request ++ dropped_response}
   end
 

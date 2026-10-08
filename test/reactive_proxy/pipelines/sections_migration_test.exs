@@ -2,9 +2,9 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
   @moduledoc """
   The migration that turns a pipeline's flat `steps` into sections
   (`priv/repo/migrations/20261007200000_pipeline_sections.exs`), in the
-  pipelines and in their versions: `on_request` takes every step whose
+  pipelines and in their versions: `on_receive` takes every step whose
   direction is not `"response"` (Configuration and a step with no
-  direction included), `on_response` the rest, in stored order, each
+  direction included), `on_send` the rest, in stored order, each
   without its direction and with `"on_error": "continue"`; `down` puts
   them back with the direction of their section, dropping containers.
 
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
     Repo.query!(
       """
       UPDATE pipelines_versions
-         SET changes = (changes - 'on_request' - 'on_response' - 'on_error' - 'deadline_ms')
+         SET changes = (changes - 'on_receive' - 'on_send' - 'on_error' - 'deadline_ms')
                || jsonb_build_object('steps', $1::jsonb)
        WHERE version_source_id = $2
       """,
@@ -88,13 +88,13 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
   end
 
   defp row(pipeline_id) do
-    %{rows: [[steps, on_request, on_response, on_error]]} =
+    %{rows: [[steps, on_receive, on_send, on_error]]} =
       Repo.query!(
-        "SELECT steps, on_request, on_response, on_error FROM pipelines WHERE id = $1",
+        "SELECT steps, on_receive, on_send, on_error FROM pipelines WHERE id = $1",
         [Ecto.UUID.dump!(pipeline_id)]
       )
 
-    %{steps: steps, on_request: on_request, on_response: on_response, on_error: on_error}
+    %{steps: steps, on_receive: on_receive, on_send: on_send, on_error: on_error}
   end
 
   defp versions(pipeline_id) do
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
 
     run(:up)
 
-    %{on_request: on_request, on_response: on_response, on_error: on_error} = row(pipeline.id)
+    %{on_receive: on_receive, on_send: on_send, on_error: on_error} = row(pipeline.id)
 
     # The pipeline's budget takes the default.
     assert %{rows: [[10_000]]} =
@@ -125,31 +125,31 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
                Ecto.UUID.dump!(pipeline.id)
              ])
 
-    assert Enum.map(on_request, & &1["id"]) == ["rewrite-2", "configuration-1"]
-    assert Enum.map(on_response, & &1["id"]) == ["rewrite-1", "rewrite-3"]
+    assert Enum.map(on_receive, & &1["id"]) == ["rewrite-2", "configuration-1"]
+    assert Enum.map(on_send, & &1["id"]) == ["rewrite-1", "rewrite-3"]
     assert on_error == []
 
-    for step <- on_request ++ on_response do
+    for step <- on_receive ++ on_send do
       assert step["on_error"] == "continue"
       refute Map.has_key?(step["settings"], "direction")
     end
 
     # The same rule `Sections.split_flat/2` applies to an older export.
     split = Sections.split_flat(@flat, continue: true)
-    assert on_request == split["on_request"]
-    assert on_response == split["on_response"]
+    assert on_receive == split["on_receive"]
+    assert on_send == split["on_send"]
 
     assert [_ | _] = versions = versions(pipeline.id)
 
     for changes <- versions do
       refute Map.has_key?(changes, "steps")
-      assert changes["on_request"] == split["on_request"]
-      assert changes["on_response"] == split["on_response"]
+      assert changes["on_receive"] == split["on_receive"]
+      assert changes["on_send"] == split["on_send"]
       assert changes["on_error"] == []
     end
   end
 
-  test "a step without a direction goes to On request; an empty list gives empty sections" do
+  test "a step without a direction goes to On receive; an empty list gives empty sections" do
     tenant_id = create_tenant().id
     no_direction = %{"plugin" => "transform", "settings" => %{"actions" => []}}
 
@@ -161,10 +161,10 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
 
     run(:up)
 
-    assert %{on_request: [%{"plugin" => "transform"}], on_response: [%{"plugin" => "rewrite"}]} =
+    assert %{on_receive: [%{"plugin" => "transform"}], on_send: [%{"plugin" => "rewrite"}]} =
              row(with_steps.id)
 
-    assert %{on_request: [], on_response: [], on_error: []} = row(empty.id)
+    assert %{on_receive: [], on_send: [], on_error: []} = row(empty.id)
   end
 
   test "down puts the sections back into one flat list, each step with its section's direction" do
@@ -174,10 +174,10 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
 
     # A step the user added after the move, with a timeout, and a container.
     id = Ecto.UUID.dump!(pipeline.id)
-    %{on_request: on_request} = row(pipeline.id)
+    %{on_receive: on_receive} = row(pipeline.id)
 
     added =
-      on_request ++
+      on_receive ++
         [
           %{
             "id" => "rewrite-4",
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
           %{"id" => "choice-1", "type" => "choice", "branches" => []}
         ]
 
-    Repo.query!("UPDATE pipelines SET on_request = $1 WHERE id = $2", [added, id])
+    Repo.query!("UPDATE pipelines SET on_receive = $1 WHERE id = $2", [added, id])
 
     run(:down)
 
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
       assert Enum.map(changes["steps"], & &1["id"]) ==
                ["rewrite-2", "configuration-1", "rewrite-1", "rewrite-3"]
 
-      refute Map.has_key?(changes, "on_request")
+      refute Map.has_key?(changes, "on_receive")
     end
   end
 end

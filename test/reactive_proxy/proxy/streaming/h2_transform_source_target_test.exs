@@ -67,8 +67,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2TransformSourceTargetTest do
       priority: 10,
       continue: true,
       conditions: [],
-      on_request: for({:on_request, node} <- steps, do: node),
-      on_response: for({:on_response, node} <- steps, do: node)
+      on_receive: for({:on_receive, node} <- steps, do: node),
+      on_send: for({:on_send, node} <- steps, do: node)
     })
 
     Pipelines.Engine.clear_cache(tenant.id)
@@ -82,8 +82,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2TransformSourceTargetTest do
      %{"plugin" => "transform", "settings" => %{"source" => source, "target" => target}}}
   end
 
-  defp section("request"), do: :on_request
-  defp section("response"), do: :on_response
+  defp section("request"), do: :on_receive
+  defp section("response"), do: :on_send
 
   defp header(side, name), do: %{"in" => "#{side}_headers", "name" => name}
   defp body(side, path), do: %{"in" => "#{side}_body", "path" => path}

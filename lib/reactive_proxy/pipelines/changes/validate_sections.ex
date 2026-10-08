@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   @moduledoc """
-  Checks a pipeline's sections (`on_request`, `on_response`, `on_error`)
+  Checks a pipeline's sections (`on_receive`, `on_send`, `on_error`)
   on every write that changes one (UI, JSON:API, MCP, import), with
   `Pipelines.SectionsCheck`: every node at every depth, the plugins and
   their settings, the containers' shapes, branch and catch conditions,

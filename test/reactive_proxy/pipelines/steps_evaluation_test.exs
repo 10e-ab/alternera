@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
   @moduledoc """
-  A pipeline's On request steps run where a rule's transformations and
+  A pipeline's On receive steps run where a rule's transformations and
   overrides used to: on the matched request, in section order, with the
-  chain (`continue`) unchanged; its On response steps run in the response
+  chain (`continue`) unchanged; its On send steps run in the response
   phase. Compiled and interpreted evaluation agree on the transformed
   request, the applied pipelines and the directives.
   """
@@ -30,8 +30,8 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
         "continue" => false,
         "host_pattern" => "*",
         "conditions" => [],
-        "on_request" => [],
-        "on_response" => []
+        "on_receive" => [],
+        "on_send" => []
       },
       attrs
     )
@@ -45,13 +45,13 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
       continue: p["continue"],
       host_pattern: p["host_pattern"],
       conditions: p["conditions"],
-      on_request: p["on_request"],
-      on_response: p["on_response"]
+      on_receive: p["on_receive"],
+      on_send: p["on_send"]
     }
   end
 
   # The section decides the direction: the same step sets a request header
-  # in `on_request` and a response header in `on_response`.
+  # in `on_receive` and a response header in `on_send`.
   defp set_header(name, value),
     do: %{
       "plugin" => "rewrite",
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
   test "a Transform and a Configuration step both apply, compiled and interpreted alike" do
     p =
       pipeline(%{
-        "on_request" => [set_header("X-Env", "staging"), config(%{"timeout_ms" => 30_000})]
+        "on_receive" => [set_header("X-Env", "staging"), config(%{"timeout_ms" => 30_000})]
       })
 
     {tracked, applied} = interpreted([p], request())
@@ -109,8 +109,8 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
   end
 
   test "continue off ends evaluation at the first match" do
-    first = pipeline(%{"priority" => 10, "on_request" => [set_header("X-A", "1")]})
-    second = pipeline(%{"priority" => 20, "on_request" => [set_header("X-B", "2")]})
+    first = pipeline(%{"priority" => 10, "on_receive" => [set_header("X-A", "1")]})
+    second = pipeline(%{"priority" => 20, "on_receive" => [set_header("X-B", "2")]})
 
     for {req, applied} <- [
           interpreted([first, second], request()),
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
 
   test "continue on matches the next pipeline against the changed request" do
     first =
-      pipeline(%{"priority" => 10, "continue" => true, "on_request" => [set_header("X-A", "1")]})
+      pipeline(%{"priority" => 10, "continue" => true, "on_receive" => [set_header("X-A", "1")]})
 
     second =
       pipeline(%{
@@ -132,7 +132,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
         "conditions" => [
           %{"type" => "headers", "field" => "X-A", "operator" => "equals", "value" => "1"}
         ],
-        "on_request" => [set_header("X-B", "2")]
+        "on_receive" => [set_header("X-B", "2")]
       })
 
     for {req, applied} <- [
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
 
   test "a pipeline with no steps still matches and still ends evaluation" do
     empty = pipeline(%{"priority" => 10})
-    later = pipeline(%{"priority" => 20, "on_request" => [set_header("X-B", "2")]})
+    later = pipeline(%{"priority" => 20, "on_receive" => [set_header("X-B", "2")]})
 
     for {req, applied} <- [
           interpreted([empty, later], request()),
@@ -162,10 +162,10 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
       pipeline(%{
         "priority" => 10,
         "continue" => true,
-        "on_response" => [set_header("X-R", "1")]
+        "on_send" => [set_header("X-R", "1")]
       })
 
-    second = pipeline(%{"priority" => 20, "on_response" => [set_header("X-R", "2")]})
+    second = pipeline(%{"priority" => 20, "on_send" => [set_header("X-R", "2")]})
 
     for {_req, applied} <- [
           interpreted([first, second], request()),
@@ -175,8 +175,8 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
         Runner.run_response(applied, %{status: 200, headers: %{}})
 
       assert response.headers["X-R"] == "2"
-      assert %{path: "on_response/0", outcome: :applied} = first_o
-      assert %{path: "on_response/0", outcome: :applied} = second_o
+      assert %{path: "on_send/0", outcome: :applied} = first_o
+      assert %{path: "on_send/0", outcome: :applied} = second_o
     end
   end
 
@@ -185,13 +185,13 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
       pipeline(%{
         "priority" => 10,
         "continue" => true,
-        "on_request" => [config(%{"timeout_ms" => 2000})]
+        "on_receive" => [config(%{"timeout_ms" => 2000})]
       })
 
     second =
       pipeline(%{
         "priority" => 20,
-        "on_request" => [config(%{"timeout_ms" => 9000, "retry_policy" => "safe"})]
+        "on_receive" => [config(%{"timeout_ms" => 9000, "retry_policy" => "safe"})]
       })
 
     {tracked, _applied} = interpreted([first, second], request())
@@ -200,7 +200,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
 
   test "without the licence a Configuration step gives no directives; Transform still applies" do
     Licensing.put_test_override(:features, %{configuration_plugin: false})
-    p = pipeline(%{"on_request" => [config(%{"timeout_ms" => 2000}), set_header("X-A", "1")]})
+    p = pipeline(%{"on_receive" => [config(%{"timeout_ms" => 2000}), set_header("X-A", "1")]})
 
     {tracked, _applied} = interpreted([p], request())
     assert tracked.directives == %{}

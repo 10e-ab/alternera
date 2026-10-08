@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
   end
 
-  # A stored pipeline whose cached On request and On response sections
+  # A stored pipeline whose cached On receive and On send sections
   # start with `Raiser`, under the `continue` policy (the failure is
   # recorded and the exchange goes on; under `fail` it would fail closed).
   # The plugin registry is a compile-time list, so a stored step cannot name
@@ -126,8 +126,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
       Enum.map(cached, fn entry ->
         %{
           entry
-          | on_request: append_raiser(entry.on_request, "on_request", identity),
-            on_response: append_raiser(entry.on_response, "on_response", identity)
+          | on_receive: append_raiser(entry.on_receive, "on_receive", identity),
+            on_send: append_raiser(entry.on_send, "on_send", identity)
         }
       end)
 

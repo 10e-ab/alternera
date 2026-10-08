@@ -141,7 +141,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "on_request",
+      "source": "on_receive",
       "type": [
         "array",
         "map"
@@ -156,7 +156,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "on_response",
+      "source": "on_send",
       "type": [
         "array",
         "map"

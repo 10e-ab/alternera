@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.CallTest do
   @moduledoc """
   A `call` step runs another pipeline of the tenant: its section for the
-  current phase (On request from the request phases, On response from the
+  current phase (On receive from the request phases, On send from the
   response phases), on the current message and exchange. The callee's
   match, priority, On error and deadline do not apply; its writes are
   there after the call; its failures are the calling step's; a missing or
@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Plugins.CallTest do
 
   defp stored(tenant, id, sections) do
     Map.merge(
-      %{id: id, name: id, tenant_id: tenant, on_request: [], on_response: [], on_error: []},
+      %{id: id, name: id, tenant_id: tenant, on_receive: [], on_send: [], on_error: []},
       sections
     )
   end
@@ -67,9 +67,9 @@ defmodule ReactiveProxy.Plugins.CallTest do
     end
   end
 
-  test "runs the callee's On request; its writes are there for the steps after", %{tenant: t} do
-    cache(t, [stored(t, "tax", %{on_request: [set("X-Tax", "1")]})])
-    p = caller(t, %{on_request: [call("tax"), set("X-After", "yes")]})
+  test "runs the callee's On receive; its writes are there for the steps after", %{tenant: t} do
+    cache(t, [stored(t, "tax", %{on_receive: [set("X-Tax", "1")]})])
+    p = caller(t, %{on_receive: [call("tax"), set("X-After", "yes")]})
 
     result = Runner.run_request(p, @request)
     assert result.status == :cont
@@ -78,8 +78,8 @@ defmodule ReactiveProxy.Plugins.CallTest do
   end
 
   test "the callee's outcomes nest under the calling step", %{tenant: t} do
-    cache(t, [stored(t, "tax", %{on_request: [set("X-Tax", "1")]})])
-    result = Runner.run_request(caller(t, %{on_request: [call("tax")]}), @request)
+    cache(t, [stored(t, "tax", %{on_receive: [set("X-Tax", "1")]})])
+    result = Runner.run_request(caller(t, %{on_receive: [call("tax")]}), @request)
 
     assert [
              %{
@@ -91,20 +91,20 @@ defmodule ReactiveProxy.Plugins.CallTest do
            ] = result.outcomes
   end
 
-  test "from the response phase the callee's On response runs", %{tenant: t} do
+  test "from the response phase the callee's On send runs", %{tenant: t} do
     cache(t, [
-      stored(t, "tax", %{on_request: [set("X-Req", "1")], on_response: [set("X-Res", "1")]})
+      stored(t, "tax", %{on_receive: [set("X-Req", "1")], on_send: [set("X-Res", "1")]})
     ])
 
-    p = caller(t, %{on_response: [call("tax")]})
+    p = caller(t, %{on_send: [call("tax")]})
     result = Runner.run_response([p], %{status: 200, headers: %{}})
     assert result.message.headers["X-Res"] == "1"
     refute Map.has_key?(result.message.headers, "X-Req")
   end
 
   test "a call by name", %{tenant: t} do
-    cache(t, [stored(t, "id-1", %{name: "tax", on_request: [set("X-Tax", "1")]})])
-    p = caller(t, %{on_request: [call("tax")]})
+    cache(t, [stored(t, "id-1", %{name: "tax", on_receive: [set("X-Tax", "1")]})])
+    p = caller(t, %{on_receive: [call("tax")]})
     assert Runner.run_request(p, @request).message.headers["X-Tax"] == "1"
   end
 
@@ -112,10 +112,10 @@ defmodule ReactiveProxy.Plugins.CallTest do
        %{tenant: t} do
     answer = %{"plugin" => "respond", "settings" => %{"status" => 418, "body" => "callee"}}
 
-    cache(t, [stored(t, "tax", %{on_request: [fail("tax_down")], on_error: [answer]})])
+    cache(t, [stored(t, "tax", %{on_receive: [fail("tax_down")], on_error: [answer]})])
 
     capture_log(fn ->
-      result = Runner.run_request(caller(t, %{on_request: [call("tax")]}), @request)
+      result = Runner.run_request(caller(t, %{on_receive: [call("tax")]}), @request)
       assert result.status == :error
       assert result.error.type == "tax_down"
       assert result.error.step_id == "call-tax"
@@ -124,11 +124,11 @@ defmodule ReactiveProxy.Plugins.CallTest do
   end
 
   test "the caller's error policy and On error handle it", %{tenant: t} do
-    cache(t, [stored(t, "tax", %{on_request: [fail("tax_down")]})])
+    cache(t, [stored(t, "tax", %{on_receive: [fail("tax_down")]})])
 
     capture_log(fn ->
       cont = call("tax") |> Map.put("on_error", "continue")
-      result = Runner.run_request(caller(t, %{on_request: [cont, set("X-After", "1")]}), @request)
+      result = Runner.run_request(caller(t, %{on_receive: [cont, set("X-After", "1")]}), @request)
       assert result.status == :cont
       assert result.message.headers["X-After"] == "1"
 
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Plugins.CallTest do
         "settings" => %{"status" => 503, "body" => "${error.type}"}
       }
 
-      p = caller(t, %{on_request: [call("tax")], on_error: [answer]})
+      p = caller(t, %{on_receive: [call("tax")], on_error: [answer]})
 
       {_request, _applied, false} = Runner.cascade_step(p, @request)
       result = Runner.run_request(p, @request)
@@ -153,17 +153,17 @@ defmodule ReactiveProxy.Plugins.CallTest do
     cache(t, [])
 
     capture_log(fn ->
-      result = Runner.run_request(caller(t, %{on_request: [call("gone")]}), @request)
+      result = Runner.run_request(caller(t, %{on_receive: [call("gone")]}), @request)
       assert result.error.type == "not_found"
     end)
   end
 
   test "calls nest at most max_call_depth deep; cycles are allowed", %{tenant: t} do
     # "loop" calls itself.
-    cache(t, [stored(t, "loop", %{on_request: [call("loop")]})])
+    cache(t, [stored(t, "loop", %{on_receive: [call("loop")]})])
 
     capture_log(fn ->
-      result = Runner.run_request(caller(t, %{on_request: [call("loop")]}), @request)
+      result = Runner.run_request(caller(t, %{on_receive: [call("loop")]}), @request)
       assert result.error.type == "depth_exceeded"
     end)
 
@@ -171,8 +171,8 @@ defmodule ReactiveProxy.Plugins.CallTest do
   end
 
   test "the callee's deadline does not apply: the caller's budget does", %{tenant: t} do
-    cache(t, [stored(t, "tax", %{deadline_ms: 1, on_request: [set("X-Tax", "1")]})])
-    p = caller(t, %{on_request: [call("tax")]})
+    cache(t, [stored(t, "tax", %{deadline_ms: 1, on_receive: [set("X-Tax", "1")]})])
+    p = caller(t, %{on_receive: [call("tax")]})
     assert Runner.run_request(p, @request).message.headers["X-Tax"] == "1"
   end
 end

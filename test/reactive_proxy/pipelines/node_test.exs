@@ -56,19 +56,19 @@ defmodule ReactiveProxy.Pipelines.NodeTest do
 
   describe "flatten/3" do
     test "walks depth first, a container before its contents, with paths" do
-      assert Enum.map(Node.flatten(@tree, "on_request"), fn {node, path} ->
+      assert Enum.map(Node.flatten(@tree, "on_receive"), fn {node, path} ->
                {Node.id(node), path}
              end) == [
-               {"rewrite-1", "on_request/0"},
-               {"rewrite-2", "on_request/1"},
-               {"choice-1", "on_request/2"},
-               {"a", "on_request/2/branch:0/0"},
-               {"b", "on_request/2/branch:0/1"},
-               {"c", "on_request/2/branch:1/0"},
-               {"d", "on_request/2/otherwise/0"},
-               {"try-1", "on_request/3"},
-               {"e", "on_request/3/try/0"},
-               {"f", "on_request/3/catch:0/0"}
+               {"rewrite-1", "on_receive/0"},
+               {"rewrite-2", "on_receive/1"},
+               {"choice-1", "on_receive/2"},
+               {"a", "on_receive/2/branch:0/0"},
+               {"b", "on_receive/2/branch:0/1"},
+               {"c", "on_receive/2/branch:1/0"},
+               {"d", "on_receive/2/otherwise/0"},
+               {"try-1", "on_receive/3"},
+               {"e", "on_receive/3/try/0"},
+               {"f", "on_receive/3/catch:0/0"}
              ]
     end
 
@@ -82,10 +82,10 @@ defmodule ReactiveProxy.Pipelines.NodeTest do
         }
       ]
 
-      assert tree |> Node.flatten("on_response") |> Enum.map(&Node.id(elem(&1, 0))) == ["c1", "x"]
+      assert tree |> Node.flatten("on_send") |> Enum.map(&Node.id(elem(&1, 0))) == ["c1", "x"]
 
       assert tree
-             |> Node.flatten("on_response", skip_disabled: true)
+             |> Node.flatten("on_send", skip_disabled: true)
              |> Enum.map(&Node.id(elem(&1, 0))) == ["c1"]
     end
 
@@ -99,13 +99,13 @@ defmodule ReactiveProxy.Pipelines.NodeTest do
         }
       ]
 
-      assert prepared |> Node.flatten("on_request") |> Enum.map(&elem(&1, 1)) ==
-               ["on_request/0", "on_request/0/try/0", "on_request/0/catch:0/0"]
+      assert prepared |> Node.flatten("on_receive") |> Enum.map(&elem(&1, 1)) ==
+               ["on_receive/0", "on_receive/0/try/0", "on_receive/0/catch:0/0"]
     end
   end
 
   test "path/2 joins a section and segments" do
-    assert Node.path("on_request", [2, "branch:0", 1]) == "on_request/2/branch:0/1"
+    assert Node.path("on_receive", [2, "branch:0", 1]) == "on_receive/2/branch:0/1"
   end
 
   test "ids/1 lists every id at every depth" do
@@ -117,10 +117,10 @@ defmodule ReactiveProxy.Pipelines.NodeTest do
   end
 
   test "map_tree/3 rebuilds every node with its path" do
-    tagged = Node.map_tree(@tree, "on_request", fn node, path -> Map.put(node, "path", path) end)
+    tagged = Node.map_tree(@tree, "on_receive", fn node, path -> Map.put(node, "path", path) end)
 
     assert tagged
-           |> Node.flatten("on_request")
+           |> Node.flatten("on_receive")
            |> Enum.all?(fn {node, path} -> node["path"] == path end)
   end
 

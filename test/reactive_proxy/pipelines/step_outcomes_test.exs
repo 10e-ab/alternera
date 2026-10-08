@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
   The response head and the bodies run after `Pipelines.Engine` built each
   applied pipeline's execution data. `StepOutcomes.record/3` folds a later
   phase's outcomes into the entry of the node they belong to (by `path`),
-  appends the nodes the request phase never visited (an On response
+  appends the nodes the request phase never visited (an On send
   step), and a failed step marks the execution as failed, unless the
   request phase already did.
   """
@@ -22,11 +22,11 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
     }
   end
 
-  # An entry the request phase recorded for the step at `on_request/<index>`.
+  # An entry the request phase recorded for the step at `on_receive/<index>`.
   defp request_step(index, plugin),
     do: %{
-      path: "on_request/#{index}",
-      section: :on_request,
+      path: "on_receive/#{index}",
+      section: :on_receive,
       plugin: plugin,
       outcome: :applied,
       summary: %{}
@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
       StepOutcomes.record(
         [pipeline("p", [request_step(0, "configuration"), request_step(1, "transform")])],
         :request_body,
-        %{"p" => [outcome("on_request/1", "transform", :applied)]}
+        %{"p" => [outcome("on_receive/1", "transform", :applied)]}
       )
 
     [first, second] = recorded.execution_data.summary.steps
@@ -54,12 +54,12 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
       StepOutcomes.record(
         [pipeline("p", [request_step(0, "configuration")])],
         :response,
-        %{"p" => [Map.put(outcome("on_response/0", "transform", :applied), :id, "t1")]}
+        %{"p" => [Map.put(outcome("on_send/0", "transform", :applied), :id, "t1")]}
       )
 
     assert [
-             %{path: "on_request/0"},
-             %{path: "on_response/0", id: "t1", plugin: "transform", outcome: :applied}
+             %{path: "on_receive/0"},
+             %{path: "on_send/0", id: "t1", plugin: "transform", outcome: :applied}
            ] = recorded.execution_data.summary.steps
   end
 
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
       StepOutcomes.record(
         [pipeline("p", [request_step(0, "transform")])],
         :request_body,
-        %{"p" => [outcome("on_request/0", "transform", :failed, "boom")]}
+        %{"p" => [outcome("on_receive/0", "transform", :failed, "boom")]}
       )
 
     assert %{success: false, error_message: "step transform (request_body): boom"} =
@@ -85,7 +85,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
         :response,
         %{
           "p" => [
-            Map.put(outcome("on_response/0", "transform", :failed, "boom"), :id, "transform-1")
+            Map.put(outcome("on_send/0", "transform", :failed, "boom"), :id, "transform-1")
           ]
         }
       )
@@ -99,7 +99,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
       StepOutcomes.record(
         [pipeline("p", [request_step(0, "transform")], false, "step transform: first")],
         :request_body,
-        %{"p" => [outcome("on_request/0", "transform", :failed, "second")]}
+        %{"p" => [outcome("on_receive/0", "transform", :failed, "second")]}
       )
 
     assert recorded.execution_data.error_message == "step transform: first"
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
 
     [recorded] =
       StepOutcomes.record([compiled], :request_body, %{
-        "c" => [outcome("on_request/0", "transform", :applied)]
+        "c" => [outcome("on_receive/0", "transform", :applied)]
       })
 
     assert [%{request_body: %{outcome: :applied}}] = recorded.execution_data.summary.steps
@@ -119,13 +119,13 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
 
   test "pipelines without outcomes or without execution data are left alone" do
     untouched = pipeline("other", [request_step(0, "transform")])
-    no_data = %{id: "p", on_request: []}
+    no_data = %{id: "p", on_receive: []}
 
     assert [^untouched, ^no_data] =
              StepOutcomes.record(
                [untouched, no_data],
                :response,
-               %{"p" => [outcome("on_request/0", "transform", :applied)]}
+               %{"p" => [outcome("on_receive/0", "transform", :applied)]}
              )
 
     assert StepOutcomes.record([untouched], :response, %{}) == [untouched]
@@ -134,8 +134,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
   test "summary/1 keeps the node's id, path, section and phase" do
     outcome = %{
       id: "s1",
-      path: "on_request/0/branch:0/1",
-      section: :on_request,
+      path: "on_receive/0/branch:0/1",
+      section: :on_receive,
       phase: :request,
       plugin: "rewrite",
       outcome: :applied,
@@ -145,8 +145,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
 
     assert StepOutcomes.summary(outcome) == %{
              id: "s1",
-             path: "on_request/0/branch:0/1",
-             section: :on_request,
+             path: "on_receive/0/branch:0/1",
+             section: :on_receive,
              phase: :request,
              plugin: "rewrite",
              outcome: :applied,

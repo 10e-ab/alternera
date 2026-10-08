@@ -2,7 +2,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @moduledoc """
   The pipeline editor: the match fields (name, description, host pattern,
   priority, enabled, continue, deadline, labels, conditions) and the
-  pipeline's three sections, **On request**, **On response** and **On
+  pipeline's three sections, **On receive**, **On send** and **On
   error** (`Pipelines.Sections`), each a tree of steps and containers
   (`Pipelines.Node`).
 
@@ -12,21 +12,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`PipelinesLive.EditorTree`), every node with a key that stays with it
   when it moves; every event names a node by its key. DOM ids derive from
   the node's path (`pipeline-step-<path>`, the path's `/` and `:` as `-`:
-  `pipeline-step-on_request-0`, `pipeline-step-on_request-2-branch-0-1`),
+  `pipeline-step-on_receive-0`, `pipeline-step-on_receive-2-branch-0-1`),
   so they follow the node where it sits; a step's plugin editor keeps its
   LiveComponent id (`pipeline-step-editor-<key>`) and gets the path-based
   prefix as `prefix`.
 
   Each list (a section, a branch's steps, a choice's **Otherwise**, a
   try's **Try**, a catch's steps) has an **Add step...** picker
-  (`ReactiveProxy.Plugins.available/0`; Configuration in On request only)
+  (`ReactiveProxy.Plugins.available/0`; Configuration in On receive only)
   and **Add choice** / **Add try** buttons. A node moves one place up or
   down within its list, and by drag and drop (the `SortableNodes` hook,
   `drop_node`) to any place of any list, a container's own lists apart.
 
   A choice holds branches, each with its **When** conditions (the condition
   editor, `Components.ConditionEditor`, as for the match: head conditions,
-  variables, the response status outside On request, the error) and its
+  variables, the response status outside On receive, the error) and its
   steps; **Add otherwise** adds the **Otherwise** list, which can be
   removed again. A try holds its **Try** list and catches, each with
   **Errors** (error types, comma separated; empty: any), **When**
@@ -74,7 +74,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   A node with an error, from the live check of its fields or from the last
   save, is marked as a whole (`data-error`, a red border), and the save's
   message is shown in a red box under its header. Save refusals name the
-  node by its step id or path (`"on_request step rewrite-1: …"`,
+  node by its step id or path (`"on_receive step rewrite-1: …"`,
   `Pipelines.SectionsCheck`); everything else goes above the form.
 
   A stored step whose plugin is not licensed, or not installed, is shown
@@ -107,7 +107,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Under the header, a saved pipeline shows its linked exchange and its
   last match in the last hour (`PipelinesLive.ActivityLinks`).
 
-  Save writes `on_request`, `on_response`, `on_error` and `deadline_ms`,
+  Save writes `on_receive`, `on_send`, `on_error` and `deadline_ms`,
   building the update from the pipeline as the page handed it in
   (`given_pipeline`), not from `@pipeline`: label and condition edits are
   made on `@pipeline` in place, and a changeset whose data already holds
@@ -144,16 +144,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @no_json_paths %{request: [], response: []}
 
   @section_titles %{
-    "on_request" => "On request",
-    "on_response" => "On response",
+    "on_receive" => "On receive",
+    "on_send" => "On send",
     "on_error" => "On error"
   }
 
   @section_notes %{
-    "on_request" => "Runs on the request before it is forwarded upstream.",
-    "on_response" => "Runs on the response before it is returned to the client.",
+    "on_receive" => "Steps run on what the client sent, before it goes upstream.",
+    "on_send" => "Steps run on what goes back to the client, before it is sent.",
     "on_error" =>
-      "Runs when an error no try caught reaches the pipeline, in the phase it happened in; it can read the error and answer with Respond."
+      "Steps run when an error no try caught reaches the pipeline, in the phase it happened in; they can read the error and answer with Respond."
   }
 
   @default_deadline_ms 10_000
@@ -350,7 +350,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     own_id = assigns.pipeline.id
 
     Pipelines.Pipeline
-    |> Ash.Query.select([:id, :name, :on_request, :on_response, :on_error])
+    |> Ash.Query.select([:id, :name, :on_receive, :on_send, :on_error])
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
@@ -544,8 +544,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> Map.put(section, before)
           |> then(fn truncated ->
             # A response step's input comes after every request step.
-            if section == "on_response",
-              do: Map.put(truncated, "on_request", Map.get(sections, "on_request", [])),
+            if section == "on_send",
+              do: Map.put(truncated, "on_receive", Map.get(sections, "on_receive", [])),
               else: truncated
           end)
 
@@ -566,7 +566,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The side a section's steps run on: On error's take the phase of the
   # error, and their editors show the request's.
-  defp side("on_response"), do: "response"
+  defp side("on_send"), do: "response"
   defp side(_section), do: "request"
 
   # Whether a plugin's settings take a `direction` the section gives
@@ -1398,8 +1398,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       tenant_id: tenant_id,
       host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
       conditions: params["conditions"],
-      on_request: Map.get(stored, "on_request", []),
-      on_response: Map.get(stored, "on_response", []),
+      on_receive: Map.get(stored, "on_receive", []),
+      on_send: Map.get(stored, "on_send", []),
       on_error: Map.get(stored, "on_error", []),
       deadline_ms: deadline(Ecto.Changeset.get_field(form.source, :deadline_ms))
     }
@@ -1471,8 +1471,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           continue: params["continue"],
           deadline_ms: params["deadline_ms"],
           conditions: params["conditions"] || [],
-          on_request: Map.get(sections, "on_request", []),
-          on_response: Map.get(sections, "on_response", []),
+          on_receive: Map.get(sections, "on_receive", []),
+          on_send: Map.get(sections, "on_send", []),
           on_error: Map.get(sections, "on_error", []),
           labels: params["labels"] || %{},
           # The Linked Exchange box (a seed from an exchange starts
@@ -1509,8 +1509,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       continue: params["continue"],
       deadline_ms: params["deadline_ms"],
       conditions: params["conditions"] || [],
-      on_request: Map.get(sections, "on_request", []),
-      on_response: Map.get(sections, "on_response", []),
+      on_receive: Map.get(sections, "on_receive", []),
+      on_send: Map.get(sections, "on_send", []),
       on_error: Map.get(sections, "on_error", []),
       labels: params["labels"] || %{},
       # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
@@ -1540,7 +1540,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A step added from a picker, at the end of its list. Configuration only
-  # in On request (its overrides are read before the upstream is dialled).
+  # in On receive (its overrides are read before the upstream is dialled).
   defp add_step(socket, list_key, id) do
     sections = socket.assigns.sections
     section = EditorTree.section_of_list(sections, list_key)
@@ -1548,7 +1548,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     with {:list, section} when is_binary(section) <- {:list, section},
          {:plugin, {:ok, plugin}} <- {:plugin, Plugins.fetch(id)},
          {:licensed, true} <- {:licensed, Plugins.licensed?(plugin)},
-         {:section, true} <- {:section, id != "configuration" or section == "on_request"} do
+         {:section, true} <- {:section, id != "configuration" or section == "on_receive"} do
       taken =
         sections
         |> node_info(previous_sections(socket.assigns))
@@ -1577,7 +1577,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       {:section, false} ->
         Logger.warning(
-          "PipelinesLive.Editor refused to add a #{id} step outside On request (#{list_key})"
+          "PipelinesLive.Editor refused to add a #{id} step outside On receive (#{list_key})"
         )
 
         {:noreply, socket}
@@ -1603,9 +1603,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp with_starter(_socket, sections, _step), do: sections
 
-  # The condition a new branch starts with: a variable in On request, the
+  # The condition a new branch starts with: a variable in On receive, the
   # response status's class elsewhere (the commonest choices).
-  defp first_condition("on_request"), do: ConditionEditor.default_condition("var")
+  defp first_condition("on_receive"), do: ConditionEditor.default_condition("var")
   defp first_condition(nil), do: ConditionEditor.default_condition("var")
   defp first_condition(_section), do: ConditionEditor.default_condition("response_status")
 
@@ -1791,12 +1791,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:form_error, format_error(error))
   end
 
-  @section_fields [:on_request, :on_response, :on_error]
+  @section_fields [:on_receive, :on_send, :on_error]
 
   defp node_error(%{field: field, message: message}, info)
        when field in @section_fields and is_binary(message) do
     with [_section, label, text] <-
-           Regex.run(~r/^(on_request|on_response|on_error) step (\S+): (.*)$/s, message,
+           Regex.run(~r/^(on_receive|on_send|on_error) step (\S+): (.*)$/s, message,
              capture: :all_but_first
            ),
          {key, _info} <-
@@ -2132,6 +2132,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         data-list-path={@list_path}
         data-read-only={to_string(@ctx.read_only)}
         phx-hook="SortableNodes"
+        phx-target={@ctx.myself}
         class="space-y-3 min-h-2"
       >
         <.node_card
@@ -2162,7 +2163,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         assigns,
         :plugins,
         Enum.reject(assigns.ctx.available, fn plugin ->
-          plugin.__plugin__().id == "configuration" and assigns.section != "on_request"
+          plugin.__plugin__().id == "configuration" and assigns.section != "on_receive"
         end)
       )
 
@@ -2281,7 +2282,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-click="toggle_step_collapsed"
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
-            aria-controls={"#{@dom}-body"}
+            aria-controls={"#{@dom}-card-body"}
             aria-expanded={to_string(not @collapsed?)}
             aria-label={"#{@effective_id || "Step"} details"}
             title={if @collapsed?, do: "Expand this step", else: "Collapse this step"}
@@ -2379,7 +2380,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       <%!-- Collapsed, the body is hidden, not dropped: a step editor (a live
            component, with the Lua editor's hook) keeps its state. --%>
-      <div id={"#{@dom}-body"} class={@collapsed? && "hidden"}>
+      <div id={"#{@dom}-card-body"} class={@collapsed? && "hidden"}>
         <.step_meta dom={@dom} error?={Map.has_key?(@ctx.field_errors, @node.key)}>
           <.step_id_field
             dom={@dom}

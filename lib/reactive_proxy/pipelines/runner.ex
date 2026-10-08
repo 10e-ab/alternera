@@ -4,9 +4,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   ## Sections and the tree
 
-  A pipeline has three sections (`Pipelines.Sections`): `on_request` runs
+  A pipeline has three sections (`Pipelines.Sections`): `on_receive` runs
   in the request phases (the request head, then the request body),
-  `on_response` in the response phases, and `on_error` when an error no
+  `on_send` in the response phases, and `on_error` when an error no
   `try` caught reaches the pipeline. Each section is a tree of nodes
   (`Pipelines.Node`): plugin steps and the containers `choice` and `try`.
   The section a step sits in is its phase: a step's settings carry no
@@ -97,8 +97,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   ## Pipeline calls
 
   A `call` step runs another pipeline of the tenant on the current
-  exchange: the callee's section for the current phase (`on_request` in
-  the request phases, `on_response` in the response phases), on the
+  exchange: the callee's section for the current phase (`on_receive` in
+  the request phases, `on_send` in the response phases), on the
   caller's budget, one level deeper (`call_depth`, capped at
   #{8}: `depth_exceeded`). The callee's own match, On error and deadline
   do not apply; its failures are the calling step's. Its outcomes are
@@ -153,8 +153,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @type prepared_node :: prepared_step() | map()
 
   @type prepared_sections :: %{
-          on_request: [prepared_node()],
-          on_response: [prepared_node()],
+          on_receive: [prepared_node()],
+          on_send: [prepared_node()],
           on_error: %{request: [prepared_node()], response: [prepared_node()]}
         }
 
@@ -186,8 +186,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
         }
 
   @type pipeline :: %{
-          optional(:on_request) => [prepared_node()],
-          optional(:on_response) => [prepared_node()],
+          optional(:on_receive) => [prepared_node()],
+          optional(:on_send) => [prepared_node()],
           optional(:on_error) => %{request: [prepared_node()], response: [prepared_node()]},
           optional(:deadline_ms) => pos_integer(),
           optional(:id) => String.t(),
@@ -239,8 +239,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── prepare ────────────────────────────────────────────────────────────
 
   @doc """
-  Prepares stored sections for running: a map with `on_request`,
-  `on_response` and `on_error` (atom or string keys; a missing one is
+  Prepares stored sections for running: a map with `on_receive`,
+  `on_send` and `on_error` (atom or string keys; a missing one is
   empty). `identity` names the pipeline, for the step contexts. Logs every
   step that cannot run.
 
@@ -262,10 +262,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
     on_error = Sections.get(sections, :on_error)
 
     %{
-      on_request:
-        prepare_section(Sections.get(sections, :on_request), :on_request, "request", identity),
-      on_response:
-        prepare_section(Sections.get(sections, :on_response), :on_response, "response", identity),
+      on_receive:
+        prepare_section(Sections.get(sections, :on_receive), :on_receive, "request", identity),
+      on_send:
+        prepare_section(Sections.get(sections, :on_send), :on_send, "response", identity),
       on_error: %{
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
@@ -275,7 +275,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   A pipeline with its sections prepared: the pipeline's stored
-  `on_request`, `on_response` and `on_error` replaced by `prepare/2`'s
+  `on_receive`, `on_send` and `on_error` replaced by `prepare/2`'s
   result. A pipeline whose sections are already prepared passes through.
   """
   @spec prepare_pipeline(map(), identity()) :: map()
@@ -486,7 +486,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Prepares one step of `module` with `settings` (as given: no direction is
   injected), with the step id `step_id`, at `position` (a path, or an
-  index of On request) of the pipeline `identity` names. Tests call it
+  index of On receive) of the pipeline `identity` names. Tests call it
   with a plugin the registry does not list. `opts`: `:policy` (`:fail`,
   the default, or `:continue`), `:timeout_ms`.
 
@@ -505,7 +505,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         ) ::
           prepared_step()
   def prepare_with(module, settings, position, identity, step_id \\ nil, opts \\ []) do
-    path = if is_integer(position), do: "on_request/#{position}", else: position
+    path = if is_integer(position), do: "on_receive/#{position}", else: position
     section = path_section(path)
     ctx = %{section: section, direction: Map.get(settings, "direction"), identity: identity}
 
@@ -519,9 +519,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     })
   end
 
-  defp path_section("on_response" <> _rest), do: :on_response
+  defp path_section("on_send" <> _rest), do: :on_send
   defp path_section("on_error" <> _rest), do: :on_error
-  defp path_section(_path), do: :on_request
+  defp path_section(_path), do: :on_receive
 
   defp prepare_in(module, settings, path, ctx, step_id, body_seen?) do
     settings =
@@ -659,7 +659,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # How a log line names a step: its path, its step id (or the plugin id
-  # when it has none) and its plugin id: `on_request/0 "transform-1" (transform)`.
+  # when it has none) and its plugin id: `on_receive/0 "transform-1" (transform)`.
   defp label(path, step_id, plugin_id) do
     "#{path} #{inspect(step_id || plugin_id)} (#{plugin_id})"
   end
@@ -708,14 +708,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
       end
 
     Node.steps_in(
-      List.wrap(Map.get(pipeline, :on_request)) ++
-        List.wrap(Map.get(pipeline, :on_response)) ++ on_error_steps
+      List.wrap(Map.get(pipeline, :on_receive)) ++
+        List.wrap(Map.get(pipeline, :on_send)) ++ on_error_steps
     )
   end
 
   @doc """
   The prepared steps of the sections that run in the normal walk of
-  `phase`'s side (`on_request` for the request phases, `on_response` for
+  `phase`'s side (`on_receive` for the request phases, `on_send` for
   the response phases), depth first.
   """
   @spec section_steps(map(), phase()) :: [prepared_step()]
@@ -724,10 +724,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp section_nodes(pipeline, phase) when phase in [:request, :request_body],
-    do: List.wrap(Map.get(pipeline, :on_request))
+    do: List.wrap(Map.get(pipeline, :on_receive))
 
   defp section_nodes(pipeline, phase) when phase in [:response, :response_body],
-    do: List.wrap(Map.get(pipeline, :on_response))
+    do: List.wrap(Map.get(pipeline, :on_send))
 
   @doc """
   The exchange the later phases share, from the request as the request
@@ -826,7 +826,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── the request phase ──────────────────────────────────────────────────
 
   @doc """
-  Runs the request phase of one pipeline: its On request section on the
+  Runs the request phase of one pipeline: its On receive section on the
   request head. Returns a `Runner.Result`: `message` is the request after
   the steps, `directives` the pipeline's merged directives, `outcomes` one
   per node visited.
@@ -842,10 +842,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
     request = Map.delete(request, :pipeline_state)
 
     frame =
-      new_frame(pipeline, :request, :on_request, exchange)
+      new_frame(pipeline, :request, :on_receive, exchange)
       |> Map.put(:msg, request)
 
-    {status, value, frame} = walk(List.wrap(Map.get(pipeline, :on_request)), frame)
+    {status, value, frame} = walk(List.wrap(Map.get(pipeline, :on_receive)), frame)
     request = with_state(frame.msg, frame)
 
     result = %Result{
@@ -948,7 +948,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   Runs the response phase of the applied pipelines, in order, on the
-  response head: each one's On response section. An answer ends the phase
+  response head: each one's On send section. An answer ends the phase
   (`:respond`, the answer replaces the response); an uncaught failure goes
   to On error (`handle_error/5`) and ends it as an answer or an error.
 
@@ -1008,7 +1008,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The phases after the request head run over every applied pipeline in
   # cascade order, sharing the exchange.
   defp run_phase(pipelines, phase, exchange, init) do
-    section = if phase in [:response, :response_body], do: :on_response, else: :on_request
+    section = if phase in [:response, :response_body], do: :on_send, else: :on_receive
 
     start = %{
       msg: nil,
@@ -2000,7 +2000,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         frame
         | pipeline: callee,
           section:
-            if(frame.phase in [:request, :request_body], do: :on_request, else: :on_response),
+            if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send),
           outcomes: [],
           scope: "#{frame.scope}>#{Map.get(step, :path)}",
           handler?: false,
@@ -2136,7 +2136,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Runs pipeline `target` (an id, or a name of the tenant) of the
   exchange's tenant on `message` within `exchange`, as a call step does,
-  in `phase`: the callee's On request in the request phases, On response
+  in `phase`: the callee's On receive in the request phases, On send
   in the response phases. For Lua's `pipeline.call` (`Plugins.Script`).
   Returns a `Runner.Result` (`message` or `body` as the callee left it,
   `exchange` with what it wrote).
@@ -2150,7 +2150,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     frame =
       caller
-      |> new_frame(phase, :on_request, exchange)
+      |> new_frame(phase, :on_receive, exchange)
       |> Map.merge(%{budget_key: Map.get(exchange, :budget_key, caller.id)})
       |> put_current(phase, current)
 

@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   `panel/1` renders the header (exchange, View Exchange link, Refresh
   button, which reads the exchange again) and, once run, the result: the match with each condition, the
   request and response before and after with a per-header diff, the
-  directives Configuration steps would set, each step's outcome and each
+  directives Configuration steps would set, how a phase's steps ended when
+  they did not go on (a Respond step's answer, an error no try caught),
+  each node's outcome (the tree, with the branch a choice took and the
+  error a try caught, `PipelineExecutionComponents.step_outcomes/1`) and each
   body as the staleness review's line diff (`DiffComponents.colorized_diff/1`
   over `ResponseDiffer.diff_bodies/3`), the full bodies behind a toggle,
   formatted and coloured by `ReactiveDetailsView.body_display/1`. The

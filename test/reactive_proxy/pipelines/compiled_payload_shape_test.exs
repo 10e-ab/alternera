@@ -20,8 +20,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :id,
     :name,
     :on_error,
-    :on_request,
-    :on_response,
+    :on_receive,
+    :on_send,
     :priority,
     :result,
     :step_outcomes,
@@ -55,13 +55,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       "continue" => false,
       "host_pattern" => "shape.example.com",
       "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-      "on_request" =>
+      "on_receive" =>
         PipelineFactory.steps_from(%{
           request_transformations: [%{"type" => "headers", "add" => %{"X-Shape" => "1"}}],
           metadata: %{"timeout_ms" => 1_500}
         })
         |> PipelineFactory.sections_from()
-        |> Map.fetch!(:on_request)
+        |> Map.fetch!(:on_receive)
     }
   end
 
@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     sections =
       pipeline
       |> Pipelines.Runner.prepare(%{tenant_id: tenant})
-      |> Map.update!(:on_request, fn steps ->
+      |> Map.update!(:on_receive, fn steps ->
         Enum.map(steps, fn step -> Map.update!(step, :opts, &Map.delete(&1, :prepared)) end)
       end)
 
@@ -140,8 +140,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert applied.directives == %{timeout_ms: 1_500}
 
     assert [
-             %{path: "on_request/0", outcome: :applied},
-             %{path: "on_request/1", outcome: :applied}
+             %{path: "on_receive/0", outcome: :applied},
+             %{path: "on_receive/1", outcome: :applied}
            ] = applied.step_outcomes
   end
 end

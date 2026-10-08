@@ -10,7 +10,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       carry no `direction` (the section is its phase); its `on_error` is
       `"continue"` or `"fail"`; its `timeout_ms` is 1..600 000; its id,
       description and `enabled` as `Pipelines.Step` says;
-    * Configuration only in On request (its overrides are read before the
+    * Configuration only in On receive (its overrides are read before the
       upstream is dialled);
     * a `choice` holds at least one branch, each with at least one
       condition and a list of steps, and may hold `otherwise`; a `try`
@@ -22,13 +22,13 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       (`Pipelines.Condition`) plus `var`, `response_status` and `error`
       (`Pipelines.Matcher.node_matches?/2`); a body condition is refused
       (a choice is decided on the head: branch on a variable a body step
-      wrote), as is an unknown type; `response_status` only in On response
+      wrote), as is an unknown type; `response_status` only in On send
       and On error;
     * ids are unique across all sections and depths.
 
-  A message names the section and the node: `"on_request step
+  A message names the section and the node: `"on_receive step
   rewrite-1: …"`, or its path for a node without an id yet
-  (`"on_request step on_request/2: …"`).
+  (`"on_receive step on_receive/2: …"`).
 
   The exemptions of the flat list stay, judged on the step's definition
   (`Step.definition/1`) against every step stored anywhere in the
@@ -450,8 +450,8 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     end
   end
 
-  defp status_condition_error(_condition, :on_request),
-    do: "a response status condition cannot be used in On request: there is no response yet"
+  defp status_condition_error(_condition, :on_receive),
+    do: "a response status condition cannot be used in On receive: there is no response yet"
 
   defp status_condition_error(condition, _section) do
     operator = Map.get(condition, "operator", "equals")
@@ -559,8 +559,8 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   defp direction_errors(_step, _path, _ctx), do: []
 
   defp section_errors(%{"plugin" => "configuration"} = step, path, %{section: section} = ctx)
-       when section != :on_request,
-       do: [err(ctx, step, path, "a Configuration step runs in On request only")]
+       when section != :on_receive,
+       do: [err(ctx, step, path, "a Configuration step runs in On receive only")]
 
   defp section_errors(_step, _path, _ctx), do: []
 

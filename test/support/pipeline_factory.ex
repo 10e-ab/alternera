@@ -8,15 +8,15 @@ defmodule ReactiveProxy.PipelineFactory do
   written for pipelines keeps its intent. `steps` given directly wins.
 
   Steps given as one flat list, each with its `settings.direction`, the
-  shape before sections, become the pipeline's `on_request` and
-  `on_response` (`Pipelines.Sections.split_flat/2`, `sections_from/1`).
-  Sections given directly (`on_request`, `on_response`, `on_error`) win.
+  shape before sections, become the pipeline's `on_receive` and
+  `on_send` (`Pipelines.Sections.split_flat/2`, `sections_from/1`).
+  Sections given directly (`on_receive`, `on_send`, `on_error`) win.
   """
 
   alias ReactiveProxy.Pipelines.Sections
 
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
-  @section_keys [:on_request, :on_response, :on_error]
+  @section_keys [:on_receive, :on_send, :on_error]
 
   @doc """
   The steps a pipeline with these attributes becomes: for the request, a
@@ -47,13 +47,13 @@ defmodule ReactiveProxy.PipelineFactory do
   end
 
   @doc """
-  The sections a flat step list becomes: `%{on_request:, on_response:}`,
+  The sections a flat step list becomes: `%{on_receive:, on_send:}`,
   each step in the section of its `settings.direction` (a step without one
-  in `on_request`), the direction dropped.
+  in `on_receive`), the direction dropped.
   """
   def sections_from(steps) do
     sections = Sections.split_flat(steps)
-    %{on_request: sections["on_request"], on_response: sections["on_response"]}
+    %{on_receive: sections["on_receive"], on_send: sections["on_send"]}
   end
 
   @doc """
@@ -93,8 +93,8 @@ defmodule ReactiveProxy.PipelineFactory do
   def flat_steps(pipeline) do
     {steps, _dropped} =
       Sections.flatten(%{
-        on_request: Map.get(pipeline, :on_request) || [],
-        on_response: Map.get(pipeline, :on_response) || []
+        on_receive: Map.get(pipeline, :on_receive) || [],
+        on_send: Map.get(pipeline, :on_send) || []
       })
 
     steps

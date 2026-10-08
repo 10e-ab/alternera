@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Pipelines.BindScriptBodyGlobalsMigrationTest do
 
   The migration ran on the flat `steps` column, which the sections
   migration (`20261007200000_pipeline_sections.exs`) moves into
-  `on_request`/`on_response` and drops. The test gives `pipelines` the
+  `on_receive`/`on_send` and drops. The test gives `pipelines` the
   column back for its own transaction (the sandbox rolls the DDL back with
   the rows) and writes the flat list there and in a version, as the
   migration found them.
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Pipelines.BindScriptBodyGlobalsMigrationTest do
     Repo.query!(
       """
       UPDATE pipelines_versions
-         SET changes = (changes - 'on_request' - 'on_response' - 'on_error')
+         SET changes = (changes - 'on_receive' - 'on_send' - 'on_error')
                || jsonb_build_object('steps', $1::jsonb)
        WHERE version_source_id = $2
       """,

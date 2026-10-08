@@ -40,7 +40,7 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
   test "run_request/2: a Result with the request, outcomes by id and path" do
     result =
       Runner.run_request(
-        pipeline(%{on_request: [set("X-A", "1", "a"), set("X-B", "2", "b")]}),
+        pipeline(%{on_receive: [set("X-A", "1", "a"), set("X-B", "2", "b")]}),
         @request
       )
 
@@ -48,22 +48,22 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
     assert result.message.headers == %{"X-A" => "1", "X-B" => "2"}
 
     assert [
-             %{id: "a", path: "on_request/0", section: :on_request, phase: :request},
-             %{id: "b", path: "on_request/1"}
+             %{id: "a", path: "on_receive/0", section: :on_receive, phase: :request},
+             %{id: "b", path: "on_receive/1"}
            ] =
              result.outcomes
   end
 
   test "run_response/3: a Result with the response and per-pipeline outcomes" do
     result =
-      Runner.run_response([pipeline(%{on_response: [set("X-R", "1", "r")]})], %{
+      Runner.run_response([pipeline(%{on_send: [set("X-R", "1", "r")]})], %{
         status: 200,
         headers: %{}
       })
 
     assert %Result{
              status: :cont,
-             outcomes: [[%{id: "r", path: "on_response/0", phase: :response}]]
+             outcomes: [[%{id: "r", path: "on_send/0", phase: :response}]]
            } = result
 
     assert result.message.headers["X-R"] == "1"
@@ -74,19 +74,19 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
   test "run_body/5: a Result with the body and per-pipeline outcomes" do
     result =
       Runner.run_body(
-        [pipeline(%{on_response: [append("t")]})],
+        [pipeline(%{on_send: [append("t")]})],
         :response_body,
         "x",
         "text/plain"
       )
 
     assert %Result{status: :cont, body: "x!", content_type: "text/plain"} = result
-    assert [[%{id: "t", path: "on_response/0", phase: :response_body}]] = result.outcomes
+    assert [[%{id: "t", path: "on_send/0", phase: :response_body}]] = result.outcomes
   end
 
   test "a pipeline without the phase's section gives an empty list" do
     result =
-      Runner.run_response([pipeline(%{on_request: [set("X", "1", "x")]})], %{
+      Runner.run_response([pipeline(%{on_receive: [set("X", "1", "x")]})], %{
         status: 200,
         headers: %{}
       })
@@ -95,7 +95,7 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
   end
 
   test "applied/2 puts the directives, outcomes and the result's summary on the pipeline" do
-    pipeline = pipeline(%{on_request: [set("X-A", "1", "a")]})
+    pipeline = pipeline(%{on_receive: [set("X-A", "1", "a")]})
     result = Runner.run_request(pipeline, @request)
     applied = Runner.applied(pipeline, result)
 
@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
   end
 
   test "cascade_step/2 goes on only for a continue pipeline whose steps went on" do
-    pipeline = pipeline(%{on_request: [set("X-A", "1", "a")]})
+    pipeline = pipeline(%{on_receive: [set("X-A", "1", "a")]})
 
     assert {_request, _applied, false} = Runner.cascade_step(pipeline, @request)
 

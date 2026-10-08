@@ -87,7 +87,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         },
         attrs
-      ),
+      )
+      |> ReactiveProxy.PipelineFactory.with_steps(),
       authorize?: false,
       tenant: tenant.id
     )
@@ -113,23 +114,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
     {:ok, view, html}
   end
 
-  # Adds a step of `plugin` from the picker as step `index`, on `side` (a
-  # new Rewrite or Transform step starts on the request).
-  defp add_step(view, plugin, index \\ nil, side \\ "request") do
-    view
-    |> element("#pipeline-add-step-picker")
-    |> render_change(%{"step_plugin" => plugin})
+  # Adds a step of `plugin` from a section's picker: On receive, or On
+  # response for `side` "response" (the section is the step's side).
+  defp add_step(view, plugin, _index \\ nil, side \\ "request") do
+    list = if side == "response", do: "on_send", else: "on_receive"
 
-    if side == "response" do
-      name = "pipeline-step-#{index}-direction"
-      view |> element("##{name}") |> render_change(%{name => side})
-    end
+    view
+    |> element("#pipeline-add-step-#{list}")
+    |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
 
     view
   end
 
+  # The card of the step at `index` of On receive, or of the (only) step of
+  # On send.
+  defp card(index, "request"), do: "pipeline-step-on_receive-#{index}"
+  defp card(_index, "response"), do: "pipeline-step-on_send-0"
+
   defp add_transformation(view, index, side, type) do
-    name = "pipeline-step-#{index}-add-#{side}"
+    name = "#{card(index, side)}-add-#{side}"
     view |> element("##{name}") |> render_change(%{name => type})
   end
 
@@ -193,12 +196,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
              )
 
       view
-      |> element("#pipeline-step-0-add-request")
-      |> render_change(%{"pipeline-step-0-add-request" => "headers"})
+      |> element("#pipeline-step-on_receive-0-add-request")
+      |> render_change(%{"pipeline-step-on_receive-0-add-request" => "headers"})
 
-      view |> element("#pipeline-step-0-request-0-add-new") |> render_click()
-      type_into(view, "pipeline-step-0-request-0-add-0-name", "X-Preview")
-      type_into(view, "pipeline-step-0-request-0-add-0-value", "yes")
+      view |> element("#pipeline-step-on_receive-0-request-0-add-new") |> render_click()
+      type_into(view, "pipeline-step-on_receive-0-request-0-add-0-name", "X-Preview")
+      type_into(view, "pipeline-step-on_receive-0-request-0-add-0-value", "yes")
 
       assert has_element?(
                view,
@@ -222,7 +225,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id)
 
       add_transformation(view, 0, "request", "path")
-      type_into(view, "pipeline-step-0-request-0-new_path", "/orders/8")
+      type_into(view, "pipeline-step-on_receive-0-request-0-new_path", "/orders/8")
 
       assert has_element?(
                view,
@@ -230,7 +233,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "https://preview.example.test/orders/8"
              )
 
-      type_into(view, "pipeline-step-0-request-0-new_path", "/orders/9")
+      type_into(view, "pipeline-step-on_receive-0-request-0-new_path", "/orders/9")
 
       assert has_element?(
                view,
@@ -244,11 +247,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id)
 
       add_transformation(view, 0, "request", "url")
-      assert has_element?(view, "#pipeline-step-0-request-0-target_url-hint")
+      assert has_element?(view, "#pipeline-step-on_receive-0-request-0-target_url-hint")
 
       type_into(
         view,
-        "pipeline-step-0-request-0-target_url",
+        "pipeline-step-on_receive-0-request-0-target_url",
         "https://staging.example.test/v2?x=1"
       )
 
@@ -262,7 +265,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-1-new_path-hint",
+               "#pipeline-step-on_receive-0-request-1-new_path-hint",
                "query string is kept"
              )
 
@@ -277,14 +280,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-field[phx-hook='SuggestInput'][data-suggestions*='$.qty']"
+               "#pipeline-step-on_receive-0-request-0-field[phx-hook='SuggestInput'][data-suggestions*='$.qty']"
              )
 
-      refute has_element?(view, "#pipeline-step-0-request-0-field[data-suggestions*='$.ok']")
+      refute has_element?(view, "#pipeline-step-on_receive-0-request-0-field[data-suggestions*='$.ok']")
       # The hook's list goes in a container LiveView leaves alone.
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-field-suggestions[phx-update='ignore']"
+               "#pipeline-step-on_receive-0-request-0-field-suggestions[phx-update='ignore']"
              )
 
       refute has_element?(view, "datalist")
@@ -296,13 +299,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-1-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.ok']"
+               "#pipeline-step-on_send-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.ok']"
              )
 
-      refute has_element?(view, "#pipeline-step-1-response-0-field[data-suggestions*='$.qty']")
+      refute has_element?(view, "#pipeline-step-on_send-0-response-0-field[data-suggestions*='$.qty']")
     end
 
-    test "a Transform step on a GET exchange starts on the response, with its paths", ctx do
+    test "a Transform step in On send on a GET exchange offers the response's paths",
+         ctx do
       get_exchange =
         HttpExchange
         |> Ash.Changeset.for_create(:create, %{
@@ -321,15 +325,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
       {:ok, view, _html} = live(ctx.conn, new_path(get_exchange.id))
-      add_step(view, "transform")
-
-      assert has_element?(view, "#pipeline-step-0-direction option[value='response'][selected]")
+      add_step(view, "transform", 0, "response")
 
       add_transformation(view, 0, "response", "json_remove")
 
       assert has_element?(
                view,
-               "#pipeline-step-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.timezone']"
+               "#pipeline-step-on_send-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.timezone']"
              )
     end
 
@@ -337,43 +339,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = open_with_request_step(ctx.conn, ctx.exchange.id)
 
       add_transformation(view, 0, "request", "headers")
-      view |> element("#pipeline-step-0-request-0-modify-new") |> render_click()
+      view |> element("#pipeline-step-on_receive-0-request-0-modify-new") |> render_click()
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-name[phx-hook='SuggestInput'][data-suggestions*='authorization']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-name[phx-hook='SuggestInput'][data-suggestions*='authorization']"
              )
 
       refute has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-name[data-suggestions*='server']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-name[data-suggestions*='server']"
              )
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-name-suggestions[phx-update='ignore']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-name-suggestions[phx-update='ignore']"
              )
 
       # A recorded name shows its recorded value as the value's placeholder.
-      type_into(view, "pipeline-step-0-request-0-modify-0-name", "Content-Type")
+      type_into(view, "pipeline-step-on_receive-0-request-0-modify-0-name", "Content-Type")
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-value[placeholder='application/json'][value='']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='application/json'][value='']"
              )
 
       add_step(view, "rewrite", 1, "response")
       add_transformation(view, 1, "response", "headers")
-      view |> element("#pipeline-step-1-response-0-remove-new") |> render_click()
+      view |> element("#pipeline-step-on_send-0-response-0-remove-new") |> render_click()
 
       assert has_element?(
                view,
-               "#pipeline-step-1-response-0-remove-0-name[phx-hook='SuggestInput'][data-suggestions*='server']"
+               "#pipeline-step-on_send-0-response-0-remove-0-name[phx-hook='SuggestInput'][data-suggestions*='server']"
              )
 
       refute has_element?(
                view,
-               "#pipeline-step-1-response-0-remove-0-name[data-suggestions*='authorization']"
+               "#pipeline-step-on_send-0-response-0-remove-0-name[data-suggestions*='authorization']"
              )
     end
 
@@ -395,12 +397,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = open_with_request_step(ctx.conn, exchange.id)
 
       add_transformation(view, 0, "request", "query")
-      view |> element("#pipeline-step-0-request-0-remove-new") |> render_click()
+      view |> element("#pipeline-step-on_receive-0-request-0-remove-new") |> render_click()
 
       # Names as recorded, case kept.
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-remove-0-name[data-suggestions*='Page'][data-suggestions*='sort']"
+               "#pipeline-step-on_receive-0-request-0-remove-0-name[data-suggestions*='Page'][data-suggestions*='sort']"
              )
     end
 
@@ -725,10 +727,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       add_step(view, "transform")
       add_transformation(view, 1, "request", "json_set")
 
-      assert has_element?(view, "#pipeline-step-1-request-0-field")
-      refute has_element?(view, "#pipeline-step-1-request-0-field[phx-hook]")
-      refute has_element?(view, "#pipeline-step-1-request-0-field[data-suggestions]")
-      refute has_element?(view, "#pipeline-step-1-request-0-field-suggestions")
+      assert has_element?(view, "#pipeline-step-on_receive-1-request-0-field")
+      refute has_element?(view, "#pipeline-step-on_receive-1-request-0-field[phx-hook]")
+      refute has_element?(view, "#pipeline-step-on_receive-1-request-0-field[data-suggestions]")
+      refute has_element?(view, "#pipeline-step-on_receive-1-request-0-field-suggestions")
     end
 
     test "a blank new pipeline has no preview, only the empty Preview column", ctx do
@@ -812,7 +814,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-0-request-0-modify-0-value[placeholder='#{masked}']"
+               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='#{masked}']"
              )
 
       refute render(element(view, "#pipeline-steps")) =~ "very-secret-token"
@@ -831,11 +833,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       [_, key] =
         Regex.run(
           ~r/name="step_description\[([^\]]+)\]"/,
-          view |> element("#pipeline-step-0-description") |> render()
+          view |> element("#pipeline-step-on_receive-0-description") |> render()
         )
 
       view
-      |> element("#pipeline-step-0-description")
+      |> element("#pipeline-step-on_receive-0-description")
       |> render_change(%{
         "_target" => ["step_description", key],
         "step_description" => %{key => "Tags staging traffic"}
@@ -845,6 +847,161 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert view |> element("#pipeline-preview-request-steps-1-description") |> render() =~
                "Tags staging traffic"
+    end
+  end
+
+  describe "the tree" do
+    setup %{conn: conn, tenant: tenant} do
+      {:ok, conn: sign_in(conn, tenant, "tenant_admin")}
+    end
+
+    defp header_step(id, name, value) do
+      %{
+        "id" => id,
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{name => value}}]}
+      }
+    end
+
+    test "shows the branch a choice took, and only that branch's step ran", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          on_receive: [
+            %{
+              "id" => "by-method",
+              "type" => "choice",
+              "branches" => [
+                %{
+                  "when" => [%{"type" => "method", "value" => "GET"}],
+                  "steps" => [header_step("get-branch", "X-Branch", "get")]
+                },
+                %{
+                  "when" => [%{"type" => "method", "value" => "POST"}],
+                  "steps" => [header_step("post-branch", "X-Branch", "post")]
+                }
+              ],
+              "otherwise" => [header_step("other-branch", "X-Branch", "other")]
+            }
+          ]
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+      steps = "#pipeline-preview-request-steps"
+      assert has_element?(view, "#{steps} [data-step-outcome='branched']", "Choice")
+      assert has_element?(view, "#{steps} [data-step-outcome='branched']", "branch 2")
+      assert has_element?(view, "#{steps} [data-step-id]", "post-branch")
+      refute has_element?(view, "#{steps} [data-step-id]", "get-branch")
+      # The branch's step sits one level in.
+      assert has_element?(view, "#{steps} [data-depth='1'][data-step-outcome='applied']")
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-headers [data-header='x-branch']",
+               "post"
+             )
+
+      refute has_element?(view, "#pipeline-preview-request-stop")
+    end
+
+    test "shows a caught error: the failed step, the catch that caught it, its steps", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          on_receive: [
+            %{
+              "id" => "guard",
+              "type" => "try",
+              "steps" => [
+                %{
+                  "id" => "boom",
+                  "plugin" => "fail",
+                  "settings" => %{"type" => "boom", "message" => "on purpose"}
+                }
+              ],
+              "catches" => [
+                %{
+                  "errors" => ["boom"],
+                  "steps" => [header_step("handled", "X-Caught", "yes")],
+                  "then" => "continue"
+                }
+              ]
+            }
+          ]
+        })
+
+      {{:ok, view, _html}, _log} =
+        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+
+      steps = "#pipeline-preview-request-steps"
+      assert has_element?(view, "#{steps} [data-step-outcome='caught']", "catch 1 caught boom")
+      assert has_element?(view, "#{steps} [data-step-outcome='failed']", "boom")
+      assert has_element?(view, "#{steps} [data-step-id]", "handled")
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-headers [data-header='x-caught']",
+               "yes"
+             )
+
+      # Caught and continued: the steps did not stop.
+      refute has_element?(view, "#pipeline-preview-request-stop")
+    end
+
+    test "shows a Respond step's answer on the request, by step, without its body", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          on_receive: [
+            %{
+              "id" => "teapot",
+              "plugin" => "respond",
+              "settings" => %{
+                "status" => 418,
+                "body" => "short and stout",
+                "content_type" => "text/plain"
+              }
+            }
+          ]
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+      stop = "#pipeline-preview-request-stop[data-stop='respond']"
+      assert has_element?(view, stop, "Answered on the request by step teapot: status 418")
+      assert has_element?(view, stop, "text/plain")
+      assert has_element?(view, stop, "15 bytes")
+      refute render(element(view, "#pipeline-preview")) =~ "short and stout"
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-steps [data-step-outcome='responded']",
+               "teapot"
+             )
+    end
+
+    test "shows an error no try caught as the end of the phase", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          on_receive: [
+            %{
+              "id" => "deny",
+              "plugin" => "fail",
+              "settings" => %{"type" => "denied", "message" => "no entry", "status" => 403}
+            }
+          ]
+        })
+
+      {{:ok, view, _html}, _log} =
+        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-request-stop[data-stop='error']",
+               "denied: no entry (step deny)"
+             )
     end
   end
 end

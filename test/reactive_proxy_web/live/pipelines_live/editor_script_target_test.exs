@@ -33,11 +33,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
           name: "Script Target #{System.unique_integer([:positive])}",
           host_pattern: "api.example.com",
           priority: 50,
-          steps: [
+          on_send: [
             %{
               "plugin" => "script",
               "settings" => %{
-                "direction" => "response",
                 "language" => "lua",
                 "source" => "return req.headers['x-id'] .. res.body"
               }
@@ -57,17 +56,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(
              view,
-             "#pipeline-step-0-loc-target-in option[selected][value='response_body']"
+             "#pipeline-step-on_send-0-loc-target-in option[selected][value='response_body']"
            )
 
-    assert view |> element("#pipeline-step-0-reads") |> render() =~ "req.headers, res.body"
-    refute has_element?(view, "#pipeline-step-0-loc-source-in")
+    assert view |> element("#pipeline-step-on_send-0-reads") |> render() =~ "req.headers, res.body"
+    refute has_element?(view, "#pipeline-step-on_send-0-loc-source-in")
   end
 
   test "a picked To is stored as the target", ctx do
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
-    kind = "pipeline-step-0-loc-target-in"
-    address = "pipeline-step-0-loc-target-address"
+    kind = "pipeline-step-on_send-0-loc-target-in"
+    address = "pipeline-step-on_send-0-loc-target-address"
 
     view
     |> element("##{kind}")
@@ -89,7 +88,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
     |> render_submit()
 
     [%{"settings" => settings}] =
-      Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).steps
+      Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_send
 
     assert settings["target"] == %{"in" => "vars", "name" => "joined"}
     assert settings["source"] == "return req.headers['x-id'] .. res.body"
@@ -97,8 +96,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
   test "a step a save refuses is marked as a whole", ctx do
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
-    refute has_element?(view, "#pipeline-step-0[data-error]")
-    kind = "pipeline-step-0-loc-target-in"
+    refute has_element?(view, "#pipeline-step-on_send-0[data-error]")
+    kind = "pipeline-step-on_send-0-loc-target-in"
 
     # A variable without a name: refused on save.
     view
@@ -115,13 +114,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
     })
     |> render_submit()
 
-    assert has_element?(view, "#pipeline-step-0[data-error='true']")
+    assert has_element?(view, "#pipeline-step-on_send-0[data-error='true']")
 
     # The message is at the To it is about, not in the step's box.
-    assert view |> element("#pipeline-step-0-loc-target-error") |> render() =~
+    assert view |> element("#pipeline-step-on_send-0-loc-target-error") |> render() =~
              "A variable needs a name"
 
-    assert has_element?(view, "#pipeline-step-0-loc-target-in[aria-invalid='true']")
-    refute has_element?(view, "#pipeline-step-0-errors")
+    assert has_element?(view, "#pipeline-step-on_send-0-loc-target-in[aria-invalid='true']")
+    refute has_element?(view, "#pipeline-step-on_send-0-errors")
   end
 end

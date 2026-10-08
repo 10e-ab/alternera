@@ -40,11 +40,11 @@ defmodule ReactiveProxy.Pipelines.TreeIdsTest do
   end
 
   test "ids are unique across sections" do
-    sections = %{"on_request" => [@header], "on_response" => [@header], "on_error" => [@other]}
+    sections = %{"on_receive" => [@header], "on_send" => [@header], "on_error" => [@other]}
     assigned = Step.assign_section_ids(sections)
 
-    assert ids(assigned["on_request"]) == ["rewrite-1"]
-    assert ids(assigned["on_response"]) == ["rewrite-2"]
+    assert ids(assigned["on_receive"]) == ["rewrite-1"]
+    assert ids(assigned["on_send"]) == ["rewrite-2"]
     assert ids(assigned["on_error"]) == ["rewrite-3"]
   end
 
@@ -62,21 +62,21 @@ defmodule ReactiveProxy.Pipelines.TreeIdsTest do
   end
 
   test "a stored step keeps its id when it moves into a container or another section" do
-    previous = %{"on_request" => [Map.put(@header, "id", "tagger")]}
+    previous = %{"on_receive" => [Map.put(@header, "id", "tagger")]}
 
     sections = %{
-      "on_request" => [
+      "on_receive" => [
         %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [@header]}]}
       ],
-      "on_response" => []
+      "on_send" => []
     }
 
     assigned = Step.assign_section_ids(sections, previous)
-    assert ids(assigned["on_request"]) == ["choice-1", "tagger"]
+    assert ids(assigned["on_receive"]) == ["choice-1", "tagger"]
   end
 
   test "only the section keys given come back" do
-    assert Map.keys(Step.assign_section_ids(%{"on_request" => [@header]})) == ["on_request"]
+    assert Map.keys(Step.assign_section_ids(%{"on_receive" => [@header]})) == ["on_receive"]
   end
 
   test "normalize/1 keeps on_error continue and timeout_ms, drops fail" do

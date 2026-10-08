@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Plugins.Location do
       JSON path in it (`Plugins.JsonPath`);
     * `vars` — a variable of the exchange, by name;
     * `response_status` — the response's status, an integer: read in the
-      response phases, written by an On response head step (100..599);
+      response phases, written by an On send head step (100..599);
     * `error` — the error a catch or On error handles, read only, by
       `name`: `type`, `message`, `step_id`, `status` or `attempt`.
       Outside a catch or On error there is none: it reads as missing.

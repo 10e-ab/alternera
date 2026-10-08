@@ -277,13 +277,13 @@ defmodule ReactiveProxy.Pipelines.LinkedExchangeSnapshotTest do
       tenant_id: tenant.id,
       host_pattern: "copy.example.test",
       conditions: [],
-      on_response:
+      on_send:
         "response"
         |> PipelineFactory.side_steps([
           %{"type" => "body", "action" => "append", "value" => "!"}
         ])
         |> PipelineFactory.sections_from()
-        |> Map.fetch!(:on_response)
+        |> Map.fetch!(:on_send)
     }
 
     result =

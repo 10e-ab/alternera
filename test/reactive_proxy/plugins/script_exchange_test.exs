@@ -36,8 +36,8 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
     |> Map.merge(Runner.prepare(sections))
   end
 
-  defp section_of(%{"settings" => %{"direction" => "response"}}), do: :on_response
-  defp section_of(_step), do: :on_request
+  defp section_of(%{"settings" => %{"direction" => "response"}}), do: :on_send
+  defp section_of(_step), do: :on_receive
 
   defp init!(direction, source, target \\ nil) do
     {:ok, opts} = Script.init(step(direction, source, target)["settings"])
@@ -166,8 +166,8 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
     defp cache(tenant, pipelines),
       do: :ets.insert(:pipelines_cache, {{tenant, :pipelines}, pipelines})
 
-    defp tax(tenant, on_request) do
-      %{id: "tax-id", name: "tax", tenant_id: tenant, on_request: on_request, on_response: []}
+    defp tax(tenant, on_receive) do
+      %{id: "tax-id", name: "tax", tenant_id: tenant, on_receive: on_receive, on_send: []}
     end
 
     defp set_header(name, value),

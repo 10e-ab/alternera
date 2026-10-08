@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     {:ok, tenant_id: ReactiveProxy.TestHelpers.create_tenant().id}
   end
 
-  defp create(tenant_id, name, sections \\ %{}) do
+  defp create_named(tenant_id, name, sections \\ %{}) do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
@@ -28,13 +28,13 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     do: pipeline |> Ash.Changeset.for_destroy(:destroy) |> Ash.destroy(authorize?: false)
 
   test "a called pipeline is not deleted; the refusal names the callers", %{tenant_id: t} do
-    {:ok, tax} = create(t, "tax")
-    {:ok, _} = create(t, "checkout", %{on_request: [call(tax.id)]})
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
 
     # At any depth, in any section.
     {:ok, _} =
-      create(t, "refunds", %{
-        on_response: [
+      create_named(t, "refunds", %{
+        on_send: [
           %{
             "type" => "choice",
             "branches" => [
@@ -53,8 +53,8 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
   end
 
   test "a called pipeline can be disabled", %{tenant_id: t} do
-    {:ok, tax} = create(t, "tax")
-    {:ok, _} = create(t, "checkout", %{on_request: [call(tax.id)]})
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
 
     assert {:ok, %{enabled: false}} =
              tax
@@ -63,19 +63,19 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
   end
 
   test "once nothing calls it, it is deleted", %{tenant_id: t} do
-    {:ok, tax} = create(t, "tax")
-    {:ok, checkout} = create(t, "checkout", %{on_request: [call(tax.id)]})
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, checkout} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
 
     {:ok, _} =
       checkout
-      |> Ash.Changeset.for_update(:update, %{on_request: []})
+      |> Ash.Changeset.for_update(:update, %{on_receive: []})
       |> Ash.update(authorize?: false)
 
     assert :ok = destroy(tax)
   end
 
   test "a call to a pipeline the tenant does not have is refused", %{tenant_id: t} do
-    assert {:error, error} = create(t, "checkout", %{on_request: [call(Ecto.UUID.generate())]})
-    assert Exception.message(error) =~ "on_request step"
+    assert {:error, error} = create_named(t, "checkout", %{on_receive: [call(Ecto.UUID.generate())]})
+    assert Exception.message(error) =~ "on_receive step"
   end
 end

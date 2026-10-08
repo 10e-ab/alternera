@@ -35,7 +35,7 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
   end
 
   test "on the request, a variable an earlier step set" do
-    p = pipeline(%{on_request: [rewrite(%{"X-User" => "${var.user}"})]})
+    p = pipeline(%{on_receive: [rewrite(%{"X-User" => "${var.user}"})]})
     request = %{headers: %{}, pipeline_vars: %{"user" => "ann"}}
 
     %Runner.Result{status: :cont, message: request} = Runner.run_request(p, request)
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
   end
 
   test "on the response, from the exchange" do
-    p = pipeline(%{on_response: [rewrite(%{"X-Trace" => "t=${var.trace}"})]})
+    p = pipeline(%{on_send: [rewrite(%{"X-Trace" => "t=${var.trace}"})]})
     exchange = %{Runner.exchange(%{headers: %{}}) | vars: %{"trace" => "t-1"}}
 
     %Runner.Result{status: :cont, message: response} =

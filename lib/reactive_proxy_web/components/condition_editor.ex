@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   Body conditions are offered for the match only: a branch or catch is
   decided on the head (`Pipelines.SectionsCheck`). `response_status` is
-  offered outside On request only.
+  offered outside On receive only.
   """
   use Phoenix.Component
 
@@ -83,9 +83,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   def match_types, do: @match_types ++ @body_types
 
   @doc """
-  The types a branch or catch offers in `section` (`"on_request"`,
-  `"on_response"`, `"on_error"`): the match's head types and
-  `Matcher.node_condition_types/0`, `response_status` outside On request.
+  The types a branch or catch offers in `section` (`"on_receive"`,
+  `"on_send"`, `"on_error"`): the match's head types and
+  `Matcher.node_condition_types/0`, `response_status` outside On receive.
   """
   @spec node_types(String.t() | nil) :: [{String.t(), String.t()}]
   def node_types(section) do
@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     @match_types ++
       Enum.filter(@node_types, fn {_label, type} ->
-        type in known and not (type == "response_status" and section == "on_request")
+        type in known and not (type == "response_status" and section == "on_receive")
       end)
   end
 

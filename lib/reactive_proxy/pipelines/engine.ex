@@ -467,8 +467,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
     |> Map.merge(
       Runner.prepare(
         %{
-          on_request: pipeline.on_request,
-          on_response: pipeline.on_response,
+          on_receive: pipeline.on_receive,
+          on_send: pipeline.on_send,
           on_error: pipeline.on_error
         },
         %{

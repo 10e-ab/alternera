@@ -35,12 +35,12 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
         tenant_id: tenant.id,
         name: "From elsewhere",
         host_pattern: "api\\.example\\.com",
-        on_request: [@request_rewrite]
+        on_receive: [@request_rewrite]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     pipeline
-    |> Map.put(:on_request, [@unknown, @request_rewrite])
+    |> Map.put(:on_receive, [@unknown, @request_rewrite])
     |> Exporter.export_pipeline()
     |> Exporter.to_yaml()
   end
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
       end)
 
     assert [imported] = read_all(t)
-    assert imported.on_request == with_ids([@unknown, @request_rewrite])
+    assert imported.on_receive == with_ids([@unknown, @request_rewrite])
     assert log =~ "future_plugin"
   end
 
@@ -82,10 +82,10 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
     end)
 
     assert [imported] = read_all(t)
-    assert imported.on_request == with_ids([@unknown, @request_rewrite])
+    assert imported.on_receive == with_ids([@unknown, @request_rewrite])
   end
 
-  # The On request steps as stored: every step written without a step id
+  # The On receive steps as stored: every step written without a step id
   # gets its default.
   defp with_ids(steps), do: Step.assign_ids(steps)
 end

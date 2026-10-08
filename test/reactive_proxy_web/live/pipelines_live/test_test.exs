@@ -286,7 +286,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             host_pattern: "override.example.com",
             priority: 10,
             conditions: [],
-            steps: [configuration_step(%{"retry_policy" => "disabled", "timeout_ms" => 1000})]
+            on_receive: [
+              configuration_step(%{"retry_policy" => "disabled", "timeout_ms" => 1000})
+            ]
           },
           authorize?: false,
           tenant: tenant.id
@@ -312,7 +314,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
           priority: 5,
           continue: true,
           conditions: [],
-          steps: [configuration_step(settings)]
+          on_receive: [configuration_step(settings)]
         },
         authorize?: false,
         tenant: tenant.id
@@ -424,11 +426,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             conditions: [
               %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"}
             ],
-            steps: [
+            on_receive: [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{
-                  "direction" => "request",
                   "rewrites" => [
                     %{"type" => "headers", "add" => %{"X-Custom" => "test"}},
                     %{"type" => "rewrite", "new_path" => "/v2"}

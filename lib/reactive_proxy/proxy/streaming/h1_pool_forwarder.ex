@@ -970,7 +970,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # with no upstream contact. `body` is `:drain` (the request body is
   # still on the socket: drained first on keep-alive, 400 on refused
   # framing, as for a mock) or `{:read, raw}` (read already for the
-  # rules). An answer goes through every applied pipeline's On response
+  # rules). An answer goes through every applied pipeline's On send
   # (`MockResponseSteps`); a failure closed is 502 and goes through none.
   # Recorded with no upstream and `answered_by: "pipeline"` for an answer.
   defp serve_pipeline_answer(state, parsed, stop, body) do
@@ -1034,7 +1034,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A response step answered or failed with the head not yet sent to the
   # client: the answer replaces the upstream's response, which is kept as
-  # `original_response` for the recording. No On response runs on it (the
+  # `original_response` for the recording. No On send runs on it (the
   # steps are where it came from). The worker is dropped: the upstream body
   # is unread (head phase) or its framing no longer matters.
   defp answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop) do

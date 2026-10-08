@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   condition (`ReactiveProxyWeb.Components.ConditionEditor`); their keys are
   unique across the editor, so an event names a condition by its key alone.
 
-  A list of nodes is named by a list key: a section's name (`on_request`),
+  A list of nodes is named by a list key: a section's name (`on_receive`),
   a branch's key, `<choice key>/otherwise`, `<try key>/try` or a catch's
   key. `drop` and `insert` take one.
 
@@ -54,20 +54,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   # ── stored → editor ─────────────────────────────────────────────────────
 
   @doc """
-  The editor's sections from a pipeline (struct or map) with `on_request`,
-  `on_response` and `on_error`. `skipped` is called with a plugin id and
+  The editor's sections from a pipeline (struct or map) with `on_receive`,
+  `on_send` and `on_error`. `skipped` is called with a plugin id and
   its settings for the entries a lenient load skips (the note under a
   stored step), and `section` for the side a plugin's settings take.
   """
   @spec from_pipeline(map(), (String.t(), map(), String.t() -> [String.t()])) :: sections()
   def from_pipeline(pipeline, skipped \\ fn _plugin, _settings, _section -> [] end) do
     Map.new(section_names(), fn name ->
-      nodes =
-        case Sections.get(pipeline, String.to_existing_atom(name)) do
-          list when is_list(list) -> list
-          _ -> []
-        end
-
+      nodes = Sections.get(pipeline, String.to_existing_atom(name))
       {name, editor_nodes(nodes, name, skipped)}
     end)
   end
@@ -672,7 +667,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   @spec with_ids(map(), map()) :: map()
   def with_ids(stored, previous), do: Step.assign_section_ids(stored, previous || %{})
 
-  @doc "A path as a DOM id fragment: `on_request/2/branch:0/1` → `on_request-2-branch-0-1`."
+  @doc "A path as a DOM id fragment: `on_receive/2/branch:0/1` → `on_receive-2-branch-0-1`."
   @spec dom(String.t()) :: String.t()
   def dom(path), do: String.replace(path, ~r/[^A-Za-z0-9_]+/, "-")
 

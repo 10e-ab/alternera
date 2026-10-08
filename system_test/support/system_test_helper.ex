@@ -2650,7 +2650,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   @doc """
   Turns pipeline attributes written in the pre-pipelines shape into the
-  sections `on_request` and `on_response`.
+  sections `on_receive` and `on_send`.
 
   `request_transformations`, `response_transformations` and `metadata`
   (atom or string keys) are replaced by the steps they become, with the
@@ -2674,18 +2674,18 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
     if atom_keys == [] and string_keys == [] do
       attrs
     else
-      on_request =
+      on_receive =
         side_steps(legacy_value(attrs, :request_transformations) || []) ++
           configuration_steps(legacy_value(attrs, :metadata) || %{})
 
-      on_response = side_steps(legacy_value(attrs, :response_transformations) || [])
+      on_send = side_steps(legacy_value(attrs, :response_transformations) || [])
 
       key = fn name -> if atom_keys != [], do: name, else: Atom.to_string(name) end
 
       attrs
       |> Map.drop(@legacy_step_keys ++ Enum.map(@legacy_step_keys, &to_string/1))
-      |> Map.put(key.(:on_request), on_request)
-      |> Map.put(key.(:on_response), on_response)
+      |> Map.put(key.(:on_receive), on_receive)
+      |> Map.put(key.(:on_send), on_send)
     end
   end
 

@@ -49,7 +49,7 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
     )
 
     H.create_pipeline!(ctx, "closed", "/onerror-closed", %{
-      on_request: [H.fail("not_allowed", "blocked ${path}")]
+      on_receive: [H.fail("not_allowed", "blocked ${path}")]
     })
 
     {response, test_id} =
@@ -74,7 +74,7 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
     )
 
     H.create_pipeline!(ctx, "continue", "/onerror-continue", %{
-      on_request: [
+      on_receive: [
         Map.put(H.fail("soft", "ignored"), "on_error", "continue"),
         H.set_header("X-After", "ran")
       ]
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
 
   test "3. On error answers with the error", %{ctx: ctx} do
     H.create_pipeline!(ctx, "answers", "/onerror-answer", %{
-      on_request: [H.fail("not_found", "no route", %{"status" => 404})],
+      on_receive: [H.fail("not_found", "no route", %{"status" => 404})],
       on_error: [H.respond("${error.status}", "error: ${error.type}")]
     })
 
@@ -106,13 +106,13 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
     H.create_pipeline!(ctx, "a first", "/onerror-cascade", %{
       continue: true,
       priority: 1,
-      on_request: [H.set_header("X-First", "1")],
+      on_receive: [H.set_header("X-First", "1")],
       on_error: [H.respond(503, "handled by first")]
     })
 
     H.create_pipeline!(ctx, "b second", "/onerror-cascade", %{
       priority: 2,
-      on_request: [H.fail("broken", "second failed")]
+      on_receive: [H.fail("broken", "second failed")]
     })
 
     {response, _} =

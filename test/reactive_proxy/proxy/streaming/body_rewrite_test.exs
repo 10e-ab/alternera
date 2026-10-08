@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       Map.merge(
         %{id: Ecto.UUID.generate()},
         Runner.prepare(%{
-          on_request: [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
+          on_receive: [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
         })
       )
 
@@ -31,8 +31,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
         steps:
           for index <- 0..(step_count - 1)//1 do
             %{
-              path: "on_request/#{index}",
-              section: :on_request,
+              path: "on_receive/#{index}",
+              section: :on_receive,
               plugin: "transform",
               outcome: :applied,
               summary: %{}
@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
           Map.merge(
             %{id: "p"},
             Runner.prepare(%{
-              on_request: [%{"plugin" => "script", "settings" => %{"source" => source}}]
+              on_receive: [%{"plugin" => "script", "settings" => %{"source" => source}}]
             })
           )
         ]
@@ -221,7 +221,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
          [
            [
              %{
-               path: "on_request/0",
+               path: "on_receive/0",
                plugin: "transform",
                outcome: :applied,
                summary: %{n: 1},
@@ -245,7 +245,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
          [
            [
              %{
-               path: "on_request/0",
+               path: "on_receive/0",
                plugin: "transform",
                outcome: :failed,
                summary: %{},

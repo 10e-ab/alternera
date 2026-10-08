@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
            enabled: true,
            continue: false,
            conditions: conditions(method, path),
-           on_request: []
+           on_receive: []
          }}
 
       :error ->

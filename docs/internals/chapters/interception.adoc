@@ -291,7 +291,7 @@ its `:unavailable` marker while the assertion reads the body.
 A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
 `enabled` flag, a `continue` flag, a list of `conditions`, `labels`, a
 `description`, a `deadline_ms` (1..600,000, default 10,000) and three
-sections, `on_request`, `on_response` and `on_error` (jsonb array
+sections, `on_receive`, `on_send` and `on_error` (jsonb array
 columns of `pipelines`, default `[]`). `continue` decides whether a
 matched pipeline ends the scan or lets lower priority pipelines also
 apply. A section is a tree of nodes (`Pipelines.Node`): a plugin step
@@ -301,8 +301,8 @@ last two optional; no `on_error` is the default `fail`), a `choice`
 (`"branches" => [%{"when" => conditions, "steps" => nodes}]`, optional
 `"otherwise"`) or a `try` (`"steps"`, `"catches" => [%{"errors",
 "when", "steps", "then" => "continue" | "propagate"}]`). A node's path
-names it within the pipeline: `on_request/2/branch:0/1`,
-`on_response/0/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
+names it within the pipeline: `on_receive/2/branch:0/1`,
+`on_send/0/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
 `Node.child_path/3`). Settings carry no `direction`: the section is the
 phase, and the runner gives a directional plugin (`use
 ReactiveProxy.Plugin, directional: true`: Rewrite, Transform, Script,
@@ -332,8 +332,8 @@ try disables everything in it. A pipeline may answer the exchange itself
 [[pipeline-sections-migration]]
 Migration `20261007200000_pipeline_sections` adds the three section
 columns and `deadline_ms`, moves each stored step by its
-`settings.direction` (`"response"` to `on_response`, everything else to
-`on_request`, stored order kept), drops the direction and gives every
+`settings.direction` (`"response"` to `on_send`, everything else to
+`on_receive`, stored order kept), drops the direction and gives every
 moved step `"on_error": "continue"`, the behaviour every step had before
 error policies, so a release changes no existing pipeline's handling of a
 failing step. It moves `pipelines_versions.changes` the same way. Compiled
@@ -597,13 +597,13 @@ node at every depth of the changed sections. Each step must normalise
 (`Pipelines.Step.normalize/1`: string keys, `settings` defaulting to
 `%{}`, `on_error` kept only as `"continue"`, `timeout_ms` kept), carry no
 `direction`, name an installed plugin, and pass that plugin's `init/1`
-for its section's side; a Configuration step must sit in `on_request`.
+for its section's side; a Configuration step must sit in `on_receive`.
 A choice needs a branch and each branch a condition, a try a catch and
 each catch a `then` of `continue` or `propagate` with error types that
 are slugs; containers carry no policy, timeout or unknown key; branch and
 catch conditions must be node condition types without body conditions,
-and `response_status` is refused in `on_request`. An error names the
-section and the node, by id or path (`"on_response step rewrite-2: …"`),
+and `response_status` is refused in `on_receive`. An error names the
+section and the node, by id or path (`"on_send step rewrite-2: …"`),
 carries the plugin's message, and lands on the section's field; accepted
 sections are stored in normalised form. A step whose plugin is
 licence-gated is refused while the feature is off unless an identical
@@ -670,7 +670,7 @@ Every outcome carries the step's `id` when it has one, its `path`, its
 `section` and its `phase`; a step prepared before step ids existed
 (embedded by an older compile) has no `id` key and its outcomes none.
 Every log line about a step names it as `<path> "<step id>" (<plugin>)`,
-such as `on_request/0 "transform-1" (transform)`, and the telemetry
+such as `on_receive/0 "transform-1" (transform)`, and the telemetry
 event carries `step_id`, `path` and, for a failure, `error_type`.
 
 Every outcome of a step with `skipped` entries carries them as
@@ -680,7 +680,7 @@ applied; the pipeline editor shows them under a stored step that is
 unchanged.
 
 In each phase the runner walks the phase's section depth first:
-`on_request` in the request phases, `on_response` in the response
+`on_receive` in the request phases, `on_send` in the response
 phases. In a head phase every node of the section gets an outcome (a step
 that runs in the body phase is `:skipped` there), in a body phase only the
 steps that run in it. A disabled node is recorded as `:disabled` in the
@@ -1135,8 +1135,8 @@ their own flag). A HEAD request, a 1xx, a 204 and a 304 get no body.
   mock lookup or dial (`serve_pipeline_answer/4`): the request body still
   on the socket is drained as for a mock (refused framing is a 400), or
   taken as read when matching read it. An answer goes through every
-  applied pipeline's On response (`MockResponseSteps.apply/4`, which
-  skips the body steps when a head step stopped), and an On response
+  applied pipeline's On send (`MockResponseSteps.apply/4`, which
+  skips the body steps when a head step stopped), and an On send
   that answers or fails in turn replaces it; a failure closed goes
   through none. The answer is served like a mock and recorded with no
   upstream and no auto-mock capture. The holder codec does the same on
@@ -1180,7 +1180,7 @@ retries exhausted, a dial or TLS failure (502), the TLS connect gate
 (502). The holder codec does it for a failed dial or handshake before
 the stream is promoted (502) and for the bridge translator's full pool
 (503) (`on_error_stop/4`); its stop is marked `upstream_failure` so no
-On response runs on the answer.
+On send runs on the answer.
 
 [[body-transformations]]
 === Body transformations

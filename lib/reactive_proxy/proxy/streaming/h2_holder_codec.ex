@@ -2522,7 +2522,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # A response step (head phase) or a response body step answered or failed
   # before the head went to the client: the answer goes out in place of the
   # upstream's response, which the recording keeps as `original_response`;
-  # the upstream side is cancelled when it is still sending. No On response
+  # the upstream side is cancelled when it is still sending. No On send
   # runs on the answer (the steps are where it came from).
   defp answer_response_stream(state, sid, upstream_decoded, stop, upstream_open?) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
@@ -2577,11 +2577,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
         release_stream(state, sid)
-
-      {:error, reason} ->
-        Logger.error("[H2HolderCodec] pipeline answer HPACK encode failed: #{inspect(reason)}")
-        state = send_inbound_rst(state, sid, @h2_internal_error)
-        release_stream(state, sid, termination: {:pipeline_answer_failed, reason})
     end
   end
 
@@ -3794,7 +3789,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # `{pipeline_meta, status, headers, body_to_send, body_to_record}` for a
   # mock (`stop` nil) or a pipeline's stop (`Streaming.LocalAnswer`): an
-  # answer goes through every applied pipeline's On response, which may
+  # answer goes through every applied pipeline's On send, which may
   # answer or fail in turn; a failure closed through none. A stop is put on
   # the meta for the recorder.
   defp mock_response_steps(state, pipeline_meta, request_headers, {status, headers, body}, stop) do
@@ -7486,6 +7481,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The inbound request body never completed — the client went silent
+  # (`:inbound_body_timeout`) or dripped under the tenant's rate floor
+  # (`:inbound_body_too_slow`, see `BodyRateFloor`). Its fault, on this hop, so
+  # it gets the same 408 the H1 door sends: RFC 9113 §8.1 lets a server answer
+  # before the request is complete when the response does not depend on the
+  # unsent part, then ask the client to stop with RST_STREAM(NO_ERROR) — which
+  # the client MUST NOT treat as discarding the response. A bare RST with an
+  # error code (the generic clause below) would reach the client as a nameless
+  # stream error and land in the recording as a status-less failure; this way
+  # both see a 408, and the reason in the log says which kind.
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason})
+       when reason in [:inbound_body_timeout, :inbound_body_too_slow] do
+    refuse_slow_request_body(state, sid, reason)
+  end
+
+  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
+    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
+    # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
+    # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
+    # rather than blanket INTERNAL_ERROR which tells the client it failed
+    # permanently. See `h2_internal_error_for/1`.
+    state = count_refusal_if_refused(state, reason)
+    state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
+    release_stream(state, sid, termination: reason)
+  end
+
   defp refuse_bridge_capacity(state, sid, body) do
     synthesized = [
       {":status", "503"},
@@ -7524,32 +7545,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       termination: {:proxy_refused, :refused_capacity},
       termination_phase: :awaiting_response_head
     )
-  end
-
-  # The inbound request body never completed — the client went silent
-  # (`:inbound_body_timeout`) or dripped under the tenant's rate floor
-  # (`:inbound_body_too_slow`, see `BodyRateFloor`). Its fault, on this hop, so
-  # it gets the same 408 the H1 door sends: RFC 9113 §8.1 lets a server answer
-  # before the request is complete when the response does not depend on the
-  # unsent part, then ask the client to stop with RST_STREAM(NO_ERROR) — which
-  # the client MUST NOT treat as discarding the response. A bare RST with an
-  # error code (the generic clause below) would reach the client as a nameless
-  # stream error and land in the recording as a status-less failure; this way
-  # both see a 408, and the reason in the log says which kind.
-  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason})
-       when reason in [:inbound_body_timeout, :inbound_body_too_slow] do
-    refuse_slow_request_body(state, sid, reason)
-  end
-
-  defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
-    Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
-    # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
-    # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
-    # rather than blanket INTERNAL_ERROR which tells the client it failed
-    # permanently. See `h2_internal_error_for/1`.
-    state = count_refusal_if_refused(state, reason)
-    state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
-    release_stream(state, sid, termination: reason)
   end
 
   ## ── inbound request-body floor (streams the codec reads itself) ────────
@@ -7715,13 +7710,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
     release_stream(state, sid, termination: reason, termination_phase: :request_body)
-  end
-
-  defp update_stream_entry(state, sid, fun) do
-    case Map.fetch(state.streams, sid) do
-      {:ok, entry} -> %{state | streams: Map.put(state.streams, sid, fun.(entry))}
-      :error -> state
-    end
   end
 
   ## ── send-side flow control + DATA framing ────────────────────────────

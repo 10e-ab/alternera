@@ -68,7 +68,7 @@ defmodule ReactiveProxy.Pipelines.PreviewMaskingTest do
       tenant_id: tenant.id,
       host_pattern: "api.example.com",
       conditions: [],
-      on_request: PipelineFactory.sections_from(steps).on_request
+      on_receive: PipelineFactory.sections_from(steps).on_receive
     }
 
     result =

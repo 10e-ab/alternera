@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Pipelines.Node do
   @moduledoc """
   The nodes of a pipeline's step tree.
 
-  A section (`on_request`, `on_response`, `on_error`) is a list of nodes.
+  A section (`on_receive`, `on_send`, `on_error`) is a list of nodes.
   A node is a plugin step (`Pipelines.Step`) or a container:
 
     * `choice` — `"branches"`, each `%{"when" => [condition], "steps" =>
@@ -24,8 +24,8 @@ defmodule ReactiveProxy.Pipelines.Node do
   A node's path names where it sits: the section, then its position in
   each list down to it, with the list named where a container has more
   than one: `branch:<i>` and `otherwise` in a choice, `try` (the body) and
-  `catch:<i>` in a try. `"on_request/2/branch:0/1"` is the second node of
-  the first branch of the choice at position 2 of On request.
+  `catch:<i>` in a try. `"on_receive/2/branch:0/1"` is the second node of
+  the first branch of the choice at position 2 of On receive.
   """
 
   @type t :: map()
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Pipelines.Node do
     end
   end
 
-  @doc "A path from its section and segments: `path(\"on_request\", [2, \"branch:0\", 1])`."
+  @doc "A path from its section and segments: `path(\"on_receive\", [2, \"branch:0\", 1])`."
   @spec path(String.t() | atom(), [String.t() | non_neg_integer()]) :: path()
   def path(section, segments), do: Enum.map_join([section | segments], "/", &to_string/1)
 

@@ -95,9 +95,9 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.request.before.headers, "X-Env")
     assert result.request.after.headers["X-Env"] == "staging"
 
-    # The response Rewrite step sits in On response, so the request phase
+    # The response Rewrite step sits in On send, so the request phase
     # does not list it.
-    assert [%{path: "on_request/0", plugin: "rewrite", outcome: :applied}] =
+    assert [%{path: "on_receive/0", plugin: "rewrite", outcome: :applied}] =
              result.request_outcomes
   end
 

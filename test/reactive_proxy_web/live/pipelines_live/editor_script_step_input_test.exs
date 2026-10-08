@@ -56,9 +56,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
           name: "Script Input #{System.unique_integer([:positive])}",
           host_pattern: "script.example.com",
           priority: 50,
-          source_exchange_id: exchange.id,
-          steps: steps
-        },
+          source_exchange_id: exchange.id
+        }
+        |> Map.merge(ReactiveProxy.PipelineFactory.sections_from(steps)),
         authorize?: false,
         tenant: tenant.id
       )
@@ -81,17 +81,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
 
   defp add_script(conn, pipeline) do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-
-    view
-    |> element("#pipeline-add-step-picker")
-    |> render_change(%{"step_plugin" => "script"})
-
+    add_script_to(view, "on_receive")
     view
   end
 
-  defp source(view, index) do
+  defp add_script_to(view, list) do
     view
-    |> element("#pipeline-step-#{index}-source")
+    |> element("#pipeline-add-step-#{list}")
+    |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => "script"}})
+  end
+
+  defp source(view, index, section \\ "on_receive") do
+    view
+    |> element("#pipeline-step-#{section}-#{index}-source")
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.text()
@@ -121,27 +123,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
         map_step("response", [%{"to" => "other", "from" => "ok"}])
       ])
 
+    # On receive holds the two request steps; the response one is in On
+    # response, after the new step's section.
     view = add_script(ctx.conn, pipeline)
-    assert source(view, 3) == @renamed
+    assert source(view, 2) == @renamed
     # Key names only: no value of the body is in the script.
-    refute source(view, 3) =~ "\"x\""
+    refute source(view, 2) =~ "\"x\""
   end
 
   test "Generate builds from the step input at the step's position", ctx do
     pipeline = pipeline(ctx.tenant, ctx.exchange, [map_step("request", @rename)])
     view = add_script(ctx.conn, pipeline)
 
-    name = "pipeline-step-1-source"
+    name = "pipeline-step-on_receive-1-source"
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => "return 1\n"})
 
-    view |> element("#pipeline-step-1-generate") |> render_click()
+    view |> element("#pipeline-step-on_receive-1-generate") |> render_click()
     assert source(view, 1) == @renamed
 
-    # On the response side, which no earlier step changes: the recorded body.
-    name = "pipeline-step-1-direction"
-    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "response"})
+    # A step in On send, which no earlier step changes: the recorded body.
+    add_script_to(view, "on_send")
 
-    assert source(view, 1) ==
+    assert source(view, 0, "on_send") ==
              "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
                "\nreturn json.encode(output), res.content_type\n"
   end
@@ -192,9 +195,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
 
     assert source(view, 0) == starter
 
-    name = "pipeline-step-0-source"
+    name = "pipeline-step-on_receive-0-source"
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => "return 1\n"})
-    view |> element("#pipeline-step-0-generate") |> render_click()
+    view |> element("#pipeline-step-on_receive-0-generate") |> render_click()
     assert source(view, 0) == starter
   end
 end

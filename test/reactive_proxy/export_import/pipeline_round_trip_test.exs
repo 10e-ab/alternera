@@ -41,8 +41,8 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
           priority: 25,
           continue: true,
           conditions: @conditions,
-          on_request: [@configuration, @request_rewrite],
-          on_response: [@response_rewrite]
+          on_receive: [@configuration, @request_rewrite],
+          on_send: [@response_rewrite]
         },
         attrs
       )
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
   defp read_all(tenant), do: Ash.read!(Pipeline, authorize?: false, tenant: tenant.id)
 
-  defp sections(pipeline), do: Map.take(pipeline, [:on_request, :on_response, :on_error])
+  defp sections(pipeline), do: Map.take(pipeline, [:on_receive, :on_send, :on_error])
 
   defp ids(nodes), do: Enum.map(nodes, & &1["id"])
 
@@ -62,8 +62,8 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     %{
       pipeline
-      | on_request: strip.(pipeline.on_request),
-        on_response: strip.(pipeline.on_response),
+      | on_receive: strip.(pipeline.on_receive),
+        on_send: strip.(pipeline.on_send),
         on_error: strip.(pipeline.on_error)
     }
   end
@@ -85,33 +85,33 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     assert sections(imported) == sections(original)
     assert imported.deadline_ms == original.deadline_ms
 
-    assert Enum.map(imported.on_request, & &1["plugin"]) == ["configuration", "rewrite"]
-    assert Enum.map(imported.on_response, & &1["plugin"]) == ["rewrite"]
+    assert Enum.map(imported.on_receive, & &1["plugin"]) == ["configuration", "rewrite"]
+    assert Enum.map(imported.on_send, & &1["plugin"]) == ["rewrite"]
   end
 
   test "an export carries the step ids and import keeps them", %{source: s, target: t} do
     original =
       create_pipeline(s, %{
-        on_request: [Map.put(@configuration, "id", "timeouts"), @request_rewrite],
-        on_response: [@response_rewrite]
+        on_receive: [Map.put(@configuration, "id", "timeouts"), @request_rewrite],
+        on_send: [@response_rewrite]
       })
 
-    assert ids(original.on_request) == ["timeouts", "rewrite-1"]
-    assert ids(original.on_response) == ["rewrite-2"]
+    assert ids(original.on_receive) == ["timeouts", "rewrite-1"]
+    assert ids(original.on_send) == ["rewrite-2"]
     assert yaml(original) =~ "timeouts"
 
     assert {:ok, %{pipelines: %{created: 1}}} =
              Importer.apply_import(yaml(original), t.id, :create_only)
 
     assert [imported] = read_all(t)
-    assert ids(imported.on_request) == ["timeouts", "rewrite-1"]
-    assert ids(imported.on_response) == ["rewrite-2"]
+    assert ids(imported.on_receive) == ["timeouts", "rewrite-1"]
+    assert ids(imported.on_send) == ["rewrite-2"]
   end
 
   test "an export carries step descriptions and import keeps them; a changed one is an update",
        %{source: s, target: t} do
     described = Map.put(@request_rewrite, "description", "Marks proxied\ntraffic")
-    original = create_pipeline(s, %{on_request: [@configuration, described], on_response: []})
+    original = create_pipeline(s, %{on_receive: [@configuration, described], on_send: []})
 
     assert {:ok, %{pipelines: %{created: 1}}} =
              Importer.apply_import(yaml(original), t.id, :create_only)
@@ -119,7 +119,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     assert [imported] = read_all(t)
 
     assert [%{"id" => "configuration-1"}, %{"id" => "rewrite-1", "description" => text}] =
-             imported.on_request
+             imported.on_receive
 
     assert text == "Marks proxied\ntraffic"
 
@@ -128,7 +128,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     changed = %{
       original
-      | on_request: List.update_at(original.on_request, 1, &Map.put(&1, "description", "Other"))
+      | on_receive: List.update_at(original.on_receive, 1, &Map.put(&1, "description", "Other"))
     }
 
     assert {:ok, preview} = Importer.validate(yaml(changed), s.id, mode: :update_existing)
@@ -148,17 +148,17 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert [imported] = read_all(t)
 
-    # Numbered across the pipeline, On request before On response.
-    assert ids(imported.on_request) == ["configuration-1", "rewrite-1"]
-    assert ids(imported.on_response) == ["rewrite-2"]
+    # Numbered across the pipeline, On receive before On send.
+    assert ids(imported.on_receive) == ["configuration-1", "rewrite-1"]
+    assert ids(imported.on_send) == ["rewrite-2"]
   end
 
   test "an export without ids over the same pipeline is no change, and keeps the stored ids",
        %{source: s} do
     original =
       create_pipeline(s, %{
-        on_request: [@configuration, Map.put(@request_rewrite, "id", "via")],
-        on_response: [@response_rewrite]
+        on_receive: [@configuration, Map.put(@request_rewrite, "id", "via")],
+        on_send: [@response_rewrite]
       })
 
     document = yaml(without_ids(original))
@@ -168,15 +168,15 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     {:ok, _} =
       original
-      |> Ash.Changeset.for_update(:update, %{on_request: Enum.reverse(original.on_request)})
+      |> Ash.Changeset.for_update(:update, %{on_receive: Enum.reverse(original.on_receive)})
       |> Ash.update(authorize?: false, tenant: s.id)
 
     assert {:ok, %{pipelines: %{updated: 1}}} =
              Importer.apply_import(document, s.id, :update_existing)
 
     assert [updated] = read_all(s)
-    assert ids(updated.on_request) == ["configuration-1", "via"]
-    assert ids(updated.on_response) == ["rewrite-1"]
+    assert ids(updated.on_receive) == ["configuration-1", "via"]
+    assert ids(updated.on_send) == ["rewrite-1"]
   end
 
   test "import updates the pipeline with the same id, even after a rename", %{source: s} do
@@ -187,8 +187,8 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
       original
       |> Ash.Changeset.for_update(:update, %{
         name: "Renamed",
-        on_request: [@request_rewrite],
-        on_response: [@response_rewrite]
+        on_receive: [@request_rewrite],
+        on_send: [@response_rewrite]
       })
       |> Ash.update(authorize?: false, tenant: s.id)
 
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     target: t
   } do
     original = create_pipeline(s, %{})
-    existing = create_pipeline(t, %{on_request: [], on_response: []})
+    existing = create_pipeline(t, %{on_receive: [], on_send: []})
     refute existing.id == original.id
 
     assert {:ok, %{pipelines: %{updated: 1, created: 0}}} =
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert [imported] = read_all(t)
 
-    assert imported.on_request == [Map.put(@request_rewrite, "id", "rewrite-1")]
-    assert imported.on_response == [Map.put(@response_rewrite, "id", "rewrite-2")]
+    assert imported.on_receive == [Map.put(@request_rewrite, "id", "rewrite-1")]
+    assert imported.on_send == [Map.put(@response_rewrite, "id", "rewrite-2")]
   end
 end

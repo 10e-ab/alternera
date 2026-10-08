@@ -72,8 +72,8 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   @doc """
   Creates a pipeline named `"<prefix> <name>"` for `localhost`, matching
-  paths that start with `path_prefix`, with `sections` (`on_request`,
-  `on_response`, `on_error`, `deadline_ms`, `continue`, `priority`).
+  paths that start with `path_prefix`, with `sections` (`on_receive`,
+  `on_send`, `on_error`, `deadline_ms`, `continue`, `priority`).
   Returns its id.
   """
   def create_pipeline!(ctx, name, path_prefix, sections) do

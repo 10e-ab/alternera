@@ -669,8 +669,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     enabled: true,
     continue: false,
     conditions: [],
-    on_request: [],
-    on_response: [],
+    on_receive: [],
+    on_send: [],
     on_error: [],
     deadline_ms: 10_000,
     labels: %{}
@@ -835,8 +835,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"continue", :continue},
       {"description", :description},
       {"conditions", :conditions},
-      {"on_request", :on_request},
-      {"on_response", :on_response},
+      {"on_receive", :on_receive},
+      {"on_send", :on_send},
       {"on_error", :on_error},
       {"deadline_ms", :deadline_ms},
       {"labels", :labels}
@@ -1555,8 +1555,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       enabled: data["enabled"],
       continue: data["continue"],
       conditions: data["conditions"],
-      on_request: import_section(data, "on_request"),
-      on_response: import_section(data, "on_response"),
+      on_receive: import_section(data, "on_receive"),
+      on_send: import_section(data, "on_send"),
       on_error: import_section(data, "on_error"),
       deadline_ms: data["deadline_ms"],
       labels: data["labels"]

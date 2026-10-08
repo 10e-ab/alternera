@@ -89,8 +89,8 @@ defmodule ReactiveProxy.Plugin do
   `load/1` that raises, throws or exits makes its step unavailable: logged,
   never run, and the pipeline's other steps still run and compile.
 
-  The context of every phase carries `:section` (`:on_request`,
-  `:on_response` or `:on_error`), `:path` (the step's place in the tree),
+  The context of every phase carries `:section` (`:on_receive`,
+  `:on_send` or `:on_error`), `:path` (the step's place in the tree),
   `:time_left_ms` (the step's timeout or the pipeline's budget left,
   whichever is less), `:call_depth`, and `:error` (the error a catch or On
   error handles, else nil).
@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Plugin do
           required(:step) => String.t(),
           required(:phase) => phase(),
           optional(:path) => String.t(),
-          optional(:section) => :on_request | :on_response | :on_error,
+          optional(:section) => :on_receive | :on_send | :on_error,
           optional(:time_left_ms) => pos_integer(),
           optional(:call_depth) => non_neg_integer(),
           optional(:error) => ReactiveProxy.Pipelines.Runner.Error.t() | nil,

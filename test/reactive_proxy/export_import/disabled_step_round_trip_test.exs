@@ -25,7 +25,7 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
         tenant_id: source.id,
         name: "Half off",
         host_pattern: "api\\.example\\.com",
-        on_request: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
+        on_receive: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
       })
       |> Ash.create!(authorize?: false, tenant: source.id)
 
@@ -36,15 +36,15 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
              Importer.apply_import(document, target.id, :create_only)
 
     assert [imported] = Ash.read!(Pipeline, authorize?: false, tenant: target.id)
-    assert imported.on_request == pipeline.on_request
-    assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.on_request
+    assert imported.on_receive == pipeline.on_receive
+    assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.on_receive
     refute Map.has_key?(second, "enabled")
 
     # An update by import keeps it disabled too.
     assert {:ok, %{pipelines: %{updated: 1}}} =
              Importer.apply_import(document, target.id, :overwrite_all)
 
-    assert [%{on_request: [%{"enabled" => false} | _]}] =
+    assert [%{on_receive: [%{"enabled" => false} | _]}] =
              Ash.read!(Pipeline, authorize?: false, tenant: target.id)
   end
 end

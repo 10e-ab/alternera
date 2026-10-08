@@ -67,7 +67,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "all the query parameters into a body field, as an object" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{
           "source" => %{"in" => "query"},
           "target" => %{"in" => "request_body", "path" => "params"}
@@ -82,7 +82,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a header into a body field: the body phase, no actions copies" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{
           "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
           "target" => %{"in" => "request_body", "path" => "user.id"}
@@ -100,14 +100,14 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
     assert body == ~s({"a":1,"user":{"id":"42"}})
     assert outcome.outcome == :applied
-    assert outcome.path == "on_request/0"
+    assert outcome.path == "on_receive/0"
     assert outcome.summary.source == "request header X-User-Id"
     assert outcome.summary.target == "request body at user.id"
   end
 
   test "a header into a variable, in the head phase, through actions" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{
           "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
           "target" => %{"in" => "vars", "name" => "user"},
@@ -124,7 +124,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a JSON value goes through the actions as JSON and comes back as JSON" do
     p =
-      pipeline(:on_response, [
+      pipeline(:on_send, [
         %{
           "source" => %{"in" => "response_body", "path" => "user"},
           "target" => %{"in" => "vars", "name" => "user"},
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a source that is not there skips the step and says so" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{
           "source" => %{"in" => "request_headers", "name" => "X-Missing"},
           "target" => %{"in" => "vars", "name" => "m"}
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "a step without source or target changes its body as it always has" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{"actions" => [%{"action" => "append", "value" => "!"}]}
       ])
 
@@ -175,7 +175,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
   test "writing a body by path into a body that is not JSON fails the step, and the pipeline" do
     p =
-      pipeline(:on_request, [
+      pipeline(:on_receive, [
         %{
           "source" => %{"in" => "query", "name" => "page"},
           "target" => %{"in" => "request_body", "path" => "page"}

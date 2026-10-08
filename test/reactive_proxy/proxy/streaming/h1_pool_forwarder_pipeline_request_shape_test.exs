@@ -108,7 +108,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest 
     # pipeline is prepared.
     # Both under `continue`, as the migration stores older steps.
     Repo.query!(
-      "UPDATE pipelines SET on_request = $1 WHERE id = $2",
+      "UPDATE pipelines SET on_receive = $1 WHERE id = $2",
       [
         [
           %{

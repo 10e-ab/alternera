@@ -207,9 +207,9 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
       page = page!("reference-plugins")
 
       for plugin <- ReactiveProxy.Plugins.shipped(),
-          fields = plugin.settings_schema(),
+          meta = plugin.__plugin__(),
+          fields = ReactiveProxyWeb.UserDocs.Generated.Plugins.documented_fields(plugin, meta),
           fields != [] do
-        meta = plugin.__plugin__()
         heading = "#{meta.name} settings"
 
         # Under the plugin's h2, so a gated plugin's settings are gated too.

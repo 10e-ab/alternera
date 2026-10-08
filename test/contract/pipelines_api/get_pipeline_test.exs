@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
           enabled: true,
           continue: true,
           conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-          on_response: [@step],
+          on_send: [@step],
           labels: %{"team" => "payments"}
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -83,8 +83,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       assert attributes["enabled"] == true
       assert attributes["continue"] == true
       assert [%{"type" => "path", "pattern" => "/api"}] = attributes["conditions"]
-      assert attributes["on_request"] == []
-      assert attributes["on_response"] == [Map.put(@step, "id", "rewrite-1")]
+      assert attributes["on_receive"] == []
+      assert attributes["on_send"] == [Map.put(@step, "id", "rewrite-1")]
       assert attributes["on_error"] == []
       assert attributes["deadline_ms"] == 10_000
       refute Map.has_key?(attributes, "steps")

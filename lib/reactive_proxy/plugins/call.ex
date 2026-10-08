@@ -5,8 +5,8 @@ defmodule ReactiveProxy.Plugins.Call do
       %{"pipeline_id" => "0192…"}
 
   The runner runs the call itself (`Pipelines.Runner`): the called
-  pipeline's section for the current phase — On request from the request
-  phases, On response from the response phases, also when the call sits
+  pipeline's section for the current phase — On receive from the request
+  phases, On send from the response phases, also when the call sits
   in a catch or On error — on the current message and exchange, so what it
   writes (the message, variables) is there for the steps after the call.
   The called pipeline's host pattern, conditions, priority, On error and
@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Plugins.Call do
     id: "call",
     name: "Call pipeline",
     description:
-      "Runs another pipeline's On request or On response section (the one for the current phase) on the current exchange; its failures are this step's.",
+      "Runs another pipeline's On receive or On send section (the one for the current phase) on the current exchange; its failures are this step's.",
     feature: nil
 
   @impl true

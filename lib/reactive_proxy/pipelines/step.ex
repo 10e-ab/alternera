@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Pipelines.Step do
   @moduledoc """
   One step of a pipeline, as stored in one of the pipeline's sections
-  (`on_request`, `on_response`, `on_error`, `Pipelines.Sections`), at any
+  (`on_receive`, `on_send`, `on_error`, `Pipelines.Sections`), at any
   depth of the step tree (`Pipelines.Node`):
 
       %{

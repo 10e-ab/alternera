@@ -333,11 +333,11 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.host_pattern == "api\\.example\\.com"
       assert imported.priority == 25
       assert imported.conditions == conditions
-      assert imported.on_request == original.on_request
-      assert imported.on_response == original.on_response
+      assert imported.on_receive == original.on_receive
+      assert imported.on_send == original.on_send
       assert imported.on_error == original.on_error
       assert imported.deadline_ms == original.deadline_ms
-      assert [%{"plugin" => "rewrite"}] = imported.on_request
+      assert [%{"plugin" => "rewrite"}] = imported.on_receive
       assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end

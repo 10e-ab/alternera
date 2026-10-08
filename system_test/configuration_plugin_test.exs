@@ -120,7 +120,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-timeout"}
           ],
-          on_request: [configuration_step(%{"timeout_ms" => 1_000})]
+          on_receive: [configuration_step(%{"timeout_ms" => 1_000})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
@@ -185,7 +185,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-retry"}
           ],
-          on_request: [configuration_step(%{"retry_policy" => "disabled"})]
+          on_receive: [configuration_step(%{"retry_policy" => "disabled"})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-protocol"}
           ],
-          on_request: [configuration_step(%{"protocol_preference" => "http2"})]
+          on_receive: [configuration_step(%{"protocol_preference" => "http2"})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)

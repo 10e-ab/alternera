@@ -10,7 +10,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
   @moduledoc """
   Calling a pipeline through the live proxy (quickstart §6):
 
-    1. A Call pipeline step runs "tax"'s On request: the upstream sees its
+    1. A Call pipeline step runs "tax"'s On receive: the upstream sees its
        header.
     2. A Script's `pipeline.call("tax")` reads what the call left into a
        variable, sent on as a header.
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
   # "tax" never matches traffic on its own: its path prefix is never sent.
   defp tax!(ctx) do
     H.create_pipeline!(ctx, "tax #{System.unique_integer([:positive])}", "/never-sent", %{
-      on_request: [H.set_header("X-Tax", "1")]
+      on_receive: [H.set_header("X-Tax", "1")]
     })
   end
 
@@ -59,7 +59,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
 
   test "1. a Call pipeline step", %{ctx: ctx} do
     tax = tax!(ctx)
-    H.create_pipeline!(ctx, "caller step", "/call-step", %{on_request: [call(tax)]})
+    H.create_pipeline!(ctx, "caller step", "/call-step", %{on_receive: [call(tax)]})
     echo("/call-step", "x-tax")
 
     {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/call-step"))
@@ -78,7 +78,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
       }
     }
 
-    H.create_pipeline!(ctx, "caller script", "/call-script", %{on_request: [script]})
+    H.create_pipeline!(ctx, "caller script", "/call-script", %{on_receive: [script]})
     echo("/call-script", "x-script")
 
     {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/call-script"))
@@ -92,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
         on_error: [H.respond(508, "${error.type}")]
       })
 
-    update!(ctx, id, %{on_request: [call(id)]})
+    update!(ctx, id, %{on_receive: [call(id)]})
 
     {response, _} =
       SystemTestHelper.make_proxy_request(to: "http://localhost:#{H.unused_port()}/call-loop")
@@ -103,7 +103,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
 
   test "4. a called pipeline is not deleted", %{ctx: ctx} do
     tax = tax!(ctx)
-    H.create_pipeline!(ctx, "guard caller", "/call-guard", %{on_request: [call(tax)]})
+    H.create_pipeline!(ctx, "guard caller", "/call-guard", %{on_receive: [call(tax)]})
 
     url = "#{H.api_base()}/tenants/#{ctx.tenant.id}/pipelines/#{tax}"
 

@@ -17,9 +17,9 @@ defmodule ReactiveProxy.Pipelines.TryCatchTest do
   defp pipeline(sections),
     do: Map.merge(%{id: "p", name: "p", tenant_id: "t"}, Runner.prepare(sections))
 
-  defp run(on_request, request \\ @request) do
+  defp run(on_receive, request \\ @request) do
     {result, _log} =
-      with_log(fn -> Runner.run_request(pipeline(%{on_request: on_request}), request) end)
+      with_log(fn -> Runner.run_request(pipeline(%{on_receive: on_receive}), request) end)
 
     result
   end
@@ -216,7 +216,7 @@ defmodule ReactiveProxy.Pipelines.TryCatchTest do
     # walk reaches it, after the body steps before it).
     p =
       pipeline(%{
-        on_request: [
+        on_receive: [
           try_node([append, fail("bad_body")], [catch_node([respond(400)], "continue")])
         ]
       })

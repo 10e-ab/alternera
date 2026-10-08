@@ -457,8 +457,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "priority" => pipeline["priority"] || 100,
         "enabled" => pipeline["enabled"] != false,
         "continue" => pipeline["continue"] == true,
-        "on_request" => pipeline["on_request"] || [],
-        "on_response" => pipeline["on_response"] || [],
+        "on_receive" => pipeline["on_receive"] || [],
+        "on_send" => pipeline["on_send"] || [],
         "on_error" => pipeline["on_error"] || [],
         "deadline_ms" => pipeline["deadline_ms"]
       }
@@ -507,7 +507,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     doc = ~S'''
     @doc """
     Evaluates a request against compiled pipelines, running each matched
-    pipeline's On request section (`Pipelines.Runner.cascade_step/2`) before
+    pipeline's On receive section (`Pipelines.Runner.cascade_step/2`) before
     later pipelines are matched, like the interpreted cascade does. A
     pipeline whose steps answered or failed ends the cascade.
 

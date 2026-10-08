@@ -164,7 +164,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
 
     for {content, control} <- [
           {"details", "#pipeline-editor-collapse-details"},
-          {"pipeline", "#pipeline-add-step-picker"},
           {"pipeline", "#pipeline-editor-collapse-pipeline"},
           {"preview", "#pipeline-editor-collapse-preview"}
         ] do
@@ -186,8 +185,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
           host_pattern: "columns.example.test",
           priority: 100,
           enabled: true,
-          conditions: [],
-          steps: []
+          conditions: []
         },
         authorize?: false,
         tenant: ctx.tenant.id

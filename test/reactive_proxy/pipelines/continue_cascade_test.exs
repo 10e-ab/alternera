@@ -520,8 +520,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         assert [
                  %{
                    id: "rewrite-1",
-                   path: "on_request/0",
-                   section: :on_request,
+                   path: "on_receive/0",
+                   section: :on_receive,
                    phase: :request,
                    plugin: "rewrite",
                    outcome: :applied,

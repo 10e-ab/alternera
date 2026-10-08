@@ -154,7 +154,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
       refute Map.has_key?(result, "steps")
 
-      assert result["on_request"] == [
+      assert result["on_receive"] == [
                %{
                  "id" => "rewrite-1",
                  "plugin" => "rewrite",
@@ -162,7 +162,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
                }
              ]
 
-      assert result["on_response"] == []
+      assert result["on_send"] == []
       assert result["on_error"] == []
       assert result["deadline_ms"] == 10_000
     end

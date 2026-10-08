@@ -343,12 +343,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       {test_sock, server_sock} = loopback_pair()
       :ok = :gen_tcp.controlling_process(server_sock, self())
 
-      # `opts[:steps]`: On response steps before the body Transform.
+      # `opts[:steps]`: On send steps before the body Transform.
       pipeline =
         Map.merge(
           %{id: Ecto.UUID.generate()},
           Runner.prepare(%{
-            on_response:
+            on_send:
               Keyword.get(opts, :steps, []) ++
                 [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
           })
@@ -575,7 +575,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
         Map.merge(
           %{id: Ecto.UUID.generate()},
           Runner.prepare(%{
-            on_response: [
+            on_send: [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{"rewrites" => [%{"type" => "headers", "remove" => ["link"]}]}
@@ -636,7 +636,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
         Map.merge(
           %{id: Ecto.UUID.generate()},
           Runner.prepare(%{
-            on_response: [
+            on_send: [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{

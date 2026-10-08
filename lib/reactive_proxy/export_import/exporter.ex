@@ -111,8 +111,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "enabled" => rule.enabled,
       "continue" => rule.continue,
       "conditions" => rule.conditions || [],
-      "on_request" => with_call_names(Map.get(rule, :on_request) || [], names),
-      "on_response" => with_call_names(Map.get(rule, :on_response) || [], names),
+      "on_receive" => with_call_names(Map.get(rule, :on_receive) || [], names),
+      "on_send" => with_call_names(Map.get(rule, :on_send) || [], names),
       "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "labels" => export_map(rule.labels)

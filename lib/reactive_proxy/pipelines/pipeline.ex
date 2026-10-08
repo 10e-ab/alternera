@@ -7,8 +7,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   `continue` is set, in which case later pipelines are matched against the
   request as the earlier ones left it.
 
-  Its steps sit in three sections (`Pipelines.Sections`): On request,
-  On response and On error, each a tree of nodes (`Pipelines.Node`): plugin
+  Its steps sit in three sections (`Pipelines.Sections`): On receive,
+  On send and On error, each a tree of nodes (`Pipelines.Node`): plugin
   steps and the containers `choice` and `try`. Each step has a step id,
   names a plugin by its plugin id (`ReactiveProxy.Plugins`), carries that
   plugin's settings and may carry a description, an error policy and a
@@ -100,8 +100,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :enabled,
         :continue,
         :conditions,
-        :on_request,
-        :on_response,
+        :on_receive,
+        :on_send,
         :on_error,
         :deadline_ms,
         :labels,
@@ -214,8 +214,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :enabled,
         :continue,
         :conditions,
-        :on_request,
-        :on_response,
+        :on_receive,
+        :on_send,
         :on_error,
         :deadline_ms,
         :labels,
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     # The three sections (`Pipelines.Sections`), each a tree of nodes: plugin
     # steps (`Pipelines.Step`) and `choice` / `try` containers
     # (`Pipelines.Node`). The section is the steps' phase.
-    attribute :on_request, {:array, :map} do
+    attribute :on_receive, {:array, :map} do
       allow_nil? false
       default []
       public? true
@@ -378,12 +378,12 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       description ~s|Nodes run on the request (head, then body), before the upstream. A node is a step {"plugin": plugin id, "settings": that plugin's settings (no "direction": the section is the phase), "id": step id, "description": text, "enabled": false to keep it without running it, "on_error": "continue" to record a failure and go on (default: fail, which goes to the nearest try, else On error, else answers 502), "timeout_ms": 1..600000 (default 10000)}, a choice {"type": "choice", "id", "branches": [{"when": [conditions], "steps": [nodes]}], "otherwise": [nodes]} or a try {"type": "try", "id", "steps": [nodes], "catches": [{"errors": [error types], "when": [conditions], "steps": [nodes], "then": "continue" or "propagate"}]}. Branch and catch conditions use the match vocabulary plus "var", "response_status" and "error"; no body conditions. Ids are slugs, unique across the pipeline; <plugin>-<n>, choice-<n> or try-<n> when left out.|
     end
 
-    attribute :on_response, {:array, :map} do
+    attribute :on_send, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description "Nodes run on the response (head, then body), as on_request describes them; also on an answer a pipeline gave (Respond)."
+      description "Nodes run on the response (head, then body), as on_receive describes them; also on an answer a pipeline gave (Respond)."
     end
 
     attribute :on_error, {:array, :map} do
@@ -457,7 +457,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
   calculations do
     calculate :conditions_count, :integer, expr(length(conditions))
-    calculate :steps_count, :integer, expr(length(on_request) + length(on_response) + length(on_error))
+    calculate :steps_count, :integer, expr(length(on_receive) + length(on_send) + length(on_error))
   end
 
   identities do

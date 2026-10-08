@@ -48,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstreamFailureTest do
   end
 
   test "2. without On error the proxy answers as before", %{ctx: ctx} do
-    H.create_pipeline!(ctx, "plain", "/upfail-plain", %{on_request: [H.set_header("X-A", "1")]})
+    H.create_pipeline!(ctx, "plain", "/upfail-plain", %{on_receive: [H.set_header("X-A", "1")]})
 
     {response, _} =
       SystemTestHelper.make_proxy_request(to: "http://localhost:#{H.unused_port()}/upfail-plain")

@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   their outcomes are folded in here: an entry with the same path gains a
   key named after the phase (`response`, `request_body`, `response_body`)
   with the outcome, the plugin's summary and the error; a node the
-  request phase never visited (an On response step, an On error step) is
+  request phase never visited (an On send step, an On error step) is
   appended as an entry of its own. A failed step marks the execution
   `success: false` with its error unless an earlier failure already did.
 

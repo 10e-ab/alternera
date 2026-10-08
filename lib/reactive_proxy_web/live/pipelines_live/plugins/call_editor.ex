@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
     ~H"""
     <div id={@id} data-step-editor="call" class="space-y-2">
       <p class="text-xs text-gray-500 dark:text-gray-300">
-        Runs the chosen pipeline's section for the current phase (On request or On response) on this exchange. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
+        Runs the chosen pipeline's section for the current side on this exchange: its On receive from the receive side, its On send from the send side. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
       </p>
       <div>
         <label
