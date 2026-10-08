@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
   @moduledoc """
-  Containers in the pipeline editor: a choice (Add choice) with its
+  Containers in the pipeline editor: a choice (the picker's Choice entry) with its
   branches (Add branch), each with When conditions edited with the
   condition editor shared with the match, and an Otherwise list (Add
-  otherwise, removable); a try (Add try) with its Try list and catches
+  otherwise, removable); a try (its Try entry) with its Try list and catches
   (Add catch), each with Errors, When conditions, its steps and Then.
   Nested cards collapse like steps; a save stores the tree and a reload
   shows it as it was left.
@@ -48,6 +48,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
     do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
   defp click(view, id), do: view |> element("##{id}") |> render_click()
+
+  # A container comes from the same picker as a step (`container:<type>`).
+  defp add_container(view, list_key, type),
+    do: add_step(view, "container:#{type}", list_key, list_key)
 
   defp add_step(view, plugin, list_dom, list_key) do
     view
@@ -96,21 +100,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
   @choice "pipeline-step-on_receive-0"
 
   describe "a choice" do
-    test "Add choice adds a choice with one branch and a When condition", %{
+    test "picking Choice adds a choice with one branch and a When condition", %{
       conn: conn,
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-add-choice-on_receive", "Add choice")
-      click(view, "pipeline-add-choice-on_receive")
+      assert has_element?(
+               view,
+               "#pipeline-add-step-on_receive option[value='container:choice']",
+               "Choice"
+             )
+
+      add_container(view, "on_receive", "choice")
 
       assert has_element?(view, "##{@choice}[data-node-kind='choice']")
       assert has_element?(view, "##{@choice}-title", "choice-1 · Choice")
       assert has_element?(view, "##{@choice}-branch-0", "Branch 1")
       assert has_element?(view, "##{@choice}-branch-0-when", "When")
-      # On receive: a variable condition to start with.
-      assert has_element?(view, "##{@choice}-branch-0-when [data-condition-type='var']")
+      # No condition to start with: the user picks one.
+      refute has_element?(view, "##{@choice}-branch-0-when [data-condition-type]")
+      assert has_element?(view, "##{@choice}-branch-0-add-condition")
       # The branch's own list, with its pickers.
       assert has_element?(view, "#pipeline-add-step-on_receive-0-branch-0")
       assert has_element?(view, "##{@choice}-add-branch", "Add branch")
@@ -125,8 +135,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-      click(view, "pipeline-add-choice-on_receive")
-      click(view, "pipeline-add-choice-on_send")
+      add_container(view, "on_receive", "choice")
+      add_container(view, "on_send", "choice")
 
       picker = "##{@choice}-branch-0-add-condition"
       assert has_element?(view, "#{picker} option[value='path']")
@@ -146,9 +156,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-      click(view, "pipeline-add-choice-on_receive")
+      add_container(view, "on_receive", "choice")
 
-      # Branch 1: var kind equals "a" (the condition editor's fields).
+      # Branch 1: a var condition from the picker, kind equals "a" (the
+      # condition editor's fields).
+      first_branch = part_key(view, "##{@choice}-branch-0", "data-branch")
+
+      view
+      |> element("##{@choice}-branch-0-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", first_branch],
+        "node_condition_type" => %{first_branch => "var"}
+      })
+
       key = last_condition_key(view, "#{@choice}-branch-0-when")
 
       for {field, value} <- [{"name", "kind"}, {"value", "a"}] do
@@ -175,10 +195,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
         "node_condition_type" => %{branch => "method"}
       })
 
-      # The new branch starts with a variable condition; drop it.
-      first = attribute(view, "##{@choice}-branch-1-when [data-condition-type='var']", "id")
-      click(view, "#{first}-remove")
       assert has_element?(view, "##{@choice}-branch-1-when [data-condition-type='method']")
+      refute has_element?(view, "##{@choice}-branch-1-when [data-condition-type='var']")
 
       # Otherwise, with a Fail step.
       click(view, "#{@choice}-add-otherwise")
@@ -211,14 +229,116 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       assert has_element?(view, "#pipeline-step-on_receive-0-otherwise-0", "fail-1")
     end
 
+    test "a branch's id and description are saved, shown after its number, and must differ", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, "on_receive", "choice")
+      first_branch = part_key(view, "##{@choice}-branch-0", "data-branch")
+
+      view
+      |> element("##{@choice}-branch-0-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", first_branch],
+        "node_condition_type" => %{first_branch => "var"}
+      })
+
+      key = last_condition_key(view, "#{@choice}-branch-0-when")
+
+      view
+      |> element("#pipeline-condition-#{key}-name")
+      |> render_change(%{
+        "_target" => ["condition", key, "name"],
+        "condition" => %{key => %{"name" => "kind"}}
+      })
+
+      assert has_element?(view, "##{@choice}-branch-0-meta-toggle", "Id & description")
+
+      view
+      |> element("##{@choice}-branch-0-id")
+      |> render_change(%{
+        "_target" => ["branch_id", first_branch],
+        "branch_id" => %{first_branch => "priority"}
+      })
+
+      view
+      |> element("##{@choice}-branch-0-description")
+      |> render_change(%{
+        "_target" => ["branch_description", first_branch],
+        "branch_description" => %{first_branch => "Priority orders"}
+      })
+
+      assert has_element?(view, "##{@choice}-branch-0-title", "Branch 1 · priority")
+
+      save(view, pipeline)
+
+      assert [%{"branches" => [%{"id" => "priority", "description" => "Priority orders"}]}] =
+               stored(pipeline, tenant).on_receive
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "##{@choice}-branch-0-title", "Branch 1 · priority")
+      assert has_element?(view, "##{@choice}-branch-0-id[value='priority']")
+
+      # A second branch with the same id is refused at save.
+      click(view, "#{@choice}-add-branch")
+      second = part_key(view, "##{@choice}-branch-1", "data-branch")
+
+      view
+      |> element("##{@choice}-branch-1-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", second],
+        "node_condition_type" => %{second => "method"}
+      })
+
+      view
+      |> element("##{@choice}-branch-1-id")
+      |> render_change(%{
+        "_target" => ["branch_id", second],
+        "branch_id" => %{second => "priority"}
+      })
+
+      view |> element("#pipeline-editor-form") |> render_submit()
+      assert render(view) =~ "two branches have the id &quot;priority&quot;"
+    end
+
+    test "a branch folds to its header on the chevron or the title, with a summary", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, "on_receive", "choice")
+
+      refute has_element?(view, "##{@choice}-branch-0[data-collapsed]")
+      view |> element("##{@choice}-branch-0-collapse") |> render_click()
+      assert has_element?(view, "##{@choice}-branch-0[data-collapsed='true']")
+      assert has_element?(view, "##{@choice}-branch-0-body.hidden")
+      assert has_element?(view, "##{@choice}-branch-0-summary", "no conditions · no steps")
+
+      view |> element("##{@choice}-branch-0-title") |> render_click()
+      refute has_element?(view, "##{@choice}-branch-0[data-collapsed]")
+      refute has_element?(view, "##{@choice}-branch-0-summary")
+    end
+
     test "Otherwise can be removed again", %{conn: conn, tenant: tenant, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-      click(view, "pipeline-add-choice-on_receive")
+      add_container(view, "on_receive", "choice")
       click(view, "#{@choice}-add-otherwise")
       click(view, "#{@choice}-remove-otherwise")
 
       refute has_element?(view, "##{@choice}-otherwise")
       assert has_element?(view, "##{@choice}-add-otherwise")
+
+      # A condition, so the branch saves.
+      first_branch = part_key(view, "##{@choice}-branch-0", "data-branch")
+
+      view
+      |> element("##{@choice}-branch-0-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", first_branch],
+        "node_condition_type" => %{first_branch => "var"}
+      })
 
       key = last_condition_key(view, "#{@choice}-branch-0-when")
 
@@ -238,10 +358,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
   describe "a try" do
     @try_card "pipeline-step-on_receive-0"
 
-    test "Add try adds a try with a Try list and one catch", %{conn: conn, pipeline: pipeline} do
+    test "a catch folds to its header like a branch", %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, "on_receive", "try")
+
+      view |> element("##{@try_card}-catch-0-collapse") |> render_click()
+      assert has_element?(view, "##{@try_card}-catch-0[data-collapsed='true']")
+      assert has_element?(view, "##{@try_card}-catch-0-body.hidden")
+
+      view |> element("##{@try_card}-catch-0-title") |> render_click()
+      refute has_element?(view, "##{@try_card}-catch-0[data-collapsed]")
+    end
+
+    test "picking Try adds a try with a Try list and one catch", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      click(view, "pipeline-add-try-on_receive")
+      add_container(view, "on_receive", "try")
 
       assert has_element?(view, "##{@try_card}[data-node-kind='try']")
       assert has_element?(view, "##{@try_card}-title", "try-1 · Try")
@@ -272,7 +404,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       pipeline: pipeline
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-      click(view, "pipeline-add-try-on_receive")
+      add_container(view, "on_receive", "try")
 
       add_step(view, "script", "on_receive-0-try", list_key(view, "on_receive-0-try"))
 
@@ -327,7 +459,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
 
   test "a container collapses to its header; its body is kept", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    click(view, "pipeline-add-try-on_receive")
+    add_container(view, "on_receive", "try")
 
     click(view, "pipeline-step-on_receive-0-collapse")
     assert has_element?(view, "#pipeline-step-on_receive-0[data-collapsed='true']")
@@ -346,7 +478,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
     pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    click(view, "pipeline-add-choice-on_receive")
+    add_container(view, "on_receive", "choice")
 
     view
     |> element("#pipeline-add-step-on_receive")
@@ -382,7 +514,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
     pipeline: pipeline
   } do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    click(view, "pipeline-add-try-on_receive")
+    add_container(view, "on_receive", "try")
     add_step(view, "fail", "on_receive-0-try", list_key(view, "on_receive-0-try"))
 
     assert has_element?(view, "#pipeline-step-on_receive-0-remove[data-confirm]")

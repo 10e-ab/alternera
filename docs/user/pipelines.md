@@ -180,8 +180,12 @@ after a body step it waits for the body too.
 Two kinds of node group steps inside a section, and may hold each other.
 
 A **choice** runs one of its branches. Each branch has **When**
-conditions and steps; the first branch whose conditions all hold runs,
-or else the **Otherwise** steps, when there are any, or else nothing.
+conditions and steps, and, behind its own **Id & description** toggle,
+an optional id (a [slug](#step-ids) no other branch of the choice has,
+shown after "Branch N") and description; the first branch whose
+conditions all hold runs, or else the **Otherwise** steps, when there
+are any, or else nothing. A new branch starts with no condition: pick
+one from **Add condition...**.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (a branch is
 decided before any body is read), plus three of their own:
@@ -296,6 +300,15 @@ client on HTTP/1.1 reaches On error on all four; a client on HTTP/2 on
 a failed connection or TLS handshake and on a full pool of the HTTP/2
 to HTTP/1.1 bridge; its other upstream failures end as they did before
 pipelines had On error.
+
+An upstream that answers is not a failure, whatever its status: a `404`
+or a `500` is a response, and **On send** runs on it. To treat a status
+as an error, put a [choice](#choice-and-try) in On send with a
+**Response status** condition (class `5xx`, say) and a [Fail](#the-fail-plugin)
+step inside it, with the type and status you want; the status then
+reaches On error like any other error and gets the shared answer. A
+Respond step in that branch replaces the response without going through
+On error.
 
 A pipeline's answer, from On error or a Respond step, is recorded with
 the exchange marked **Answered by pipeline** in the monitor's
@@ -1456,9 +1469,10 @@ in a column's header collapses it to a narrow strip with its name, giving
 the others its room; clicking the strip opens it again. The last open
 column cannot be collapsed. A collapsed column's fields are still saved,
 and your browser remembers which columns you collapsed. On a narrow
-screen, where the columns stack, all of them show. The editor's heading
-and each column's header row (with **Add step...** and **Preview
-against:**) stay in view while the content under them scrolls.
+screen, where the columns stack, all of them show. The editor's heading,
+each column's header row (with **Preview against:**) and each section's
+header (with its **Add step...** picker) stay in view while the content
+under them scrolls.
 
 ### Starting from a recorded exchange
 
@@ -1651,10 +1665,14 @@ editor and not saved yet), the panel says it is no longer stored.
 
 ### Steps
 
-Each section, and each list inside a choice or a try, has an **Add
-step...** picker of the plugins this installation may use (Configuration
-in **On receive** only) and **Add choice** and **Add try** buttons; a
-new node goes at the end of its list. A new Script step starts with a
+Each section has, in its header, an **Add step...** picker of the
+plugins this installation may use (Configuration in **On receive** only)
+and, under **Containers**, **Choice** and **Try**; each list inside a
+choice or a try has the same picker under its steps. A new node goes at
+the end of its list. The chevron in a section's header, or a click on its
+title, folds the section to its header, which then shows how many steps
+it holds. A section with
+no steps starts folded; adding a step to a folded section unfolds it. A new Script step starts with a
 script that returns the body as it is ([generated from its
 input](#the-script-plugin) when it has one), a Respond step with status
 200. An empty list says "No steps."
@@ -1670,7 +1688,9 @@ it) and a bin. Drag a card by its handle to any place of any list, into
 or out of a choice or a try, or to another section: moving a Rewrite,
 Transform or Script step to the other section makes it work on that
 side. A container cannot be dropped into itself. The chevron before the
-title collapses the card to its header; the card keeps it while you move
+title, or a click on the title, collapses the card to its header (a
+branch or a catch inside a choice or try folds the same way, its row
+then saying how many conditions and steps it holds); the card keeps it while you move
 it, a card with an error stays open, and nothing of it is saved.
 
 Below the header, **Id & description** opens the node's id and
@@ -1682,10 +1702,7 @@ pipeline has, is flagged under the field as you type; so is a
 description that is not valid. The preview shows each step's description
 under the step in its step lists.
 
-A plugin step then has **On failure**, **Fail** (the default) or
-**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script
-or Call pipeline step, **Timeout (ms)**. Below that the step shows its
-plugin's own form: the [Rewrite or
+A plugin step then shows its plugin's own form: the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) list, the
 [Script](#the-script-plugin) source, the
 [Configuration](#the-configuration-plugin) fields, or the
@@ -1696,6 +1713,13 @@ fields. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
 this one back ("Calls back into this pipeline …"). No step has a
 direction field: its section sets it.
+
+Under the form, an **Advanced** toggle that opens like **Id &
+description** holds **On failure**, **Fail** (the default) or
+**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script
+or Call pipeline step, **Timeout (ms)**; the card's header says
+**Continue on failure** whenever that is set, so the policy is visible
+with the toggle closed.
 
 A **choice** card holds its branches, **Branch 1**, **Branch 2** and so
 on, each with its **When** conditions, edited like the match conditions

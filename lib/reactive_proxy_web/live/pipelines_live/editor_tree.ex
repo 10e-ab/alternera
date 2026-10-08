@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       enabled, on_error ("fail" | "continue"), timeout_ms (text as typed),
       collapsed, generated, stored}`;
     * a choice: `%{kind: :choice, key, step_id, description, enabled,
-      collapsed, branches: [%{key, conditions, steps}], otherwise: nil |
+      collapsed, branches: [%{key, step_id, description, conditions, steps}], otherwise: nil |
       [node]}`;
     * a try: `%{kind: :try, key, step_id, description, enabled, collapsed,
       steps: [node], catches: [%{key, errors (text), conditions, steps,
@@ -125,6 +125,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       |> Enum.map(fn branch ->
         %{
           key: new_key("b"),
+          step_id: text_value(get(branch, "id")),
+          description: text_value(get(branch, "description")),
+          collapsed: false,
           conditions: conditions_map(get(branch, "when")),
           steps: editor_nodes(get(branch, "steps"), section, skipped)
         }
@@ -151,6 +154,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
         %{
           key: new_key("c"),
           errors: handler |> get("errors") |> List.wrap() |> Enum.map_join(", ", &to_string/1),
+          collapsed: false,
           conditions: conditions_map(get(handler, "when")),
           steps: editor_nodes(get(handler, "steps"), section, skipped),
           then: if(get(handler, "then") == "propagate", do: "propagate", else: "continue")
@@ -221,15 +225,37 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   @doc "A new branch, with `condition` (when given) as its one condition."
   @spec new_branch(map() | nil) :: map()
-  def new_branch(nil), do: %{key: new_key("b"), conditions: %{}, steps: []}
+  def new_branch(nil),
+    do: %{
+      key: new_key("b"),
+      step_id: "",
+      description: "",
+      collapsed: false,
+      conditions: %{},
+      steps: []
+    }
 
   def new_branch(condition),
-    do: %{key: new_key("b"), conditions: %{new_key("cond_") => condition}, steps: []}
+    do: %{
+      key: new_key("b"),
+      step_id: "",
+      description: "",
+      collapsed: false,
+      conditions: %{new_key("cond_") => condition},
+      steps: []
+    }
 
   @doc "A new catch: any error, no condition, `continue`."
   @spec new_catch() :: map()
   def new_catch,
-    do: %{key: new_key("c"), errors: "", conditions: %{}, steps: [], then: "continue"}
+    do: %{
+      key: new_key("c"),
+      errors: "",
+      collapsed: false,
+      conditions: %{},
+      steps: [],
+      then: "continue"
+    }
 
   # A list of stored conditions as the condition editor holds them.
   defp conditions_map(conditions) when is_list(conditions) do
@@ -301,6 +327,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
               "when" => conditions_list(branch.conditions),
               "steps" => stored_nodes(branch.steps, strip)
             }
+            |> put_typed("id", Map.get(branch, :step_id))
+            |> put_typed("description", Map.get(branch, :description))
           end)
       }
       |> identity(choice)

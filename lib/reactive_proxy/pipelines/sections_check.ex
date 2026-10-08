@@ -55,7 +55,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
   @choice_keys ~w(id type description enabled branches otherwise)
   @try_keys ~w(id type description enabled steps catches)
-  @branch_keys ~w(when steps)
+  @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
   @type errors :: [{atom(), String.t()}]
@@ -190,6 +190,19 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
           {[], [err(ctx, node, path, "a choice needs at least one branch")]}
       end
 
+    # Branch ids tell the branches of one choice apart, so two cannot share one.
+    duplicate_errors =
+      branches
+      |> Enum.map(&Map.get(&1, "id"))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_id, n} -> n > 1 end)
+      |> Enum.map(fn {id, _n} ->
+        err(ctx, node, path, "two branches have the id #{inspect(id)}")
+      end)
+
+    branch_errors = branch_errors ++ duplicate_errors
+
     {otherwise, otherwise_errors} =
       case Map.get(node, "otherwise") do
         nil -> {nil, []}
@@ -211,7 +224,23 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   defp check_branch(branch, node, path, index, ctx) when is_map(branch) do
     branch = stringify(branch)
     where = "branch #{index + 1}"
-    errors = keys_errors(branch, @branch_keys, path, ctx, where)
+
+    # A branch's optional id and description, checked as a node's are.
+    identity_errors =
+      [
+        case Map.get(branch, "id") do
+          nil -> nil
+          id -> Step.id_error(id)
+        end,
+        case Map.get(branch, "description") do
+          nil -> nil
+          description -> Step.description_error(description)
+        end
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.map(&err(ctx, node, path, "#{where}: #{&1}"))
+
+    errors = keys_errors(branch, @branch_keys, path, ctx, where) ++ identity_errors
 
     {conditions, condition_errors} =
       case Map.get(branch, "when") do
@@ -228,7 +257,12 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
         _ -> {[], [err(ctx, node, path, "#{where}'s steps must be a list")]}
       end
 
-    {%{"when" => conditions, "steps" => steps}, errors ++ condition_errors ++ step_errors}
+    checked =
+      %{"when" => conditions, "steps" => steps}
+      |> Map.merge(Map.take(branch, ["id", "description"]))
+      |> normalize_identity()
+
+    {checked, errors ++ condition_errors ++ step_errors}
   end
 
   defp check_branch(_branch, node, path, index, ctx),

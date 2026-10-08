@@ -102,7 +102,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
   end
 
   describe "the sections" do
-    test "the three sections each have a picker and Add choice / Add try", %{
+    test "the three sections each have a picker with Choice and Try entries", %{
       conn: conn,
       tenant: tenant
     } do
@@ -112,8 +112,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       for section <- ~w(on_receive on_send on_error) do
         assert has_element?(view, "#pipeline-section-#{section}")
         assert has_element?(view, "#pipeline-add-step-#{section}")
-        assert has_element?(view, "#pipeline-add-choice-#{section}")
-        assert has_element?(view, "#pipeline-add-try-#{section}")
+
+        assert has_element?(
+                 view,
+                 "#pipeline-add-step-#{section} option[value='container:choice']"
+               )
+
+        assert has_element?(view, "#pipeline-add-step-#{section} option[value='container:try']")
         assert has_element?(view, "#pipeline-list-#{section}-empty")
       end
 

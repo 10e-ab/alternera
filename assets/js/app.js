@@ -2409,6 +2409,24 @@ window.addEventListener("phx:page-loading-stop", (_info) => topbar.hide());
 const PEEK_LABELS = { show: "Show value", hide: "Hide value" };
 const PEEK_EVENTS = { show: "reveal_masked_value", hide: "hide_masked_value" };
 
+// The pipeline editor added a node (`PipelinesLive.Editor.scroll_to_node/2`):
+// bring its card into view once the patch that drew it has landed. The
+// card may arrive a frame or two after the event (the component's patch
+// and the step editor's own mount), so look for it over a few frames.
+// `block: "center"` keeps the card clear of the sticky section header.
+window.addEventListener("phx:pipeline_scroll_to_node", (e) => {
+  const { key } = e.detail;
+  if (typeof key !== "string") return;
+  const selector = `[data-node-key="${CSS.escape(key)}"]`;
+  let tries = 0;
+  const look = () => {
+    const card = document.querySelector(selector);
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+    else if (tries++ < 30) requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+});
+
 window.addEventListener("phx:peek_value", (e) => {
   const { ref, shown, text, html, copy_id: copyId, copy_text: copyText } = e.detail;
   if (typeof ref !== "string") return;

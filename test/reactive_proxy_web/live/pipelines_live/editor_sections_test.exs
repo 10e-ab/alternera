@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   @moduledoc """
   The pipeline editor's three sections (On receive, On send, On
-  error): each lists its nodes with a picker and Add choice / Add try;
+  error): each lists its nodes with a picker (steps and containers) in its header;
   a node moves up and down within its list and, through the
   `SortableNodes` hook's `drop_node`, into another list; DOM ids follow
   the node's path; Transform and Script editors have no "Runs on" field;
@@ -188,6 +188,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     assert Enum.map(stored.on_receive, & &1["id"]) == ["b"]
     assert Enum.map(stored.on_send, & &1["id"]) == ["a"]
     assert stored.on_error == []
+  end
+
+  test "an empty section opens folded with its count; the chevron toggles it; adding a node unfolds it",
+       %{
+         conn: conn,
+         tenant: tenant
+       } do
+    pipeline = create_pipeline(tenant)
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    # A section with no steps opens folded, with its count.
+    assert has_element?(view, "#pipeline-section-on_receive-body.hidden")
+    assert has_element?(view, "#pipeline-section-on_receive-collapse[aria-expanded='false']")
+    assert has_element?(view, "#pipeline-section-on_receive-count", "no steps")
+
+    view |> element("#pipeline-section-on_receive-collapse") |> render_click()
+
+    refute has_element?(view, "#pipeline-section-on_receive-body.hidden")
+    refute has_element?(view, "#pipeline-section-on_receive-count")
+    assert has_element?(view, "#pipeline-section-on_receive-collapse[aria-expanded='true']")
+    # The other sections keep their own state.
+    assert has_element?(view, "#pipeline-section-on_error-body.hidden")
+
+    # The whole header line toggles too.
+    view |> element("#pipeline-section-on_receive-header") |> render_click()
+    assert has_element?(view, "#pipeline-section-on_receive-body.hidden")
+
+    add_step(view, "rewrite", "on_receive")
+
+    refute has_element?(view, "#pipeline-section-on_receive-body.hidden")
+    assert has_element?(view, "#pipeline-step-on_receive-0")
+    # The browser is told to bring the new card into view.
+    key = node_key(view, "pipeline-step-on_receive-0")
+    assert_push_event(view, "pipeline_scroll_to_node", %{key: ^key})
+
+    view |> element("#pipeline-section-on_receive-collapse") |> render_click()
+    assert has_element?(view, "#pipeline-section-on_receive-count", "1 step")
   end
 
   test "a drop to a list that does not exist changes nothing", %{conn: conn, tenant: tenant} do

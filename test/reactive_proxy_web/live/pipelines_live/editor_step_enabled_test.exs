@@ -148,6 +148,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     assert view |> element("#pipeline-step-on_receive-0-summary") |> render() =~ "Adds X-A"
     refute has_element?(view, "#pipeline-step-on_receive-1[data-collapsed]")
 
+    # The title toggles it too.
+    view |> element("#pipeline-step-on_receive-0-title") |> render_click()
+    refute has_element?(view, "#pipeline-step-on_receive-0[data-collapsed]")
+    view |> element("#pipeline-step-on_receive-0-title") |> render_click()
+    assert has_element?(view, "#pipeline-step-on_receive-0[data-collapsed='true']")
+
     view |> element("#pipeline-step-on_receive-0-move-down") |> render_click()
     assert has_element?(view, "#pipeline-step-on_receive-1[data-collapsed='true']")
     refute has_element?(view, "#pipeline-step-on_receive-0[data-collapsed]")

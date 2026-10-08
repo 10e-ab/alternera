@@ -298,7 +298,7 @@ apply. A section is a tree of nodes (`Pipelines.Node`): a plugin step
 `%{"id" => step_id, "description" => text, "plugin" => plugin_id,
 "settings" => map, "on_error" => "continue", "timeout_ms" => ms}` (the
 last two optional; no `on_error` is the default `fail`), a `choice`
-(`"branches" => [%{"when" => conditions, "steps" => nodes}]`, optional
+(`"branches" => [%{"when" => conditions, "steps" => nodes}]`, each branch with an optional `"id"` (a slug, unique within the choice) and `"description"`; optional
 `"otherwise"`) or a `try` (`"steps"`, `"catches" => [%{"errors",
 "when", "steps", "then" => "continue" | "propagate"}]`). A node's path
 names it within the pipeline: `on_receive/2/branch:0/1`,

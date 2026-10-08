@@ -20,11 +20,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Each list (a section, a branch's steps, a choice's **Otherwise**, a
   try's **Try**, a catch's steps) has an **Add step...** picker
   (`ReactiveProxy.Plugins.available/0`; Configuration in On receive only)
-  and **Add choice** / **Add try** buttons. A node moves one place up or
+  whose last entries, **Choice** and **Try**, add a container: a
+  section's in its header, which stays in view while the section scrolls,
+  a nested list's under it. A section folds to its header
+  (`toggle_section_collapsed` from the chevron or a click on the
+  header's title block, the editor's own state in `collapsed_sections`);
+  a section with no steps opens folded, and adding a node to a folded
+  section unfolds it. A node moves one place up or
   down within its list, and by drag and drop (the `SortableNodes` hook,
   `drop_node`) to any place of any list, a container's own lists apart.
 
-  A choice holds branches, each with its **When** conditions (the condition
+  A branch or catch folds to its header row on its chevron or title
+  (`toggle_part_collapsed`, `:collapsed` on the part, never saved), the
+  row then summing up its conditions and steps.
+
+  A choice holds branches, each with an optional Id and Description of
+  its own behind an "Id & description" toggle (`set_branch_id`,
+  `set_branch_description`; the id is a slug, unique within the choice,
+  shown after "Branch N"), its **When** conditions (the condition
   editor, `Components.ConditionEditor`, as for the match: head conditions,
   variables, the response status outside On receive, the error) and its
   steps; **Add otherwise** adds the **Otherwise** list, which can be
@@ -37,7 +50,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   A card's header names the node's step id (typed, or the one save gives
   it, `Step.assign_section_ids/2`) and its plugin (or Choice, Try), with a
   drag handle, a chevron that collapses the card to its header
-  (`toggle_step_collapsed`; the flag moves with the node, save never
+  (`toggle_step_collapsed`, from the chevron or a click on the title;
+  the flag moves with the node, save never
   stores it; the body is hidden, not dropped), move up and down, an
   Enabled switch (`toggle_step_enabled`: a disabled node keeps its card,
   muted and badged "Disabled", is stored with `"enabled" => false` and
@@ -47,10 +61,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   `set_step_description`): an id that is not a slug, or that another node
   has anywhere in the pipeline, is flagged under the field.
 
-  A plugin step has an **On failure** select (`set_step_on_error`: **Fail**,
-  the default, or **Continue**) and, when its plugin's `stoppable?/1` says
-  a timeout interrupts it (Script, Call), **Timeout (ms)**
-  (`set_step_timeout`). Its plugin's editor (`plugin.editor/0`) is a
+  A plugin step has, under its plugin's editor and behind an "Advanced"
+  toggle (`disclosure/1`, shown when the timeout has an error), an
+  **On failure** select
+  (`set_step_on_error`: **Fail**, the default, or **Continue**) and, when
+  its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
+  **Timeout (ms)** (`set_step_timeout`); the card's header badge says
+  "Continue on failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `body_note`, `pipelines`,
@@ -150,10 +167,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   }
 
   @section_notes %{
-    "on_receive" => "Steps run on what the client sent, before it goes upstream.",
-    "on_send" => "Steps run on what goes back to the client, before it is sent.",
+    "on_receive" => "After the request is received, before it goes upstream.",
+    "on_send" => "Before the response is sent back to the client.",
     "on_error" =>
       "Steps run when an error no try caught reaches the pipeline, in the phase it happened in; they can read the error and answer with Respond."
+  }
+
+  # Each section's colour: the rail down its left edge, the sticky header
+  # band and its title, so the section a step sits in reads at a glance
+  # however far the list scrolls. Literal class strings, as Tailwind needs.
+  @section_styles %{
+    "on_receive" => %{
+      rail: "border-sky-400 dark:border-sky-600",
+      head: "bg-sky-50 dark:bg-gray-800 border-sky-200 dark:border-sky-900",
+      title: "text-sky-900 dark:text-sky-300",
+      dot: "bg-sky-500"
+    },
+    "on_send" => %{
+      rail: "border-emerald-400 dark:border-emerald-600",
+      head: "bg-emerald-50 dark:bg-gray-800 border-emerald-200 dark:border-emerald-900",
+      title: "text-emerald-900 dark:text-emerald-300",
+      dot: "bg-emerald-500"
+    },
+    "on_error" => %{
+      rail: "border-amber-400 dark:border-amber-600",
+      head: "bg-amber-50 dark:bg-gray-800 border-amber-200 dark:border-amber-900",
+      title: "text-amber-900 dark:text-amber-300",
+      dot: "bg-amber-500"
+    }
   }
 
   @default_deadline_ms 10_000
@@ -299,6 +340,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
       |> assign_new(:show_history, fn -> false end)
+      |> assign_new(:collapsed_sections, fn assigns -> empty_section_names(assigns.sections) end)
       |> assign(:given_pipeline, given)
       |> assign(:linked_exchange_id, Map.get(pipeline, :source_exchange_id))
       |> assign(:exchange_id_input, "")
@@ -856,7 +898,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # An "Add step..." picker, named after its list (`add_step[<list key>]`):
   # a change event carries only the input's name and value. Only an
   # installed plugin this installation may use is added: the picker offers
-  # no other, so anything else came from outside the page.
+  # no other, so anything else came from outside the page. Its last two
+  # entries, `container:choice` and `container:try`, add a container.
   @impl true
   def handle_event(
         "add_step",
@@ -865,6 +908,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       )
       when is_map(picked) do
     case Map.get(picked, list_key) do
+      "container:" <> type when type in ["choice", "try"] -> add_container(socket, list_key, type)
       id when is_binary(id) and id != "" -> add_step(socket, list_key, id)
       _none -> {:noreply, socket}
     end
@@ -875,28 +919,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, socket}
   end
 
-  # Add choice / Add try: a container at the end of the list `list`.
+  # A container at the end of the list `list`; the picker's container
+  # entries arrive as `add_step` above, this event stays for a caller that
+  # names the type outright.
   def handle_event("add_container", %{"type" => type, "list" => list_key}, socket)
-      when type in ["choice", "try"] do
-    sections = socket.assigns.sections
-
-    if list_key in EditorTree.list_keys(sections) do
-      kind = String.to_existing_atom(type)
-      section = EditorTree.section_of_list(sections, list_key)
-      condition = if kind == :choice, do: first_condition(section)
-      node = EditorTree.new_container(kind, "", condition)
-      index = length(EditorTree.list_nodes(sections, list_key))
-      sections = EditorTree.insert(sections, list_key, index, node)
-
-      {:noreply, socket |> put_sections(sections) |> refresh_preview()}
-    else
-      Logger.warning("PipelinesLive.Editor ignored add_container: no list #{inspect(list_key)}")
-      {:noreply, socket}
-    end
-  end
+      when type in ["choice", "try"],
+      do: add_container(socket, list_key, type)
 
   def handle_event("add_container", params, socket) do
     Logger.warning("PipelinesLive.Editor ignored add_container: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # A section folds to its header (its count in place of its list); adding
+  # a node to a folded section unfolds it, so the node is seen.
+  def handle_event("toggle_section_collapsed", %{"name" => name}, socket)
+      when name in ["on_receive", "on_send", "on_error"] do
+    collapsed = socket.assigns.collapsed_sections
+
+    collapsed =
+      if MapSet.member?(collapsed, name),
+        do: MapSet.delete(collapsed, name),
+        else: MapSet.put(collapsed, name)
+
+    {:noreply, assign(socket, :collapsed_sections, collapsed)}
+  end
+
+  def handle_event("toggle_section_collapsed", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored toggle_section_collapsed: #{inspect(params)}")
     {:noreply, socket}
   end
 
@@ -997,10 +1047,42 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A choice's branches and otherwise.
   def handle_event("add_branch", %{"key" => key}, socket) do
-    section = EditorTree.section_of(socket.assigns.sections, key)
-
     change_container(socket, key, :choice, "add_branch", fn choice ->
-      %{choice | branches: choice.branches ++ [EditorTree.new_branch(first_condition(section))]}
+      %{choice | branches: choice.branches ++ [EditorTree.new_branch(nil)]}
+    end)
+  end
+
+  # A branch's Id and Description fields (`branch_id[<branch key>]`,
+  # `branch_description[<branch key>]`), kept as typed; save trims them.
+  def handle_event("set_branch_id", %{"_target" => ["branch_id", key]} = params, socket) do
+    set_branch_field(socket, key, get_in(params, ["branch_id", key]), :step_id, "set_branch_id")
+  end
+
+  def handle_event(
+        "set_branch_description",
+        %{"_target" => ["branch_description", key]} = params,
+        socket
+      ) do
+    set_branch_field(
+      socket,
+      key,
+      get_in(params, ["branch_description", key]),
+      :description,
+      "set_branch_description"
+    )
+  end
+
+  def handle_event("set_branch_id", params, socket),
+    do: ignore_part(socket, "set_branch_id", params)
+
+  def handle_event("set_branch_description", params, socket),
+    do: ignore_part(socket, "set_branch_description", params)
+
+  # A branch or catch folds to its header row (editor state on the part,
+  # `:collapsed`, never saved).
+  def handle_event("toggle_part_collapsed", %{"key" => key}, socket) do
+    change_part(socket, key, "toggle_part_collapsed", fn part ->
+      Map.put(part, :collapsed, not Map.get(part, :collapsed, false))
     end)
   end
 
@@ -1551,6 +1633,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A step added from a picker, at the end of its list. Configuration only
   # in On receive (its overrides are read before the upstream is dialled).
+  defp add_container(socket, list_key, type) do
+    sections = socket.assigns.sections
+
+    if list_key in EditorTree.list_keys(sections) do
+      kind = String.to_existing_atom(type)
+      section = EditorTree.section_of_list(sections, list_key)
+      # A new choice's branch starts with no condition: the user picks one.
+      node = EditorTree.new_container(kind, "", nil)
+      index = length(EditorTree.list_nodes(sections, list_key))
+      sections = EditorTree.insert(sections, list_key, index, node)
+
+      {:noreply,
+       socket
+       |> put_sections(sections)
+       |> unfold_section(section)
+       |> scroll_to_node(node)
+       |> refresh_preview()}
+    else
+      Logger.warning("PipelinesLive.Editor ignored add_container: no list #{inspect(list_key)}")
+      {:noreply, socket}
+    end
+  end
+
+  # The sections that open folded: those with no steps, so an empty
+  # On error does not take room from the ones that do something.
+  defp empty_section_names(sections),
+    do: MapSet.new(for {name, []} <- sections, do: name)
+
+  # The browser brings the new node's card into view once it is drawn
+  # (`phx:pipeline_scroll_to_node` in app.js, by the card's data-node-key).
+  defp scroll_to_node(socket, node),
+    do: push_event(socket, "pipeline_scroll_to_node", %{key: node.key})
+
+  defp unfold_section(socket, section),
+    do:
+      assign(
+        socket,
+        :collapsed_sections,
+        MapSet.delete(socket.assigns.collapsed_sections, section)
+      )
+
   defp add_step(socket, list_key, id) do
     sections = socket.assigns.sections
     section = EditorTree.section_of_list(sections, list_key)
@@ -1577,7 +1700,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       sections = EditorTree.insert(sections, list_key, index, step)
       sections = with_starter(socket, sections, step)
 
-      {:noreply, socket |> put_sections(sections) |> refresh_preview()}
+      {:noreply,
+       socket
+       |> put_sections(sections)
+       |> unfold_section(section)
+       |> scroll_to_node(step)
+       |> refresh_preview()}
     else
       {:list, nil} ->
         Logger.warning("PipelinesLive.Editor refused to add a step: no list #{inspect(list_key)}")
@@ -1621,10 +1749,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The condition a new branch starts with: a variable in On receive, the
   # response status's class elsewhere (the commonest choices).
-  defp first_condition("on_receive"), do: ConditionEditor.default_condition("var")
-  defp first_condition(nil), do: ConditionEditor.default_condition("var")
-  defp first_condition(_section), do: ConditionEditor.default_condition("response_status")
-
   # The section a branch or catch lies in.
   defp section_of_part(sections, part_key) do
     case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
@@ -1656,6 +1780,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       _other -> change_node(socket, nil, event, fun)
     end
   end
+
+  defp set_branch_field(socket, key, value, field, event) when is_binary(value),
+    do: change_part(socket, key, event, &Map.put(&1, field, value))
+
+  defp set_branch_field(socket, _key, value, _field, event),
+    do: ignore_part(socket, event, %{"value" => value})
 
   defp change_part(socket, key, event, fun) do
     if EditorTree.part?(socket.assigns.sections, key) do
@@ -2054,6 +2184,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :proxy_user_options, :list, default: []
   attr :call_targets, :list, default: []
   attr :pipeline_id, :string, default: nil
+  attr :collapsed_sections, :any, required: true
   attr :myself, :any, required: true
 
   defp pipeline_sections(assigns) do
@@ -2094,34 +2225,105 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         />
       </div>
 
+      <%!-- Each section: a coloured rail down its left edge and a header
+           that sticks under the Steps header while its steps scroll by
+           (`top-[5.75rem]` = the editor heading's 3rem + the column
+           header's 2.75rem; `xl:top-11` where the column scrolls on its
+           own and the column header sits at 0). z-[5] keeps it over the
+           cards and under the column header (z-10). --%>
       <div class="space-y-6">
         <section
           :for={name <- @names}
           id={"pipeline-section-#{name}"}
           data-section={name}
-          class="space-y-2"
+          class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
         >
-          <div class="border-b border-gray-200 dark:border-gray-700 pb-1">
-            <h4 class="text-sm font-semibold text-gray-800 dark:text-gray-200">
-              {section_title(name)}
-            </h4>
-            <p class="text-xs text-gray-500 dark:text-gray-300">{section_note(name)}</p>
+          <%!-- The whole header line folds the section on a click and
+               darkens on hover; the chevron is the keyboard control, and
+               the picker opts out (`add_row/1`'s empty command), since
+               LiveView hands a click to the closest bound element only. --%>
+          <div
+            id={"pipeline-section-#{name}-header"}
+            phx-click="toggle_section_collapsed"
+            phx-value-name={name}
+            phx-target={@myself}
+            class={[
+              "sticky top-[5.75rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
+              section_style(name, :head)
+            ]}
+          >
+            <button
+              type="button"
+              id={"pipeline-section-#{name}-collapse"}
+              phx-click="toggle_section_collapsed"
+              phx-value-name={name}
+              phx-target={@myself}
+              aria-controls={"pipeline-section-#{name}-body"}
+              aria-expanded={to_string(name not in @collapsed_sections)}
+              aria-label={"#{section_title(name)} steps"}
+              title={
+                if name in @collapsed_sections,
+                  do: "Expand this section",
+                  else: "Collapse this section"
+              }
+              class="mt-0.5 p-0.5 -ml-0.5 -mr-1.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+            >
+              <.icon
+                name="hero-chevron-right"
+                class={[
+                  "w-3.5 h-3.5 transition-transform",
+                  name not in @collapsed_sections && "rotate-90"
+                ]}
+              />
+            </button>
+            <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
+              <h4 class={[
+                "text-sm font-semibold flex items-center gap-1.5",
+                section_style(name, :title)
+              ]}>
+                <span
+                  class={["inline-block w-2 h-2 rounded-full", section_style(name, :dot)]}
+                  aria-hidden="true"
+                ></span>
+                {section_title(name)}
+                <span
+                  :if={name in @collapsed_sections}
+                  id={"pipeline-section-#{name}-count"}
+                  class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+                >
+                  {node_count(Map.get(@sections, name, []))}
+                </span>
+              </h4>
+              <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
+            </div>
+            <%!-- The section's picker lives here, in the header that stays
+                 in view, so a node can be added however far its list
+                 scrolls; nested lists keep theirs at their foot. --%>
+            <.add_row list_key={name} dom={EditorTree.dom(name)} section={name} ctx={@ctx} />
           </div>
-          <.node_list
-            nodes={Map.get(@sections, name, [])}
-            list_key={name}
-            list_path={name}
-            section={name}
-            ctx={@ctx}
-          />
+          <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
+            <.node_list
+              nodes={Map.get(@sections, name, [])}
+              list_key={name}
+              list_path={name}
+              section={name}
+              ctx={@ctx}
+              pickers={:none}
+            />
+          </div>
         </section>
       </div>
     </div>
     """
   end
 
+  defp node_count([]), do: "no steps"
+  defp node_count([_]), do: "1 step"
+  defp node_count(nodes), do: "#{length(nodes)} steps"
+
   defp section_title(name), do: Map.fetch!(@section_titles, name)
   defp section_note(name), do: Map.fetch!(@section_notes, name)
+  defp section_style(name, part), do: @section_styles |> Map.fetch!(name) |> Map.fetch!(part)
 
   # A list of nodes (a section, a branch, an otherwise, a try's body, a
   # catch), a drop target of the `SortableNodes` hook, and its pickers.
@@ -2130,6 +2332,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :list_path, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  # `:foot` renders the list's pickers under it; `:none` leaves them to
+  # the caller (a section renders them in its sticky header).
+  attr :pickers, :atom, default: :foot
 
   defp node_list(assigns) do
     assigns =
@@ -2164,12 +2369,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           ctx={@ctx}
         />
       </div>
-      <.add_row list_key={@list_key} dom={@dom} section={@section} ctx={@ctx} />
+      <.add_row
+        :if={@pickers == :foot}
+        list_key={@list_key}
+        dom={@dom}
+        section={@section}
+        ctx={@ctx}
+      />
     </div>
     """
   end
 
-  # A list's Add step... picker and its Add choice / Add try buttons.
+  # A list's Add step... picker: the plugins, then the two containers.
   # ResetPicker puts the picker back to "Add step..." after a choice: the
   # server cannot, LiveView never patches a focused input.
   attr :list_key, :string, required: true
@@ -2188,7 +2399,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       )
 
     ~H"""
-    <div id={"pipeline-add-#{@dom}"} class="flex flex-wrap items-center gap-2">
+    <div
+      id={"pipeline-add-#{@dom}"}
+      phx-click={%JS{}}
+      class="flex flex-wrap items-center gap-2 cursor-default"
+    >
       <select
         id={"pipeline-add-step-#{@dom}"}
         phx-hook="ResetPicker"
@@ -2196,7 +2411,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-change="add_step"
         phx-target={@ctx.myself}
         aria-label="Add step"
-        class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        class="px-2 py-1 text-xs border border-gray-300 rounded hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:border-gray-500"
       >
         <option value="" selected>Add step...</option>
         <option
@@ -2206,33 +2421,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         >
           {plugin.__plugin__().name}
         </option>
+        <optgroup label="Containers">
+          <option
+            value="container:choice"
+            title="Runs the first branch whose conditions hold, else Otherwise."
+          >
+            Choice
+          </option>
+          <option
+            value="container:try"
+            title="Runs its steps; an error inside runs the first catch that matches."
+          >
+            Try
+          </option>
+        </optgroup>
       </select>
-      <button
-        type="button"
-        id={"pipeline-add-choice-#{@dom}"}
-        phx-click="add_container"
-        phx-value-type="choice"
-        phx-value-list={@list_key}
-        phx-target={@ctx.myself}
-        class={add_button_class()}
-      >
-        <.icon name="hero-arrows-right-left" class="w-3 h-3" /> Add choice
-      </button>
-      <button
-        type="button"
-        id={"pipeline-add-try-#{@dom}"}
-        phx-click="add_container"
-        phx-value-type="try"
-        phx-value-list={@list_key}
-        phx-target={@ctx.myself}
-        class={add_button_class()}
-      >
-        <.icon name="hero-shield-check" class="w-3 h-3" /> Add try
-      </button>
     </div>
     """
   end
 
+  # The small outlined buttons of a container (Add branch, Add otherwise,
+  # Add catch).
   defp add_button_class,
     do:
       "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
@@ -2288,7 +2497,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       ]}
     >
       <div class={["flex items-center justify-between gap-2", not @collapsed? && "mb-2"]}>
-        <span class="flex min-w-0 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
+        <span class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
           <span
             class="node-drag-handle cursor-move text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             title="Drag to move"
@@ -2313,7 +2522,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               class={["w-3.5 h-3.5 transition-transform", not @collapsed? && "rotate-90"]}
             />
           </button>
-          <span id={"#{@dom}-title"} class="truncate">
+          <%!-- The title takes the header's free width and toggles the
+               card like the chevron (a sibling of it, so a chevron click
+               fires once), as the section headers do. --%>
+          <span
+            id={"#{@dom}-title"}
+            phx-click="toggle_step_collapsed"
+            phx-value-key={@node.key}
+            phx-target={@ctx.myself}
+            class="min-w-0 flex-1 truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
+          >
             {@index + 1}. {@effective_id} · {node_name(@node)}
           </span>
           <span
@@ -2450,51 +2668,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
 
     ~H"""
-    <div class="mb-2 flex flex-wrap items-end gap-3">
-      <div>
-        <label
-          for={"#{@dom}-on-error"}
-          class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-        >
-          On failure
-        </label>
-        <select
-          id={"#{@dom}-on-error"}
-          name={"step_on_error[#{@node.key}]"}
-          phx-change="set_step_on_error"
-          phx-target={@ctx.myself}
-          title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Continue: the failure is recorded and the exchange goes on."
-          class="mt-1 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        >
-          <option value="fail" selected={Map.get(@node, :on_error) != "continue"}>Fail</option>
-          <option value="continue" selected={Map.get(@node, :on_error) == "continue"}>
-            Continue
-          </option>
-        </select>
-      </div>
-      <div :if={@stoppable?}>
-        <label
-          for={"#{@dom}-timeout"}
-          class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-        >
-          Timeout (ms)
-        </label>
-        <input
-          type="number"
-          id={"#{@dom}-timeout"}
-          name={"step_timeout[#{@node.key}]"}
-          value={Map.get(@node, :timeout_ms)}
-          min="1"
-          max="600000"
-          placeholder="10000"
-          phx-change="set_step_timeout"
-          phx-target={@ctx.myself}
-          phx-debounce="300"
-          class="mt-1 w-28 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        />
-      </div>
-    </div>
-
     <%= case step_state(@node.plugin) do %>
       <% {:ok, plugin} -> %>
         <.live_component
@@ -2531,6 +2704,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           The plugin "{@node.plugin}" is not installed, so this step is not applied. Remove it to save the pipeline.
         </p>
     <% end %>
+
+    <%!-- The error policy and the timeout, behind an "Advanced" toggle
+         like Id & description, under the plugin's own form: the card
+         header's badge still says when a step continues on failure, so
+         the policy stays in view folded. --%>
+    <.disclosure
+      id={"#{@dom}-advanced"}
+      label="Advanced"
+      error?={not is_nil(field_error(@ctx.field_errors, @node.key, :timeout_ms))}
+      class="mt-2"
+    >
+      <div class="flex flex-wrap items-end gap-3">
+        <div>
+          <label
+            for={"#{@dom}-on-error"}
+            class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+          >
+            On failure
+          </label>
+          <select
+            id={"#{@dom}-on-error"}
+            name={"step_on_error[#{@node.key}]"}
+            phx-change="set_step_on_error"
+            phx-target={@ctx.myself}
+            title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Continue: the failure is recorded and the exchange goes on."
+            class="mt-1 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="fail" selected={Map.get(@node, :on_error) != "continue"}>Fail</option>
+            <option value="continue" selected={Map.get(@node, :on_error) == "continue"}>
+              Continue
+            </option>
+          </select>
+        </div>
+        <div :if={@stoppable?}>
+          <label
+            for={"#{@dom}-timeout"}
+            class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+          >
+            Timeout (ms)
+          </label>
+          <input
+            type="number"
+            id={"#{@dom}-timeout"}
+            name={"step_timeout[#{@node.key}]"}
+            value={Map.get(@node, :timeout_ms)}
+            min="1"
+            max="600000"
+            placeholder="10000"
+            phx-change="set_step_timeout"
+            phx-target={@ctx.myself}
+            phx-debounce="300"
+            class="mt-1 w-28 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+      </div>
+    </.disclosure>
     """
   end
 
@@ -2557,12 +2786,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         :for={{branch, i} <- Enum.with_index(@node.branches)}
         id={"#{@dom}-branch-#{i}"}
         data-branch={branch.key}
+        data-collapsed={Map.get(branch, :collapsed, false) && "true"}
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
-            Branch {i + 1}
-          </span>
+          <.part_header
+            dom={"#{@dom}-branch-#{i}"}
+            part={branch}
+            label={"Branch #{i + 1}"}
+            id_text={branch_id(branch)}
+            summary={part_summary(branch)}
+            ctx={@ctx}
+          />
           <button
             type="button"
             id={"#{@dom}-branch-#{i}-remove"}
@@ -2578,20 +2813,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-trash" class="h-3 w-3" />
           </button>
         </div>
-        <.when_conditions
-          dom={"#{@dom}-branch-#{i}"}
-          owner={branch.key}
-          conditions={branch.conditions}
-          types={@types}
-          ctx={@ctx}
-        />
-        <.node_list
-          nodes={branch.steps}
-          list_key={branch.key}
-          list_path={"#{@path}/branch:#{i}"}
-          section={@section}
-          ctx={@ctx}
-        />
+        <div
+          id={"#{@dom}-branch-#{i}-body"}
+          class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
+        >
+          <.disclosure id={"#{@dom}-branch-#{i}-meta"} label="Id & description" class="mb-1">
+            <.branch_id_field dom={"#{@dom}-branch-#{i}"} branch={branch} myself={@ctx.myself} />
+            <.branch_description_field
+              dom={"#{@dom}-branch-#{i}"}
+              branch={branch}
+              myself={@ctx.myself}
+            />
+          </.disclosure>
+          <.when_conditions
+            dom={"#{@dom}-branch-#{i}"}
+            owner={branch.key}
+            conditions={branch.conditions}
+            types={@types}
+            ctx={@ctx}
+          />
+          <.node_list
+            nodes={branch.steps}
+            list_key={branch.key}
+            list_path={"#{@path}/branch:#{i}"}
+            section={@section}
+            ctx={@ctx}
+          />
+        </div>
       </div>
 
       <div class="flex flex-wrap gap-2">
@@ -2684,12 +2932,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         :for={{handler, i} <- Enum.with_index(@node.catches)}
         id={"#{@dom}-catch-#{i}"}
         data-catch={handler.key}
+        data-collapsed={Map.get(handler, :collapsed, false) && "true"}
         class="pl-3 border-l-2 border-amber-300 dark:border-amber-700 space-y-2"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">
-            Catch {i + 1}
-          </span>
+          <.part_header
+            dom={"#{@dom}-catch-#{i}"}
+            part={handler}
+            label={"Catch #{i + 1}"}
+            summary={part_summary(handler)}
+            ctx={@ctx}
+          />
           <button
             type="button"
             id={"#{@dom}-catch-#{i}-remove"}
@@ -2705,63 +2958,68 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-trash" class="h-3 w-3" />
           </button>
         </div>
-        <div>
-          <label
-            for={"#{@dom}-catch-#{i}-errors"}
-            class="block text-xs font-medium text-gray-600 dark:text-gray-300"
-          >
-            Errors
-          </label>
-          <input
-            type="text"
-            id={"#{@dom}-catch-#{i}-errors"}
-            name={"catch_errors[#{handler.key}]"}
-            value={handler.errors}
-            placeholder="Any error (or e.g. timeout, not_found)"
-            autocomplete="off"
-            spellcheck="false"
-            phx-change="set_catch_errors"
-            phx-target={@ctx.myself}
-            phx-debounce="300"
-            class="mt-1 w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        <div
+          id={"#{@dom}-catch-#{i}-body"}
+          class={["space-y-2", Map.get(handler, :collapsed, false) && "hidden"]}
+        >
+          <div>
+            <label
+              for={"#{@dom}-catch-#{i}-errors"}
+              class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+            >
+              Errors
+            </label>
+            <input
+              type="text"
+              id={"#{@dom}-catch-#{i}-errors"}
+              name={"catch_errors[#{handler.key}]"}
+              value={handler.errors}
+              placeholder="Any error (or e.g. timeout, not_found)"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="set_catch_errors"
+              phx-target={@ctx.myself}
+              phx-debounce="300"
+              class="mt-1 w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <.when_conditions
+            dom={"#{@dom}-catch-#{i}"}
+            owner={handler.key}
+            conditions={handler.conditions}
+            types={@types}
+            ctx={@ctx}
           />
-        </div>
-        <.when_conditions
-          dom={"#{@dom}-catch-#{i}"}
-          owner={handler.key}
-          conditions={handler.conditions}
-          types={@types}
-          ctx={@ctx}
-        />
-        <.node_list
-          nodes={handler.steps}
-          list_key={handler.key}
-          list_path={"#{@path}/catch:#{i}"}
-          section={@section}
-          ctx={@ctx}
-        />
-        <div class="flex flex-wrap items-center gap-2">
-          <label
-            for={"#{@dom}-catch-#{i}-then"}
-            class="text-xs font-medium text-gray-600 dark:text-gray-300"
-          >
-            Then
-          </label>
-          <select
-            id={"#{@dom}-catch-#{i}-then"}
-            name={"catch_then[#{handler.key}]"}
-            phx-change="set_catch_then"
-            phx-target={@ctx.myself}
-            class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option value="continue" selected={handler.then == "continue"}>Continue</option>
-            <option value="propagate" selected={handler.then == "propagate"}>Propagate</option>
-          </select>
-          <span class="text-xs text-gray-500 dark:text-gray-300">
-            {if handler.then == "propagate",
-              do: "the error goes on to the enclosing try, else On error",
-              else: "the steps after the try run"}
-          </span>
+          <.node_list
+            nodes={handler.steps}
+            list_key={handler.key}
+            list_path={"#{@path}/catch:#{i}"}
+            section={@section}
+            ctx={@ctx}
+          />
+          <div class="flex flex-wrap items-center gap-2">
+            <label
+              for={"#{@dom}-catch-#{i}-then"}
+              class="text-xs font-medium text-gray-600 dark:text-gray-300"
+            >
+              Then
+            </label>
+            <select
+              id={"#{@dom}-catch-#{i}-then"}
+              name={"catch_then[#{handler.key}]"}
+              phx-change="set_catch_then"
+              phx-target={@ctx.myself}
+              class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option value="continue" selected={handler.then == "continue"}>Continue</option>
+              <option value="propagate" selected={handler.then == "propagate"}>Propagate</option>
+            </select>
+            <span class="text-xs text-gray-500 dark:text-gray-300">
+              {if handler.then == "propagate",
+                do: "the error goes on to the enclosing try, else On error",
+                else: "the steps after the try run"}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -2920,7 +3178,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def disclosure(assigns) do
     ~H"""
     <div id={@id} data-error={@error? && "true"} class={["group/meta", @class]}>
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <%!-- The button spans the row, so the whole line toggles, as the
+             Configuration toggle's row does. --%>
         <button
           type="button"
           id={"#{@id}-toggle"}
@@ -2932,7 +3192,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
             |> JS.toggle_attribute({"aria-expanded", "true", "false"})
           }
-          class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+          class="flex w-full items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
         >
           <.icon
             name="hero-chevron-right"
@@ -2978,7 +3238,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         |> JS.toggle_attribute({"aria-expanded", "false", "true"})
       }
       class={[
-        "inline-flex items-center gap-1 text-xs font-medium text-gray-700 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white",
+        "flex w-full items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
         @class
       ]}
     >
@@ -3014,6 +3274,135 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     step_errors
     |> Map.get(key, [])
     |> Enum.reject(&String.starts_with?(&1, @own_field_prefixes))
+  end
+
+  # The header of a branch or catch: a chevron and a title that fold the
+  # block (`toggle_part_collapsed`), with a summary of what is folded.
+  attr :dom, :string, required: true
+  attr :part, :map, required: true
+  attr :label, :string, required: true
+  attr :id_text, :string, default: nil
+  attr :summary, :string, required: true
+  attr :ctx, :map, required: true
+
+  defp part_header(assigns) do
+    assigns = assign(assigns, :collapsed?, Map.get(assigns.part, :collapsed, false))
+
+    ~H"""
+    <span class="flex min-w-0 flex-1 items-center gap-1">
+      <button
+        type="button"
+        id={"#{@dom}-collapse"}
+        phx-click="toggle_part_collapsed"
+        phx-value-key={@part.key}
+        phx-target={@ctx.myself}
+        aria-controls={"#{@dom}-body"}
+        aria-expanded={to_string(not @collapsed?)}
+        aria-label={"#{@label} details"}
+        title={if @collapsed?, do: "Expand", else: "Collapse"}
+        class="p-0.5 -ml-0.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+      >
+        <.icon
+          name="hero-chevron-right"
+          class={["w-3.5 h-3.5 transition-transform", not @collapsed? && "rotate-90"]}
+        />
+      </button>
+      <span
+        id={"#{@dom}-title"}
+        phx-click="toggle_part_collapsed"
+        phx-value-key={@part.key}
+        phx-target={@ctx.myself}
+        class="min-w-0 flex-1 truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none text-xs font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+      >
+        {@label}<span :if={@id_text}> · {@id_text}</span>
+        <span
+          :if={@collapsed?}
+          id={"#{@dom}-summary"}
+          class="ml-1 font-normal text-gray-500 dark:text-gray-400"
+        >
+          {@summary}
+        </span>
+      </span>
+    </span>
+    """
+  end
+
+  # What a folded branch or catch holds.
+  defp part_summary(part) do
+    conditions = map_size(Map.get(part, :conditions) || %{})
+    steps = length(Map.get(part, :steps) || [])
+    "#{count(conditions, "condition")} · #{count(steps, "step")}"
+  end
+
+  defp count(0, noun), do: "no #{noun}s"
+  defp count(1, noun), do: "1 #{noun}"
+  defp count(n, noun), do: "#{n} #{noun}s"
+
+  # A branch's own id, a slug like a node's, to tell the branches of a
+  # choice apart in the editor; nil when blank.
+  defp branch_id(branch) do
+    case String.trim(Map.get(branch, :step_id) || "") do
+      "" -> nil
+      id -> id
+    end
+  end
+
+  attr :dom, :string, required: true
+  attr :branch, :map, required: true
+  attr :myself, :any, required: true
+
+  defp branch_id_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label for={"#{@dom}-id"} class="block text-xs font-medium text-gray-600 dark:text-gray-300">
+        Id <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+      </label>
+      <input
+        type="text"
+        id={"#{@dom}-id"}
+        name={"branch_id[#{@branch.key}]"}
+        value={@branch.step_id}
+        maxlength={@max_length}
+        autocomplete="off"
+        spellcheck="false"
+        phx-change="set_branch_id"
+        phx-target={@myself}
+        phx-debounce="300"
+        class="mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+      />
+    </div>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :branch, :map, required: true
+  attr :myself, :any, required: true
+
+  defp branch_description_field(assigns) do
+    assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
+
+    ~H"""
+    <div class="mb-2">
+      <label
+        for={"#{@dom}-description"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Description <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+      </label>
+      <textarea
+        id={"#{@dom}-description"}
+        name={"branch_description[#{@branch.key}]"}
+        rows="2"
+        maxlength={@max_length}
+        phx-change="set_branch_description"
+        phx-target={@myself}
+        phx-debounce="300"
+        class="mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+      >{Phoenix.HTML.Form.normalize_value("textarea", @branch.description)}</textarea>
+    </div>
+    """
   end
 
   # A node's Id field. Its own `phx-change` (`set_step_id`) inside the
@@ -3231,7 +3620,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           No exchange linked
         </p>
       <% end %>
-      <div class="flex flex-col sm:flex-row gap-2">
+      <%!-- Wraps: in a narrow column the buttons go under the input
+        instead of past the box's edge, and the input shrinks (min-w-0)
+        rather than keeping its intrinsic width. --%>
+      <div class="flex flex-wrap gap-2">
         <%!-- Belongs to its own form (`form`), not the pipeline form it
           sits in: Enter here submits that one, which links the id as Update
           does, instead of saving the pipeline. --%>
@@ -3244,15 +3636,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-change="set_exchange_id_input"
           phx-target={@myself}
           name="exchange_id"
-          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          class="flex-1 basis-40 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
         />
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <button
             type="button"
             id="pipeline-linked-exchange-update"
             phx-click="update_exchange_link"
             phx-target={@myself}
-            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+            class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
           >
             Update
           </button>
@@ -3268,7 +3660,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 do: "Link the exchange this pipeline last matched",
                 else: "No match in the last hour"
             }
-            class="flex-1 sm:flex-none px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
+            class="px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600"
           >
             Link to last match
           </button>
@@ -3279,7 +3671,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-click="clear_exchange_link"
               phx-target={@myself}
               data-confirm="Clear the link to this exchange? The preview and the step editors' suggestions will no longer use it."
-              class="flex-1 sm:flex-none px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
+              class="px-3 py-1 text-sm bg-gray-500 text-white rounded hover:bg-gray-600 transition-colors"
             >
               Clear
             </button>
@@ -3299,12 +3691,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # own (xl with a preview; the colocated style sets `top: 0` there). z-10
   # keeps it over the content scrolling under it; the editor heading is
   # z-20, a select's list and CodeMirror's tooltips draw above both.
+  # The bottom edge marks where content scrolling under the header
+  # disappears, so a half-hidden label reads as scrolled past, not as
+  # overlapping text.
   defp column_header_class,
-    do: "min-h-11 flex items-end gap-2 sticky top-12 z-10 bg-white dark:bg-gray-800"
+    do:
+      "min-h-11 flex items-end gap-2 sticky top-12 z-10 bg-white dark:bg-gray-800 pb-1 border-b border-gray-200 dark:border-gray-700"
 
   # The editor heading: stays at the top of the modal body while it scrolls.
+  # The body has 1.5rem of top padding (`reactive_modal/1`) and a sticky
+  # element stops below a scroll container's padding, so at `top-0` the
+  # content scrolled past showed through that band above the heading. The
+  # heading therefore sticks 1.5rem higher (`-top-6`), starts there in the
+  # flow (`-mt-6`) and carries the padding itself (`pt-6`, h-12 of content).
   defp heading_row_class,
-    do: "sticky top-0 z-20 h-12 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800"
+    do:
+      "sticky -top-6 -mt-6 pt-6 h-[4.5rem] z-20 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800"
 
   # Collapsible columns. The `EditorColumns` hook on `#pipeline-editor`
   # keeps the collapsed set in its `data-collapsed` attribute (out of
@@ -3844,6 +4246,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     proxy_user_options={@proxy_user_options}
                     call_targets={@call_targets}
                     pipeline_id={@pipeline.id}
+                    collapsed_sections={@collapsed_sections}
                     myself={@myself}
                   />
                 </div>
