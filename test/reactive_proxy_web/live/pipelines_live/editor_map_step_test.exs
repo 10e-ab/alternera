@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorMapStepTest do
   @moduledoc """
   The Map step editor (`PipelinesLive.Plugins.MapEditor`) in the pipeline
-  editor: the direction (shown, set by the section), each, output and
+  editor: no direction field (the section sets it), each, output and
   missing, the field rows (add, type,
   switch between from and value, default, move, remove), "Paste rows", the
   saved settings, and a refusal of `Plugins.Map.Settings.init/1` shown at
@@ -92,9 +92,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorMapStepTest do
 
     assert has_element?(view, "#pipeline-step-on_receive-0[data-plugin='map']")
     assert has_element?(view, "#pipeline-step-on_receive-0 [data-step-editor='map']")
-    # Shown, not edited: the section gives the side.
-    assert has_element?(view, "#pipeline-step-on_receive-0-direction[disabled]")
-    assert has_element?(view, "#pipeline-step-on_receive-0-direction option[value='request'][selected]")
+    # Not a field: the section gives the side.
+    refute has_element?(view, "#pipeline-step-on_receive-0-direction")
     assert has_element?(view, "#pipeline-step-on_receive-0-each")
     assert has_element?(view, "#pipeline-step-on_receive-0-missing")
     assert has_element?(view, "#pipeline-step-on_receive-0-fields-empty")
@@ -109,7 +108,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorMapStepTest do
   } do
     view = open(conn, pipeline, "on_send")
 
-    assert has_element?(view, "#pipeline-step-on_send-0-direction option[value='response'][selected]")
+    refute has_element?(view, "#pipeline-step-on_send-0-direction")
     type_into(view, "pipeline-step-on_send-0-each", "resultSet1")
     assert has_element?(view, "#pipeline-step-on_send-0-output")
     type_into(view, "pipeline-step-on_send-0-output", "in_place")

@@ -1694,8 +1694,8 @@ from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
 **Message**, **Status**) or [Call pipeline](#the-call-pipeline-plugin)
 fields. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
-this one back ("Calls back into this pipeline …"). A Map step's direction
-select is shown and disabled: its section sets it.
+this one back ("Calls back into this pipeline …"). No step has a
+direction field: its section sets it.
 
 A **choice** card holds its branches, **Branch 1**, **Branch 2** and so
 on, each with its **When** conditions, edited like the match conditions
