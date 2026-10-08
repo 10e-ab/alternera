@@ -1639,10 +1639,15 @@ copies the headers after the steps, as shown.
 - **Request steps**: each step's outcome, as on an
   [execution](#step-outcomes).
 - **Response**: the recorded status and headers before and after the
-  response steps, or that the exchange has no response.
+  response steps, or that the exchange has no response. When a step
+  answered the request (a Respond, or On error), the response is that
+  answer, its status, headers and body, and the **On send** steps run on
+  it, as on traffic; the upstream's recorded response plays no part.
+  When a step failed and nothing answered, it is the 502 the exchange
+  would fail with, and no response step runs.
 - **Request body** and **Response body**, inside **Request** and
-  **Response**: for a side a body step works on, a line diff of the recorded
-  body before and after the steps, as the
+  **Response**: for a side a body step works on, a line diff of the
+  body (the recorded one, or the answer's) before and after the steps, as the
   [staleness review](staleness.md#body-drift) shows one: JSON pretty-printed first,
   removed lines in red, added lines in blue, three lines of context around
   each change, and a size and hash summary for a binary body. **Unchanged**

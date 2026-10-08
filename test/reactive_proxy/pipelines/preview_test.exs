@@ -156,6 +156,49 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert run(pipeline([]), exchange(%{status_code: nil})).response == nil
   end
 
+  test "a request answered by Respond: On send runs on the answer, not the recorded response" do
+    respond = %{
+      "plugin" => "respond",
+      "settings" => %{"status" => 201, "body" => "hi", "content_type" => "text/plain"}
+    }
+
+    send_steps =
+      transform([], [
+        %{"type" => "headers", "set" => %{"X-Seen" => "1"}},
+        %{"type" => "body", "action" => "append", "value" => "!"}
+      ])
+
+    result = run(pipeline([send_steps], %{on_receive: [respond]}), exchange())
+
+    assert result.request_stop.status == :respond
+    assert result.response.before.status == 201
+    assert result.response.before.headers == %{"content-type" => "text/plain"}
+    assert result.response.after.headers["X-Seen"] == "1"
+    refute Map.has_key?(result.response.after.headers, "server")
+    assert Enum.all?(result.response.outcomes, &(&1.outcome == :applied))
+    assert %{before: "hi", after: "hi!"} = result.bodies.response
+  end
+
+  test "an answer on an exchange with no recorded response still previews the response" do
+    respond = %{"plugin" => "respond", "settings" => %{"status" => 204, "body" => ""}}
+    result = run(pipeline([], %{on_receive: [respond]}), exchange(%{status_code: nil}))
+
+    assert result.response.before.status == 204
+  end
+
+  test "a failure nothing answered previews the fail-closed 502, with no On send" do
+    fail = %{"plugin" => "fail", "settings" => %{"type" => "blocked", "message" => "no"}}
+    send_steps = transform([], [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}])
+
+    result = run(pipeline([send_steps], %{on_receive: [fail]}), exchange())
+
+    assert result.request_stop.status == :error
+    assert result.response.before.status == 502
+    assert result.response.after == result.response.before
+    assert result.response.outcomes == []
+    assert result.bodies.response == nil
+  end
+
   test "body steps run on the recorded bodies" do
     set = %{"type" => "body", "action" => "json_set", "field" => "qty", "value" => "2"}
     append = %{"type" => "body", "action" => "append", "value" => "!"}

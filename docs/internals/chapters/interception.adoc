@@ -1837,7 +1837,13 @@ without sending or recording anything:
   as the request body steps left it (or as recorded);
 * the response phase (`Runner.run_response/3`) on the recorded status and
   the exchange's `original_response` headers when a response step changed
-  them, otherwise its recorded headers, when the exchange has a response;
+  them, otherwise its recorded headers, when the exchange has a response.
+  When the request head or body phase stopped, the response side starts
+  from what `Streaming.LocalAnswer.for_stop/1` gives traffic instead: an
+  answer's status, headers and body, which the response head and body
+  phases run on (`Streaming.MockResponseSteps` on traffic), or the
+  fail-closed 502, on which no response step runs and no body phase is
+  shown;
 * each body phase a step asks for (`Runner.run_body/5`) on the recorded
   body, with the `Content-Type` of the side's head after the head phase
   as the steps' `:content_type`, under `body_transformations_enabled` and

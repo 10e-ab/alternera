@@ -18,10 +18,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
       pipeline matches, so a pipeline still being written shows its effect.
       A disabled step does not run in any phase and is listed as
       `:disabled`;
-    * **response** — the recorded response head before and after the
-      response phase (`Runner.run_response/2`), when the exchange has one;
-      it starts from the headers as the upstream sent them
-      (`Proxy.OriginalResponse`) when a response step changed them;
+    * **response** — the response head before and after the response
+      phase (`Runner.run_response/2`). It starts from the recorded response,
+      when the exchange has one, with the headers as the upstream sent
+      them (`Proxy.OriginalResponse`) when a response step changed them.
+      When the request side ended the steps it starts from what live
+      traffic sends instead (`Streaming.LocalAnswer.for_stop/1`): an
+      answer, with its body in the body phase, which On send runs on; or
+      the fail-closed 502, which no step runs on;
     * **bodies** — per side, the recorded body before and after the body
       phase (`Runner.run_body/4`) when a step asks for it, under the same
       gate (`body_transformations_enabled`) and cap
@@ -62,6 +66,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.RecordedBody
+  alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
 
   @type body_result ::
@@ -132,18 +137,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
       body(prepared, :request_body, request_body, request_type, body_opts, shared)
 
     shared = keep_request_body(shared, prepared, request_body, request_body_result)
-    {response, shared} = response(prepared, exchange, shared)
+
+    # What the response side starts from: the recorded response, or what
+    # live traffic sends instead when the request side ended the steps
+    # (`Streaming.LocalAnswer.for_stop/1`).
+    source = response_source(request_result, request_body_result)
+    {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
 
     {response_body_result, shared} =
-      body(
-        prepared,
-        :response_body,
-        stored_body(exchange, :response),
-        response_type,
-        body_opts,
-        shared
-      )
+      response_body(prepared, exchange, source, response_type, body_opts, shared)
 
     bodies = %{
       request: with_content_type(request_body_result, request_type),
@@ -227,7 +230,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp side_content_type(prepared, exchange, _tenant_id, :response) do
-    case response(prepared, exchange, Runner.exchange(nil)) do
+    case response(prepared, exchange, Runner.exchange(nil), :recorded) do
       {nil, _shared} -> nil
       {response, _shared} -> header(response.after.headers, "content-type")
     end
@@ -411,7 +414,38 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # -- the response head -------------------------------------------------------
 
-  defp response(prepared, exchange, shared) do
+  # `:recorded` when the request reached the upstream; `{:respond, answer}`
+  # when a request step (or On error) answered, which live traffic serves
+  # with no upstream contact and runs On send on; `{:fail_closed, answer}`
+  # for a failure nothing answered, which goes out as it is.
+  defp response_source(request_result, request_body_result) do
+    stop = stop_of(request_result) || body_stop(request_body_result)
+
+    case LocalAnswer.for_stop(stop) do
+      nil -> :recorded
+      {kind, answer} -> {kind, %{answer | headers: Map.new(answer.headers)}}
+    end
+  end
+
+  defp body_stop(%{stop: stop}), do: stop
+  defp body_stop(_result), do: nil
+
+  defp response(_prepared, _exchange, shared, {:fail_closed, answer}) do
+    head = Map.take(answer, [:status, :headers])
+
+    {%{
+       before: head,
+       after: head,
+       outcomes: [],
+       stop: nil,
+       changed: %{status: false, headers: []}
+     }, shared}
+  end
+
+  defp response(prepared, _exchange, shared, {:respond, answer}),
+    do: run_response_head(prepared, Map.take(answer, [:status, :headers]), shared)
+
+  defp response(prepared, exchange, shared, :recorded) do
     case Map.get(exchange, :status_code) do
       nil ->
         {nil, shared}
@@ -425,26 +459,40 @@ defmodule ReactiveProxy.Pipelines.Preview do
           OriginalResponse.headers_of_exchange(exchange) ||
             Map.get(exchange, :response_headers) || %{}
 
-        before = %{status: status, headers: headers}
-
-        result = Runner.run_response([prepared], Map.put(before, :body, <<>>), shared)
-        [outcomes] = result.outcomes
-        shared = result.exchange
-
-        after_response = Map.take(result.message, [:status, :headers])
-
-        {%{
-           before: before,
-           after: after_response,
-           outcomes: in_phase(outcomes),
-           stop: stop_of(result),
-           changed: %{
-             status: before.status != after_response.status,
-             headers: DataMasker.changed_keys(before.headers, after_response.headers)
-           }
-         }, shared}
+        run_response_head(prepared, %{status: status, headers: headers}, shared)
     end
   end
+
+  defp run_response_head(prepared, before, shared) do
+    result = Runner.run_response([prepared], Map.put(before, :body, <<>>), shared)
+    [outcomes] = result.outcomes
+    after_response = Map.take(result.message, [:status, :headers])
+
+    {%{
+       before: before,
+       after: after_response,
+       outcomes: in_phase(outcomes),
+       stop: stop_of(result),
+       changed: %{
+         status: before.status != after_response.status,
+         headers: DataMasker.changed_keys(before.headers, after_response.headers)
+       }
+     }, result.exchange}
+  end
+
+  # The response body phase on what the response side starts from: the
+  # recorded body, or the answer's. A fail-closed answer runs no steps.
+  defp response_body(_prepared, _exchange, {:fail_closed, _answer}, _type, _opts, shared),
+    do: {nil, shared}
+
+  defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, type, opts, shared),
+    do: body(prepared, :response_body, {:error, "the answer has no body"}, type, opts, shared)
+
+  defp response_body(prepared, _exchange, {:respond, answer}, type, opts, shared),
+    do: body(prepared, :response_body, {:ok, answer.body}, type, opts, shared)
+
+  defp response_body(prepared, exchange, :recorded, type, opts, shared),
+    do: body(prepared, :response_body, stored_body(exchange, :response), type, opts, shared)
 
   # The response head as the response body steps left it (a header they
   # wrote), when they ran.
