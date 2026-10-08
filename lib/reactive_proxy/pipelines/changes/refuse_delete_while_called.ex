@@ -97,8 +97,13 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
     |> Enum.any?(&calls_step?(&1, id, targets))
   end
 
-  defp calls_step?(%{"plugin" => "call"} = step, id, _targets),
-    do: get_in(step, ["settings", "pipeline_id"]) == id
+  # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
+  defp calls_step?(%{"plugin" => "call"} = step, id, _targets) do
+    case get_in(step, ["settings", "pipeline_id"]) do
+      stored when is_binary(stored) -> String.trim(stored) == id
+      _other -> false
+    end
+  end
 
   defp calls_step?(%{"plugin" => "script", "settings" => %{"source" => source}}, _id, targets)
        when is_binary(source),

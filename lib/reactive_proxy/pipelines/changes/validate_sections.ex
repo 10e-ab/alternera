@@ -109,7 +109,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
       known = known_pipeline_ids(tenant_id)
 
       Enum.reduce(targets, changeset, fn {name, step}, acc ->
-        target = get_in(step, ["settings", "pipeline_id"])
+        # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
+        target =
+          case get_in(step, ["settings", "pipeline_id"]) do
+            id when is_binary(id) -> String.trim(id)
+            other -> other
+          end
 
         if target == own_id or MapSet.member?(known, target) do
           acc

@@ -62,6 +62,12 @@ defmodule ReactiveProxy.Plugins.CallTest do
       assert {:error, [_]} = Call.init(%{"pipeline_id" => "p", "x" => 1})
     end
 
+    test "trims the id, and a blank one names nothing" do
+      assert {:ok, %{pipeline_id: "p"}} = Call.init(%{"pipeline_id" => " p "})
+      assert {:error, [_]} = Call.init(%{"pipeline_id" => "  "})
+      assert {:error, [_]} = Call.init(%{"pipeline_id" => ""})
+    end
+
     test "names its callee for the delete guard and can be stopped" do
       assert Call.calls(%{pipeline_id: "p"}) == ["p"]
     end

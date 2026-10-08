@@ -70,6 +70,14 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     assert Exception.message(error) =~ "tax is called by by id, by name"
   end
 
+  test "a call whose stored id has surrounding space is a caller too", %{tenant_id: t} do
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, _} = create_named(t, "padded", %{on_receive: [call(" #{tax.id} ")]})
+
+    assert {:error, error} = destroy(tax)
+    assert Exception.message(error) =~ "tax is called by padded"
+  end
+
   test "a called pipeline can be disabled", %{tenant_id: t} do
     {:ok, tax} = create_named(t, "tax")
     {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})

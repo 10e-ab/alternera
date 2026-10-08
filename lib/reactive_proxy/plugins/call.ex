@@ -29,10 +29,16 @@ defmodule ReactiveProxy.Plugins.Call do
     feature: nil
 
   @impl true
-  def init(%{"pipeline_id" => id} = settings) when is_binary(id) and id != "" do
-    case Map.keys(settings) -- ["pipeline_id", "pipeline_name"] do
-      [] -> {:ok, %{pipeline_id: String.trim(id)}}
-      unknown -> {:error, ["unknown Call setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"]}
+  def init(%{"pipeline_id" => id} = settings) when is_binary(id) do
+    case {String.trim(id), Map.keys(settings) -- ["pipeline_id", "pipeline_name"]} do
+      {"", _keys} ->
+        {:error, ["a call names the pipeline it runs (pipeline_id)"]}
+
+      {id, []} ->
+        {:ok, %{pipeline_id: id}}
+
+      {_id, unknown} ->
+        {:error, ["unknown Call setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"]}
     end
   end
 
