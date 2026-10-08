@@ -665,6 +665,13 @@ a 206 partial response, a HEAD, 204 or 304 response and a
 [execution](#executions) records whether its body transformations were
 applied, left the body unchanged, or were skipped and why.
 
+The same setting governs every step that works on a body, not only
+Transform: a Script that writes a body (its default target) or reads
+one, and a Map. While it is off, such a step is skipped as a whole: a
+Script that would fail does not fail, and its target is not written.
+The editor says so under the first such step, with a link to the
+setting.
+
 A mock's body is rewritten like an upstream's: a matching mock answers
 and its body goes through the response steps under the same conditions.
 

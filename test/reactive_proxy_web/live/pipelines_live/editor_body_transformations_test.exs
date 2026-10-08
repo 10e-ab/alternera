@@ -66,6 +66,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
+  # A pipeline whose On receive holds one Script step with `settings`.
+  defp create_script_pipeline(tenant, settings) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Body Tx Script Pipeline #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        priority: 50,
+        conditions: [@method],
+        on_receive: [%{"plugin" => "script", "settings" => settings}]
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
   # The stored list of one side's step.
   defp stored(pipeline, tenant, side) do
     stored = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
@@ -322,6 +341,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       add_body_transformation(view, "request")
 
       assert has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
+    end
+
+    test "a Script step that writes the body, its default target, carries it too",
+         %{conn: conn, tenant: tenant} do
+      pipeline = create_script_pipeline(tenant, %{"source" => ~s|error("boom")|})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      note =
+        view |> element("#pipeline-step-on_receive-0-body-transformation-off-note") |> render()
+
+      assert note =~ "Body transformations are off for this tenant"
+      assert note =~ "skipped"
+    end
+
+    test "a Script step that neither reads nor writes a body does not", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_script_pipeline(tenant, %{
+          "source" => ~s|return "1"|,
+          "target" => %{"in" => "request_headers", "name" => "X-One"}
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      refute has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
     end
 
     test "with body transformations on, shows no note", %{conn: conn, tenant: tenant} do

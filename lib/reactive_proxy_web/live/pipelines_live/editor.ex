@@ -70,8 +70,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   "Continue on failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
-  `name_hints`, `step_input?`, `starter`, `body_note`, `pipelines`,
-  `pipeline_id`, `calls_back` and `notify` (this editor's `@myself`). The
+  `name_hints`, `step_input?`, `starter`, `pipelines`,
+  `pipeline_id`, `calls_back` and `notify` (this editor's `@myself`). Under
+  it, the first enabled step whose plugin asks for a body phase carries the
+  note that body transformations are off for the tenant, when they are. The
   section is the step's phase: a step's settings carry no `direction`, so
   the editor hands a directional plugin's editor (Rewrite, Transform, Map,
   Script) its settings with the section's side in `direction` (On error:
@@ -2158,15 +2160,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The one step that carries the note that body transformations are off
-  # for the tenant: the first enabled Transform step with an action (a
-  # disabled one does not hold a body). The note is the same for every
-  # Transform step, so it is shown once.
+  # for the tenant: the first enabled step whose plugin, with its settings
+  # as they stand, asks for a body phase (`c:ReactiveProxy.Plugin.requirements/1`,
+  # what the runner asks), whatever the plugin: a Transform body action, a
+  # Script writing or reading a body, a Map. The note is the same for every
+  # such step, so it is shown once.
   defp body_note_key(sections) do
-    Enum.find_value(EditorTree.walk(sections), fn {node, _list, _index} ->
-      if node.kind == :step and node_enabled?(node) and node.plugin == "transform" and
-           match?([_ | _], (node.settings || %{})["actions"]),
-         do: node.key
+    Enum.find_value(EditorTree.section_names(), fn section ->
+      %{section => Map.get(sections, section, [])}
+      |> EditorTree.walk()
+      |> Enum.find_value(fn {node, _list, _index} ->
+        if node.kind == :step and node_enabled?(node) and
+             body_step?(node.plugin, node.settings, section),
+           do: node.key
+      end)
     end)
+  end
+
+  defp body_step?(plugin_id, settings, section) do
+    with {:ok, plugin} <- Plugins.fetch(plugin_id),
+         {:ok, opts} <- plugin.init(editor_settings(plugin_id, settings, section)) do
+      Enum.any?(
+        plugin.requirements(opts),
+        &(&1 in [:request_body, :response_body] and function_exported?(plugin, &1, 3))
+      )
+    else
+      _ -> false
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "PipelinesLive.Editor: #{plugin_id}'s requirements/1 raised: #{Exception.message(error)}"
+      )
+
+      false
   end
 
   defp node_enabled?(node), do: Map.get(node, :enabled, true) != false
@@ -2200,6 +2227,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       name_hints: assigns.name_hints,
       step_input?: assigns.step_input?,
       body_note_key: body_note_key(sections),
+      body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets: Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name])),
@@ -2685,11 +2713,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           name_hints={@ctx.name_hints}
           step_input?={@ctx.step_input?}
           starter={Map.get(@node, :generated)}
-          body_note={@node.key == @ctx.body_note_key}
           pipelines={@ctx.call_targets}
           pipeline_id={@ctx.pipeline_id}
           calls_back={@ctx.calls_back}
           notify={@ctx.myself}
+        />
+        <.body_transformations_off_note
+          :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
+          dom={@dom}
+          tenant_id={@ctx.tenant_id}
         />
         <.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
       <% {:unlicensed, plugin} -> %>
@@ -3525,6 +3557,50 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <ul class="space-y-1 break-words">
         <li :for={error <- @errors}>{error}</li>
       </ul>
+    </div>
+    """
+  end
+
+  # Under a step that works on a body while the tenant has body
+  # transformations off: traffic skips that work (the execution records the
+  # step as skipped), and the setting that turns it on.
+  attr :dom, :string, required: true
+  attr :tenant_id, :string, default: nil
+
+  defp body_transformations_off_note(assigns) do
+    ~H"""
+    <div
+      id={"#{@dom}-body-transformation-off-note"}
+      data-note="body-transformation-off"
+      role="alert"
+      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Body transformations are off for this tenant, so what this step does with a body is skipped: the execution records it as skipped and the body goes through untouched.
+          </p>
+          <p>
+            Turn on
+            <.link
+              :if={@tenant_id}
+              id={"#{@dom}-body-transformation-settings-link"}
+              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+              class="font-medium underline"
+            >
+              Allow body transformations
+            </.link>
+            <span :if={!@tenant_id}>Allow body transformations</span>
+            in the tenant's Proxy Settings to apply it.
+          </p>
+        </div>
+      </div>
     </div>
     """
   end

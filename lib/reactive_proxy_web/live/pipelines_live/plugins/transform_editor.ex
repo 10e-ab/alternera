@@ -21,9 +21,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   (`%{request: [...], response: [...]}`, offered as completions for a JSON
   field), `name_hints` (`PipelinesLive.NameHints`: the source exchange's
   header and query parameter names, offered as completions for a name, with
-  their masked values shown as a value's placeholder), `body_note` (whether
-  this step shows the note on body transformation, true for the first
-  Transform step with an action only) and `notify`.
+  their masked values shown as a value's placeholder) and `notify`. The
+  note that body transformations are off for the tenant is the pipeline
+  editor's, under the step.
 
   Every text field reports as it is typed: its own `phx-change` (`change`,
   debounced 300 ms) inside the pipeline editor's form, whose payload names
@@ -65,7 +65,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   require Logger
 
   alias ReactiveProxy.Plugins.Rewrite
-  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
@@ -100,8 +99,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   @impl true
   def update(assigns, socket) do
-    tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
-
     socket =
       socket
       |> assign(assigns)
@@ -111,12 +108,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
-      |> assign_new(:body_note, fn -> true end)
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
-      # Read on every update: the note under the list follows the tenant
-      # setting, a settings-cache lookup.
-      |> assign(:body_transformations_enabled, Settings.body_transformations_enabled?(tenant_id))
 
     {:ok, socket}
   end
@@ -772,15 +765,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
           </div>
         </div>
       </div>
-
-      <.body_transformation_note
-        :if={@body_note}
-        id_prefix={@prefix}
-        side={@side}
-        transformations={@rows}
-        enabled={@body_transformations_enabled}
-        tenant_id={@tenant_id}
-      />
     </div>
     """
   end
@@ -1188,62 +1172,4 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp body_value_placeholder("json_merge"), do: ~s(JSON object, e.g. {"debug": true})
   defp body_value_placeholder("replace"), do: "The new body"
   defp body_value_placeholder(_action), do: "Text"
-
-  @doc """
-  The note under a Transform step's list when the step has a body
-  transformation and the tenant has body transformations off: that it is
-  skipped, with a link to the setting. Renders nothing otherwise. Every DOM id starts with `id_prefix`
-  (`pipeline-step-<index>`); `side` is `"request"` or `"response"`.
-  """
-  attr :id_prefix, :string, required: true
-  attr :side, :string, required: true
-  attr :transformations, :list, required: true
-  attr :enabled, :boolean, required: true
-  attr :tenant_id, :string, default: nil
-
-  def body_transformation_note(assigns) do
-    assigns =
-      assign(
-        assigns,
-        :body?,
-        Enum.any?(assigns.transformations, &(Map.get(&1, "type") == "body"))
-      )
-
-    ~H"""
-    <div
-      :if={@body? and not @enabled}
-      id={"#{@id_prefix}-body-transformation-off-note"}
-      data-note="body-transformation-off"
-      role="alert"
-      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
-    >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Body transformations are off for this tenant, so this step's body transformations are skipped.
-          </p>
-          <p>
-            Turn on
-            <.link
-              :if={@tenant_id}
-              id={"#{@id_prefix}-body-transformation-settings-link"}
-              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-              class="font-medium underline"
-            >
-              Allow body transformations
-            </.link>
-            <span :if={!@tenant_id}>Allow body transformations</span>
-            in the tenant's Proxy Settings to apply them.
-          </p>
-        </div>
-      </div>
-    </div>
-    """
-  end
 end
