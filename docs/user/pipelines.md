@@ -1305,7 +1305,10 @@ checkout: remove those calls first, or disable it"), and saving a call
 to a pipeline the tenant does not have is refused. An export carries the
 called pipeline's name next to its id, and an import into another tenant
 points the call at the pipeline of that name. A Script can do the same
-with [`pipeline.call`](#calling-another-pipeline-from-a-script).
+with [`pipeline.call`](#calling-another-pipeline-from-a-script); a
+script that names the pipeline in quotes, `pipeline.call("tax")`,
+counts as a caller too, but one that builds the name while it runs does
+not, so deleting the pipeline is not refused for it.
 
 ## Order and continue
 

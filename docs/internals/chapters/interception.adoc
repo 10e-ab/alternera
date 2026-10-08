@@ -882,7 +882,10 @@ error type.
 
 `Pipelines.Changes.RefuseDeleteWhileCalled` refuses to destroy a pipeline
 a `call` step of another pipeline of the tenant names, at any depth of
-any section (`callers/1`), and `ValidateSections` refuses a call to an id
+any section, or a Script step's `pipeline.call` names with a literal
+string, its id or its name (`callers/1`; a name built at run time is not
+seen). When the tenant's pipelines cannot be read it refuses the delete
+too, since the callers are unknown. `ValidateSections` refuses a call to an id
 the tenant does not have, except on import, which writes every pipeline
 first and remaps the calls afterwards (`Importer.remap_calls/2`, by the
 document id the callee landed as, else by `pipeline_name`, which the

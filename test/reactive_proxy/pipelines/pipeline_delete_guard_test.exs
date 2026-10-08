@@ -52,6 +52,24 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     assert message =~ "tax is called by checkout, refunds"
   end
 
+  defp script(source),
+    do: %{
+      "plugin" => "script",
+      "settings" => %{"source" => source, "target" => %{"in" => "vars", "name" => "out"}}
+    }
+
+  test "a script calling it by name or by id is a caller too", %{tenant_id: t} do
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, _} = create_named(t, "by name", %{on_receive: [script(~s|pipeline.call("tax")|)]})
+    {:ok, _} = create_named(t, "by id", %{on_send: [script("pipeline.call('#{tax.id}')")]})
+
+    # Only a call: the name in any other string is not one.
+    {:ok, _} = create_named(t, "mentions", %{on_receive: [script(~s|return "tax"|)]})
+
+    assert {:error, error} = destroy(tax)
+    assert Exception.message(error) =~ "tax is called by by id, by name"
+  end
+
   test "a called pipeline can be disabled", %{tenant_id: t} do
     {:ok, tax} = create_named(t, "tax")
     {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
