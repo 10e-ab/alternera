@@ -7,9 +7,14 @@ defmodule ReactiveProxyWeb.Endpoint do
   # as long as that token (AshAuthentication's default, 14 days) and is
   # `secure` where the endpoint is served over TLS (`config/prod.exs`).
   # Changing these signs everyone out once.
+  #
+  # Cookies are scoped by host, not port, so two dev instances on localhost
+  # share one cookie and each overwrites the other's session (a sign-in
+  # then fails its CSRF check). A second instance sets SESSION_COOKIE_KEY
+  # at compile time to get a cookie of its own (`config/dev.exs`).
   @session_options [
     store: :cookie,
-    key: "_reactive_proxy_key",
+    key: Application.compile_env(:reactive_proxy, :session_cookie_key, "_reactive_proxy_key"),
     signing_salt: "nKUlLxDe",
     encryption_salt: "q7Rk2vNc",
     same_site: "Lax",
