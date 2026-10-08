@@ -92,6 +92,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       url: ex["url"],
       forwarded_url: ex["forwarded_url"],
       forwarded_host: ex["forwarded_host"],
+      answered_by: ex["answered_by"],
       # API uses 'status', DB uses 'status_code'
       status_code: ex["status"],
       request_headers: ex["request_headers"] || %{},
