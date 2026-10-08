@@ -21,10 +21,8 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
   alias ReactiveProxy.Pipelines.Sections
 
   # A `pipeline.call` with a literal string argument, in either quote.
-  @lua_calls [
-    ~r/pipeline\.call\s*\(\s*"([^"\\\n]*)"/,
-    ~r/pipeline\.call\s*\(\s*'([^'\\\n]*)'/
-  ]
+  @lua_call_double ~r/pipeline\.call\s*\(\s*"([^"\\\n]*)"/
+  @lua_call_single ~r/pipeline\.call\s*\(\s*'([^'\\\n]*)'/
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -112,8 +110,9 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
   defp calls_step?(_step, _id, _targets), do: false
 
   defp lua_call_targets(source) do
-    Enum.flat_map(@lua_calls, fn regex ->
-      regex |> Regex.scan(source, capture: :all_but_first) |> List.flatten()
-    end)
+    List.flatten(
+      Regex.scan(@lua_call_double, source, capture: :all_but_first) ++
+        Regex.scan(@lua_call_single, source, capture: :all_but_first)
+    )
   end
 end
