@@ -5,25 +5,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   mounted by the pipeline editor once per step. Both plugins use it; the
   step's `plugin` id says which transformation types it offers (head ones
   for Rewrite, body ones for Transform) and `settings["direction"]` which
-  side it edits.
+  side it edits: the side of the step's section, which the pipeline editor
+  hands in (there is no direction field; the section is the step's phase).
 
-  It edits `settings["direction"]` (a select) and the step's list in its
-  stored form, `settings["rewrites"]` for Rewrite and `settings["actions"]`
-  (body actions without a `type`) for Transform, and
-  hands every change to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2` as
-  `%{"direction" => side, key => list}`. Rows are addressed by their
-  position in the list.
+  It edits the step's list in its stored form, `settings["rewrites"]` for
+  Rewrite and `settings["actions"]` (body actions without a `type`) for
+  Transform, and hands every change to the pipeline editor with
+  `PipelinesLive.Editor.notify_step_settings_changed/2`: the settings with
+  the new list (the pipeline editor drops `direction` again). Rows are
+  addressed by their position in the list.
 
-  Assigns from the pipeline editor: `id`, `index` (the step's position, which
-  every DOM id and input name here starts from: `pipeline-step-<index>-…`),
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
   `plugin`, `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`
   (`%{request: [...], response: [...]}`, offered as completions for a JSON
   field), `name_hints` (`PipelinesLive.NameHints`: the source exchange's
   header and query parameter names, offered as completions for a name, with
-  their masked values shown as a value's placeholder), `body_note` (whether
-  this step shows the note on body transformation, true for the first
-  Transform step with an action only) and `notify`.
+  their masked values shown as a value's placeholder) and `notify`. The
+  note that body transformations are off for the tenant is the pipeline
+  editor's, under the step.
 
   Every text field reports as it is typed: its own `phx-change` (`change`,
   debounced 300 ms) inside the pipeline editor's form, whose payload names
@@ -46,16 +46,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   restore), the rows are rebuilt from it. Keys of a row the editor does not
   edit (`set`, from the API) are kept as they are.
 
-  Switching a Rewrite step's direction keeps its rows. A row the new
-  direction does not take (on the response a Rewrite changes headers only,
+  Moving a Rewrite step to another section keeps its rows. A row the new
+  side does not take (on the response a Rewrite changes headers only,
   `Plugins.Rewrite.types/1`) is flagged where it is, and a notice over the
   list offers to remove them all (`remove_disallowed`); nothing is dropped
   without that click. Saving with a flagged row is refused, as before, with
-  the step's error message. Switching back makes the rows valid again. A
+  the step's error message. Moving it back makes the rows valid again. A
   Transform step's actions work on both sides and are never flagged.
 
   A Transform step also has a source and a target (`Plugins.Location`):
-  under the direction, **From** and **To** (`LocationPicker`), reported
+  over the list, **From** and **To** (`LocationPicker`), reported
   through `location`.
 
   Under the list, one note says what a body transformation costs, or that
@@ -65,7 +65,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   require Logger
 
   alias ReactiveProxy.Plugins.Rewrite
-  alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
 
@@ -100,8 +99,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   @impl true
   def update(assigns, socket) do
-    tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
-
     socket =
       socket
       |> assign(assigns)
@@ -111,12 +108,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
-      |> assign_new(:body_note, fn -> true end)
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
-      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
-      # Read on every update: the note under the list follows the tenant
-      # setting, a settings-cache lookup.
-      |> assign(:body_transformations_enabled, Settings.body_transformations_enabled?(tenant_id))
+      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
   end
@@ -135,32 +128,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     )
 
     {:noreply, socket}
-  end
-
-  # The direction select. The change carries the form's inputs; the select
-  # is named after this step. The rows are kept: a row the new direction
-  # does not take is flagged (`disallowed?/3`) and refused when the
-  # pipeline is saved, until it is removed or the direction switched back.
-  def handle_event("direction", params, socket) do
-    case Map.get(params, "#{socket.assigns.prefix}-direction") do
-      direction when direction in ["request", "response"] ->
-        settings =
-          (socket.assigns.settings || %{})
-          |> Map.put("direction", direction)
-          |> Map.put_new(list_key(socket.assigns.plugin), [])
-
-        Editor.notify_step_settings_changed(socket.assigns, settings)
-
-        {:noreply,
-         socket
-         |> assign(:settings, settings)
-         |> assign(:side, direction)
-         |> assign(:entries, %{})}
-
-      other ->
-        Logger.warning("TransformEditor ignored a direction change to #{inspect(other)}")
-        {:noreply, socket}
-    end
   end
 
   # The "Add rewrite..." / "Add action..." picker. The change carries the form's
@@ -504,7 +471,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
          Map.has_key?(socket.assigns.settings || %{}, key) do
       {:noreply, assign(socket, :local_error, nil)}
     else
-      settings = %{"direction" => socket.assigns.side, key => list}
+      # The other settings (a Transform step's source and target) stay.
+      settings =
+        (socket.assigns.settings || %{})
+        |> Map.put("direction", socket.assigns.side)
+        |> Map.put(key, list)
+
       Editor.notify_step_settings_changed(socket.assigns, settings)
       {:noreply, socket |> assign(:settings, settings) |> assign(:local_error, nil)}
     end
@@ -671,13 +643,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       <div id={"#{@prefix}-list"} class="group/code">
         <Editor.section_toggle id={"#{@prefix}-list"}>Configuration</Editor.section_toggle>
         <div id={"#{@prefix}-list-content"} class="mt-2 group-data-[collapsed]/code:hidden">
-          <div class="flex items-center justify-between mb-2">
-            <Editor.direction_field
-              prefix={@prefix}
-              value={@side}
-              event="direction"
-              target={@myself}
-            />
+          <div class="flex items-center justify-end mb-2">
             <select
               id={"#{@prefix}-add-#{@side}"}
               name={"#{@prefix}-add-#{@side}"}
@@ -799,15 +765,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
           </div>
         </div>
       </div>
-
-      <.body_transformation_note
-        :if={@body_note}
-        id_prefix={@prefix}
-        side={@side}
-        transformations={@rows}
-        enabled={@body_transformations_enabled}
-        tenant_id={@tenant_id}
-      />
     </div>
     """
   end
@@ -1215,62 +1172,4 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp body_value_placeholder("json_merge"), do: ~s(JSON object, e.g. {"debug": true})
   defp body_value_placeholder("replace"), do: "The new body"
   defp body_value_placeholder(_action), do: "Text"
-
-  @doc """
-  The note under a Transform step's list when the step has a body
-  transformation and the tenant has body transformations off: that it is
-  skipped, with a link to the setting. Renders nothing otherwise. Every DOM id starts with `id_prefix`
-  (`pipeline-step-<index>`); `side` is `"request"` or `"response"`.
-  """
-  attr :id_prefix, :string, required: true
-  attr :side, :string, required: true
-  attr :transformations, :list, required: true
-  attr :enabled, :boolean, required: true
-  attr :tenant_id, :string, default: nil
-
-  def body_transformation_note(assigns) do
-    assigns =
-      assign(
-        assigns,
-        :body?,
-        Enum.any?(assigns.transformations, &(Map.get(&1, "type") == "body"))
-      )
-
-    ~H"""
-    <div
-      :if={@body? and not @enabled}
-      id={"#{@id_prefix}-body-transformation-off-note"}
-      data-note="body-transformation-off"
-      role="alert"
-      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
-    >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Body transformations are off for this tenant, so this step's body transformations are skipped.
-          </p>
-          <p>
-            Turn on
-            <.link
-              :if={@tenant_id}
-              id={"#{@id_prefix}-body-transformation-settings-link"}
-              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-              class="font-medium underline"
-            >
-              Allow body transformations
-            </.link>
-            <span :if={!@tenant_id}>Allow body transformations</span>
-            in the tenant's Proxy Settings to apply them.
-          </p>
-        </div>
-      </div>
-    </div>
-    """
-  end
 end

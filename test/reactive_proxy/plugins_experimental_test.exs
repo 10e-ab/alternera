@@ -19,10 +19,7 @@ defmodule ReactiveProxy.PluginsExperimentalTest do
 
   @map_step %{
     "plugin" => "map",
-    "settings" => %{
-      "direction" => "response",
-      "fields" => [%{"to" => "code", "from" => "Code"}]
-    }
+    "settings" => %{"fields" => [%{"to" => "code", "from" => "Code"}]}
   }
 
   setup do
@@ -56,16 +53,19 @@ defmodule ReactiveProxy.PluginsExperimentalTest do
                tenant_id: tenant_id,
                name: "map",
                host_pattern: "api.example.com",
-               steps: [@map_step]
+               on_send: [@map_step]
              })
              |> Ash.create(authorize?: false, tenant: tenant_id)
 
-    assert Exception.message(error) =~ ~s{step 1: plugin "map" is not installed}
+    assert Exception.message(error) =~
+             ~s{on_send step on_send/0: plugin "map" is not installed}
   end
 
   test "a stored Map step is unavailable and never runs" do
     capture_log(fn ->
-      assert [%{module: nil, error: [error]}] = Runner.prepare([@map_step])
+      assert %{on_send: [%{module: nil, error: [error]}]} =
+               Runner.prepare(%{on_send: [@map_step]})
+
       assert error == ~s{plugin "map" is not installed}
     end)
   end

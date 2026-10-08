@@ -343,19 +343,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       {test_sock, server_sock} = loopback_pair()
       :ok = :gen_tcp.controlling_process(server_sock, self())
 
-      pipeline = %{
-        id: Ecto.UUID.generate(),
-        steps:
-          Runner.prepare(
-            Keyword.get(opts, :steps, []) ++
-              [
-                %{
-                  "plugin" => "transform",
-                  "settings" => %{"direction" => "response", "actions" => transformations}
-                }
-              ]
-          )
-      }
+      # `opts[:steps]`: On send steps before the body Transform.
+      pipeline =
+        Map.merge(
+          %{id: Ecto.UUID.generate()},
+          Runner.prepare(%{
+            on_send:
+              Keyword.get(opts, :steps, []) ++
+                [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
+          })
+        )
 
       {:ok, handle} =
         H1ToH2Translator.start(
@@ -386,10 +383,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       }
 
       transform = fn source, target ->
-        %{
-          "plugin" => "transform",
-          "settings" => %{"direction" => "response", "source" => source, "target" => target}
-        }
+        %{"plugin" => "transform", "settings" => %{"source" => source, "target" => target}}
       end
 
       steps = [
@@ -477,7 +471,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       header_step = %{
         "plugin" => "rewrite",
         "settings" => %{
-          "direction" => "response",
           "rewrites" => [%{"type" => "headers", "set" => %{"x-rewritten" => "yes"}}]
         }
       }
@@ -578,19 +571,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       {test_sock, server_sock} = loopback_pair()
       :ok = :gen_tcp.controlling_process(server_sock, self())
 
-      pipeline = %{
-        id: Ecto.UUID.generate(),
-        steps:
-          Runner.prepare([
-            %{
-              "plugin" => "rewrite",
-              "settings" => %{
-                "direction" => "response",
-                "rewrites" => [%{"type" => "headers", "remove" => ["link"]}]
+      pipeline =
+        Map.merge(
+          %{id: Ecto.UUID.generate()},
+          Runner.prepare(%{
+            on_send: [
+              %{
+                "plugin" => "rewrite",
+                "settings" => %{"rewrites" => [%{"type" => "headers", "remove" => ["link"]}]}
               }
-            }
-          ])
-      }
+            ]
+          })
+        )
 
       {:ok, handle} =
         H1ToH2Translator.start(
@@ -640,19 +632,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       :ok = :gen_tcp.controlling_process(server_sock, self())
       tenant_id = Ecto.UUID.generate()
 
-      pipeline = %{
-        id: Ecto.UUID.generate(),
-        steps:
-          Runner.prepare([
-            %{
-              "plugin" => "rewrite",
-              "settings" => %{
-                "direction" => "response",
-                "rewrites" => [%{"type" => "headers", "set" => %{"x-stepped" => "yes"}}]
+      pipeline =
+        Map.merge(
+          %{id: Ecto.UUID.generate()},
+          Runner.prepare(%{
+            on_send: [
+              %{
+                "plugin" => "rewrite",
+                "settings" => %{
+                  "rewrites" => [%{"type" => "headers", "set" => %{"x-stepped" => "yes"}}]
+                }
               }
-            }
-          ])
-      }
+            ]
+          })
+        )
 
       spy_info = %{
         test_id: "spy-reset",

@@ -21,7 +21,10 @@ defmodule ReactiveProxy.Plugin do
 
   `id` is stored in every step that uses the plugin and never changes once
   shipped. `feature` names the licence feature that gates the plugin, or is
-  `nil`.
+  `nil`. `directional: true` says the plugin's settings take a
+  `"direction"` (`"request"` or `"response"`): a stored step carries none,
+  because the section it sits in is its phase, and the runner injects it
+  from the section before `init/1` and `load/1` (`Pipelines.Runner`).
 
   ## Callbacks
 
@@ -64,12 +67,41 @@ defmodule ReactiveProxy.Plugin do
   later step's context sees it. `%{}` or a nil `content_type` changes
   nothing.
 
+  ## Answers and failures
+
+  A phase may answer the exchange itself: `{:respond, answer, extras}`,
+  `answer` being `%{status, headers, body, content_type}` (headers a list
+  of `{name, value}`). The runner checks it (`Runner.check_answer/1`) and
+  ends the section: the codec serves the answer instead of contacting the
+  upstream (a request phase) or in place of the upstream's response (a
+  response phase). A phase may fail on purpose with `{:error, type,
+  message}` or `{:error, type, message, status}`: `type` is a slug
+  (`Pipelines.Runner.Error`), `status` the status the error asks an
+  answer to have.
+
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
-  catches around each call, so a plugin may raise, throw or exit; the
-  failure is logged with the pipeline, the step and the exchange, the step
-  is recorded as failed and the exchange continues. A `load/1` that
-  raises, throws or exits makes its step unavailable: logged, never run,
-  and the pipeline's other steps still run and compile.
+  catches around each call, so a plugin may raise, throw or exit: that is
+  a failure of type `crashed`, and a result outside the contract
+  (`{:halt, …}` included) one of type `invalid_result`. A failure is
+  logged with the pipeline, the step and the exchange and recorded; what
+  happens next is the step's error policy (`fail`, the default, ends the
+  exchange's steps; `continue` goes on with the message as it was). A
+  `load/1` that raises, throws or exits makes its step unavailable: logged,
+  never run, and the pipeline's other steps still run and compile.
+
+  The context of every phase carries `:section` (`:on_receive`,
+  `:on_send` or `:on_error`), `:path` (the step's place in the tree),
+  `:time_left_ms` (the step's timeout or the pipeline's budget left,
+  whichever is less), `:call_depth`, and `:error` (the error a catch or On
+  error handles, else nil).
+
+  Three optional callbacks describe a plugin to the runner and the editor:
+  `any_phase?/1` (the step answers or fails where the walk reaches it: in
+  a catch or On error it runs in whichever phase the error happened in;
+  Respond and Fail), `stoppable?/1` (a timeout interrupts the step rather
+  than discarding a late result; the editor shows the timeout field only
+  then) and `calls/1` (the pipelines the step calls, for the editor's
+  cycle note).
 
   ## The exchange
 
@@ -102,9 +134,9 @@ defmodule ReactiveProxy.Plugin do
 
   ## Reserved
 
-  `{:halt, response, extras}` (a plugin that answers the request itself), a
-  WebSocket-message phase and plugins not compiled into the release are not
-  part of the contract yet. The runner treats a halt as an invalid result.
+  `{:halt, response, extras}`, a WebSocket-message phase and plugins not
+  compiled into the release are not part of the contract. The runner
+  treats a halt as an invalid result: answering is `{:respond, …}`.
   """
 
   @typedoc "A step's settings as stored: string keys, JSON-safe."
@@ -119,8 +151,13 @@ defmodule ReactiveProxy.Plugin do
           required(:tenant_id) => String.t() | nil,
           required(:pipeline_id) => String.t() | nil,
           required(:pipeline_name) => String.t() | nil,
-          required(:step) => non_neg_integer(),
+          required(:step) => String.t(),
           required(:phase) => phase(),
+          optional(:path) => String.t(),
+          optional(:section) => :on_receive | :on_send | :on_error,
+          optional(:time_left_ms) => pos_integer(),
+          optional(:call_depth) => non_neg_integer(),
+          optional(:error) => ReactiveProxy.Pipelines.Runner.Error.t() | nil,
           optional(:content_type) => String.t() | nil,
           optional(:view) => ReactiveProxy.Plugins.Location.view()
         }
@@ -141,7 +178,24 @@ defmodule ReactiveProxy.Plugin do
           optional(:writes) => writes()
         }
 
-  @type head_result :: {:cont, map()} | {:cont, map(), extras()} | {:skip, atom() | String.t()}
+  @typedoc "An answer a step gives the exchange (`{:respond, answer, extras}`)."
+  @type answer :: %{
+          required(:status) => 100..599,
+          optional(:headers) => [{String.t(), String.t()}],
+          optional(:body) => binary(),
+          optional(:content_type) => String.t() | nil
+        }
+
+  @type failure ::
+          {:error, atom() | String.t(), String.t()}
+          | {:error, atom() | String.t(), String.t(), 100..599}
+
+  @type head_result ::
+          {:cont, map()}
+          | {:cont, map(), extras()}
+          | {:skip, atom() | String.t()}
+          | {:respond, answer(), extras()}
+          | failure()
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
           optional(:content_type) => String.t() | nil,
@@ -152,12 +206,15 @@ defmodule ReactiveProxy.Plugin do
           {:ok, binary(), map()}
           | {:ok, binary(), map(), body_extras()}
           | {:skip, atom() | String.t()}
+          | {:respond, answer(), map()}
+          | failure()
 
   @type metadata :: %{
-          id: String.t(),
-          name: String.t(),
-          description: String.t(),
-          feature: atom() | nil
+          required(:id) => String.t(),
+          required(:name) => String.t(),
+          required(:description) => String.t(),
+          required(:feature) => atom() | nil,
+          optional(:directional) => boolean()
         }
 
   @typedoc """
@@ -219,18 +276,25 @@ defmodule ReactiveProxy.Plugin do
   @callback settings_schema() :: [schema_field()]
   @callback exchange?(opts()) :: boolean()
   @callback keeps_request_body?(opts()) :: boolean()
+  @callback any_phase?(opts()) :: boolean()
+  @callback stoppable?(opts()) :: boolean()
+  @callback calls(opts()) :: [String.t()]
 
   @optional_callbacks request: 3,
                       response: 3,
                       request_body: 3,
                       response_body: 3,
-                      keeps_request_body?: 1
+                      keeps_request_body?: 1,
+                      any_phase?: 1,
+                      stoppable?: 1,
+                      calls: 1
 
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)
     name = Keyword.fetch!(opts, :name)
     description = Keyword.fetch!(opts, :description)
     feature = Keyword.get(opts, :feature)
+    directional = Keyword.get(opts, :directional, false)
 
     quote do
       @behaviour ReactiveProxy.Plugin
@@ -242,7 +306,8 @@ defmodule ReactiveProxy.Plugin do
           id: unquote(id),
           name: unquote(name),
           description: unquote(description),
-          feature: unquote(feature)
+          feature: unquote(feature),
+          directional: unquote(directional)
         }
       end
     end

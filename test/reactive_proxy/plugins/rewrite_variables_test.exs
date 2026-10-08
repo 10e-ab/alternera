@@ -12,16 +12,18 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
   alias ReactiveProxy.Plugins.Rewrite
   alias ReactiveProxy.Proxy.HttpUtils
 
-  defp rewrite(direction, set),
+  defp rewrite(set),
     do: %{
       "plugin" => "rewrite",
-      "settings" => %{
-        "direction" => direction,
-        "rewrites" => [%{"type" => "headers", "set" => set}]
-      }
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => set}]}
     }
 
-  defp pipeline(steps), do: %{id: "p", name: "r", tenant_id: nil, steps: Runner.prepare(steps)}
+  # The settings as the runner hands them to the plugin: with the direction
+  # of the step's section (`Runner.prepare/2` injects it).
+  defp settings(direction, set), do: Map.put(rewrite(set)["settings"], "direction", direction)
+
+  defp pipeline(sections),
+    do: Map.merge(%{id: "p", name: "r", tenant_id: nil}, Runner.prepare(sections))
 
   test "resolve_variables/2 reads the exchange's variables" do
     data = %{pipeline_vars: %{"user" => "ann", "ids" => [1, 2]}}
@@ -33,26 +35,28 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
   end
 
   test "on the request, a variable an earlier step set" do
-    p = pipeline([rewrite("request", %{"X-User" => "${var.user}"})])
+    p = pipeline(%{on_receive: [rewrite(%{"X-User" => "${var.user}"})]})
     request = %{headers: %{}, pipeline_vars: %{"user" => "ann"}}
 
-    {request, _, _} = Runner.run_request(p, request)
+    %Runner.Result{status: :cont, message: request} = Runner.run_request(p, request)
     assert request.headers["X-User"] == "ann"
   end
 
   test "on the response, from the exchange" do
-    p = pipeline([rewrite("response", %{"X-Trace" => "t=${var.trace}"})])
+    p = pipeline(%{on_send: [rewrite(%{"X-Trace" => "t=${var.trace}"})]})
     exchange = %{Runner.exchange(%{headers: %{}}) | vars: %{"trace" => "t-1"}}
 
-    {response, _, _} = Runner.run_response([p], %{status: 200, headers: %{}}, exchange)
+    %Runner.Result{status: :cont, message: response} =
+      Runner.run_response([p], %{status: 200, headers: %{}}, exchange)
+
     assert response.headers["X-Trace"] == "t=t-1"
     refute Map.has_key?(response, :pipeline_vars)
   end
 
   test "only a response step whose values name a variable asks for the exchange" do
-    {:ok, plain} = Rewrite.init(rewrite("response", %{"X-A" => "1"})["settings"])
-    {:ok, named} = Rewrite.init(rewrite("response", %{"X-A" => "${var.a}"})["settings"])
-    {:ok, request} = Rewrite.init(rewrite("request", %{"X-A" => "${var.a}"})["settings"])
+    {:ok, plain} = Rewrite.init(settings("response", %{"X-A" => "1"}))
+    {:ok, named} = Rewrite.init(settings("response", %{"X-A" => "${var.a}"}))
+    {:ok, request} = Rewrite.init(settings("request", %{"X-A" => "${var.a}"}))
 
     refute Rewrite.exchange?(plain)
     assert Rewrite.exchange?(named)

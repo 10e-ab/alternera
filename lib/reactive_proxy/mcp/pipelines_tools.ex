@@ -116,23 +116,59 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Create a new pipeline.
 
       A pipeline matches requests by host pattern and conditions, then runs
-      its steps in order. Each step is a plugin with that plugin's settings:
+      its steps. Pipelines are evaluated by priority (lower first); the first
+      match ends evaluation unless continue is true.
+
+      ## Sections
+      The steps sit in three sections, each a list of nodes:
+      "on_receive" (run on the request, before the upstream), "on_send"
+      (run on the response, also on an answer a pipeline gave) and
+      "on_error" (run when an error no try caught reaches the pipeline, in
+      the phase it happened in). The section is a step's phase: settings
+      carry no "direction". A node is a step:
       {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
-      "description": "<text>", "enabled": false}. Pipelines are evaluated by priority (lower
-      first); the first match ends evaluation unless continue is true.
+      "description": "<text>", "enabled": false, "on_error": "continue",
+      "timeout_ms": 2000}, or a container:
+      {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
+       "otherwise": [<node>...]} runs the first branch whose conditions hold;
+      {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
+       "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
+      runs the first catch that matches a failure in its steps. Branch and
+      catch conditions use the conditions below (no body conditions) plus
+      {"type": "var", "name": "kind", "operator": "equals|not_equals|exists|contains|regex", "value": "x"},
+      {"type": "response_status", "operator": "equals|in_list|class|range", "value": "5xx"}
+      (On send and On error only) and
+      {"type": "error", "name": "type|message|status|step_id|attempt", "operator": ..., "value": ...}.
+
+      ## Errors
+      "on_error" on a step is its error policy: absent means fail (the
+      failure goes to the nearest try, else the On error section of this
+      pipeline or of an earlier matched one, else the client gets 502
+      {"error": "pipeline_failed"}); "continue" records the failure and goes
+      on with the message as it was. Error types: timeout, deadline,
+      script_error, crashed, invalid_result, write_refused, not_found,
+      depth_exceeded, failed, and for upstream failures (which reach On
+      error too) connection, tls, timeout, unavailable; a Fail step may name
+      its own. In a catch and On error, ${error.type}, ${error.message},
+      ${error.status} resolve in templates.
+
+      ## Time
+      "timeout_ms" (1..600000, default 10000) bounds one step; the
+      pipeline's "deadline_ms" (default 10000) is a budget of step time per
+      exchange (the upstream wait is not counted). Overrunning fails with
+      timeout or deadline.
 
       ## Step ids and descriptions
-      "id" is the step id, which identifies the step in its pipeline ("plugin"
-      is the plugin id). It is optional: a slug of lowercase letters, digits
-      and "-", starting with a letter or digit, at most 64 characters, unique
-      within the pipeline. A step without one gets "<plugin>-<n>", n the
-      smallest number not already used by a step of that plugin
-      ("rewrite-1", "transform-1", "transform-2"); a step without an id
-      identical to a stored step keeps that step's id. A step id is kept
-      when steps are reordered and is recorded on every execution of the
-      step. "description" is optional free text about the step, at most 500
-      characters, no control characters but the line break; it is not
-      recorded on executions.
+      "id" identifies the node in its pipeline ("plugin" is the plugin id).
+      It is optional: a slug of lowercase letters, digits and "-", starting
+      with a letter or digit, at most 64 characters, unique across all
+      sections. A node without one gets "<plugin>-<n>" (or "choice-<n>",
+      "try-<n>"), n the smallest number not already used ("rewrite-1",
+      "transform-1", "transform-2"); a step without an id identical to a
+      stored step keeps that step's id. A step id is kept when steps move
+      and is recorded on every execution of the step. "description" is
+      optional free text about the node, at most 500 characters, no control
+      characters but the line break; it is not recorded on executions.
 
       ## Disabling a step
       "enabled" is optional, true or false (default true). A step with
@@ -159,24 +195,21 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       ## Plugins
       - rewrite: changes the head of the request or of the response.
-        settings: {"direction": "request|response", "rewrites": [<rewrite>...]}
-        direction is required. On the request: headers, query, path,
-        rewrite_host, protocol. On the response: headers only. A value may
-        name a variable: "${var.user}" (a JSON value as JSON text, nothing
-        when unset).
+        settings: {"rewrites": [<rewrite>...]}
+        In On receive: headers, query, path, rewrite_host, protocol. In On
+        response: headers only. A value may name a variable: "${var.user}"
+        (a JSON value as JSON text, nothing when unset).
       - transform: reads one value, runs its actions on it, writes the result.
-        settings: {"direction": "request|response", "source": <location>,
-                   "target": <location>, "actions": [<body action>...]}
-        direction is required; source and target default to the direction's
-        whole body (so without them it changes the body as it always did);
+        settings: {"source": <location>, "target": <location>,
+                   "actions": [<body action>...]}
+        source and target default to the section's whole body;
         no actions copies the value; an action has no "type". A value that
         is not a string goes through the actions as JSON. A source with
         nothing there skips the step.
       - script: runs a Lua 5.3 script that reads the exchange and writes one
         target.
-        settings: {"direction": "request|response", "language": "lua",
-                   "source": "<Lua>", "target": <location>}
-        target defaults to the direction's whole body. The script reads
+        settings: {"language": "lua", "source": "<Lua>", "target": <location>}
+        target defaults to the section's whole body. The script reads
         req (the request) and, on a response step, res (the response), each
         with headers (lower-case names), body (a string, nil when not held)
         and content_type, req.query (parameters by name), and vars. It
@@ -201,14 +234,30 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         xml.findall(node, "a/*") (child-name paths), xml.text(node),
         xml.attr(node, name), xml.totable(node[, {arrays = {"item"}}]) (for
         JSON: "@attr", "#text", repeated names as arrays).
-        Limits: 1 s and a memory cap per call;
-        a script stopped by either, or that errors, leaves its target as it was.
+        Limits: the step's timeout_ms (default 10 s) and a memory cap per
+        call; a script stopped by either, or that errors, fails the step
+        (script_error or timeout). pipeline.call("<name>") runs another
+        pipeline on the exchange and returns true; its failure raises.
       - configuration: replaces tenant settings for matched requests.
         settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
                    "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
         Licence-gated (configuration_plugin): on an installation without that
         feature a new or changed configuration step is refused, and stored ones
-        are not applied. This list is the same on every installation.
+        are not applied. On receive only.
+      - respond: answers the exchange from the pipeline.
+        settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
+                   "body": "<template>" | "body_from": <location>, "content_type": "..."}
+        In On receive the upstream is not contacted (every matched
+        pipeline's On send runs on the answer); in On send it
+        replaces the upstream's response; in a catch or On error it answers
+        the error.
+      - fail: fails on purpose.
+        settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
+      - call: runs another pipeline's On receive or On send (the
+        current phase's) on the exchange; its failures are this step's.
+        settings: {"pipeline_id": "<id>"}. Calls nest at most 8 deep; a
+        pipeline another calls cannot be deleted.
+      This list is the same on every installation.
 
       ## Host Pattern
       Use regex format starting with ^: "^.*example\\.com.*$"
@@ -297,9 +346,23 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default []
       end
 
-      argument :steps, {:array, :map} do
-        description ~s(Ordered steps, each {"plugin": plugin id, "settings": {...}, "id": optional step id, "description": optional text, "enabled": optional boolean, default true}; see Plugins, Step ids and Disabling a step above)
+      argument :on_receive, {:array, :map} do
+        description "On receive nodes (steps, choice, try); see Sections above"
         default []
+      end
+
+      argument :on_send, {:array, :map} do
+        description ~s(On send nodes; see Sections above)
+        default []
+      end
+
+      argument :on_error, {:array, :map} do
+        description ~s(On error nodes, usually ending in a respond step; see Errors above)
+        default []
+      end
+
+      argument :deadline_ms, :integer do
+        description "The pipeline's budget of step time per exchange, 1..600000 ms (default 10000)"
       end
 
       argument :labels, :map do
@@ -316,7 +379,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             raise "Tenant context required"
           end
 
-          # Build create attributes - conditions and steps pass through as given
+          # Build create attributes - conditions and sections pass through as given
           attrs = %{
             tenant_id: tenant_id,
             name: input.arguments[:name],
@@ -326,7 +389,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             enabled: input.arguments[:enabled],
             continue: input.arguments[:continue],
             conditions: input.arguments[:conditions] || [],
-            steps: input.arguments[:steps] || [],
+            on_receive: input.arguments[:on_receive] || [],
+            on_send: input.arguments[:on_send] || [],
+            on_error: input.arguments[:on_error] || [],
+            deadline_ms: input.arguments[:deadline_ms],
             labels: input.arguments[:labels] || %{}
           }
 
@@ -452,8 +518,20 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Updated conditions array"
       end
 
-      argument :steps, {:array, :map} do
-        description ~s|Replacement steps (see create_pipeline); omit to keep the current steps. Send each step's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a step (it is kept but does not run); true or no key enables it|
+      argument :on_receive, {:array, :map} do
+        description ~s|Replacement On receive nodes (see create_pipeline); omit to keep them. Send each node's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a node (it is kept but does not run)|
+      end
+
+      argument :on_send, {:array, :map} do
+        description "Replacement On send nodes; omit to keep them"
+      end
+
+      argument :on_error, {:array, :map} do
+        description "Replacement On error nodes; omit to keep them"
+      end
+
+      argument :deadline_ms, :integer do
+        description "Replacement budget of step time per exchange, 1..600000 ms"
       end
 
       argument :labels, :map do
@@ -954,6 +1032,18 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   # plugin id and description of the settings, what the list shows per
   # step; a step stored before steps had ids shows its plugin id alone in
   # front. A disabled step ends in " [disabled]".
+  # Every node of a section, depth first, a container as "choice-1 (choice)".
+  defp section_labels(nodes) do
+    (nodes || [])
+    |> ReactiveProxy.Pipelines.Node.flatten("")
+    |> Enum.map(fn {node, _path} ->
+      case ReactiveProxy.Pipelines.Node.type(node) do
+        :step -> step_label(node)
+        type -> "#{ReactiveProxy.Pipelines.Node.id(node)} (#{type})"
+      end
+    end)
+  end
+
   defp step_label(%{"plugin" => _id} = step) do
     if Step.enabled?(step),
       do: enabled_step_label(step),
@@ -985,7 +1075,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       enabled: rule.enabled,
       continue: rule.continue,
       conditions_count: length(rule.conditions || []),
-      steps: Enum.map(rule.steps || [], &step_label/1),
+      on_receive: section_labels(rule.on_receive),
+      on_send: section_labels(rule.on_send),
+      on_error: section_labels(rule.on_error),
+      deadline_ms: rule.deadline_ms,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
     }
@@ -1002,7 +1095,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       enabled: rule.enabled,
       continue: rule.continue,
       conditions: rule.conditions,
-      steps: rule.steps,
+      on_receive: rule.on_receive,
+      on_send: rule.on_send,
+      on_error: rule.on_error,
+      deadline_ms: rule.deadline_ms,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,

@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
   end
 
   defp error(source, body) do
-    assert {:skip, "error: " <> message} = run(source, body)
+    assert {:error, :script_error, "" <> message} = run(source, body)
     message
   end
 
@@ -433,7 +433,9 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
 
       # 13 KB of text 256 times over a 2 MiB cap: the cap stops it before
       # the string is built.
-      assert {:skip, "error: " <> message} = run(source, body, max_heap_words: 1024 * 1024)
+      assert {:error, :script_error, "" <> message} =
+               run(source, body, max_heap_words: 1024 * 1024)
+
       assert message =~ "xml.encode: the tree holds over 2097152 bytes of text"
     end
   end

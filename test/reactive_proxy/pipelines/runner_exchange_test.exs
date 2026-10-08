@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Plugins.Location
 
   # Copies its source to its target, in the phase its settings name.
@@ -100,15 +101,31 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
     {Copy, Map.merge(%{"phase" => phase, "source" => source, "target" => target}, extra)}
   end
 
+  # Each step goes to the section of its phase; every step continues on a
+  # failure, so a refused write shows as a failed outcome and nothing else.
   defp pipeline(steps) do
-    prepared =
-      steps
-      |> Enum.with_index()
-      |> Enum.map(fn {{module, settings}, index} ->
-        Runner.prepare_with(module, settings, index, %{pipeline_name: "x"})
+    {request, response} =
+      Enum.split_with(steps, fn {_module, settings} ->
+        Map.get(settings, "phase") in [nil, "request", "request_body"]
       end)
 
-    %{id: "p", name: "x", tenant_id: nil, steps: prepared}
+    %{
+      id: "p",
+      name: "x",
+      tenant_id: nil,
+      on_receive: prepare_all(request, "on_receive"),
+      on_send: prepare_all(response, "on_send")
+    }
+  end
+
+  defp prepare_all(steps, section) do
+    steps
+    |> Enum.with_index()
+    |> Enum.map(fn {{module, settings}, index} ->
+      Runner.prepare_with(module, settings, "#{section}/#{index}", %{pipeline_name: "x"}, nil,
+        policy: :continue
+      )
+    end)
   end
 
   defp header(name), do: %{"in" => "request_headers", "name" => name}
@@ -124,11 +141,11 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
     first = pipeline([copy("request", header("X-User"), var("user"))])
     second = pipeline([copy("request", var("user"), %{"in" => "query", "name" => "u"})])
 
-    {request, _, [outcome]} = Runner.run_request(first, @request)
+    %Result{message: request, outcomes: [outcome]} = Runner.run_request(first, @request)
     assert request.pipeline_vars == %{"user" => "ann"}
     assert outcome.vars == %{"user" => "ann"}
 
-    {request, _, _} = Runner.run_request(second, request)
+    %Result{message: request} = Runner.run_request(second, request)
     assert request.query_string == "page=2&u=ann"
     assert request.url == "http://h/p?page=2&u=ann"
 
@@ -138,13 +155,13 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
   end
 
   test "only a step that asks for the exchange gets the view" do
-    {_request, _, [blind]} = Runner.run_request(pipeline([{Blind, %{}}]), @request)
+    %Result{outcomes: [blind]} = Runner.run_request(pipeline([{Blind, %{}}]), @request)
     assert blind.summary == %{view?: false}
   end
 
   test "the response phase reads the request and the variables, and sets variables" do
     request_phase = pipeline([copy("request", header("X-User"), var("user"))])
-    {request, _, _} = Runner.run_request(request_phase, @request)
+    %Result{message: request} = Runner.run_request(request_phase, @request)
 
     response_phase =
       pipeline([
@@ -154,7 +171,7 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
 
     response = %{status: 200, headers: %{"Content-Type" => "text/plain"}}
 
-    {response, [outcomes], exchange} =
+    %Result{message: response, outcomes: [outcomes], exchange: exchange} =
       Runner.run_response([response_phase], response, Runner.exchange(request))
 
     assert response.headers["X-Who"] == "ann"
@@ -169,10 +186,16 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
     response = %{status: 200, headers: %{}}
 
     capture_log(fn ->
-      assert {^response, [[%{outcome: :failed, error: error}]], after_phase} =
+      assert %Result{
+               message: ^response,
+               outcomes: [[%{outcome: :failed, error: error}]],
+               exchange: after_phase
+             } =
                Runner.run_response([steps], response, exchange)
 
-      assert after_phase == %{exchange | response: response}
+      assert Map.take(after_phase, [:vars, :request, :response]) ==
+               Map.take(%{exchange | response: response}, [:vars, :request, :response])
+
       assert error =~ "a response step cannot write the request header X-User"
     end)
   end
@@ -184,7 +207,7 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
         copy("request_body", var("id"), header("X-Id"))
       ])
 
-    {body, [outcomes], _type, exchange} =
+    %Result{body: body, outcomes: [outcomes], exchange: exchange} =
       Runner.run_body(
         [steps],
         :request_body,
@@ -206,7 +229,7 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
         copy("request_body", header("X-User"), %{"in" => "request_body", "path" => "user"})
       ])
 
-    {body, _, _, _} =
+    %Result{body: body} =
       Runner.run_body([steps], :request_body, ~s({"id":1}), nil, Runner.exchange(@request))
 
     assert body == ~s({"id":1,"user":"ann"})
@@ -217,7 +240,11 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
       pipeline([copy("request_body", header("X-User"), %{"in" => "request_body", "path" => "a"})])
 
     capture_log(fn ->
-      assert {"not json", [[%{outcome: :failed, error: error}]], nil, _exchange} =
+      assert %Result{
+               body: "not json",
+               outcomes: [[%{outcome: :failed, error: error}]],
+               content_type: nil
+             } =
                Runner.run_body([steps], :request_body, "not json", nil, Runner.exchange(@request))
 
       assert error =~ "the body is not JSON"
@@ -237,12 +264,12 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
     refute Runner.keep_request_body?([plain])
     assert Runner.keep_request_body?([keeps])
 
-    {_body, _, _, exchange} =
+    %Result{exchange: exchange} =
       Runner.run_body([keeps], :request_body, ~s({"id":3}), nil, Runner.exchange(@request))
 
     assert exchange.request_body == ~s({"id":3})
 
-    {_body, _, _, exchange} =
+    %Result{exchange: exchange} =
       Runner.run_body([keeps], :response_body, "ok", nil, exchange)
 
     assert exchange.vars == %{"from_request" => 3}
@@ -253,7 +280,7 @@ defmodule ReactiveProxy.Pipelines.RunnerExchangeTest do
     full = Map.new(1..Location.max_vars(), &{"v#{&1}", &1})
 
     capture_log(fn ->
-      {request, _, [outcome]} =
+      %Result{message: request, outcomes: [outcome]} =
         Runner.run_request(steps, Map.put(@request, :pipeline_vars, full))
 
       assert outcome.outcome == :failed

@@ -484,14 +484,22 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
                ]
 
         assert execution.summary |> Map.keys() |> Enum.sort() == [
+                 :answered_by,
                  :cascaded,
                  :compiled_pipelines_version,
                  :engine_time_us,
+                 :error,
                  :evaluation_mode,
                  :evaluation_time_us,
+                 :format,
+                 :handled_by,
                  :pipeline_order,
                  :steps
                ]
+
+        assert execution.summary.format == 2
+        assert execution.summary.answered_by == nil
+        assert execution.summary.error == nil
 
         assert execution.tenant_id == tenant.id
         assert execution.request_id == request.request_id
@@ -508,8 +516,18 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         assert execution.summary.evaluation_mode == :interpreted
         assert execution.summary.compiled_pipelines_version == nil
 
-        assert [%{plugin: "rewrite", outcome: :applied, summary: %{rewrites: [rewrite]}}] =
-                 execution.summary.steps
+        # Format 2: one entry per node the request phase visited, by path.
+        assert [
+                 %{
+                   id: "rewrite-1",
+                   path: "on_receive/0",
+                   section: :on_receive,
+                   phase: :request,
+                   plugin: "rewrite",
+                   outcome: :applied,
+                   summary: %{rewrites: [rewrite]}
+                 }
+               ] = execution.summary.steps
 
         assert Map.has_key?(rewrite["add"], header)
       end
@@ -700,6 +718,53 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
       assert length(applied2) == 1
       assert hd(applied2).name == "Catch All Default"
       assert transformed2.headers["X-Route"] == "default"
+    end
+  end
+
+  describe "an On receive answer" do
+    # The request phase's own stop carries no On error handler; the
+    # execution row read `stop.handled_by` and crashed, and the engine
+    # error sent the request to the upstream instead of answering it.
+    test "is the cascade's result and is recorded as answered by the step", %{tenant: tenant} do
+      {:ok, pipeline} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Answering Pipeline",
+            host_pattern: "*.test.com",
+            tenant_id: tenant.id,
+            on_receive: [
+              %{
+                "plugin" => "respond",
+                "id" => "health",
+                "settings" => %{"status" => 200, "body" => "UP"}
+              }
+            ]
+          },
+          authorize?: false
+        )
+        |> Ash.create(tenant: tenant.id)
+
+      request = %{
+        host: "api.test.com",
+        method: "GET",
+        path: "/health",
+        url: "https://api.test.com/health",
+        headers: %{},
+        query_string: "",
+        request_id: "test-#{System.unique_integer([:positive])}"
+      }
+
+      {:ok, transformed, [applied]} = Pipelines.Engine.apply_pipelines(request, tenant.id)
+
+      assert %{status: :respond, answer: %{status: 200, body: "UP"}} =
+               transformed.pipeline_result
+
+      assert applied.execution_data.summary.answered_by == %{
+               pipeline_id: pipeline.id,
+               step_id: "health"
+             }
     end
   end
 end

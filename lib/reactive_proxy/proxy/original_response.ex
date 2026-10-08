@@ -9,19 +9,24 @@ defmodule ReactiveProxy.Proxy.OriginalResponse do
   headers they handed to the steps into the pipeline meta;
   `Streaming.Recording` redacts them as it redacts the recorded ones and the
   recorder stores them. A response no step changed has none: its recorded
-  head is the original. The status is not kept, because no step changes it.
+  head is the original. The status is kept when it differs from the one
+  recorded: a response step wrote it (`response_status`), or a pipeline
+  answered in place of the upstream (`Streaming.LocalAnswer`).
 
   The response body needs no counterpart: the response body columns keep
   the body as the upstream sent it, and a rewritten one is kept apart in
   `rewritten_bodies`.
 
-  Stored as `%{"headers" => %{name => value}}`. `Pipelines.Preview` runs the
+  Stored as `%{"headers" => %{name => value}}`, with `"status"` when kept. `Pipelines.Preview` runs the
   response phase on it, so a pipeline is previewed on the response before
   the pipelines rather than on top of their own effect, and the exchange's
   pipeline executions show the header values before and after.
   """
 
-  @type t :: %{headers: [{String.t(), String.t()}] | map()}
+  @type t :: %{
+          required(:headers) => [{String.t(), String.t()}] | map(),
+          optional(:status) => 100..599
+        }
 
   @doc """
   The original head for the pipeline meta, `nil` when the steps left the
@@ -34,7 +39,19 @@ defmodule ReactiveProxy.Proxy.OriginalResponse do
   @doc "The stored form: string keys, the headers passed through `redact`."
   @spec for_storage(t() | nil, (term() -> map())) :: map() | nil
   def for_storage(nil, _redact), do: nil
+
+  def for_storage(%{headers: headers, status: status}, redact) when is_integer(status),
+    do: %{"headers" => redact.(headers), "status" => status}
+
   def for_storage(%{headers: headers}, redact), do: %{"headers" => redact.(headers)}
+
+  @doc """
+  The original head of a response a pipeline answered in place of: its
+  headers and status, whatever the answer holds.
+  """
+  @spec replaced(list(), 100..599 | nil) :: t()
+  def replaced(headers, status) when is_integer(status), do: %{headers: headers, status: status}
+  def replaced(headers, _status), do: %{headers: headers}
 
   @doc """
   The original response headers of a recorded exchange, `nil` when it has

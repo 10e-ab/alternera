@@ -351,7 +351,10 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
       "enabled" => pipeline.enabled,
       "continue" => pipeline.continue,
       "conditions" => pipeline.conditions || [],
-      "steps" => pipeline.steps || []
+      "on_receive" => pipeline.on_receive || [],
+      "on_send" => pipeline.on_send || [],
+      "on_error" => pipeline.on_error || [],
+      "deadline_ms" => pipeline.deadline_ms
     }
   end
 

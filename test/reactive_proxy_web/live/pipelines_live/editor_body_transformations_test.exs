@@ -35,8 +35,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  # A pipeline with a request Transform step (step 0) and a response
-  # Transform step (step 1), holding the lists `by_side` names.
+  # A pipeline with a request Transform step (On receive) and a response
+  # Transform step (On send), holding the lists `by_side` names.
   defp create_pipeline(tenant, by_side) do
     Pipeline
     |> Ash.Changeset.for_create(
@@ -47,20 +47,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
         host_pattern: "api.example.com",
         priority: 50,
         conditions: [@method],
-        steps: [
+        on_receive: [
           %{
             "plugin" => "transform",
-            "settings" => %{
-              "direction" => "request",
-              "actions" => Map.get(by_side, "request", [])
-            }
-          },
+            "settings" => %{"actions" => Map.get(by_side, "request", [])}
+          }
+        ],
+        on_send: [
           %{
             "plugin" => "transform",
-            "settings" => %{
-              "direction" => "response",
-              "actions" => Map.get(by_side, "response", [])
-            }
+            "settings" => %{"actions" => Map.get(by_side, "response", [])}
           }
         ]
       },
@@ -70,26 +66,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
+  # A pipeline whose On receive holds one Script step with `settings`.
+  defp create_script_pipeline(tenant, settings) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Body Tx Script Pipeline #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        priority: 50,
+        conditions: [@method],
+        on_receive: [%{"plugin" => "script", "settings" => settings}]
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
   # The stored list of one side's step.
   defp stored(pipeline, tenant, side) do
-    [
-      %{"plugin" => "transform", "settings" => request},
-      %{"plugin" => "transform", "settings" => response}
-    ] = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).steps
+    stored = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+    [%{"plugin" => "transform", "settings" => request}] = stored.on_receive
+    [%{"plugin" => "transform", "settings" => response}] = stored.on_send
 
     settings = if side == "request", do: request, else: response
     Map.get(settings, "actions", [])
   end
 
-  # The step of each side in `create_pipeline/2`'s pipeline.
-  defp step("request"), do: 0
-  defp step("response"), do: 1
+  # The card of each side's step in `create_pipeline/2`'s pipeline.
+  defp card("request"), do: "pipeline-step-on_receive-0"
+  defp card("response"), do: "pipeline-step-on_send-0"
 
   # Adds a body action on `side` through its picker (which lists the
   # actions themselves) and returns the row of the new action.
   defp add_body_transformation(view, side, action \\ "append") do
     row = view |> render() |> rows(side) |> length()
-    name = "pipeline-step-#{step(side)}-add-#{side}"
+    name = "#{card(side)}-add-#{side}"
 
     view
     |> element("##{name}")
@@ -100,7 +114,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   end
 
   defp rows(html, side) do
-    ~r/id="pipeline-step-#{step(side)}-#{side}-(\d+)"/
+    ~r/id="#{card(side)}-#{side}-(\d+)"/
     |> Regex.scan(html, capture: :all_but_first)
     |> List.flatten()
     |> Enum.uniq()
@@ -109,7 +123,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   # A field as the browser reports it while it is typed: its own change
   # event, `_target` naming it.
   defp type_into(view, side, row, field, value) do
-    name = "pipeline-step-#{step(side)}-#{side}-#{row}-#{field}"
+    name = "#{card(side)}-#{side}-#{row}-#{field}"
 
     view
     |> element("##{name}")
@@ -137,7 +151,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       for side <- ~w(request response) do
-        picker = "#pipeline-step-#{step(side)}-add-#{side}"
+        picker = "##{card(side)}-add-#{side}"
         assert view |> element("#{picker} option[value='']") |> render() =~ "Add action..."
         assert view |> element("#{picker} option[value='json_set']") |> render() =~ "JSON set"
 
@@ -237,7 +251,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
             {regex, "Regex replace", ["pattern", "replacement"], ["value", "field"]},
             {remove, "JSON remove", ["field"], ["value", "pattern"]}
           ] do
-        prefix = "#pipeline-step-0-request-#{row}"
+        prefix = "#pipeline-step-on_receive-0-request-#{row}"
         assert view |> element(prefix) |> render() =~ label
         # No second action select inside the row.
         refute has_element?(view, "#{prefix}-action")
@@ -279,8 +293,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       pipeline = create_pipeline(tenant, %{})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      for index <- [0, 1] do
-        refute has_element?(view, "#pipeline-step-#{index}-body-transformation-off-note")
+      for side <- ~w(request response) do
+        refute has_element?(view, "##{card(side)}-body-transformation-off-note")
       end
     end
 
@@ -292,16 +306,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       # The response step has the body transformation; the request step not.
-      refute has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      refute has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
 
-      note = view |> element("#pipeline-step-1-body-transformation-off-note") |> render()
+      note = view |> element("#pipeline-step-on_send-0-body-transformation-off-note") |> render()
       assert note =~ "Body transformations are off for this tenant"
       assert note =~ "skipped"
       assert note =~ "Allow body transformations"
 
       assert has_element?(
                view,
-               "#pipeline-step-1-body-transformation-off-note a#pipeline-step-1-body-transformation-settings-link[href='/tenants/#{tenant.id}?tenants_tab=settings']"
+               "#pipeline-step-on_send-0-body-transformation-off-note a#pipeline-step-on_send-0-body-transformation-settings-link[href='/tenants/#{tenant.id}?tenants_tab=settings']"
              )
     end
 
@@ -312,12 +326,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       pipeline = create_pipeline(tenant, %{"request" => [@append], "response" => [@append]})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
-      refute has_element?(view, "#pipeline-step-1-body-transformation-off-note")
+      assert has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
+      refute has_element?(view, "#pipeline-step-on_send-0-body-transformation-off-note")
 
       # Without the first step's action, the second step carries it.
-      view |> element("#pipeline-step-0-remove") |> render_click()
-      assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      view |> element("#pipeline-step-on_receive-0-remove") |> render_click()
+      assert has_element?(view, "#pipeline-step-on_send-0-body-transformation-off-note")
     end
 
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
@@ -326,7 +340,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
       add_body_transformation(view, "request")
 
-      assert has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      assert has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
+    end
+
+    test "a Script step that writes the body, its default target, carries it too",
+         %{conn: conn, tenant: tenant} do
+      pipeline = create_script_pipeline(tenant, %{"source" => ~s|error("boom")|})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      note =
+        view |> element("#pipeline-step-on_receive-0-body-transformation-off-note") |> render()
+
+      assert note =~ "Body transformations are off for this tenant"
+      assert note =~ "skipped"
+    end
+
+    test "a Script step that neither reads nor writes a body does not", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_script_pipeline(tenant, %{
+          "source" => ~s|return "1"|,
+          "target" => %{"in" => "request_headers", "name" => "X-One"}
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      refute has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
     end
 
     test "with body transformations on, shows no note", %{conn: conn, tenant: tenant} do
@@ -338,7 +379,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      refute has_element?(view, "#pipeline-step-0-body-transformation-off-note")
+      refute has_element?(view, "#pipeline-step-on_receive-0-body-transformation-off-note")
       refute render(view) =~ "holds it in memory"
     end
   end

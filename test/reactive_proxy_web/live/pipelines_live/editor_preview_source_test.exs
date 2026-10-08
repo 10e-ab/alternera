@@ -65,11 +65,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
           host_pattern: "source.example.test",
           priority: 100,
           enabled: true,
-          steps: [
+          on_receive: [
             %{
               "plugin" => "rewrite",
               "settings" => %{
-                "direction" => "request",
                 "rewrites" => [%{"type" => "headers", "add" => %{"X-Env" => "staging"}}]
               }
             }

@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RecordingRetry
@@ -139,8 +141,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
       mutated the request. `applied_pipelines` is the list of pipelines that
       fired (used by the recorder to populate `applied_pipeline_ids`).
 
-  A pipeline never answers a request itself — no transformation produces a
-  response; serving without an upstream is what mocks are for.
+  A pipeline that answered the request itself (a Respond step, or On error
+  answering a failure) or failed it leaves that in the tracked request's
+  `:pipeline_result` (`Pipelines.Runner.finish_cascade/2`); the codec acts
+  on it.
   """
   @spec apply_with_decision(map, term, keyword()) ::
           {:unchanged, map, [map]} | {:transformed, map, [map]}
@@ -173,8 +177,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
     :matching_pipelines,
     :directives,
     # The variables request steps set (`Pipelines.Runner`): exchange state,
-    # not part of the wire form.
-    :pipeline_vars
+    # not part of the wire form. So are the runner's decisions and budgets
+    # and the cascade's answer or failure.
+    :pipeline_vars,
+    :pipeline_state,
+    :pipeline_result
   ]
 
   defp transformed_equivalent?(transformed, request) do
@@ -256,6 +263,18 @@ defmodule ReactiveProxy.Pipelines.Engine do
       tenant_id,
       Keyword.get(opts, :compiled_version_override)
     )
+  end
+
+  @doc """
+  The tenant's enabled pipelines, prepared, from the interpreted cache
+  (`{tenant_id, :pipelines}` in `:pipelines_cache`), filling it on a miss.
+  Pipeline calls read their callees from it
+  (`Pipelines.CallTargets`), in compiled mode too.
+  """
+  @spec tenant_pipelines(String.t()) :: [map()]
+  def tenant_pipelines(tenant_id) do
+    {pipelines, _cache_hit?} = get_tenant_pipelines_direct(tenant_id)
+    pipelines
   end
 
   # Get pipelines directly from ETS cache without GenServer
@@ -438,19 +457,26 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # Private Functions
 
   # One cache entry: the pipeline as a map, its host pattern compiled, and its
-  # steps prepared once (`Runner.prepare/2`, which logs any step that cannot
-  # run) so the interpreted request path never re-reads stored settings.
+  # sections prepared once (`Runner.prepare/2`, which logs any step that
+  # cannot run) so the interpreted request path never re-reads stored
+  # settings.
   defp compile_pipeline(pipeline) do
     pipeline
     |> Map.from_struct()
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
-    |> Map.update!(
-      :steps,
-      &Runner.prepare(&1, %{
-        tenant_id: pipeline.tenant_id,
-        pipeline_id: pipeline.id,
-        pipeline_name: pipeline.name
-      })
+    |> Map.merge(
+      Runner.prepare(
+        %{
+          on_receive: pipeline.on_receive,
+          on_send: pipeline.on_send,
+          on_error: pipeline.on_error
+        },
+        %{
+          tenant_id: pipeline.tenant_id,
+          pipeline_id: pipeline.id,
+          pipeline_name: pipeline.name
+        }
+      )
     )
   end
 
@@ -463,11 +489,19 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # `pipeline_evaluation_time_us` on the request because that is what the
   # monitor shows per exchange. It is repeated on every row of a cascade.
   #
-  # `summary.steps` is one entry per step: its step id, its plugin, its outcome
-  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`, `disabled`), the
-  # plugin's own summary and, for a stored step loaded leniently, the
-  # entries its plugin skipped (`skipped_entries`, `Pipelines.Runner`). A failed step makes the row `success: false` and
-  # puts the first failure in `error_message`.
+  # `summary` is format 2 (`"format" => 2`): `steps` is one entry per node
+  # the request phase visited, in execution order: its step id, its `path`
+  # and `section`, its plugin (or `type` for a container), its outcome
+  # (`applied`, `unlicensed`, `unavailable`, `failed`, `skipped`,
+  # `disabled`, `responded`, `branched`, `caught`, `called`), the plugin's
+  # own summary, the error and its type, a choice's `branch`, a try's
+  # `caught`, a call's nested `calls`, and, for a stored step loaded
+  # leniently, the entries its plugin skipped (`skipped_entries`). The
+  # later phases add theirs (`Pipelines.StepOutcomes`). `answered_by`,
+  # `error` and `handled_by` carry the cascade's answer or failure
+  # (`Runner.finish_cascade/2`). A failed step, or a failure that ended the
+  # cascade, makes the row `success: false` and puts the failure in
+  # `error_message`.
   #
   # Everything but the pipeline's own fields is the same for every row of a
   # request (both URLs included), so it is built once and each row fills in
@@ -500,8 +534,14 @@ defmodule ReactiveProxy.Pipelines.Engine do
          execution_time_us: execution_time_us,
          evaluation_time_us: evaluation_time_us
        }) do
+    stop = transformed_request[:pipeline_result]
+
     summary = %{
+      format: 2,
       steps: [],
+      answered_by: answered_by(stop),
+      error: stop_error(stop),
+      handled_by: stop && Map.get(stop, :handled_by),
       cascaded: match?([_, _ | _], applied_pipelines),
       pipeline_order: 0,
       engine_time_us: execution_time_us,
@@ -531,16 +571,39 @@ defmodule ReactiveProxy.Pipelines.Engine do
     Enum.with_index(applied_pipelines, fn pipeline, index ->
       outcomes = Map.get(pipeline, :step_outcomes, [])
       failure = Enum.find(outcomes, &(&1.outcome == :failed))
+      ended = ended_error(pipeline)
 
       Map.put(pipeline, :execution_data, %{
         execution_data
         | pipeline_id: pipeline.id,
-          summary: %{summary | steps: Enum.map(outcomes, &step_summary/1), pipeline_order: index},
-          success: is_nil(failure),
-          error_message: failure && "step #{failed_step(failure)}: #{failure.error}"
+          summary: %{
+            summary
+            | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
+              pipeline_order: index
+          },
+          success: is_nil(failure) and is_nil(ended),
+          error_message: error_message(ended, failure)
       })
     end)
   end
+
+  defp answered_by(%{status: :respond} = stop),
+    do: %{pipeline_id: stop.handled_by || stop.pipeline_id, step_id: stop.step_id}
+
+  defp answered_by(_stop), do: nil
+
+  defp stop_error(%{error: %Error{} = error}), do: Error.summary(error)
+  defp stop_error(_stop), do: nil
+
+  # The failure that ended this pipeline's steps, if any.
+  defp ended_error(%{result: %{status: :error, error: %Error{} = error}}), do: error
+  defp ended_error(_pipeline), do: nil
+
+  defp error_message(%Error{} = error, _failure),
+    do: "step #{error.step_id || "?"} (#{error.type}): #{error.message}"
+
+  defp error_message(nil, nil), do: nil
+  defp error_message(nil, failure), do: "step #{failed_step(failure)}: #{failure.error}"
 
   # How `error_message` names the failed step: `rewrite-1 (rewrite)` (step
   # id, plugin id), or the plugin id alone for a step without a step id.
@@ -548,33 +611,6 @@ defmodule ReactiveProxy.Pipelines.Engine do
     do: "#{step_id} (#{plugin})"
 
   defp failed_step(%{plugin: plugin}), do: "#{plugin}"
-
-  defp step_summary(outcome) do
-    base = %{plugin: outcome.plugin, outcome: outcome.outcome, summary: outcome.summary}
-
-    # The step id; absent for a step without one (stored, or compiled,
-    # before steps had ids). The description is not recorded.
-    base =
-      case outcome do
-        %{id: step_id} when is_binary(step_id) -> Map.put(base, :id, step_id)
-        _outcome -> base
-      end
-
-    base = if outcome.error, do: Map.put(base, :error, outcome.error), else: base
-
-    base =
-      case outcome do
-        %{skipped_entries: [_ | _] = skipped} -> Map.put(base, :skipped_entries, skipped)
-        _outcome -> base
-      end
-
-    # The variables after a step that wrote (`Pipelines.Runner`), redacted
-    # when the execution is recorded (`StepVars.redact_summary/2`).
-    case outcome do
-      %{vars: vars} -> Map.put(base, :vars, vars)
-      _outcome -> base
-    end
-  end
 
   defp build_url(request) do
     HttpUtils.build_url(request)

@@ -286,6 +286,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             # client's URL / Host (`Proxy.ForwardedTarget`).
             |> Map.put(:forwarded_url, Map.get(prepared_request, :forwarded_url))
             |> Map.put(:forwarded_host, Map.get(prepared_request, :forwarded_host))
+            # "pipeline" when a pipeline answered the exchange itself.
+            |> Map.put(:answered_by, Map.get(prepared_request, :answered_by))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -1974,6 +1976,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:original_response, nil)
     |> Map.put_new(:forwarded_url, nil)
     |> Map.put_new(:forwarded_host, nil)
+    |> Map.put_new(:answered_by, nil)
   end
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,

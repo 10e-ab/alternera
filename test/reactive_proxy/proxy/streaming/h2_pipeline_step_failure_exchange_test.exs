@@ -79,10 +79,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
   end
 
-  # A stored pipeline whose cached steps start with `Raiser`. The plugin
-  # registry is a compile-time list, so a stored step cannot name a test
-  # plugin; the engine's cache entry is rewritten instead, the same prepared
-  # step `Runner.prepare_with/4` makes for a registered plugin.
+  # A stored pipeline whose cached On receive and On send sections
+  # start with `Raiser`, under the `continue` policy (the failure is
+  # recorded and the exchange goes on; under `fail` it would fail closed).
+  # The plugin registry is a compile-time list, so a stored step cannot name
+  # a test plugin; the engine's cache entry is rewritten instead, the same
+  # prepared step `Runner.prepare_with/6` makes for a registered plugin.
   defp raising_pipeline(tenant, conditions \\ []) do
     pipeline =
       insert_pipeline(%{
@@ -122,11 +124,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
 
     cached =
       Enum.map(cached, fn entry ->
-        %{entry | steps: [Runner.prepare_with(Raiser, %{}, 0, identity) | entry.steps]}
+        %{
+          entry
+          | on_receive: append_raiser(entry.on_receive, "on_receive", identity),
+            on_send: append_raiser(entry.on_send, "on_send", identity)
+        }
       end)
 
     :ets.insert(:pipelines_cache, {key, cached})
     pipeline
+  end
+
+  # `Raiser` after a section's nodes, at the next path of the section.
+  defp append_raiser(nodes, section, identity) do
+    path = "#{section}/#{length(nodes)}"
+    nodes ++ [Runner.prepare_with(Raiser, %{}, path, identity, nil, policy: :continue)]
   end
 
   defp create_mock(tenant, path, body) do

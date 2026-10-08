@@ -106,17 +106,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest 
     # the table. The transformations under test are a step of their own:
     # the marker step applies whether or not theirs is refused when the
     # pipeline is prepared.
+    # Both under `continue`, as the migration stores older steps.
     Repo.query!(
-      "UPDATE pipelines SET steps = $1 WHERE id = $2",
+      "UPDATE pipelines SET on_receive = $1 WHERE id = $2",
       [
         [
           %{
             "plugin" => "rewrite",
-            "settings" => %{"direction" => "request", "rewrites" => [marker]}
+            "on_error" => "continue",
+            "settings" => %{"rewrites" => [marker]}
           },
           %{
             "plugin" => "rewrite",
-            "settings" => %{"direction" => "request", "rewrites" => transformations}
+            "on_error" => "continue",
+            "settings" => %{"rewrites" => transformations}
           }
         ],
         Ecto.UUID.dump!(rule.id)

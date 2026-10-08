@@ -1,7 +1,9 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
   @moduledoc """
   Editor for a Map step's settings (`ReactiveProxy.Plugins.Map`), mounted by
-  the pipeline editor once per step: the direction, the `each` path (blank
+  the pipeline editor once per step. The direction is not a field: the
+  section the step sits in gives it (the pipeline editor hands it in and
+  drops it again). Then the `each` path (blank
   leaves the key out and maps the root object; `$` says the root is the
   array), the output (only with `each`), what a missing source gives, and
   the field rows.
@@ -16,8 +18,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
   one `from` row per `to = from` line, trimmed, blank lines skipped and the
   others without an `=` reported.
 
-  Assigns from the pipeline editor: `id`, `index` (every DOM id and input
-  name here starts with `pipeline-step-<index>`), `settings`, `errors`
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
+  `settings`, `errors`
   (`Plugins.Map.Settings.init/1`'s refusal on save, shown under the step),
   `read_only` and `notify` (it ignores the others the pipeline editor passes
   every step editor). Every field reports through its own `phx-change`
@@ -46,7 +49,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
       |> assign_new(:read_only, fn -> false end)
       |> assign_new(:paste_text, fn -> "" end)
       |> assign_new(:paste_note, fn -> nil end)
-      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
+      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
   end
@@ -142,7 +145,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
   # `<prefix>-<setting>` or `<prefix>-field-<row>-<part>`.
   defp parse_input_name(name, prefix) when is_binary(name) do
     case String.split(name, prefix <> "-", parts: 2) do
-      ["", setting] when setting in ~w(direction each output missing paste) ->
+      ["", setting] when setting in ~w(each output missing paste) ->
         {:ok, setting}
 
       ["", "field-" <> rest] ->
@@ -170,7 +173,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
     put_settings(socket, settings)
   end
 
-  defp typed(socket, setting, value) when setting in ~w(direction output missing) do
+  defp typed(socket, setting, value) when setting in ~w(output missing) do
     if value in choices(setting) do
       put_settings(socket, Map.put(settings(socket.assigns.settings), setting, value))
     else
@@ -188,7 +191,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
     end
   end
 
-  defp choices("direction"), do: Settings.directions()
   defp choices("output"), do: Settings.outputs()
   defp choices("missing"), do: Settings.missing_modes()
 
@@ -327,7 +329,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
 
     assigns =
       assign(assigns,
-        direction: Map.get(settings, "direction"),
         each: if(is_binary(each), do: each, else: ""),
         each?: is_binary(each) and String.trim(each) != "",
         output: Map.get(settings, "output", "array"),
@@ -346,25 +347,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor do
       </p>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label
-            for={"#{@prefix}-direction"}
-            class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1"
-          >
-            Direction
-          </label>
-          <select
-            id={"#{@prefix}-direction"}
-            name={"#{@prefix}-direction"}
-            phx-change="change"
-            phx-target={@myself}
-            class={["w-full", @select_class]}
-          >
-            <option value="request" selected={@direction == "request"}>Request body</option>
-            <option value="response" selected={@direction == "response"}>Response body</option>
-          </select>
-        </div>
-
         <div>
           <label
             for={"#{@prefix}-missing"}

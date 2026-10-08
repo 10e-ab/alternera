@@ -5,25 +5,20 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
   alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
 
   # Pipeline shape mirrors what the translators receive in `:applied_pipelines`:
-  # maps with a `:response_transformations` list, already filtered to those
-  # carrying non-empty transformations (Transform.Head reads
-  # `pipeline.response_transformations`). The tests describe one header
-  # transformation as `%{headers: %{set: …, remove: …}}`; this builds the
-  # stored list form from it.
+  # a pipeline with its sections prepared (`Runner.prepare/2`). The tests
+  # describe one header transformation as `%{headers: %{set: …, remove: …}}`;
+  # this builds a Rewrite step in On send from it.
   defp pipeline(%{headers: header_ops}) do
     transformation = Map.put(header_ops, :type, "headers")
 
-    %{
-      id: "pipeline",
-      steps:
-        Runner.prepare([
-          %{
-            "plugin" => "rewrite",
-            "settings" => %{"direction" => "response", "rewrites" => [transformation]}
-          }
-        ])
-    }
+    sections(%{
+      on_send: [
+        %{"plugin" => "rewrite", "settings" => %{"rewrites" => [transformation]}}
+      ]
+    })
   end
+
+  defp sections(sections), do: Map.merge(%{id: "pipeline"}, Runner.prepare(sections))
 
   describe "apply/2 — no-pipelines passthrough" do
     test "empty pipeline list returns the header list verbatim" do
@@ -184,6 +179,44 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
       # Value unchanged → key is not "changed" → originals (duplicates and
       # casing included) pass through verbatim.
       assert ResponsePipelineTransforms.apply(headers, pipelines) == headers
+    end
+  end
+
+  describe "apply_recorded/4 — the response status" do
+    @status_step %{
+      "plugin" => "transform",
+      "settings" => %{
+        "source" => %{"in" => "response_headers", "name" => "X-Status"},
+        "target" => %{"in" => "response_status"}
+      }
+    }
+
+    test "the steps see the status and status/2 reads the one a step wrote" do
+      headers = [{"Content-Type", "text/plain"}, {"X-Status", "418"}]
+      exchange = Runner.exchange(nil)
+
+      {_headers, _outcomes, exchange} =
+        ResponsePipelineTransforms.apply_recorded(
+          headers,
+          [sections(%{on_send: [@status_step]})],
+          exchange,
+          200
+        )
+
+      assert ResponsePipelineTransforms.status(exchange, 200) == 418
+    end
+
+    test "without a write the status stays" do
+      {_headers, _outcomes, exchange} =
+        ResponsePipelineTransforms.apply_recorded(
+          [{"Content-Type", "text/plain"}],
+          [pipeline(%{headers: %{set: %{"X-A" => "1"}}})],
+          Runner.exchange(nil),
+          503
+        )
+
+      assert ResponsePipelineTransforms.status(exchange, 503) == 503
+      assert ResponsePipelineTransforms.status(Runner.exchange(nil), 204) == 204
     end
   end
 end

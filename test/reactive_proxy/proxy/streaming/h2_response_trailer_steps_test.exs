@@ -139,8 +139,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseTrailerStepsTest do
     refute "grpc-status" in names(original)
     refute "x-foo" in names(original)
 
-    # One step, one response outcome, and the execution succeeded.
+    # One step, one response outcome (an entry of its own: the request
+    # phase visited no node), and the execution succeeded.
     {%{"steps" => [step]}, true} = await_execution(ctx.tenant.id)
-    assert %{"outcome" => "applied"} = step["response"]
+    assert %{"outcome" => "applied", "phase" => "response", "section" => "on_send"} = step
   end
 end

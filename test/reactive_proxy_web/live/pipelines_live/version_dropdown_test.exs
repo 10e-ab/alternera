@@ -170,7 +170,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.VersionDropdownTest do
           "continue" => false,
           "host_pattern" => "example.com",
           "conditions" => [],
-          "steps" => []
+          "on_receive" => [],
+          "on_send" => [],
+          "on_error" => []
         }
       ]
 

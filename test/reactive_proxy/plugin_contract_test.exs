@@ -28,14 +28,34 @@ defmodule ReactiveProxy.PluginContractTest do
     do: Map.keys(extras) -- [:directives, :summary, :writes] == []
 
   defp cont?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
-  defp cont?(_other), do: false
+  defp cont?(other), do: stops?(other)
+
+  # A step may also answer (Respond) or fail (Fail, and any plugin that
+  # reports an error): `{:respond, answer, extras}`, `{:error, type,
+  # message}` or `{:error, type, message, status}`.
+  defp stops?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
+
+  defp stops?({:error, type, message})
+       when (is_atom(type) or is_binary(type)) and is_binary(message),
+       do: true
+
+  defp stops?({:error, type, message, status})
+       when (is_atom(type) or is_binary(type)) and is_binary(message) and status in 100..599,
+       do: true
+
+  defp stops?(_other), do: false
 
   # Settings without content: no keys, or only a direction. Every plugin
   # must accept at least one of them; each one it accepts is checked.
   @bare_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}]
 
+  # A plugin that needs one setting to mean anything gets it here, by
+  # plugin id: a Call names the pipeline it runs.
+  @fixtures %{"call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}]}
+
   defp bare_opts(plugin) do
-    for settings <- @bare_settings, {:ok, opts} <- [call(plugin, :init, [settings])], do: opts
+    settings = @bare_settings ++ Map.get(@fixtures, plugin.__plugin__().id, [])
+    for settings <- settings, {:ok, opts} <- [call(plugin, :init, [settings])], do: opts
   end
 
   test "the registry lists the built-in plugins" do
@@ -177,7 +197,7 @@ defmodule ReactiveProxy.PluginContractTest do
 
       assert match?({:ok, b, %{}} when is_binary(b), result) or
                match?({:ok, b, %{}, %{}} when is_binary(b), result) or
-               match?({:skip, _}, result)
+               match?({:skip, _}, result) or stops?(result)
     end
   end
 end

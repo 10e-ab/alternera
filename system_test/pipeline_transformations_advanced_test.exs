@@ -165,7 +165,10 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
   #         "priority" => attrs["priority"],
   #         "continue" => attrs["continue"],
   #         "conditions" => attrs["conditions"],
-  #         "steps" => attrs["steps"]
+  #         "on_receive" => attrs["on_receive"],
+  #         "on_send" => attrs["on_send"],
+  #         "on_error" => attrs["on_error"],
+  #         "deadline_ms" => attrs["deadline_ms"]
   #       }
   #
   #       {:ok, pipeline_map}

@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   use ReactiveProxy.Plugin,
     id: "transform",
+    directional: true,
     name: "Transform",
     description:
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",

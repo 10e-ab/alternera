@@ -10,8 +10,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.MaskingAccess
-  alias ReactiveProxy.Pipelines.Changes.ValidateSteps
+  alias ReactiveProxy.Pipelines.Changes.ValidateSections
+  alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
@@ -667,7 +669,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
     enabled: true,
     continue: false,
     conditions: [],
-    steps: [],
+    on_receive: [],
+    on_send: [],
+    on_error: [],
+    deadline_ms: 10_000,
     labels: %{}
   }
 
@@ -830,12 +835,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"continue", :continue},
       {"description", :description},
       {"conditions", :conditions},
-      {"steps", :steps},
+      {"on_receive", :on_receive},
+      {"on_send", :on_send},
+      {"on_error", :on_error},
+      {"deadline_ms", :deadline_ms},
       {"labels", :labels}
     ]
 
     unstated = unstated_for(mode, @pipeline_defaults)
-    imported_data = with_step_ids(imported_data, Map.get(existing, :steps))
+    imported_data = with_step_ids(imported_data, existing)
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(
@@ -848,26 +856,19 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end)
   end
 
-  # The imported steps with the step ids the write would give them
-  # (`Pipelines.Step.assign_ids/2`): an export made before steps had ids
-  # does not read as a change to steps that are otherwise the same.
-  defp with_step_ids(%{"steps" => steps} = data, existing_steps) when is_list(steps) do
-    normalized = Enum.map(steps, &normalized_step/1)
+  # The imported sections with the ids the write would give their nodes
+  # (`Pipelines.Step.assign_section_ids/2`): an export made before steps had
+  # ids does not read as a change to steps that are otherwise the same.
+  defp with_step_ids(data, existing) do
+    given = Map.take(data, Sections.names())
 
-    if Enum.all?(normalized, &is_map/1) do
-      previous = Enum.map(existing_steps || [], &normalized_step/1)
-      Map.put(data, "steps", Step.assign_ids(normalized, Enum.filter(previous, &is_map/1)))
+    if given != %{} and Enum.all?(given, fn {_name, nodes} -> is_list(nodes) end) do
+      previous =
+        Map.new(Sections.keys(), &{Atom.to_string(&1), Sections.get(existing || %{}, &1)})
+
+      Map.merge(data, Step.assign_section_ids(given, previous))
     else
       data
-    end
-  end
-
-  defp with_step_ids(data, _existing_steps), do: data
-
-  defp normalized_step(step) do
-    case Step.normalize(step) do
-      {:ok, normalized} -> normalized
-      :error -> nil
     end
   end
 
@@ -988,34 +989,181 @@ defmodule ReactiveProxy.ExportImport.Importer do
     existing_by_id = Map.new(existing_pipelines, fn r -> {r.id, r} end)
     existing_by_name = Map.new(existing_pipelines, fn r -> {r.name, r} end)
 
-    Enum.reduce(pipelines, results, fn pipeline_data, acc ->
-      name = pipeline_data["name"]
-      existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
+    # Where each document pipeline lands (exported id or name → the id it
+    # has here), filled as the pipelines are written; call steps are
+    # remapped with it.
+    targets = %{
+      ids:
+        Map.new(pipelines, &{&1["id"], find_existing(&1, existing_by_id, existing_by_name)})
+        |> landed_ids(),
+      names: Map.new(existing_pipelines, &{&1.name, to_string(&1.id)})
+    }
 
-      case {existing, mode} do
-        {nil, _} ->
-          case create_pipeline_from_import(pipeline_data, tenant_id, actor) do
-            {:ok, _} ->
-              update_in(acc, [:pipelines, :created], &(&1 + 1))
+    {results, written, targets} =
+      Enum.reduce(pipelines, {results, [], targets}, fn pipeline_data, {acc, written, targets} ->
+        name = pipeline_data["name"]
+        existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
+        data = remap_calls(pipeline_data, targets)
 
-            {:error, error} ->
-              Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
-              update_in(acc, [:pipelines, :failed], &(&1 + 1))
-          end
+        case {existing, mode} do
+          {nil, _} ->
+            case create_pipeline_from_import(data, tenant_id, actor) do
+              {:ok, created} ->
+                {update_in(acc, [:pipelines, :created], &(&1 + 1)),
+                 [{created, pipeline_data} | written], landed(targets, pipeline_data, created)}
 
-        {_existing, :create_only} ->
-          update_in(acc, [:pipelines, :skipped], &(&1 + 1))
+              {:error, error} ->
+                Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
+                {update_in(acc, [:pipelines, :failed], &(&1 + 1)), written, targets}
+            end
 
-        {existing, :update_existing} ->
-          existing
-          |> update_pipeline_from_import(pipeline_data, tenant_id, actor)
-          |> count_write(acc, :pipelines, name)
+          {_existing, :create_only} ->
+            {update_in(acc, [:pipelines, :skipped], &(&1 + 1)), written, targets}
 
-        {existing, :overwrite_all} ->
-          existing
-          |> overwrite_pipeline_from_import(pipeline_data, tenant_id, actor)
-          |> count_write(acc, :pipelines, name)
+          {existing, :update_existing} ->
+            result = update_pipeline_from_import(existing, data, tenant_id, actor)
+
+            {count_write(result, acc, :pipelines, name),
+             written_after(written, result, pipeline_data), targets}
+
+          {existing, :overwrite_all} ->
+            result = overwrite_pipeline_from_import(existing, data, tenant_id, actor)
+
+            {count_write(result, acc, :pipelines, name),
+             written_after(written, result, pipeline_data), targets}
+        end
+      end)
+
+    fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
+    fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
+    results
+  end
+
+  defp landed_ids(by_exported_id) do
+    by_exported_id
+    |> Enum.reject(fn {exported, existing} -> is_nil(exported) or is_nil(existing) end)
+    |> Map.new(fn {exported, existing} -> {exported, to_string(existing.id)} end)
+  end
+
+  defp landed(targets, data, record) do
+    targets
+    |> put_in([:ids, data["id"]], to_string(record.id))
+    |> put_in([:names, record.name], to_string(record.id))
+  end
+
+  defp written_after(written, {:ok, record}, data), do: [{record, data} | written]
+  defp written_after(written, _error, _data), do: written
+
+  @doc false
+  # A call step's `pipeline_id` remapped to the pipeline it means here: the
+  # one the document pipeline with that id landed as (matched or created),
+  # else the tenant's pipeline named as the export named it
+  # (`pipeline_name`). An id neither finds is kept: the call fails with
+  # `not_found` when it runs, until a later import brings the pipeline it
+  # means (`fix_earlier_imports/5`). A pipeline made by hand under that
+  # name does not fix it; the call is re-pointed in the editor.
+  def remap_calls(data, targets) do
+    Enum.reduce(Sections.names(), data, fn name, acc ->
+      case Map.get(acc, name) do
+        nodes when is_list(nodes) ->
+          Map.put(
+            acc,
+            name,
+            Node.map_tree(nodes, name, fn node, _path -> remap_call(node, targets) end)
+          )
+
+        _ ->
+          acc
       end
+    end)
+  end
+
+  defp remap_call(
+         %{"plugin" => "call", "settings" => %{"pipeline_id" => id} = settings} = step,
+         targets
+       ) do
+    target =
+      Map.get(targets.ids, id) ||
+        (settings["pipeline_name"] && Map.get(targets.names, settings["pipeline_name"])) || id
+
+    %{step | "settings" => Map.put(settings, "pipeline_id", target)}
+  end
+
+  defp remap_call(node, _targets), do: node
+
+  # A pipeline written before the pipeline it calls landed holds the
+  # exported id: written again, remapped, now that every pipeline has.
+  defp fix_late_calls(written, targets, tenant_id, actor) do
+    Enum.each(written, fn {record, data} ->
+      remapped = data |> remap_calls(targets) |> Map.take(Sections.names()) |> clean_sections()
+      stored = Map.new(Sections.names(), &{&1, Map.get(record, String.to_existing_atom(&1))})
+
+      if call_ids(remapped) != call_ids(stored) do
+        params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+
+        case write_pipeline(record, params, tenant_id, actor) do
+          {:ok, _} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to remap the calls of imported pipeline '#{record.name}': #{inspect(error)}"
+            )
+        end
+      end
+    end)
+  end
+
+  # A pipeline an earlier import wrote holds the exported id of a callee
+  # that file did not bring: the id of a pipeline in another tenant. When a
+  # later import lands that callee under an id of its own, those calls are
+  # remapped to it. An exported id that differs from the id it landed as is
+  # not a pipeline of this tenant (a match by id keeps the id), so a call
+  # naming it can mean nothing else.
+  defp fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor) do
+    arrived = Map.reject(targets.ids, fn {exported, landed} -> exported == landed end)
+    written_ids = MapSet.new(written, fn {record, _data} -> record.id end)
+
+    if map_size(arrived) > 0 do
+      existing_pipelines
+      |> Enum.reject(&MapSet.member?(written_ids, &1.id))
+      |> Enum.each(&remap_earlier_import(&1, arrived, tenant_id, actor))
+    end
+  end
+
+  defp remap_earlier_import(record, arrived, tenant_id, actor) do
+    stored = Map.new(Sections.names(), &{&1, Map.get(record, String.to_existing_atom(&1)) || []})
+
+    if Enum.any?(call_ids(stored), &Map.has_key?(arrived, &1)) do
+      remapped = remap_calls(stored, %{ids: arrived, names: %{}})
+      params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+
+      case write_pipeline(record, params, tenant_id, actor) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to remap the calls of pipeline '#{record.name}' to an imported pipeline: " <>
+              inspect(error)
+          )
+      end
+    end
+  end
+
+  defp clean_sections(sections),
+    do:
+      Map.new(sections, fn {name, nodes} ->
+        {name, Node.map_tree(nodes || [], name, fn node, _ -> clean_step(node) end)}
+      end)
+
+  defp call_ids(sections) do
+    sections
+    |> Map.values()
+    |> Enum.flat_map(&Node.steps_in(List.wrap(&1)))
+    |> Enum.flat_map(fn
+      %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]
+      _ -> []
     end)
   end
 
@@ -1303,11 +1451,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   # An imported step naming a plugin this installation does not have is
-  # kept, not refused (`ValidateSteps.import_context/0`): the pipeline lands
-  # whole, the step is shown unavailable and never runs. The preview warns
-  # about each one (`unknown_plugin_warnings/1`).
+  # kept, not refused (`ValidateSections.import_context/0`): the pipeline
+  # lands whole, the step is shown unavailable and never runs. The preview
+  # warns about each one (`unknown_plugin_warnings/1`). Calls are not
+  # checked for a callee there either: the importer remaps them once every
+  # pipeline of the document has landed (`remap_calls/2`).
   defp pipeline_import_opts(opts),
-    do: Keyword.put(opts, :context, ValidateSteps.import_context())
+    do: Keyword.put(opts, :context, ValidateSections.import_context())
 
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.
@@ -1445,7 +1595,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
       enabled: data["enabled"],
       continue: data["continue"],
       conditions: data["conditions"],
-      steps: import_steps(data),
+      on_receive: import_section(data, "on_receive"),
+      on_send: import_section(data, "on_send"),
+      on_error: import_section(data, "on_error"),
+      deadline_ms: data["deadline_ms"],
       labels: data["labels"]
     }
   end
@@ -1455,20 +1608,89 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # resource would refuse the WHOLE pipeline otherwise. The same treatment
   # `Tenant.strip_unlicensed_settings/1` gives the licensed tenant settings.
   # The preview warns about each dropped step (`unlicensed_step_warnings/1`).
-  defp import_steps(%{"steps" => steps} = data) when is_list(steps) do
-    {kept, dropped} = Enum.split_with(steps, &licensed_step?/1)
+  # Steps are dropped at any depth of the tree; a step's settings lose a
+  # `direction` an older or hand-written document gave it (the section is
+  # its phase), and a call step its `pipeline_name` (`remap_calls/2` has
+  # used it by then).
+  defp import_section(data, name) do
+    case Map.get(data, name) do
+      nodes when is_list(nodes) ->
+        {kept, dropped} = drop_unlicensed(nodes)
 
-    if dropped != [] do
-      Logger.warning(
-        "Import: dropping #{length(dropped)} unlicensed step(s) of pipeline #{inspect(data["name"])}"
-      )
+        if dropped > 0 do
+          Logger.warning(
+            "Import: dropping #{dropped} unlicensed step(s) of pipeline #{inspect(data["name"])}"
+          )
+        end
+
+        Node.map_tree(kept, name, fn node, _path -> clean_step(node) end)
+
+      # No key: the document makes no statement about the section.
+      _ ->
+        nil
     end
-
-    kept
   end
 
-  # No steps key: the document makes no statement about the steps.
-  defp import_steps(_data), do: nil
+  defp drop_unlicensed(nodes) do
+    Enum.reduce(nodes, {[], 0}, fn node, {kept, dropped} ->
+      cond do
+        not is_map(node) ->
+          {kept ++ [node], dropped}
+
+        Node.type(node) == :step ->
+          if licensed_step?(node), do: {kept ++ [node], dropped}, else: {kept, dropped + 1}
+
+        true ->
+          {node, inner} = drop_in_container(node)
+          {kept ++ [node], dropped + inner}
+      end
+    end)
+  end
+
+  defp drop_in_container(node) do
+    Enum.reduce(["steps", "otherwise", "branches", "catches"], {node, 0}, fn key,
+                                                                             {node, dropped} ->
+      case Map.get(node, key) do
+        list when is_list(list) and key in ["branches", "catches"] ->
+          {list, count} =
+            Enum.map_reduce(list, dropped, fn
+              %{"steps" => steps} = entry, acc when is_list(steps) ->
+                {steps, inner} = drop_unlicensed(steps)
+                {%{entry | "steps" => steps}, acc + inner}
+
+              entry, acc ->
+                {entry, acc}
+            end)
+
+          {Map.put(node, key, list), count}
+
+        list when is_list(list) ->
+          {list, inner} = drop_unlicensed(list)
+          {Map.put(node, key, list), dropped + inner}
+
+        _ ->
+          {node, dropped}
+      end
+    end)
+  end
+
+  defp clean_step(%{"plugin" => _, "settings" => %{} = settings} = step) do
+    %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name"])}
+  end
+
+  defp clean_step(node), do: node
+
+  # Every plugin step of a document pipeline, at any depth of any section.
+  defp document_steps(pipeline) do
+    Sections.names()
+    |> Enum.flat_map(fn name ->
+      case Map.get(pipeline, name) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+    end)
+    |> Node.steps_in()
+  end
 
   defp licensed_step?(%{"plugin" => id}) do
     case Plugins.fetch(id) do
@@ -1481,9 +1703,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp licensed_step?(_step), do: true
 
   defp unlicensed_step_warnings(pipelines) do
-    for %{"steps" => steps} = pipeline <- pipelines,
-        is_list(steps),
-        step <- steps,
+    for pipeline <- pipelines,
+        step <- document_steps(pipeline),
         not licensed_step?(step) do
       "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
         "because this installation is not licensed for it"
@@ -1491,9 +1712,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp unknown_plugin_warnings(pipelines) do
-    for %{"steps" => steps} = pipeline <- pipelines,
-        is_list(steps),
-        %{"plugin" => id} <- steps,
+    for pipeline <- pipelines,
+        %{"plugin" => id} <- document_steps(pipeline),
         Plugins.fetch(id) == :error do
       "Pipeline #{inspect(pipeline["name"])}: its #{id} step names a plugin that is not " <>
         "installed here; the step will be imported but will not run"

@@ -427,6 +427,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       executed_test_id: Map.get(exchange, :executed_test_id),
       test_execution_id: Map.get(exchange, :test_execution_id),
       test_assertion_failed: Map.get(exchange, :test_assertion_failed, false),
+      # A pipeline's own answer: the monitor's badge and filter.
+      answered_by: Map.get(exchange, :answered_by),
       # Traffic direction (feature 026): lets the monitor's live-stream
       # handler apply the direction filter and render the in/out badge
       # without a DB round-trip. Builders that predate the field omit it —

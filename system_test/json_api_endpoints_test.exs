@@ -239,7 +239,9 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
             priority: 999,
             enabled: false,
             conditions: [],
-            steps: []
+            on_receive: [],
+            on_send: [],
+            on_error: []
           }
         }
       }
@@ -263,7 +265,9 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
         }
       }
 
-      patch_resp = json_api_patch("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", update_body, api_key)
+      patch_resp =
+        json_api_patch("/tenants/#{tenant.id}/pipelines/#{pipeline_id}", update_body, api_key)
+
       assert patch_resp.status == 200
       assert patch_resp.body["data"]["attributes"]["description"] == "Updated by system test"
 
@@ -375,7 +379,9 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
         data: %{type: "variable", id: var_id, attributes: %{value: "updated_value"}}
       }
 
-      patch_resp = json_api_patch("/tenants/#{tenant.id}/variables/#{var_id}", update_body, api_key)
+      patch_resp =
+        json_api_patch("/tenants/#{tenant.id}/variables/#{var_id}", update_body, api_key)
+
       assert patch_resp.status == 200
 
       # Delete
@@ -605,7 +611,9 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
             )
 
           assert patch_resp.status == 200
-          assert patch_resp.body["data"]["attributes"]["description"] == "Updated by JSON:API system test"
+
+          assert patch_resp.body["data"]["attributes"]["description"] ==
+                   "Updated by JSON:API system test"
 
           # Restore original description
           restore_body = %{
@@ -732,12 +740,13 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
 
   describe "JSON:API authentication" do
     test "unauthenticated request is rejected", %{tenant: tenant} do
-      resp = Req.get!("#{@base_url}/api/json/tenants/#{tenant.id}/pipelines",
-        headers: [
-          {"accept", "application/vnd.api+json"},
-          {"content-type", "application/vnd.api+json"}
-        ]
-      )
+      resp =
+        Req.get!("#{@base_url}/api/json/tenants/#{tenant.id}/pipelines",
+          headers: [
+            {"accept", "application/vnd.api+json"},
+            {"content-type", "application/vnd.api+json"}
+          ]
+        )
 
       assert resp.status in [401, 403]
     end

@@ -1,16 +1,19 @@
 defmodule ReactiveProxy.Pipelines.RunnerContentTypeTest do
   @moduledoc """
   A body step that sets the content type (`{:ok, body, summary,
-  %{content_type: value}}`, `ReactiveProxy.Plugin`): `Runner.run_body/4`
+  %{content_type: value}}`, `ReactiveProxy.Plugin`): `Runner.run_body/5`
   hands it to the later steps' contexts and returns the last one set; a
   value `Plugin.check_content_type/1` refuses fails the step and leaves
-  body and content type as they stood; nil changes nothing.
+  body and content type as they stood; nil changes nothing. The steps are
+  the pre-sections flat list (`Runner.prepare/2` gives them `continue`),
+  so a failed step does not stop the later ones.
   """
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Plugin
 
   defp script(source),
@@ -20,14 +23,16 @@ defmodule ReactiveProxy.Pipelines.RunnerContentTypeTest do
     }
 
   defp run(sources, body \\ "x", content_type \\ "text/plain") do
-    pipeline = %{
-      id: "p",
-      name: "types",
-      tenant_id: nil,
-      steps: Runner.prepare(Enum.map(sources, &script/1))
-    }
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "types", tenant_id: nil},
+        Runner.prepare(Enum.map(sources, &script/1))
+      )
 
-    Runner.run_body([pipeline], :request_body, body, content_type)
+    %Result{body: body, outcomes: outcomes, content_type: content_type} =
+      Runner.run_body([pipeline], :request_body, body, content_type)
+
+    {body, outcomes, content_type}
   end
 
   test "a step's content type comes back, and the next step's context has it" do

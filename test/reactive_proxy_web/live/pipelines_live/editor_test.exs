@@ -234,7 +234,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
             name: "Overrides Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
-            steps: [step]
+            on_receive: [step]
           },
           authorize?: false,
           tenant: tenant.id
@@ -250,15 +250,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-step-0-retry-policy option[value='safe'][selected]")
-      assert has_element?(view, "#pipeline-step-0-timeout-ms[value='2000']")
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]"
+             )
+
+      assert has_element?(view, "#pipeline-step-on_receive-0-timeout-ms[value='2000']")
 
       assert has_element?(
                view,
-               "#pipeline-step-0-protocol-preference option[value='http2'][selected]"
+               "#pipeline-step-on_receive-0-protocol-preference option[value='http2'][selected]"
              )
 
-      refute has_element?(view, "#pipeline-step-0-unlicensed")
+      refute has_element?(view, "#pipeline-step-on_receive-0-unlicensed")
     end
 
     test "Use Tenant Default removes the key from the step", %{
@@ -269,8 +273,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       view
-      |> element("#pipeline-step-0-retry-policy")
-      |> render_change(%{"pipeline-step-0-retry-policy" => ""})
+      |> element("#pipeline-step-on_receive-0-retry-policy")
+      |> render_change(%{"pipeline-step-on_receive-0-retry-policy" => ""})
 
       view
       |> form("form[phx-submit='save']", %{
@@ -284,7 +288,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
 
       saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
-      assert [%{"plugin" => "configuration", "settings" => settings}] = saved.steps
+      assert [%{"plugin" => "configuration", "settings" => settings}] = saved.on_receive
       refute Map.has_key?(settings, "retry_policy")
       assert settings["timeout_ms"] == 2000
     end
@@ -301,9 +305,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
         refute html =~ "configuration_plugin"
-        refute has_element?(view, "#pipeline-step-0-retry-policy")
-        refute has_element?(view, "#pipeline-step-0-timeout-ms")
-        assert has_element?(view, "#pipeline-step-0-unlicensed")
+        refute has_element?(view, "#pipeline-step-on_receive-0-retry-policy")
+        refute has_element?(view, "#pipeline-step-on_receive-0-timeout-ms")
+        assert has_element?(view, "#pipeline-step-on_receive-0-unlicensed")
 
         view
         |> form("form[phx-submit='save']", %{
@@ -316,7 +320,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         |> render_submit()
 
         saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-        assert saved.steps == [Map.put(step, "id", "configuration-1")]
+        assert saved.on_receive == [Map.put(step, "id", "configuration-1")]
       after
         Licensing.delete_test_override(:features)
       end
@@ -344,10 +348,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
             name: "Legacy Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
-            steps: [
-              %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}},
-              %{"plugin" => "transform", "settings" => %{"direction" => "response"}}
-            ]
+            on_receive: [%{"plugin" => "rewrite", "settings" => %{}}],
+            on_send: [%{"plugin" => "transform", "settings" => %{}}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -364,10 +366,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      refute has_element?(view, "#pipeline-step-0-add-request option[value='body']")
-      assert has_element?(view, "#pipeline-step-0-add-request option[value='headers']")
-      assert has_element?(view, "#pipeline-step-1-add-response option[value='append']")
-      refute has_element?(view, "#pipeline-step-1-add-response option[value='headers']")
+      refute has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='body']")
+      assert has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='headers']")
+      assert has_element?(view, "#pipeline-step-on_send-0-add-response option[value='append']")
+      refute has_element?(view, "#pipeline-step-on_send-0-add-response option[value='headers']")
     end
   end
 end

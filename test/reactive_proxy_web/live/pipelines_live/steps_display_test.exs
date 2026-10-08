@@ -84,15 +84,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
-    assert html =~ "Step 1: rewrite-1 · Rewrite"
+    assert html =~ "On receive · rewrite-1 · Rewrite"
     assert html =~ "/v2"
-    assert html =~ "Step 2: configuration-1 · Configuration"
+    assert html =~ "On receive · configuration-1 · Configuration"
     assert html =~ "3000"
 
-    assert view |> element("#pipeline-#{pipeline.id}-step-1-description") |> render() =~
+    assert view |> element("#pipeline-#{pipeline.id}-step-on_receive-1-description") |> render() =~
              "Slow upstream"
 
-    refute has_element?(view, "#pipeline-#{pipeline.id}-step-0-description")
+    refute has_element?(view, "#pipeline-#{pipeline.id}-step-on_receive-0-description")
   end
 
   test "unlicensed: a Configuration step is named as not applied", %{conn: conn} do
@@ -136,8 +136,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
 
     render_click(view, "toggle_expand", %{"id" => disabled.id})
 
-    assert view |> element("#pipeline-#{disabled.id}-step-0[data-disabled='true']") |> render() =~
-             "Step 1: off · Rewrite (disabled)"
+    assert view
+           |> element("#pipeline-#{disabled.id}-step-on_receive-0[data-disabled='true']")
+           |> render() =~
+             "On receive · off · Rewrite (disabled)"
   end
 
   test "the expanded details list a Map step's fields", %{conn: conn, tenant: tenant} do
@@ -167,7 +169,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => mapped.id})
     html = render(view)
 
-    assert html =~ "Step 1: map-1 · Map"
+    assert html =~ "On send · map-1 · Map"
     assert html =~ "Response: each of resultSet1 → 3 fields"
     assert html =~ "company_code ← CompanyCode"
     assert html =~ "source = &quot;erp&quot;"

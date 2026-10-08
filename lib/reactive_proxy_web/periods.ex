@@ -100,11 +100,10 @@ defmodule ReactiveProxyWeb.Periods do
         String.to_existing_atom(period)
 
       minutes ->
-        with(
-          {n, ""} when n > 0 <- Integer.parse(minutes),
-          do: min(n, @max_minutes),
-          else: (_ -> nil)
-        )
+        case Integer.parse(minutes) do
+          {n, ""} when n > 0 -> min(n, @max_minutes)
+          _ -> nil
+        end
     end
   end
 

@@ -82,9 +82,11 @@ defmodule ReactiveProxy.ExportImport.Archive do
     used = MapSet.new(["meta.yaml", "settings.yaml"])
 
     # Pipelines
+    names = Exporter.pipeline_names(pipelines)
+
     {files, used} =
       Enum.reduce(pipelines, {files, used}, fn pipeline, {acc_files, used} ->
-        pipeline_map = Exporter.export_pipeline(pipeline)
+        pipeline_map = Exporter.export_pipeline(pipeline, names)
         filename = unique_filename("pipelines/#{sanitize_filename(pipeline.name)}.yaml", used)
         {[{filename, Exporter.to_yaml(pipeline_map)} | acc_files], MapSet.put(used, filename)}
       end)

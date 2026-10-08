@@ -484,7 +484,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col :let={exchange} label="Size" class="hidden xl:block w-36">
         <.body_sizes exchange={exchange} />
       </:col>
-      <:col :let={exchange} label="Pipelines" class="hidden xl:flex w-24">
+      <:col
+        :let={exchange}
+        label="Pipelines"
+        class="hidden xl:flex xl:flex-col xl:items-start gap-0.5 w-24"
+      >
         <.pipelines_applied_badge
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
           pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}
@@ -492,6 +496,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
           target={@target}
+        />
+        <.answered_by_badge
+          answered_by={Map.get(exchange, :answered_by)}
+          exchange_id={Map.get(exchange, :id)}
         />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
@@ -2317,6 +2325,29 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       nil -> "Unknown"
       other -> other |> to_string() |> String.capitalize()
     end
+  end
+
+  @doc """
+  A small badge for an exchange a pipeline answered itself (a Respond
+  step, `http_exchanges.answered_by` is `"pipeline"`): the upstream was not
+  contacted, or its response was replaced. Nothing otherwise. Text only:
+  it renders in stream rows, where an `<.icon>` would be re-sent per row.
+  """
+  attr :answered_by, :string, default: nil
+  attr :exchange_id, :string, default: nil
+
+  def answered_by_badge(assigns) do
+    ~H"""
+    <span
+      :if={@answered_by == "pipeline"}
+      id={@exchange_id && "answered-by-#{@exchange_id}"}
+      data-answered-by="pipeline"
+      title="A pipeline answered this exchange: the upstream was not contacted, or its response was replaced"
+      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
+    >
+      Answered by pipeline
+    </span>
+    """
   end
 
   @doc """

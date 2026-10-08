@@ -54,11 +54,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
             "conditions" => [
               %{"type" => "method", "value" => "GET"}
             ],
-            "steps" => [
+            "on_receive" => [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{
-                  "direction" => "request",
                   "rewrites" => [%{"type" => "headers", "add" => %{"X-Custom" => "value"}}]
                 }
               }
@@ -80,7 +79,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert json["data"]["id"]
       # A step sent without a step id gets its default.
       assert [%{"id" => "rewrite-1", "plugin" => "rewrite"}] =
-               json["data"]["attributes"]["steps"]
+               json["data"]["attributes"]["on_receive"]
     end
 
     test "validates required fields", %{conn: conn, tenant_id: tenant_id} do
@@ -198,7 +197,11 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert json["data"]["attributes"]["priority"] == 100
       assert json["data"]["attributes"]["enabled"] == true
       assert json["data"]["attributes"]["conditions"] == []
-      assert json["data"]["attributes"]["steps"] == []
+      assert json["data"]["attributes"]["on_receive"] == []
+      assert json["data"]["attributes"]["on_send"] == []
+      assert json["data"]["attributes"]["on_error"] == []
+      assert json["data"]["attributes"]["deadline_ms"] == 10_000
+      refute Map.has_key?(json["data"]["attributes"], "steps")
     end
 
     test "validates priority range", %{conn: conn, tenant_id: tenant_id} do
@@ -247,11 +250,10 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
                 "value" => "v2"
               }
             ],
-            "steps" => [
+            "on_receive" => [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{
-                  "direction" => "request",
                   "rewrites" => [
                     %{
                       "type" => "rewrite_host",
@@ -270,11 +272,12 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
                     }
                   ]
                 }
-              },
+              }
+            ],
+            "on_send" => [
               %{
                 "plugin" => "rewrite",
                 "settings" => %{
-                  "direction" => "response",
                   "rewrites" => [
                     %{"type" => "headers", "add" => %{"X-Proxy-Version" => "1.0"}}
                   ]
@@ -301,14 +304,15 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert header_condition["type"] == "header"
       assert header_condition["name"] == "X-API-Version"
 
-      # The transformations come back inside the two transform steps, as sent
-      assert [
-               %{
-                 "plugin" => "rewrite",
-                 "settings" => %{"direction" => "request", "rewrites" => request}
-               },
-               %{"plugin" => "rewrite", "settings" => %{"direction" => "response"}}
-             ] = json["data"]["attributes"]["steps"]
+      # The transformations come back inside the two Rewrite steps, each in
+      # its section, as sent
+      assert [%{"plugin" => "rewrite", "settings" => %{"rewrites" => request} = settings}] =
+               json["data"]["attributes"]["on_receive"]
+
+      refute Map.has_key?(settings, "direction")
+
+      assert [%{"plugin" => "rewrite", "id" => "rewrite-2"}] =
+               json["data"]["attributes"]["on_send"]
 
       assert [rewrite_transform, headers_transform] = request
 
@@ -323,14 +327,72 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
       tenant_id: tenant_id
     } do
       steps = [
-        %{"plugin" => "rewrite", "settings" => %{"direction" => "request"}},
+        %{"plugin" => "rewrite", "settings" => %{}},
         %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 50}}
       ]
 
-      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Step", "steps" => steps}, 400)
+      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Step", "on_receive" => steps}, 400)
       details = Enum.map(json["errors"], &(&1["detail"] || ""))
 
-      assert Enum.any?(details, &(&1 =~ "step 2" and &1 =~ "timeout_ms=50")),
+      # A step without an id is named by its path.
+      assert Enum.any?(
+               details,
+               &(&1 =~ "on_receive step on_receive/1" and &1 =~ "timeout_ms=50")
+             ),
+             inspect(json["errors"])
+    end
+
+    test "a step's settings carrying a direction answer 400: the section is its phase", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      step = %{
+        "plugin" => "rewrite",
+        "id" => "old-shape",
+        "settings" => %{"direction" => "request", "rewrites" => []}
+      }
+
+      json = post_pipeline(conn, tenant_id, %{"name" => "Direction", "on_receive" => [step]}, 400)
+      details = Enum.map(json["errors"], &(&1["detail"] || ""))
+
+      assert Enum.any?(
+               details,
+               &(&1 =~ "on_receive step old-shape" and &1 =~ "settings take no direction")
+             ),
+             inspect(json["errors"])
+    end
+
+    test "a step's error policy and the deadline are stored and returned", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
+      step = %{
+        "plugin" => "rewrite",
+        "on_error" => "continue",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
+      }
+
+      json =
+        post_pipeline(
+          conn,
+          tenant_id,
+          %{"name" => "Policy", "on_send" => [step], "deadline_ms" => 2_500},
+          201
+        )
+
+      assert [%{"id" => "rewrite-1", "on_error" => "continue"}] =
+               json["data"]["attributes"]["on_send"]
+
+      assert json["data"]["attributes"]["deadline_ms"] == 2_500
+
+      bad = Map.put(step, "on_error", "retry")
+
+      json =
+        post_pipeline(conn, tenant_id, %{"name" => "Bad Policy", "on_send" => [bad]}, 400)
+
+      details = Enum.map(json["errors"], &(&1["detail"] || ""))
+
+      assert Enum.any?(details, &(&1 =~ ~s(on_error must be "continue" or "fail"))),
              inspect(json["errors"])
     end
 
@@ -342,21 +404,23 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
         "plugin" => "rewrite",
         "enabled" => false,
         "settings" => %{
-          "direction" => "request",
           "rewrites" => [%{"type" => "headers", "add" => %{"X-Off" => "1"}}]
         }
       }
 
-      json = post_pipeline(conn, tenant_id, %{"name" => "Off", "steps" => [step]}, 201)
+      json = post_pipeline(conn, tenant_id, %{"name" => "Off", "on_receive" => [step]}, 201)
 
       assert [%{"enabled" => false, "id" => "rewrite-1"}] =
-               json["data"]["attributes"]["steps"]
+               json["data"]["attributes"]["on_receive"]
 
       bad = Map.put(step, "enabled", "no")
-      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Off", "steps" => [bad]}, 400)
+      json = post_pipeline(conn, tenant_id, %{"name" => "Bad Off", "on_receive" => [bad]}, 400)
       details = Enum.map(json["errors"], &(&1["detail"] || ""))
 
-      assert Enum.any?(details, &(&1 =~ "step 1: enabled must be true or false")),
+      assert Enum.any?(
+               details,
+               &(&1 =~ "on_receive step on_receive/0: enabled must be true or false")
+             ),
              inspect(json["errors"])
     end
 
@@ -366,13 +430,14 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
     } do
       steps = [%{"plugin" => "nope", "settings" => %{}}]
 
-      json = post_pipeline(conn, tenant_id, %{"name" => "Unknown", "steps" => steps}, 400)
+      json = post_pipeline(conn, tenant_id, %{"name" => "Unknown", "on_receive" => steps}, 400)
       details = Enum.map(json["errors"], &(&1["detail"] || ""))
 
-      assert Enum.any?(details, &(&1 =~ "step 1" and &1 =~ "nope")), inspect(json["errors"])
+      assert Enum.any?(details, &(&1 =~ "on_receive step on_receive/0" and &1 =~ "nope")),
+             inspect(json["errors"])
     end
 
-    for removed <- ~w(request_transformations response_transformations metadata) do
+    for removed <- ~w(request_transformations response_transformations metadata steps) do
       test "#{removed} is no longer an attribute", %{conn: conn, tenant_id: tenant_id} do
         attrs = %{"name" => "Old shape", unquote(removed) => []}
         json = post_pipeline(conn, tenant_id, attrs, 400)

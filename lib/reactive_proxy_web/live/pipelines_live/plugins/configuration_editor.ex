@@ -10,9 +10,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   enabled; a stored Configuration step on an installation without it is
   shown read-only by the pipeline editor instead, never through this form.
 
-  Assigns from the pipeline editor: `id`, `index` (every DOM id and input
-  name here starts with `pipeline-step-<index>`), `settings`, `errors`,
-  `tenant_id`, `read_only` and `notify` (it ignores the others the pipeline
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
+  `settings`, `errors`, `tenant_id`, `read_only` and `notify` (it ignores
+  the others the pipeline
   editor passes every step editor). Each field reports its change on its
   own, the timeout as it is typed (debounced 300 ms); the new settings go to the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`. A timeout that is
@@ -37,7 +38,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
-      |> assign(:prefix, "pipeline-step-#{assigns[:index] || socket.assigns[:index]}")
+      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
   end

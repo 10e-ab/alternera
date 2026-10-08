@@ -1328,6 +1328,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "client_protocol" => "",
       "direction" => "",
       "termination" => "",
+      "answered_by" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1728,6 +1729,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
       exchange_direction_matches?(exchange, filters["direction"]) and
       exchange_termination_matches?(exchange, filters["termination"]) and
+      exchange_answered_by_matches?(exchange, filters["answered_by"]) and
       exchange_response_time_matches?(exchange, filters)
   end
 
@@ -1918,6 +1920,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       _ -> true
     end
   end
+
+  # Answered-by filter (feature 043) — the live-stream twin of
+  # `QueryBuilder.apply_answered_by_filter/2`. A broadcast map without an
+  # `answered_by` key (a pending row, or a row a pipeline did not answer)
+  # reads as answered by the upstream, the same rule the DB predicate applies
+  # to a NULL column. Unknown filter values match everything, mirroring the
+  # query side, which logs and ignores them.
+  defp exchange_answered_by_matches?(_exchange, filter) when filter in [nil, ""], do: true
+
+  defp exchange_answered_by_matches?(exchange, "pipeline"),
+    do: Map.get(exchange, :answered_by) == "pipeline"
+
+  defp exchange_answered_by_matches?(exchange, "upstream"),
+    do: is_nil(Map.get(exchange, :answered_by))
+
+  defp exchange_answered_by_matches?(_exchange, _filter), do: true
 
   # Ash reads and broadcasts carry the atom; tolerate the string form the
   # way `exchange_direction_matches?/2` does. An unknown string falls through
@@ -2827,6 +2845,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :pipeline_evaluation_mode,
       :pipeline_evaluation_time_us,
       :compiled_pipelines_version,
+      # Feature 043: a pipeline's own answer, badged in the Pipelines column.
+      :answered_by,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
@@ -2879,6 +2899,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
     |> QueryBuilder.apply_direction_filter(filters["direction"])
     |> QueryBuilder.apply_termination_filter(filters["termination"])
+    |> QueryBuilder.apply_answered_by_filter(filters["answered_by"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]

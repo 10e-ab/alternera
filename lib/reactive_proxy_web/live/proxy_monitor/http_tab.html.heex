@@ -427,6 +427,20 @@
           ]}
           id="termination-filter"
         />
+        <%!-- Answered-by Filter (feature 043). "Pipeline" is a row a
+              pipeline step (Respond, or On error) answered instead of the
+              upstream; "Upstream" is every other row (a NULL answered_by). --%>
+        <.reactive_filter_select
+          label="Answered by"
+          name="filters[answered_by]"
+          value={@filters["answered_by"] || ""}
+          options={[
+            {"All", ""},
+            {"Pipeline", "pipeline"},
+            {"Upstream", "upstream"}
+          ]}
+          id="answered-by-filter"
+        />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input
           label="Min Time (ms)"

@@ -1,0 +1,291 @@
+defmodule ReactiveProxy.Plugins.Respond do
+  @moduledoc """
+  Answers the exchange from the pipeline: a status, headers and a body.
+
+      %{
+        "status" => 200,                      # or a template: "${error.status}"
+        "headers" => [%{"name" => "X-Source", "value" => "${var.source}"}],
+        "body" => ~s({"status":"UP"}),        # a template, or
+        "body_from" => %{"in" => "vars", "name" => "result"},
+        "content_type" => "application/json"
+      }
+
+  In On receive the upstream is not contacted: the codec serves the answer
+  as it serves a mock, and every matched pipeline's On send runs on it.
+  In On send the answer replaces the upstream's response. In a catch
+  or On error it answers in whichever phase the error happened in
+  (`any_phase?/1`), which is how On error shapes an error answer.
+
+  `status` is an integer of 100..599 or a template (`${var.status}`,
+  `${error.status}`) that must resolve to one; anything else fails the step
+  with `invalid_result`. Header values and the body are templates resolved
+  like a Rewrite value (`${var.<name>}`, `${error.<name>}`, `${method}`,
+  `${path}`, …). `body_from` reads a location instead
+  (`Plugins.Location`): a value that is not text is sent as its JSON; a
+  missing one as an empty body. A step whose `body_from` is a body runs in
+  the body phase, after the body has been read.
+
+  The answer's headers, content type and status are checked by the runner
+  (`Pipelines.Runner.check_answer/1`): no line breaks, no framing headers.
+  """
+
+  use ReactiveProxy.Plugin,
+    id: "respond",
+    name: "Respond",
+    description:
+      "Answers the exchange with a status, headers and a body. On receive: the upstream is not contacted. On send: replaces the upstream's response. In a catch or On error: answers the error.",
+    feature: nil
+
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Template
+  alias ReactiveProxy.Proxy.Streaming.H1Grammar
+
+  @keys ~w(status headers body body_from content_type)
+  @max_body_bytes 1_048_576
+
+  @impl true
+  def init(settings) when is_map(settings) do
+    with :ok <- known_keys(settings),
+         {:ok, status} <- status(Map.get(settings, "status", 200)),
+         {:ok, headers} <- headers(Map.get(settings, "headers", [])),
+         {:ok, body} <- body(settings),
+         {:ok, content_type} <- content_type(Map.get(settings, "content_type")) do
+      {:ok, %{status: status, headers: headers, body: body, content_type: content_type}}
+    else
+      {:error, message} -> {:error, [message]}
+    end
+  end
+
+  def init(_settings), do: {:error, ["Respond settings must be an object"]}
+
+  defp known_keys(settings) do
+    case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
+      [] -> :ok
+      unknown -> {:error, "unknown Respond setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
+    end
+  end
+
+  defp status(status) when is_integer(status) and status in 100..599, do: {:ok, status}
+  defp status(status) when is_integer(status), do: {:error, "status #{status} is not in 100..599"}
+
+  defp status(status) when is_binary(status) do
+    trimmed = String.trim(status)
+
+    cond do
+      String.contains?(trimmed, "${") -> {:ok, trimmed}
+      match?({_n, ""}, Integer.parse(trimmed)) -> trimmed |> String.to_integer() |> status()
+      true -> {:error, "status #{inspect(status)} is neither a number nor a template"}
+    end
+  end
+
+  defp status(other), do: {:error, "status #{inspect(other)} is not a number"}
+
+  defp headers(list) when is_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn
+      %{"name" => name, "value" => value}, {:ok, acc} when is_binary(name) and is_binary(value) ->
+        name = String.trim(name)
+
+        cond do
+          not H1Grammar.token?(name) ->
+            {:halt, {:error, "header name #{inspect(name)} is not valid"}}
+
+          String.downcase(name) in ["content-length", "transfer-encoding"] ->
+            {:halt, {:error, "#{name} frames the body and is set by the proxy"}}
+
+          String.match?(value, ~r/[\x00-\x08\x0A-\x1F\x7F]/) ->
+            {:halt, {:error, "header #{name}'s value holds a line break or a control character"}}
+
+          true ->
+            {:cont, {:ok, [{name, value} | acc]}}
+        end
+
+      other, _acc ->
+        {:halt, {:error, "a header is {\"name\", \"value\"}, got #{inspect(other, limit: 3)}"}}
+    end)
+    |> case do
+      {:ok, headers} -> {:ok, Enum.reverse(headers)}
+      error -> error
+    end
+  end
+
+  defp headers(_other), do: {:error, "headers must be a list"}
+
+  defp body(%{"body" => _, "body_from" => _}), do: {:error, "give body or body_from, not both"}
+
+  defp body(%{"body_from" => location}) do
+    case Location.parse(location) do
+      {:ok, location} -> {:ok, {:from, location}}
+      {:error, reason} -> {:error, "body_from: #{reason}"}
+    end
+  end
+
+  defp body(%{"body" => body}) when is_binary(body) and byte_size(body) <= @max_body_bytes,
+    do: {:ok, {:text, body}}
+
+  defp body(%{"body" => body}) when is_binary(body),
+    do: {:error, "the body is over #{@max_body_bytes} bytes"}
+
+  defp body(%{"body" => nil}), do: {:ok, {:text, ""}}
+  defp body(%{"body" => _other}), do: {:error, "the body must be text"}
+  defp body(_settings), do: {:ok, {:text, ""}}
+
+  defp content_type(nil), do: {:ok, nil}
+  defp content_type(""), do: {:ok, nil}
+
+  defp content_type(value) do
+    case ReactiveProxy.Plugin.check_content_type(value) do
+      :ok -> {:ok, value}
+      {:error, reason} -> {:error, "content_type: #{reason}"}
+    end
+  end
+
+  # A body read from a body location waits for the body phase.
+  @impl true
+  def requirements(%{body: {:from, location}}) do
+    if Location.body(location), do: [:request_body, :response_body], else: [:request, :response]
+  end
+
+  def requirements(_opts), do: [:request, :response]
+
+  @impl true
+  def exchange?(_opts), do: true
+
+  @impl true
+  def keeps_request_body?(%{body: {:from, %{in: :request_body}}}), do: true
+  def keeps_request_body?(_opts), do: false
+
+  @impl true
+  def any_phase?(_opts), do: true
+
+  @impl true
+  def stoppable?(_opts), do: false
+
+  @impl true
+  def request(_request, opts, context), do: answer(opts, context)
+
+  @impl true
+  def response(_response, opts, context), do: answer(opts, context)
+
+  @impl true
+  def request_body(_body, opts, context), do: answer(opts, context)
+
+  @impl true
+  def response_body(_body, opts, context), do: answer(opts, context)
+
+  defp answer(opts, context) do
+    view = Map.get(context, :view) || Location.empty_view()
+
+    with {:ok, status} <- resolve_status(opts.status, view),
+         {:ok, body} <- resolve_body(opts.body, view) do
+      headers =
+        Enum.map(opts.headers, fn {name, value} -> {name, Template.resolve(value, view)} end)
+
+      {:respond, %{status: status, headers: headers, body: body, content_type: opts.content_type},
+       %{summary: %{status: status}}}
+    end
+  end
+
+  defp resolve_status(status, _view) when is_integer(status), do: {:ok, status}
+
+  defp resolve_status(template, view) do
+    resolved = template |> Template.resolve(view) |> String.trim()
+
+    case Integer.parse(resolved) do
+      {status, ""} when status in 100..599 ->
+        {:ok, status}
+
+      _other ->
+        {:error, :invalid_result,
+         "the status #{inspect(template)} resolved to #{inspect(resolved)}, not 100..599"}
+    end
+  end
+
+  defp resolve_body({:text, text}, view), do: {:ok, Template.resolve(text, view)}
+
+  defp resolve_body({:from, location}, view) do
+    case Location.read(location, view) do
+      {:ok, text} when is_binary(text) ->
+        {:ok, text}
+
+      {:ok, value} ->
+        {:ok, Jason.encode!(value)}
+
+      :missing ->
+        {:ok, ""}
+
+      {:error, reason} ->
+        {:error, :invalid_result, "cannot read the #{Location.describe(location)}: #{reason}"}
+    end
+  end
+
+  @impl true
+  def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor
+
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "status",
+        type: :string,
+        required: false,
+        description:
+          "The status, 100..599 (default 200), or a template that resolves to one, such as `${error.status}` or `${var.status}`."
+      },
+      %{
+        key: "headers",
+        type: :list,
+        required: false,
+        description:
+          "Headers of the answer. Values are templates (`${var.<name>}`, `${error.<name>}`). Content-Length and Transfer-Encoding are set by the proxy.",
+        item: %{
+          fields: [
+            %{key: "name", type: :string, required: true, description: "The header name."},
+            %{key: "value", type: :string, required: true, description: "The value, a template."}
+          ]
+        }
+      },
+      %{
+        key: "body",
+        type: :string,
+        required: false,
+        description:
+          "The body, a template, at most #{@max_body_bytes} bytes. Leave it out for an empty body."
+      },
+      Location.schema_field(
+        "body_from",
+        "Reads the body from a location instead of `body`.",
+        false
+      ),
+      %{
+        key: "content_type",
+        type: :string,
+        required: false,
+        description: "The answer's Content-Type."
+      }
+    ]
+  end
+
+  @impl true
+  def describe(settings) when is_map(settings) do
+    status = Map.get(settings, "status", 200)
+
+    body =
+      case settings do
+        %{"body_from" => location} ->
+          case Location.parse(location) do
+            {:ok, parsed} -> ", body from the #{Location.describe(parsed)}"
+            _ -> ""
+          end
+
+        %{"body" => body} when is_binary(body) and body != "" ->
+          ", #{byte_size(body)}-byte body"
+
+        _ ->
+          ""
+      end
+
+    "Answers #{status}#{body}"
+  end
+
+  def describe(_settings), do: "Answers"
+end

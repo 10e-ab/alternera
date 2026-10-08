@@ -66,19 +66,21 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   Applies prepared rewrites (`prepare/1`) to the response: a
   `ReactiveProxy.Proxy.Response` struct, whose header values are lists, or
   a plain map. `vars` are the exchange's variables, for `${var.<name>}` in
-  a value (`HttpUtils.resolve_variables/2`).
+  a value, and `error` the error a catch or On error handles, for
+  `${error.<name>}` (`HttpUtils.resolve_variables/2`).
   """
-  @spec apply_response(map(), [prepared()], map()) :: map()
-  def apply_response(response, prepared, vars \\ %{})
+  @spec apply_response(map(), [prepared()], map(), term()) :: map()
+  def apply_response(response, prepared, vars \\ %{}, error \\ nil)
 
-  def apply_response(%Response{} = response, prepared, vars) do
+  def apply_response(%Response{} = response, prepared, vars, error) do
     transformed =
       apply_transformations(
         %{
           headers: response.headers,
           status: response.status,
           body: response.body,
-          pipeline_vars: vars
+          pipeline_vars: vars,
+          pipeline_error: error
         },
         prepared,
         :response_struct
@@ -87,14 +89,15 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     %{response | headers: transformed.headers}
   end
 
-  def apply_response(response, prepared, vars) when map_size(vars) == 0,
+  def apply_response(response, prepared, vars, nil) when map_size(vars) == 0,
     do: apply_transformations(response, prepared, :response)
 
-  def apply_response(response, prepared, vars) do
+  def apply_response(response, prepared, vars, error) do
     response
     |> Map.put(:pipeline_vars, vars)
+    |> Map.put(:pipeline_error, error)
     |> apply_transformations(prepared, :response)
-    |> Map.delete(:pipeline_vars)
+    |> Map.drop([:pipeline_vars, :pipeline_error])
   end
 
   # Private Functions

@@ -210,6 +210,7 @@ amber.
 | **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
 | **Direction**        | Forward or reverse traffic (reverse proxy installations only)       |
 | **Termination**      | Completed, one of the four terminations, or **Terminated (any)**    |
+| **Answered by**      | **Pipeline** (a pipeline step answered instead of the upstream) or **Upstream** (every other exchange) |
 | **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
 | **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
 | **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |

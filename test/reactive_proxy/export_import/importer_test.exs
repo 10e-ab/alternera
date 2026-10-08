@@ -3,7 +3,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
 
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.ExportImport.{Exporter, Importer}
+  alias ReactiveProxy.ExportImport.{Exporter, Format, Importer}
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -528,13 +528,55 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Stepped Pipeline"))
 
-      assert pipeline.steps == [
+      # A version 1 document's flat steps land in sections, each under the
+      # `continue` policy (`Format.migrate/2`).
+      assert pipeline.on_receive == [
                %{
                  "id" => "configuration-1",
                  "plugin" => "configuration",
-                 "settings" => %{"retry_policy" => "safe_methods"}
+                 "settings" => %{"retry_policy" => "safe_methods"},
+                 "on_error" => "continue"
                }
              ]
+
+      assert pipeline.on_send == []
+      assert pipeline.on_error == []
+    end
+
+    test "a version 2 document's flat steps land in their sections, each continue",
+         %{tenant: tenant} do
+      header = fn direction, name ->
+        %{
+          "plugin" => "rewrite",
+          "settings" => %{
+            "direction" => direction,
+            "rewrites" => [%{"type" => "headers", "add" => %{name => "1"}}]
+          }
+        }
+      end
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 2,
+          "resource_type" => "pipeline",
+          "name" => "Version 2 Pipeline",
+          "host_pattern" => "api\\.example\\.com",
+          "steps" => [header.("response", "X-Out"), header.("request", "X-In")]
+        })
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(yaml, tenant.id, :create_only)
+
+      pipeline =
+        Pipeline
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.find(&(&1.name == "Version 2 Pipeline"))
+
+      assert [%{"settings" => request, "on_error" => "continue"}] = pipeline.on_receive
+      assert [%{"settings" => response, "on_error" => "continue"}] = pipeline.on_send
+      assert request == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-In" => "1"}}]}
+      assert response == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Out" => "1"}}]}
+      assert pipeline.on_error == []
     end
 
     test "a step its plugin refuses fails that pipeline's import, not the file's",
@@ -615,6 +657,82 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
 
       unchanged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert unchanged.host_pattern == pipeline.host_pattern
+    end
+  end
+
+  describe "apply_import/4 - calls across imports" do
+    defp pipeline_yaml(id, name, on_receive) do
+      Exporter.to_yaml(%{
+        "format_version" => Format.current_version(),
+        "resource_type" => "pipeline",
+        "id" => id,
+        "name" => name,
+        "host_pattern" => "calls\\.example\\.com",
+        "on_receive" => on_receive
+      })
+    end
+
+    defp read_pipeline(tenant, name) do
+      Pipeline
+      |> Ash.read!(authorize?: false, tenant: tenant.id)
+      |> Enum.find(&(&1.name == name))
+    end
+
+    test "a caller imported before its callee calls it once the callee is imported",
+         %{tenant: tenant} do
+      exported_callee = Ecto.UUID.generate()
+
+      call = %{
+        "plugin" => "call",
+        "settings" => %{"pipeline_id" => exported_callee, "pipeline_name" => "Callee"}
+      }
+
+      caller =
+        pipeline_yaml(Ecto.UUID.generate(), "Caller", [
+          %{
+            "type" => "try",
+            "steps" => [call],
+            "catches" => [%{"steps" => [], "then" => "continue"}]
+          }
+        ])
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(caller, tenant.id, :create_only)
+
+      [%{"steps" => [dangling]}] = read_pipeline(tenant, "Caller").on_receive
+      assert dangling["settings"]["pipeline_id"] == exported_callee
+
+      callee = pipeline_yaml(exported_callee, "Callee", [])
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(callee, tenant.id, :create_only)
+
+      landed = read_pipeline(tenant, "Callee")
+      refute landed.id == exported_callee
+
+      [%{"steps" => [remapped]}] = read_pipeline(tenant, "Caller").on_receive
+      assert remapped["settings"]["pipeline_id"] == landed.id
+    end
+
+    test "a call to a pipeline of the tenant is left alone", %{tenant: tenant} do
+      target = pipeline_yaml(Ecto.UUID.generate(), "Target", [])
+      assert {:ok, _} = Importer.apply_import(target, tenant.id, :create_only)
+      target_id = read_pipeline(tenant, "Target").id
+
+      caller =
+        pipeline_yaml(Ecto.UUID.generate(), "Local Caller", [
+          %{"plugin" => "call", "settings" => %{"pipeline_id" => target_id}}
+        ])
+
+      assert {:ok, _} = Importer.apply_import(caller, tenant.id, :create_only)
+
+      other = pipeline_yaml(Ecto.UUID.generate(), "Unrelated", [])
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(other, tenant.id, :create_only)
+
+      [step] = read_pipeline(tenant, "Local Caller").on_receive
+      assert step["settings"]["pipeline_id"] == target_id
     end
   end
 

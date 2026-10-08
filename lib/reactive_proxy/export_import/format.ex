@@ -15,9 +15,18 @@ defmodule ReactiveProxy.ExportImport.Format do
       migration gives stored ones
       (`local body, content_type = req.body, req.content_type`, `res.` on a
       response step), so they import running as they were exported.
+    * 3 — a pipeline has sections (`on_receive`, `on_send`,
+      `on_error`, each a tree of nodes) and `deadline_ms` in place of the
+      flat `steps` list; a step's settings carry no `direction`; a call
+      step carries the called pipeline's `pipeline_name` next to its id.
+      A version 2 document's steps are split into sections by their
+      direction and marked `on_error: "continue"`, the rule the database
+      migration applies (`Pipelines.Sections.split_flat/2`).
   """
 
-  @current_version 2
+  alias ReactiveProxy.Pipelines.Sections
+
+  @current_version 3
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -41,6 +50,8 @@ defmodule ReactiveProxy.ExportImport.Format do
 
   def migrate(data, 1), do: data |> bind_script_globals() |> migrate(2)
 
+  def migrate(data, 2), do: data |> split_sections() |> migrate(3)
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -49,6 +60,29 @@ defmodule ReactiveProxy.ExportImport.Format do
     {:error,
      "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
   end
+
+  # Version 2 → 3, on the importer's parsed document (`:pipelines`) or on a
+  # single pipeline's map: the flat steps go into sections.
+  defp split_sections(%{pipelines: pipelines} = data) when is_list(pipelines),
+    do: %{data | pipelines: Enum.map(pipelines, &split_pipeline/1)}
+
+  defp split_sections(%{"steps" => _} = pipeline), do: split_pipeline(pipeline)
+  defp split_sections(data), do: data
+
+  @doc """
+  A pipeline's map with its flat `"steps"` moved into sections
+  (`Pipelines.Sections.split_flat/2`, every step `continue`). A map
+  without `"steps"` comes back as it is.
+  """
+  @spec split_pipeline(map()) :: map()
+  def split_pipeline(%{"steps" => steps} = pipeline) when is_list(steps) do
+    pipeline
+    |> Map.delete("steps")
+    |> Map.merge(Sections.split_flat(steps, continue: true))
+  end
+
+  def split_pipeline(%{"steps" => _other} = pipeline), do: Map.delete(pipeline, "steps")
+  def split_pipeline(pipeline), do: pipeline
 
   # Version 1 → 2, on the importer's parsed document (`:pipelines`, each
   # with string-keyed `"steps"`) or on a single pipeline's map.

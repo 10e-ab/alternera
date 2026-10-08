@@ -110,8 +110,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
              )
 
       # No step is seeded: the operator adds the ones the pipeline should run.
-      refute has_element?(view, "#pipeline-step-0")
-      assert has_element?(view, "#pipeline-steps-empty")
+      refute has_element?(view, "#pipeline-step-on_receive-0")
+      assert has_element?(view, "#pipeline-list-on_receive-empty")
 
       assert pipelines(ctx.tenant) == []
     end
@@ -135,7 +135,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
                %{"type" => "path", "pattern" => "/orders/7", "operator" => "equals"}
              ]
 
-      assert pipeline.steps == []
+      assert pipeline.on_receive == []
+      assert pipeline.on_send == []
+      assert pipeline.on_error == []
     end
 
     test "goes back to return_to on Cancel", ctx do
@@ -156,7 +158,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
           assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
           refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
           refute has_element?(view, "#pipeline-condition-item_0")
-          assert has_element?(view, "#pipeline-steps-empty")
+          assert has_element?(view, "#pipeline-list-on_receive-empty")
         end)
 
       assert log =~ "[PipelinesLive] Failed to load exchange"

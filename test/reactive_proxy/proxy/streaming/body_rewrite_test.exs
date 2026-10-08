@@ -10,32 +10,34 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
   # One applied pipeline whose Transform step has these request-side
   # transformations, prepared as the engine hands it over.
   defp pipelines(transformations, execution_data \\ nil) do
-    pipeline = %{
-      id: Ecto.UUID.generate(),
-      steps:
-        Runner.prepare([
-          %{
-            "plugin" => "transform",
-            "settings" => %{"direction" => "request", "actions" => transformations}
-          }
-        ])
-    }
+    pipeline =
+      Map.merge(
+        %{id: Ecto.UUID.generate()},
+        Runner.prepare(%{
+          on_receive: [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
+        })
+      )
 
     if execution_data, do: [Map.put(pipeline, :execution_data, execution_data)], else: [pipeline]
   end
 
   # Execution data as the engine builds it after the request phase: one
-  # `summary.steps` entry per step.
+  # `summary.steps` entry per node, keyed by its path (format 2).
   defp execution_data(step_count) do
     %{
       success: true,
       error_message: nil,
       summary: %{
         steps:
-          List.duplicate(
-            %{plugin: "transform", outcome: :applied, summary: %{}},
-            step_count
-          )
+          for index <- 0..(step_count - 1)//1 do
+            %{
+              path: "on_receive/#{index}",
+              section: :on_receive,
+              plugin: "transform",
+              outcome: :applied,
+              summary: %{}
+            }
+          end
       }
     }
   end
@@ -63,16 +65,12 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     test "a content type a step sets comes back, with the body it left" do
       script = fn source ->
         [
-          %{
-            id: "p",
-            steps:
-              Runner.prepare([
-                %{
-                  "plugin" => "script",
-                  "settings" => %{"direction" => "request", "source" => source}
-                }
-              ])
-          }
+          Map.merge(
+            %{id: "p"},
+            Runner.prepare(%{
+              on_receive: [%{"plugin" => "script", "settings" => %{"source" => source}}]
+            })
+          )
         ]
       end
 
@@ -223,7 +221,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
          [
            [
              %{
-               step: 0,
+               path: "on_receive/0",
                plugin: "transform",
                outcome: :applied,
                summary: %{n: 1},
@@ -247,7 +245,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
          [
            [
              %{
-               step: 0,
+               path: "on_receive/0",
                plugin: "transform",
                outcome: :failed,
                summary: %{},

@@ -157,14 +157,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
     path = "/pipelines/new?" <> URI.encode_query(from_exchange: ctx.exchange.id)
     {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), path)
 
-    assert has_element?(view, "#pipeline-editor > #pipeline-editor-heading.sticky.top-0.z-20")
+    # Sticks 1.5rem above the body's content and carries that much padding
+    # itself, so the modal body's top padding, which a sticky element at
+    # `top-0` would leave open, is covered too.
+    assert has_element?(
+             view,
+             "#pipeline-editor > #pipeline-editor-heading.sticky.-top-6.pt-6.z-20"
+           )
 
     # Opaque, so what scrolls under them does not show through.
     assert has_element?(view, "#pipeline-editor-heading.bg-white")
 
+    # Each section's header sticks under the Steps header while its steps
+    # scroll, so the section a step sits in stays in view.
+    for name <- ~w(on_receive on_send on_error) do
+      assert has_element?(view, "#pipeline-section-#{name} > div.sticky")
+    end
+
     for {content, control} <- [
           {"details", "#pipeline-editor-collapse-details"},
-          {"pipeline", "#pipeline-add-step-picker"},
           {"pipeline", "#pipeline-editor-collapse-pipeline"},
           {"preview", "#pipeline-editor-collapse-preview"}
         ] do
@@ -186,8 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
           host_pattern: "columns.example.test",
           priority: 100,
           enabled: true,
-          conditions: [],
-          steps: []
+          conditions: []
         },
         authorize?: false,
         tenant: ctx.tenant.id

@@ -214,4 +214,155 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-3-request-body") =~ "time_us: 49.0 ms"
     assert doc |> LazyHTML.query("#steps-4-request-body [data-body-summary]") |> Enum.count() == 0
   end
+
+  describe "the tree" do
+    test "containers show what they did; nodes are indented by depth; On error is marked" do
+      doc =
+        render_steps([
+          %{
+            id: "by-method",
+            type: :choice,
+            path: "on_receive/0",
+            outcome: :branched,
+            branch: 1,
+            summary: %{}
+          },
+          %{
+            id: "post",
+            plugin: "rewrite",
+            path: "on_receive/0/branch:1/0",
+            outcome: :applied,
+            summary: %{}
+          },
+          %{
+            "id" => "guard",
+            "type" => "try",
+            "path" => "on_receive/1",
+            "outcome" => "caught",
+            "caught" => %{"catch" => 0, "type" => "timeout"},
+            "summary" => %{}
+          },
+          %{
+            "id" => "slow",
+            "plugin" => "script",
+            "path" => "on_receive/1/try/0",
+            "outcome" => "failed",
+            "error_type" => "timeout",
+            "error" => "took too long",
+            "summary" => %{}
+          },
+          %{
+            id: "none",
+            type: :choice,
+            path: "on_receive/2",
+            outcome: :branched,
+            branch: nil,
+            summary: %{}
+          },
+          %{
+            id: "fallback",
+            type: :choice,
+            path: "on_receive/3",
+            outcome: :branched,
+            branch: "otherwise",
+            summary: %{}
+          },
+          %{
+            id: "answer",
+            plugin: "respond",
+            path: "on_error/0",
+            section: :on_error,
+            outcome: :responded,
+            summary: %{status: 503}
+          }
+        ])
+
+      assert text(doc, "#steps-1") =~ "1. by-method · Choice"
+
+      assert doc
+             |> LazyHTML.query("#steps-1[data-step-outcome='branched'][data-depth='0']")
+             |> Enum.count() == 1
+
+      assert text(doc, "#steps-1-note") =~ "branch 2"
+      assert doc |> LazyHTML.query("#steps-2[data-depth='1'].ml-4") |> Enum.count() == 1
+      assert text(doc, "#steps-3") =~ "guard · Try"
+      assert text(doc, "#steps-3-note") =~ "catch 1 caught timeout"
+      assert doc |> LazyHTML.query("#steps-4[data-depth='1']") |> Enum.count() == 1
+      assert text(doc, "#steps-4") =~ "timeout: took too long"
+      assert text(doc, "#steps-5-note") =~ "no branch held"
+      assert text(doc, "#steps-6-note") =~ "otherwise"
+
+      assert doc
+             |> LazyHTML.query("#steps-7[data-step-outcome='responded'][data-section='on_error']")
+             |> Enum.count() == 1
+
+      assert text(doc, "#steps-7") =~ "On error"
+      assert text(doc, "#steps-7") =~ "status: 503"
+    end
+
+    test "a call's outcomes are nested under the calling step" do
+      doc =
+        render_steps([
+          %{
+            id: "tax",
+            plugin: "call",
+            path: "on_receive/0",
+            outcome: :called,
+            summary: %{},
+            calls: [
+              %{
+                id: "add-tax",
+                plugin: "rewrite",
+                path: "on_receive/0",
+                outcome: :applied,
+                summary: %{}
+              }
+            ]
+          }
+        ])
+
+      assert doc |> LazyHTML.query("#steps-1[data-step-outcome='called']") |> Enum.count() == 1
+
+      assert doc
+             |> LazyHTML.query(
+               "#steps-1-calls #steps-1-calls-list-1[data-step-outcome='applied']"
+             )
+             |> Enum.count() == 1
+
+      assert text(doc, "#steps-1-calls-list-1") =~ "add-tax · Rewrite"
+    end
+  end
+
+  describe "execution_stop/1" do
+    defp render_stop(summary) do
+      render_component(&PipelineExecutionComponents.execution_stop/1,
+        id: "stop",
+        execution: %{id: "e1", pipeline_id: "p1", summary: summary}
+      )
+      |> LazyHTML.from_fragment()
+    end
+
+    test "names the answering step, the error and the pipeline whose On error ran" do
+      doc =
+        render_stop(%{
+          "answered_by" => %{"pipeline_id" => "p2", "step_id" => "fallback"},
+          "error" => %{"type" => "connection", "message" => "refused", "status" => 502},
+          "handled_by" => "p2"
+        })
+
+      assert text(doc, "#stop [data-stop='answered']") =~
+               "Answered by step fallback of pipeline p2"
+
+      assert text(doc, "#stop [data-stop='error']") =~ "Error connection: refused, status 502"
+      assert text(doc, "#stop [data-stop='handled']") =~ "Handled by the On error of pipeline p2"
+    end
+
+    test "says this pipeline for its own, and nothing for steps that went on" do
+      doc = render_stop(%{answered_by: %{pipeline_id: "p1", step_id: "teapot"}})
+      assert text(doc, "#stop") =~ "Answered by step teapot"
+      refute text(doc, "#stop") =~ "of pipeline"
+
+      assert render_stop(%{"steps" => []}) |> LazyHTML.query("#stop") |> Enum.count() == 0
+    end
+  end
 end

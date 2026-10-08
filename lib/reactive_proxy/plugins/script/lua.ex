@@ -133,6 +133,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   @markers :json_markers
   @order :json_order
+  @pipeline_call :pipeline_call
 
   @typedoc "A script ready to run: plain Erlang terms, safe to keep in ETS."
   @type prepared :: %{state: tuple(), chunk: term(), markers: markers()}
@@ -156,10 +157,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   JSON value (`:value`).
   """
   @type env :: %{
-          req: message(),
-          res: message() | nil,
-          vars: map(),
-          mode: :string | :value
+          required(:req) => message(),
+          required(:res) => message() | nil,
+          required(:vars) => map(),
+          required(:mode) => :string | :value,
+          optional(:error) => map() | nil,
+          optional(:call) => %{pid: pid(), ref: reference()} | nil
         }
 
   @doc "The global paths a script's state does not have."
@@ -217,10 +220,14 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
     {xml, st} = :luerl_heap.alloc_table(Enum.reverse(xml), st)
 
+    {call, st} = :luerl.encode(&__MODULE__.lua_pipeline_call/2, st)
+    {pipeline, st} = :luerl_heap.alloc_table([{"call", call}], st)
+
     st =
       [
         {"json", json},
         {"xml", xml},
+        {"pipeline", pipeline},
         {"obj", &__MODULE__.lua_obj/2},
         {"arr", &__MODULE__.lua_arr/2},
         {"map", &__MODULE__.lua_map/2}
@@ -232,6 +239,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       end)
       |> then(&:luerl.put_private(@markers, markers, &1))
       |> then(&:luerl.put_private(@order, %{}, &1))
+      |> then(&:luerl.put_private(@pipeline_call, nil, &1))
 
     case :luerl.load(source, st) do
       {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
@@ -275,7 +283,29 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+
+    # The error a catch or On error handles; `error` is Lua's own function.
+    {err, st} =
+      case Map.get(env, :error) do
+        nil -> {nil, st}
+        error -> to_lua(json_object(error), st, markers)
+      end
+
+    {:ok, st} = :luerl.set_table_keys(["err"], err, st)
+    st = :luerl.put_private(@pipeline_call, Map.get(env, :call), st)
     call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
+  end
+
+  # `req`, `res` and `vars` replaced by what `env` holds (after a
+  # `pipeline.call`).
+  defp put_messages(env, st, markers) do
+    {req, st} = message_table(env.req, st, markers)
+    {:ok, st} = :luerl.set_table_keys(["req"], req, st)
+    {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
+    {:ok, st} = :luerl.set_table_keys(["res"], res, st)
+    {vars, st} = to_lua(json_object(env.vars), st, markers)
+    {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+    st
   end
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
@@ -624,6 +654,32 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   defp lua_type(_key), do: "function"
 
   ## Helpers, called by Luerl with the arguments and the state
+
+  @doc false
+  # `pipeline.call(name)`: asks the process running the step to run the
+  # pipeline (`Script.Sandbox`) and waits for it; `req`, `res` and `vars`
+  # are then what the call left. Returns true; a failure is raised with
+  # the called pipeline's message.
+  def lua_pipeline_call([name | _rest], st) when is_binary(name) do
+    case :luerl.get_private(@pipeline_call, st) do
+      %{pid: pid, ref: ref} ->
+        send(pid, {:call_pipeline, ref, self(), name})
+
+        receive do
+          {^ref, :call_reply, {:ok, env}} ->
+            {[true], put_messages(env, st, :luerl.get_private(@markers, st))}
+
+          {^ref, :call_reply, {:error, message}} ->
+            lua_error("pipeline.call(#{inspect(name)}): #{message}", st)
+        end
+
+      nil ->
+        lua_error("pipeline.call is not available in this step", st)
+    end
+  end
+
+  def lua_pipeline_call(_args, st),
+    do: lua_error("pipeline.call: expects the name of a pipeline", st)
 
   @doc false
   def lua_obj(args, st) do

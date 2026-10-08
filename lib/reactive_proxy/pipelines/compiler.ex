@@ -238,28 +238,32 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # through). The generated cascade fills in `directives` and
   # `step_outcomes` when it runs the steps.
   defp matched_pipeline_data(pipeline) do
-    %{
+    # Prepared once here (`Runner.prepare/2`): the three sections' trees,
+    # plugin modules, their prepared settings and each phase's context,
+    # plain data embedded as a literal, so the request path builds none of
+    # it.
+    sections =
+      Runner.prepare(pipeline, %{
+        tenant_id: pipeline["tenant_id"],
+        pipeline_id: pipeline["id"],
+        pipeline_name: pipeline["name"]
+      })
+
+    Map.merge(sections, %{
       id: pipeline["id"],
       name: pipeline["name"] || "",
       tenant_id: pipeline["tenant_id"],
       priority: pipeline["priority"] || 100,
       continue: pipeline["continue"] == true,
-      # Prepared once here (`Runner.prepare/2`): plugin modules, their
-      # prepared settings and each phase's context, plain data embedded as a
-      # literal, so the request path builds none of it.
-      steps:
-        Runner.prepare(pipeline["steps"], %{
-          tenant_id: pipeline["tenant_id"],
-          pipeline_id: pipeline["id"],
-          pipeline_name: pipeline["name"]
-        }),
+      deadline_ms: pipeline["deadline_ms"] || Runner.default_timeout_ms(),
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).
       body_conditions: body_conditions?(pipeline["conditions"]),
       directives: %{},
-      step_outcomes: []
-    }
+      step_outcomes: [],
+      result: nil
+    })
   end
 
   defp body_conditions?(conditions) when is_list(conditions),
@@ -453,7 +457,10 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "priority" => pipeline["priority"] || 100,
         "enabled" => pipeline["enabled"] != false,
         "continue" => pipeline["continue"] == true,
-        "steps" => pipeline["steps"] || []
+        "on_receive" => pipeline["on_receive"] || [],
+        "on_send" => pipeline["on_send"] || [],
+        "on_error" => pipeline["on_error"] || [],
+        "deadline_ms" => pipeline["deadline_ms"]
       }
     end)
   end
@@ -500,12 +507,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     doc = ~S'''
     @doc """
     Evaluates a request against compiled pipelines, running each matched
-    pipeline's steps (`Pipelines.Runner.run_request/2`) before later
-    pipelines are matched, like the interpreted cascade does.
+    pipeline's On receive section (`Pipelines.Runner.cascade_step/2`) before
+    later pipelines are matched, like the interpreted cascade does. A
+    pipeline whose steps answered or failed ends the cascade.
 
     Returns nil if no pipeline matches, or `{transformed_request, pipelines}`
-    where each pipeline carries its `directives` and `step_outcomes` — the
-    caller must NOT run the steps again.
+    where each pipeline carries its `directives`, `step_outcomes` and
+    `result` — the caller must NOT run the steps again; it finishes the
+    cascade (`Pipelines.Runner.finish_cascade/2`).
     """
     '''
 
@@ -528,18 +537,12 @@ defmodule ReactiveProxy.Pipelines.Compiler do
               {request, acc}
 
             {index, matched_pipeline} ->
-              {next_request, directives, outcomes} =
-                ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
+              {next_request, applied, continue?} =
+                ReactiveProxy.Pipelines.Runner.cascade_step(matched_pipeline, request)
 
-              matched_pipeline = %{
-                matched_pipeline
-                | directives: directives,
-                  step_outcomes: outcomes
-              }
+              acc = [applied | acc]
 
-              acc = [matched_pipeline | acc]
-
-              if matched_pipeline.continue do
+              if continue? do
                 # Steps can change the host/path/headers later pipelines match
                 # on, so the next pass re-derives every slot whose inputs changed.
                 do_cascade(
@@ -564,11 +567,10 @@ defmodule ReactiveProxy.Pipelines.Compiler do
               nil
 
             {_index, matched_pipeline} ->
-              {next_request, directives, outcomes} =
-                ReactiveProxy.Pipelines.Runner.run_request(matched_pipeline, request)
+              {next_request, applied, _continue?} =
+                ReactiveProxy.Pipelines.Runner.cascade_step(matched_pipeline, request)
 
-              {next_request,
-               [%{matched_pipeline | directives: directives, step_outcomes: outcomes}]}
+              {next_request, [applied]}
           end
         end
         '''

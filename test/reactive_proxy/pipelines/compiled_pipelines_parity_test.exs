@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Sections
 
   setup do
     Licensing.put_test_override(:features, %{configuration_plugin: true})
@@ -27,8 +28,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   # ---------------------------------------------------------------------------
 
   # A pipeline as the compiler takes it. Tests state a pipeline's transformations
-  # and overrides the old way (`request_transformations`, `metadata`); the
-  # steps are derived from them as the migration derives them.
+  # and overrides the old way (`request_transformations`, `metadata`) or as one
+  # flat `steps` list; the sections are derived from them as the migration
+  # derives them (split by direction, every step `continue`).
   defp pipeline(attrs) do
     base =
       Map.merge(
@@ -51,9 +53,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         metadata: base["metadata"]
       })
 
+    sections = Sections.split_flat(base["steps"] || steps, continue: true)
+
     base
-    |> Map.drop(["request_transformations", "response_transformations", "metadata"])
-    |> Map.put_new("steps", steps)
+    |> Map.drop(["request_transformations", "response_transformations", "metadata", "steps"])
+    |> Map.merge(Map.take(sections, ["on_receive", "on_send"]))
   end
 
   # The struct-like shape interpreted evaluation consumes.
@@ -65,7 +69,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       continue: pipeline["continue"] == true,
       host_pattern: pipeline["host_pattern"],
       conditions: pipeline["conditions"] || [],
-      steps: pipeline["steps"] || []
+      on_receive: pipeline["on_receive"] || [],
+      on_send: pipeline["on_send"] || [],
+      on_error: pipeline["on_error"] || []
     }
   end
 
@@ -1142,7 +1148,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         Pipelines.Compiler.compile_pipelines(tenant, exchange_pipelines(), version: 1)
 
       {_request, [first | _]} = result.module_name.evaluate_cascade(base_request())
-      [transform, script] = first.steps
+      [transform, script] = first.on_receive
 
       assert transform.exchange? and script.exchange?
       assert script.needs == [:request]

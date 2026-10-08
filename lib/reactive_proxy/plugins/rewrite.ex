@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   use ReactiveProxy.Plugin,
     id: "rewrite",
+    directional: true,
     name: "Rewrite",
     description:
       "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol.",
@@ -79,18 +80,31 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   def requirements(_opts), do: []
 
   @impl true
-  def request(request, %{rewrites: rewrites} = opts, _context) do
-    transformed = Head.apply_request(request, prepared(opts))
+  def request(request, %{rewrites: rewrites} = opts, context) do
+    transformed =
+      case Map.get(context, :error) do
+        nil ->
+          Head.apply_request(request, prepared(opts))
+
+        error ->
+          request
+          |> Map.put(:pipeline_error, error)
+          |> Head.apply_request(prepared(opts))
+          |> Map.delete(:pipeline_error)
+      end
+
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 
   # A value may name an exchange variable (`${var.<name>}`). On the request
   # the variables ride on the request itself; on the response they come
-  # from the exchange view, which the step asks for only then.
+  # from the exchange view, which the step asks for only then. In a catch
+  # or On error, `${error.<name>}` names the error it handles (the
+  # context's `:error`).
   @impl true
   def response(response, %{rewrites: rewrites} = opts, context) do
     vars = context |> Map.get(:view, %{}) |> Map.get(:vars, %{})
-    transformed = Head.apply_response(response, prepared(opts), vars)
+    transformed = Head.apply_response(response, prepared(opts), vars, Map.get(context, :error))
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 

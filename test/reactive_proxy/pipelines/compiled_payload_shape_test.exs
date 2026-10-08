@@ -15,12 +15,16 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
   @shape_keys [
     :body_conditions,
     :continue,
+    :deadline_ms,
     :directives,
     :id,
     :name,
+    :on_error,
+    :on_receive,
+    :on_send,
     :priority,
+    :result,
     :step_outcomes,
-    :steps,
     :tenant_id
   ]
 
@@ -51,11 +55,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       "continue" => false,
       "host_pattern" => "shape.example.com",
       "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-      "steps" =>
+      "on_receive" =>
         PipelineFactory.steps_from(%{
           request_transformations: [%{"type" => "headers", "add" => %{"X-Shape" => "1"}}],
           metadata: %{"timeout_ms" => 1_500}
         })
+        |> PipelineFactory.sections_from()
+        |> Map.fetch!(:on_receive)
     }
   end
 
@@ -84,23 +90,26 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     tenant = Ecto.UUID.generate()
     pipeline = stored_pipeline()
     module = Pipelines.Compiler.module_name_for_tenant(tenant, 3)
-    # Steps prepared before a Rewrite step's opts carried `:prepared`.
-    steps =
-      pipeline["steps"]
+    # Sections prepared before a Rewrite step's opts carried `:prepared`.
+    sections =
+      pipeline
       |> Pipelines.Runner.prepare(%{tenant_id: tenant})
-      |> Enum.map(fn step -> Map.update!(step, :opts, &Map.delete(&1, :prepared)) end)
+      |> Map.update!(:on_receive, fn steps ->
+        Enum.map(steps, fn step -> Map.update!(step, :opts, &Map.delete(&1, :prepared)) end)
+      end)
 
-    # The payload as the compiler used to emit it, after the old cascade
-    # merged in what the steps returned.
-    old_payload = %{
-      pipeline_id: pipeline["id"],
-      pipeline_name: "shape",
-      tenant_id: tenant,
-      priority: 10,
-      continue: false,
-      steps: steps,
-      body_conditions: false
-    }
+    # The payload as the compiler used to emit it (`pipeline_id`,
+    # `pipeline_name`, no `id`, `result` or `deadline_ms`), after the old
+    # cascade merged in what the steps returned.
+    old_payload =
+      Map.merge(sections, %{
+        pipeline_id: pipeline["id"],
+        pipeline_name: "shape",
+        tenant_id: tenant,
+        priority: 10,
+        continue: false,
+        body_conditions: false
+      })
 
     Module.create(
       module,
@@ -109,8 +118,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
 
         def evaluate_cascade(request) do
           payload = unquote(Macro.escape(old_payload))
-          {next, directives, outcomes} = Pipelines.Runner.run_request(payload, request)
-          {next, [Map.merge(payload, %{directives: directives, step_outcomes: outcomes})]}
+          result = Pipelines.Runner.run_request(payload, request)
+
+          {result.message,
+           [Map.merge(payload, %{directives: result.directives, step_outcomes: result.outcomes})]}
         end
       end,
       Macro.Env.location(__ENV__)
@@ -127,6 +138,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert applied.id == pipeline["id"]
     assert applied.name == "shape"
     assert applied.directives == %{timeout_ms: 1_500}
-    assert [%{outcome: :applied}, %{outcome: :applied}] = applied.step_outcomes
+
+    assert [
+             %{path: "on_receive/0", outcome: :applied},
+             %{path: "on_receive/1", outcome: :applied}
+           ] = applied.step_outcomes
   end
 end

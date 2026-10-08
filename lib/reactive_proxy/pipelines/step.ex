@@ -1,24 +1,37 @@
 defmodule ReactiveProxy.Pipelines.Step do
   @moduledoc """
-  One step of a pipeline, as stored in the pipeline's `steps` list:
+  One step of a pipeline, as stored in one of the pipeline's sections
+  (`on_receive`, `on_send`, `on_error`, `Pipelines.Sections`), at any
+  depth of the step tree (`Pipelines.Node`):
 
       %{
         "id" => "rewrite-1",
         "description" => "Tags staging traffic",
         "plugin" => "rewrite",
-        "settings" => %{"direction" => "request", "rewrites" => [...]}
+        "settings" => %{"rewrites" => [...]},
+        "on_error" => "continue",
+        "timeout_ms" => 2000
       }
 
   `plugin` is a plugin id (`ReactiveProxy.Plugins`); `settings` belongs to
   that plugin and is checked by its `init/1` on every write
-  (`Pipelines.Changes.ValidateSteps`). Steps run in list order.
+  (`Pipelines.Changes.ValidateSections`). The section is the step's phase,
+  so its settings carry no `direction` (the runner injects it). Steps run
+  in tree order.
+
+  `on_error` is the step's error policy: `"continue"` (a failure is
+  recorded and the exchange goes on with the message as it was), stored
+  only then; absent means `fail`, the default (a failure goes to the
+  nearest `try`, else On error, else the exchange fails closed).
+  `timeout_ms` is optional, 1..600 000 (default 10 000).
 
   `id` is the step id, which identifies the step within its pipeline (not
   to be confused with the plugin id in `plugin`): a slug of lowercase
   letters, digits and `-`, starting with a letter or digit, at most 64
-  characters, unique within the pipeline. It is optional on every write: a
-  step without one gets `default_id/2` (`assign_ids/2`, run by
-  `ValidateSteps`), once, and keeps it — moving the step never changes it.
+  characters, unique within the pipeline (all sections, all depths; a
+  container's id included). It is optional on every write: a node without
+  one gets `default_id/2` (`assign_ids/2`, run by `ValidateSections`),
+  once, and keeps it — moving the node never changes it.
   A step stored before step ids existed, or read from a version or a
   compiled module made before then, has none; `display_id/2` stands in for
   it.
@@ -37,9 +50,12 @@ defmodule ReactiveProxy.Pipelines.Step do
   it again holds no surprise. Anything but a boolean is refused
   (`enabled_error/1`).
 
-  None of the three is part of the step as its plugin sees it
-  (`definition/1`), so changing any of them does not change the step.
+  None of these, nor `on_error` and `timeout_ms`, is part of the step as
+  its plugin sees it (`definition/1`), so changing any of them does not
+  change the step.
   """
+
+  alias ReactiveProxy.Pipelines.Sections
 
   @type t :: %{required(String.t()) => term()}
 
@@ -61,10 +77,12 @@ defmodule ReactiveProxy.Pipelines.Step do
   @doc """
   The stored form of a step: string keys, `settings` defaulting to `%{}`,
   `id` and `description` trimmed and left out when absent or blank (a
-  description's line breaks as `\\n`), `enabled` kept only when `false`.
-  An id or description that is not a string, or an `enabled` that is not a
-  boolean, is kept as it came, for `id_error/1`, `description_error/1` or
-  `enabled_error/1` to refuse.
+  description's line breaks as `\\n`), `enabled` kept only when `false`,
+  `on_error` kept only when it is not `"fail"` (the default),
+  `timeout_ms` kept when given. An id or description that is not a
+  string, an `enabled` that is not a boolean, an `on_error` or a
+  `timeout_ms` that is not valid, is kept as it came, for the `*_error/1`
+  functions to refuse.
   Returns `:error` for anything that is not an object naming a plugin.
   """
   @spec normalize(term()) :: {:ok, t()} | :error
@@ -84,6 +102,11 @@ defmodule ReactiveProxy.Pipelines.Step do
           "enabled",
           normalize_enabled(Map.get(step, "enabled", Map.get(step, :enabled)))
         )
+        |> put_present(
+          "on_error",
+          normalize_policy(Map.get(step, "on_error", Map.get(step, :on_error)))
+        )
+        |> put_present("timeout_ms", Map.get(step, "timeout_ms", Map.get(step, :timeout_ms)))
 
       {:ok, normalized}
     else
@@ -114,6 +137,23 @@ defmodule ReactiveProxy.Pipelines.Step do
   # Enabled is the default, so it is not stored.
   defp normalize_enabled(true), do: nil
   defp normalize_enabled(other), do: other
+
+  # Fail is the default policy, so it is not stored.
+  defp normalize_policy(policy) when policy in ["fail", :fail], do: nil
+  defp normalize_policy(:continue), do: "continue"
+  defp normalize_policy(other), do: other
+
+  @doc "Why `policy` is not a valid `on_error`, or nil when it is (`\"continue\"`)."
+  @spec policy_error(term()) :: String.t() | nil
+  def policy_error("continue"), do: nil
+  def policy_error(other), do: ~s(on_error must be "continue" or "fail", not #{inspect(other)})
+
+  @doc "Why `timeout_ms` is not a valid step timeout, or nil when it is."
+  @spec timeout_error(term()) :: String.t() | nil
+  def timeout_error(ms) when is_integer(ms) and ms >= 1 and ms <= 600_000, do: nil
+
+  def timeout_error(ms),
+    do: "timeout_ms must be a whole number of milliseconds, 1..600000, not #{inspect(ms)}"
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(text), do: text
@@ -236,58 +276,117 @@ defmodule ReactiveProxy.Pipelines.Step do
   end
 
   @doc """
-  Gives every step without a step id one, in list order. A step identical
-  to one of `previous` (the pipeline's stored steps: same plugin and
-  settings) takes that step's id when no other step has it — the one at
-  its own position first, when several are identical — so a client that
-  sends the steps back without their ids keeps them. Every other step gets
-  its `default_id/2`, each seeing the ids given before it. Steps with an
-  id are kept as they are. Takes stored steps (`normalize/1`); anything
-  else is passed through.
+  Gives every node without an id one, in tree order (`Pipelines.Node`): a
+  step its stored id or its default, a container `choice-<n>` / `try-<n>`.
+  A step identical to one of `previous` (the pipeline's stored nodes, any
+  depth: same plugin and settings) takes that step's id when no other node
+  has it — the one at its own position among the steps first, when
+  several are identical — so a client that sends the nodes back without
+  their ids keeps them. Every other node gets its `default_id/2`, each
+  seeing the ids given before it. Nodes with an id are kept as they are.
+  Takes stored nodes (`normalize/1`); anything else is passed through.
   """
   @spec assign_ids([t()], [t()]) :: [t()]
-  def assign_ids(steps, previous \\ []) when is_list(steps) do
-    taken = steps |> Enum.map(&id/1) |> Enum.reject(&is_nil/1) |> MapSet.new()
+  def assign_ids(nodes, previous \\ []) when is_list(nodes) do
+    [nodes] = assign_lists([nodes], previous)
+    nodes
+  end
 
-    {steps, taken} = keep_previous_ids(steps, previous, taken)
+  @doc """
+  `assign_ids/2` across a pipeline's sections at once (`Pipelines.Sections`,
+  string keys): ids are unique across all of them. `previous` holds the
+  stored sections. Only the section keys present are returned.
+  """
+  @spec assign_section_ids(map(), map()) :: map()
+  def assign_section_ids(sections, previous \\ %{}) do
+    names = Enum.filter(Sections.names(), &Map.has_key?(sections, &1))
 
-    {with_ids, _taken} =
-      Enum.map_reduce(steps, taken, fn step, taken ->
-        if is_map(step) and is_nil(id(step)) do
-          id = default_id(plugin(step), taken)
-          {Map.put(step, "id", id), MapSet.put(taken, id)}
-        else
-          {step, taken}
+    previous_nodes =
+      Enum.flat_map(Sections.names(), fn name ->
+        case Map.get(
+               previous || %{},
+               name,
+               Map.get(previous || %{}, String.to_existing_atom(name))
+             ) do
+          list when is_list(list) -> list
+          _ -> []
         end
       end)
 
-    with_ids
+    lists = assign_lists(Enum.map(names, &List.wrap(Map.get(sections, &1))), previous_nodes)
+    names |> Enum.zip(lists) |> Map.new()
   end
 
-  defp keep_previous_ids(steps, [], taken), do: {steps, taken}
+  defp assign_lists(lists, previous) do
+    all = Enum.flat_map(lists, &ReactiveProxy.Pipelines.Node.flatten(&1, ""))
 
-  defp keep_previous_ids(steps, previous, taken) do
-    # Stored ids no step was given: {position, definition, id}.
+    taken =
+      all
+      |> Enum.map(fn {node, _path} -> if is_map(node), do: id(node) end)
+      |> Enum.reject(&is_nil/1)
+      |> MapSet.new()
+
+    previous_steps = ReactiveProxy.Pipelines.Node.steps_in(Enum.filter(previous, &is_map/1))
+
+    # Stored ids no node was given: {position, definition, id}.
     available =
-      for {step, position} <- Enum.with_index(previous),
+      for {step, position} <- Enum.with_index(previous_steps),
           is_map(step),
           id = id(step),
           not MapSet.member?(taken, id),
           do: {position, definition(step), id}
 
-    {steps, {_available, taken}} =
-      steps
-      |> Enum.with_index()
-      |> Enum.map_reduce({available, taken}, fn {step, position}, {available, taken} = acc ->
-        with true <- is_map(step) and is_nil(id(step)),
-             {_position, _definition, id} = entry <- previous_entry(available, step, position) do
-          {Map.put(step, "id", id), {List.delete(available, entry), MapSet.put(taken, id)}}
-        else
-          _with_id_or_new -> {step, acc}
-        end
+    # First every step identical to a stored one takes its id, then the
+    # rest get their defaults, so a default never takes an id a later
+    # identical step would have kept.
+    {lists, {_available, taken, _position}} =
+      Enum.map_reduce(lists, {available, taken, 0}, fn list, acc ->
+        ReactiveProxy.Pipelines.Node.map_reduce_tree(list, acc, &keep_previous_id/2)
       end)
 
-    {steps, taken}
+    {lists, _taken} =
+      Enum.map_reduce(lists, taken, fn list, taken ->
+        ReactiveProxy.Pipelines.Node.map_reduce_tree(list, taken, &default_node_id/2)
+      end)
+
+    lists
+  end
+
+  defp keep_previous_id(node, {available, taken, position} = acc) do
+    cond do
+      not is_map(node) ->
+        {node, acc}
+
+      ReactiveProxy.Pipelines.Node.type(node) != :step ->
+        {node, acc}
+
+      not is_nil(id(node)) ->
+        {node, {available, taken, position + 1}}
+
+      entry = previous_entry(available, node, position) ->
+        {_position, _definition, stored_id} = entry
+
+        {Map.put(node, "id", stored_id),
+         {List.delete(available, entry), MapSet.put(taken, stored_id), position + 1}}
+
+      true ->
+        {node, {available, taken, position + 1}}
+    end
+  end
+
+  defp default_node_id(node, taken) do
+    if is_map(node) and is_nil(id(node)) do
+      base =
+        case ReactiveProxy.Pipelines.Node.type(node) do
+          :step -> plugin(node)
+          type -> Atom.to_string(type)
+        end
+
+      id = default_id(base, taken)
+      {Map.put(node, "id", id), MapSet.put(taken, id)}
+    else
+      {node, taken}
+    end
   end
 
   # The stored step identical to `step`: the one at its position when that
@@ -315,7 +414,19 @@ defmodule ReactiveProxy.Pipelines.Step do
   """
   @spec definition(t()) :: t()
   def definition(%{} = step),
-    do: Map.drop(step, ["id", :id, "description", :description, "enabled", :enabled])
+    do:
+      Map.drop(step, [
+        "id",
+        :id,
+        "description",
+        :description,
+        "enabled",
+        :enabled,
+        "on_error",
+        :on_error,
+        "timeout_ms",
+        :timeout_ms
+      ])
 
   defp plugin(%{} = step), do: Map.get(step, "plugin", Map.get(step, :plugin))
   defp plugin(_step), do: nil

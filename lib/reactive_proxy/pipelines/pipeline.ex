@@ -1,16 +1,20 @@
 defmodule ReactiveProxy.Pipelines.Pipeline do
   @moduledoc """
-  A pipeline matches traffic and runs an ordered list of steps on it.
+  A pipeline matches traffic and runs its steps on it.
 
   The match is a host pattern and conditions; pipelines are evaluated in
   priority order (then name), and the first match ends evaluation unless
   `continue` is set, in which case later pipelines are matched against the
   request as the earlier ones left it.
 
-  Each step has a step id, names a plugin by its plugin id
-  (`ReactiveProxy.Plugins`), carries that plugin's settings and may carry a
-  description (`Pipelines.Step`); `Changes.ValidateSteps` checks them
-  on every write and `Pipelines.Runner` runs them.
+  Its steps sit in three sections (`Pipelines.Sections`): On receive,
+  On send and On error, each a tree of nodes (`Pipelines.Node`): plugin
+  steps and the containers `choice` and `try`. Each step has a step id,
+  names a plugin by its plugin id (`ReactiveProxy.Plugins`), carries that
+  plugin's settings and may carry a description, an error policy and a
+  timeout (`Pipelines.Step`); `Changes.ValidateSections` checks them on
+  every write and `Pipelines.Runner` runs them. `deadline_ms` is the
+  pipeline's budget of step time per exchange.
   """
 
   use Ash.Resource,
@@ -96,7 +100,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :enabled,
         :continue,
         :conditions,
-        :steps,
+        :on_receive,
+        :on_send,
+        :on_error,
+        :deadline_ms,
         :labels,
         :source_exchange_id
       ]
@@ -133,7 +140,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         only_when_valid? true
       end
 
-      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+      change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
         only_when_valid? true
       end
     end
@@ -171,7 +178,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         only_when_valid? true
       end
 
-      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+      change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
         only_when_valid? true
       end
     end
@@ -207,7 +214,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :enabled,
         :continue,
         :conditions,
-        :steps,
+        :on_receive,
+        :on_send,
+        :on_error,
+        :deadline_ms,
         :labels,
         :source_exchange_id
       ]
@@ -235,7 +245,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         only_when_valid? true
       end
 
-      change {ReactiveProxy.Pipelines.Changes.ValidateSteps, []} do
+      change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
         only_when_valid? true
       end
     end
@@ -247,6 +257,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       # Extract and set tenant from route params for API requests
       # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
       change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
+
+      # A pipeline another one calls cannot be deleted (disabling it is
+      # allowed: the calls then fail with `not_found`).
+      change ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled
 
       # Clear pipeline cache after deletion
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
@@ -353,15 +367,40 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
     end
 
-    # Ordered steps: %{"id" => step id, "description" => text (optional),
-    # "enabled" => false (only on a disabled step), "plugin" => plugin id,
-    # "settings" => map}. See Pipelines.Step.
-    attribute :steps, {:array, :map} do
+    # The three sections (`Pipelines.Sections`), each a tree of nodes: plugin
+    # steps (`Pipelines.Step`) and `choice` / `try` containers
+    # (`Pipelines.Node`). The section is the steps' phase.
+    attribute :on_receive, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description ~s|Ordered steps, each {"plugin": plugin id, "settings": that plugin's settings, "id": step id, "description": text, "enabled": boolean}. The step id is optional on write: a slug (lowercase letters, digits and "-", starting with a letter or digit), at most 64 characters, unique in the pipeline; <plugin>-<n> when left out, kept on reorder. The description is optional free text, at most 500 characters, no control characters but the line break. "enabled" is optional, true or false (default true): a disabled step is kept but does not run, and executions record it as "disabled"; it is stored as "enabled": false, an enabled step without the key|
+      description ~s|Nodes run on the request (head, then body), before the upstream. A node is a step {"plugin": plugin id, "settings": that plugin's settings (no "direction": the section is the phase), "id": step id, "description": text, "enabled": false to keep it without running it, "on_error": "continue" to record a failure and go on (default: fail, which goes to the nearest try, else On error, else answers 502), "timeout_ms": 1..600000 (default 10000)}, a choice {"type": "choice", "id", "branches": [{"when": [conditions], "steps": [nodes]}], "otherwise": [nodes]} or a try {"type": "try", "id", "steps": [nodes], "catches": [{"errors": [error types], "when": [conditions], "steps": [nodes], "then": "continue" or "propagate"}]}. Branch and catch conditions use the match vocabulary plus "var", "response_status" and "error"; no body conditions. Ids are slugs, unique across the pipeline; <plugin>-<n>, choice-<n> or try-<n> when left out.|
+    end
+
+    attribute :on_send, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "Nodes run on the response (head, then body), as on_receive describes them; also on an answer a pipeline gave (Respond)."
+    end
+
+    attribute :on_error, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "Nodes run when an error no try caught reaches the pipeline (also from a later pipeline of the cascade that has none, and for upstream failures), in the phase the error happened in; error.type, error.message, error.status are readable. Usually ends in a Respond step; without an answer the exchange gets 502."
+    end
+
+    attribute :deadline_ms, :integer do
+      allow_nil? false
+      default 10_000
+      public? true
+      constraints min: 1, max: 600_000
+
+      description "The pipeline's budget of step time per exchange, in milliseconds (default 10000): every step's time is taken from it, across the request and response phases; the wait for the upstream is not. A step that starts with none left fails with deadline."
     end
 
     # Key-value labels for organizing and filtering pipelines
@@ -418,7 +457,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
   calculations do
     calculate :conditions_count, :integer, expr(length(conditions))
-    calculate :steps_count, :integer, expr(length(steps))
+
+    calculate :steps_count,
+              :integer,
+              expr(length(on_receive) + length(on_send) + length(on_error))
   end
 
   identities do

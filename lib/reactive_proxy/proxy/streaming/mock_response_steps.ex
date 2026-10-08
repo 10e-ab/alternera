@@ -24,7 +24,10 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   decoded, in `rewritten_bodies`. The exchange the meta holds
   (`Pipelines.Runner.exchange/1`) goes through both phases and comes back
   with what the steps wrote; a body step's header writes go on the mock's
-  head (`ExchangeHeads`). The codec
+  head (`ExchangeHeads`). A head step that answers or fails
+  (`Pipelines.Runner.stop/1` on the exchange that comes back) ends the
+  phase before the body steps; the codec sends what the stop says
+  (`Streaming.LocalAnswer`). The codec
   records the mock's own body as the response body, the way it records the
   upstream's.
   """
@@ -62,7 +65,14 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
       |> update_pipelines(&StepOutcomes.record(&1, :response, outcomes))
       |> put_exchange(exchange)
 
-    {pipeline_meta, final_headers, body} = rewrite_body(pipeline_meta, new_headers, body, opts)
+    # A head step that answered or failed ends the phase: no body step
+    # runs, and the codec sends what the stop says.
+    {pipeline_meta, final_headers, body} =
+      case Runner.stop(exchange) do
+        nil -> rewrite_body(pipeline_meta, new_headers, body, opts)
+        _stop -> {pipeline_meta, new_headers, body}
+      end
+
     {put_original_response(pipeline_meta, headers, final_headers), final_headers, body}
   end
 

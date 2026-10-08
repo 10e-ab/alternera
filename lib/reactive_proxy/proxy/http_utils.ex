@@ -272,12 +272,14 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @doc """
   Resolves variable placeholders in strings with request data:
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
-  `${path}`, and `${var.<name>}`, the exchange variable `name` from
+  `${path}`, `${var.<name>}`, the exchange variable `name` from
   `data[:pipeline_vars]` (`Pipelines.Runner`): a string as it is, any
-  other JSON value as JSON text, nothing for a variable no step set. A
-  value without `${` is returned as it came: most rewritten header values
-  are literals, and the replacement passes cost more than the rest of a
-  header rewrite together.
+  other JSON value as JSON text, nothing for a variable no step set, and
+  `${error.<name>}` (`type`, `message`, `step_id`, `status`, `attempt`),
+  the error a catch or On error handles, from `data[:pipeline_error]`:
+  nothing outside one. A value without `${` is returned as it came: most
+  rewritten header values are literals, and the replacement passes cost
+  more than the rest of a header rewrite together.
   """
   def resolve_variables(value, data) when is_binary(value) do
     case :binary.match(value, "${") do
@@ -291,6 +293,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   defp substitute_variables(value, data) do
     value
     |> substitute_exchange_variables(data[:pipeline_vars])
+    |> substitute_error_fields(data[:pipeline_error])
     |> String.replace("${client_ip}", fn _ -> data[:client_ip] || "unknown" end)
     |> String.replace("${request_id}", fn _ -> data[:request_id] || generate_request_id() end)
     |> String.replace("${timestamp}", fn _ -> to_string(System.system_time(:second)) end)
@@ -299,6 +302,29 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   end
 
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
+  @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
+
+  defp substitute_error_fields(value, error) do
+    if String.contains?(value, "${error.") do
+      fields = error_fields(error)
+
+      Regex.replace(@error_field, value, fn _whole, name ->
+        case Map.get(fields, name) do
+          nil -> ""
+          text -> to_string(text)
+        end
+      end)
+    else
+      value
+    end
+  end
+
+  defp error_fields(%{__struct__: _} = error), do: error |> Map.from_struct() |> error_fields()
+
+  defp error_fields(%{} = error),
+    do: Map.new(error, fn {key, value} -> {to_string(key), value} end)
+
+  defp error_fields(_none), do: %{}
 
   defp substitute_exchange_variables(value, vars) do
     if String.contains?(value, "${var.") do

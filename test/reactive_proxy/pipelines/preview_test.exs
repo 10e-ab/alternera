@@ -53,16 +53,16 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
         conditions: [
           %{"type" => "method", "value" => "POST"},
           %{"type" => "path", "pattern" => "/orders", "operator" => "equals"}
-        ],
-        steps: List.flatten(steps)
+        ]
       },
-      attrs
+      steps |> List.flatten() |> PipelineFactory.sections_from()
     )
+    |> Map.merge(attrs)
   end
 
   # The Rewrite and Transform steps for the two lists, split by type the
-  # way the migration splits them; `pipeline/2` flattens them into its
-  # steps.
+  # way the migration splits them; `pipeline/2` flattens them and puts each
+  # in the section of its direction.
   defp transform(request, response \\ []) do
     PipelineFactory.side_steps("request", request) ++
       PipelineFactory.side_steps("response", response)
@@ -95,8 +95,10 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     refute Map.has_key?(result.request.before.headers, "X-Env")
     assert result.request.after.headers["X-Env"] == "staging"
 
-    # The response Rewrite step has no request phase, so it is not listed.
-    assert [%{step: 0, plugin: "rewrite", outcome: :applied}] = result.request_outcomes
+    # The response Rewrite step sits in On send, so the request phase
+    # does not list it.
+    assert [%{path: "on_receive/0", plugin: "rewrite", outcome: :applied}] =
+             result.request_outcomes
   end
 
   test "a miss names the condition that fails, and the steps still show their effect" do
@@ -152,6 +154,49 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
   test "an exchange without a response has no response preview" do
     assert run(pipeline([]), exchange(%{status_code: nil})).response == nil
+  end
+
+  test "a request answered by Respond: On send runs on the answer, not the recorded response" do
+    respond = %{
+      "plugin" => "respond",
+      "settings" => %{"status" => 201, "body" => "hi", "content_type" => "text/plain"}
+    }
+
+    send_steps =
+      transform([], [
+        %{"type" => "headers", "set" => %{"X-Seen" => "1"}},
+        %{"type" => "body", "action" => "append", "value" => "!"}
+      ])
+
+    result = run(pipeline([send_steps], %{on_receive: [respond]}), exchange())
+
+    assert result.request_stop.status == :respond
+    assert result.response.before.status == 201
+    assert result.response.before.headers == %{"content-type" => "text/plain"}
+    assert result.response.after.headers["X-Seen"] == "1"
+    refute Map.has_key?(result.response.after.headers, "server")
+    assert Enum.all?(result.response.outcomes, &(&1.outcome == :applied))
+    assert %{before: "hi", after: "hi!"} = result.bodies.response
+  end
+
+  test "an answer on an exchange with no recorded response still previews the response" do
+    respond = %{"plugin" => "respond", "settings" => %{"status" => 204, "body" => ""}}
+    result = run(pipeline([], %{on_receive: [respond]}), exchange(%{status_code: nil}))
+
+    assert result.response.before.status == 204
+  end
+
+  test "a failure nothing answered previews the fail-closed 502, with no On send" do
+    fail = %{"plugin" => "fail", "settings" => %{"type" => "blocked", "message" => "no"}}
+    send_steps = transform([], [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}])
+
+    result = run(pipeline([send_steps], %{on_receive: [fail]}), exchange())
+
+    assert result.request_stop.status == :error
+    assert result.response.before.status == 502
+    assert result.response.after == result.response.before
+    assert result.response.outcomes == []
+    assert result.bodies.response == nil
   end
 
   test "body steps run on the recorded bodies" do

@@ -45,16 +45,26 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   larger, are always within it; the body phase's own cap
   (`body_inspect_max_bytes`) is what bounds the body.
 
-  The limits are module attributes, not tenant settings: 1 s, and a heap of
-  16 words per body byte, at least 16 Mi words (128 MiB on a 64-bit VM).
+  The limits are module attributes, not tenant settings: 10 s (a Script
+  step passes its own time left, `timeout_ms` or the pipeline's budget,
+  `Plugins.Script.run/4`), and a heap of 16 words per body byte, at least
+  16 Mi words (128 MiB on a 64-bit VM).
   Measured, a 1.8 MB body of 1,700 objects of 30 fields mapped by a script
   peaks between 15 and 16 Mi words.
+
+  `pipeline.call(name)` (`run_with_calls/5`) runs a pipeline in the
+  process that asked, never in the call process: the call process sends
+  `{:call_pipeline, ref, pid, name}` and waits; the asking process, blocked
+  in its receive for the result, runs the pipeline with the handler it
+  was given and replies `{ref, :call_reply, reply}`. The watchdog's clock
+  keeps running meanwhile, so a call counts against the step's time, and
+  a call asked for after the deadline is refused.
   """
 
   alias ReactiveProxy.Plugins.Script.Cache
   alias ReactiveProxy.Plugins.Script.Lua
 
-  @timeout_ms 1_000
+  @timeout_ms 10_000
   @max_heap_floor_words 16 * 1024 * 1024
   @max_heap_words_per_byte 16
   @min_heap_floor_words 4_096
@@ -86,6 +96,25 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   """
   @spec run(String.t(), String.t(), Lua.env(), keyword()) :: result()
   def run(source, hash, env, limits \\ []) do
+    {result, nil} = run_with_calls(source, hash, env, limits, nil)
+    result
+  end
+
+  @typedoc """
+  What runs `pipeline.call(name)`: `run.(name, state, time_left_ms)`
+  returns `{reply, state}` (the call gets the step's time left), the reply `{:ok, env_update}` (the `req`, `res` and `vars` the
+  script reads from then on) or `{:error, message}`.
+  """
+  @type calls ::
+          %{run: (String.t(), term(), pos_integer() -> {term(), term()}), state: term()} | nil
+
+  @doc """
+  `run/4` with `pipeline.call` served by `calls` (nil: the script has no
+  `pipeline.call`). Returns the result and the calls' final state.
+  """
+  @spec run_with_calls(String.t(), String.t(), Lua.env(), keyword(), calls()) ::
+          {result(), term()}
+  def run_with_calls(source, hash, env, limits, calls) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
     body_bytes = body_bytes(env)
 
@@ -106,21 +135,47 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       min_heap_size: min_heap_words(body_bytes, max_heap)
     ]
 
-    job = fn -> work(source, hash, env, cache, div(max_bytes, 4)) end
     caller = self()
     ref = make_ref()
+    env = if calls, do: Map.put(env, :call, %{pid: caller, ref: ref}), else: env
+    job = fn -> work(source, hash, env, cache, div(max_bytes, 4)) end
     limits = %{timeout: timeout, max_bytes: max_bytes}
+    deadline = System.monotonic_time(:millisecond) + timeout
 
     {watchdog, watchdog_monitor} =
       spawn_monitor(fn -> watch(caller, ref, job, spawn_opts, limits) end)
 
+    receive_result(ref, watchdog, watchdog_monitor, calls, deadline)
+  end
+
+  defp receive_result(ref, watchdog, watchdog_monitor, calls, deadline) do
     receive do
       {^ref, result} ->
         Process.demonitor(watchdog_monitor, [:flush])
-        result
+        {result, calls && calls.state}
+
+      {:call_pipeline, ^ref, worker, name} ->
+        {reply, calls} = serve_call(calls, name, deadline)
+        send(worker, {ref, :call_reply, reply})
+        receive_result(ref, watchdog, watchdog_monitor, calls, deadline)
 
       {:DOWN, ^watchdog_monitor, :process, ^watchdog, reason} ->
-        {:error, {:crash, "the script's watchdog stopped: #{inspect(reason, limit: 5)}"}}
+        {{:error, {:crash, "the script's watchdog stopped: #{inspect(reason, limit: 5)}"}},
+         calls && calls.state}
+    end
+  end
+
+  defp serve_call(nil, _name, _deadline),
+    do: {{:error, "pipeline.call is not available in this step"}, nil}
+
+  defp serve_call(calls, name, deadline) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    if left <= 0 do
+      {{:error, "the step's time is spent: no pipeline call after its deadline"}, calls}
+    else
+      {reply, state} = calls.run.(name, calls.state, left)
+      {reply, %{calls | state: state}}
     end
   end
 

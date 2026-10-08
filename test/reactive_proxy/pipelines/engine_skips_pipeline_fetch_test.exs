@@ -199,4 +199,21 @@ defmodule ReactiveProxy.Pipelines.EngineSkipsPipelineFetchTest do
 
     assert Enum.map(interpreted_applied, & &1.id) == Enum.map(compiled_applied, & &1.id)
   end
+
+  describe "pipeline calls" do
+    # A compiled request never fills the list, so a call's callee lookup
+    # (`Pipelines.CallTargets`) fills it on a miss: a compiled caller runs
+    # an interpreted callee.
+    test "a callee lookup fills the cache on a miss", %{tenant: tenant, pipeline: pipeline} do
+      refute pipelines_cached?(tenant.id)
+
+      assert {:ok, callee} = Pipelines.CallTargets.fetch(tenant.id, "ping pipeline")
+      assert callee.id == pipeline.id
+      assert Pipelines.Runner.prepared?(callee)
+      assert pipelines_cached?(tenant.id)
+
+      assert {:ok, _} = Pipelines.CallTargets.fetch(tenant.id, to_string(pipeline.id))
+      assert :error = Pipelines.CallTargets.fetch(tenant.id, "no such pipeline")
+    end
+  end
 end

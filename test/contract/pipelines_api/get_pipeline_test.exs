@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
   @moduledoc """
   `GET /api/tenants/:tenant_id/pipelines/:id` returns one pipeline as a
-  JSON:API `pipeline` resource, with its steps and labels as stored, and
+  JSON:API `pipeline` resource, with its sections and labels as stored, and
   404s for an unknown id or a pipeline of another tenant.
   """
   use ReactiveProxyWeb.ConnCase, async: true
@@ -11,10 +11,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
 
   @step %{
     "plugin" => "rewrite",
-    "settings" => %{
-      "direction" => "request",
-      "rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]
-    }
+    "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
   describe "GET /api/tenants/:tenant_id/pipelines/:pipeline_id" do
@@ -59,7 +56,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
           enabled: true,
           continue: true,
           conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-          steps: [@step],
+          on_send: [@step],
           labels: %{"team" => "payments"}
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -67,7 +64,7 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       {:ok, tenant_id: tenant.id, pipeline: pipeline, conn: conn}
     end
 
-    test "returns the pipeline with its steps and labels", %{
+    test "returns the pipeline with its sections and labels", %{
       conn: conn,
       tenant_id: tenant_id,
       pipeline: pipeline
@@ -86,7 +83,11 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       assert attributes["enabled"] == true
       assert attributes["continue"] == true
       assert [%{"type" => "path", "pattern" => "/api"}] = attributes["conditions"]
-      assert attributes["steps"] == [Map.put(@step, "id", "rewrite-1")]
+      assert attributes["on_receive"] == []
+      assert attributes["on_send"] == [Map.put(@step, "id", "rewrite-1")]
+      assert attributes["on_error"] == []
+      assert attributes["deadline_ms"] == 10_000
+      refute Map.has_key?(attributes, "steps")
       assert attributes["labels"] == %{"team" => "payments"}
     end
 

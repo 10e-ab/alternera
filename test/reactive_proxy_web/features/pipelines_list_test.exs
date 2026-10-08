@@ -334,8 +334,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
         enabled: Keyword.get(opts, :enabled, true),
         continue: Keyword.get(opts, :continue, false),
         labels: Keyword.get(opts, :labels, %{}),
-        conditions: [],
-        steps: []
+        conditions: []
       },
       authorize?: false,
       tenant: tenant.id
