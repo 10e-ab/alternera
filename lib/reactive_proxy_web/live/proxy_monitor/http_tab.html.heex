@@ -161,24 +161,16 @@
         phx-change="change_http_time_range"
         phx-target={@myself}
       >
-        <select
+        <.range_select
+          compact
+          id="http-time-range-compact"
           name="time_range"
-          aria-label="Time Range"
-          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-        >
-          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-            <option
-              value={value}
-              selected={
-                if @http_time_range == :custom,
-                  do: value == "custom",
-                  else: to_string(@http_time_range) == value
-              }
-            >
-              {label}
-            </option>
-          <% end %>
-        </select>
+          range={@http_time_range}
+          anchor={@time_anchor}
+          date_from={@date_from}
+          date_to={@date_to}
+          timezone={@timezone}
+        />
       </form>
       <form
         :if={@filters_collapsed and @http_time_range == :custom}
@@ -497,17 +489,14 @@
         />
 
         <%!-- Time Range --%>
-        <.reactive_filter_select
-          label="Time Range"
-          name="time_range"
-          value={
-            if @http_time_range == :custom,
-              do: "custom",
-              else: to_string(@http_time_range)
-          }
-          default="60"
-          options={FilterHelpers.time_range_options()}
+        <.range_select
           id="time-range-filter"
+          name="time_range"
+          range={@http_time_range}
+          anchor={@time_anchor}
+          date_from={@date_from}
+          date_to={@date_to}
+          timezone={@timezone}
           phx-change="change_http_time_range"
           phx-target={@myself}
         />

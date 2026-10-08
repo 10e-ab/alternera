@@ -32,6 +32,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.Periods
+  alias ReactiveProxyWeb.Search.TimeRangeFilters
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -108,7 +110,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   # dimensions and the timeline graphs all come from the target
   # (`ReactiveProxyWeb.Search.Target`). What the page keeps for itself is the
   # time range, which every type shares and a type switch preserves.
-  @time_range_keys ~w[time_range date_from date_to]
+  # `time_at`: the earlier window the range's ‹ › stepped to, see `Periods`.
+  @time_range_keys ~w[time_range date_from date_to time_at]
 
   # Filter keys that are not search filters: the time range and the page size.
   @non_filter_keys ["row_limit" | @time_range_keys]
@@ -324,7 +327,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # with the id filter (a user-chosen range is still preserved by Clear).
     socket =
       if derived_range? do
-        assign(socket, :deep_link_time_range, Map.take(params, @time_range_keys))
+        assign(socket, :deep_link_time_range, url_time_range(params))
       else
         socket
       end
@@ -609,6 +612,40 @@ defmodule ReactiveProxyWeb.SearchLive do
       {:noreply, socket}
   end
 
+  # The time range's ‹ ›: the window before or after, searched at once — see
+  # `Periods`. A period or rolling range keeps its range and moves its anchor
+  # (`time_at`); a custom one moves its dates.
+  def handle_event("step_range", %{"dir" => dir}, socket) do
+    %{filters: filters, timezone: tz} = socket.assigns
+    range = Periods.range_value(filters["time_range"])
+    anchor = Periods.anchor(filters["time_range"], filters["time_at"], tz)
+
+    stepped =
+      case Periods.step_target(range, anchor, filters["date_from"], filters["date_to"], tz, dir) do
+        {:anchor, anchor} ->
+          Map.put(filters, "time_at", Periods.to_param(anchor) || "")
+
+        {:dates, date_from, date_to} ->
+          filters |> Map.put("date_from", date_from) |> Map.put("date_to", date_to)
+
+        nil ->
+          nil
+      end
+
+    if stepped do
+      socket =
+        socket
+        |> assign(:filters, stepped)
+        |> assign(:filter_errors, validate_search_filters(stepped, socket.assigns.target))
+
+      if socket.assigns.search_mode == "advanced",
+        do: handle_event("advanced_search", %{}, socket),
+        else: handle_event("search", %{}, socket)
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     target = socket.assigns.target
     normalized_filters = normalize_list_filters(filters, target)
@@ -636,7 +673,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # range is still the one derived from an `?exchange_id=` deep link, which
     # only makes sense together with the id filter being cleared.
     current_filters = socket.assigns.filters
-    current_range = Map.take(current_filters, @time_range_keys)
+    current_range = url_time_range(current_filters)
     derived_range = socket.assigns[:deep_link_time_range]
     default_filters = socket.assigns.target.default_filters()
 
@@ -645,9 +682,10 @@ defmodule ReactiveProxyWeb.SearchLive do
         default_filters
       else
         Map.merge(default_filters, %{
-          "time_range" => current_filters["time_range"] || "5",
+          "time_range" => current_filters["time_range"] || "10",
           "date_from" => current_filters["date_from"] || "",
-          "date_to" => current_filters["date_to"] || ""
+          "date_to" => current_filters["date_to"] || "",
+          "time_at" => current_filters["time_at"] || ""
         })
       end
 
@@ -736,41 +774,13 @@ defmodule ReactiveProxyWeb.SearchLive do
     {:noreply, push_view_state_to_url(socket)}
   end
 
+  # The tabs handle their own range select (`TimeRangeFilters`); a change
+  # sent to the page itself goes the same way, without searching.
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
-    # When time range changes, clear custom date fields if not custom
-    updated_filters =
-      if filters["time_range"] != "custom" do
-        filters
-        |> Map.put("date_from", "")
-        |> Map.put("date_to", "")
-      else
-        {date_from, date_to} =
-          FilterHelpers.default_custom_date_range(
-            filters["date_from"],
-            filters["date_to"],
-            socket.assigns.timezone
-          )
+    {updated_filters, _search?} =
+      TimeRangeFilters.range_changed(socket.assigns.filters, filters, socket.assigns.timezone)
 
-        filters
-        |> Map.put("date_from", date_from)
-        |> Map.put("date_to", date_to)
-      end
-
-    current_uri =
-      build_uri_with_all_params("/search", socket.assigns.url_params, updated_filters)
-
-    socket =
-      socket
-      |> assign(:filters, updated_filters)
-      |> assign(
-        :active_filter_count,
-        count_active_filters(updated_filters, socket.assigns.target)
-      )
-      |> assign(:filter_errors, validate_search_filters(updated_filters, socket.assigns.target))
-      |> assign(:current_uri, current_uri)
-      |> assign(:skip_search, true)
-
-    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+    handle_event("update_filters", %{"filters" => updated_filters}, socket)
   end
 
   # The type strip. The reset itself happens in handle_params
@@ -1500,6 +1510,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> Map.put("time_range", value)
       |> Map.put("date_from", "")
       |> Map.put("date_to", "")
+      |> Map.put("time_at", "")
 
     socket =
       socket
@@ -1852,6 +1863,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> Map.put("time_range", "custom")
         |> Map.put("date_from", from_formatted)
         |> Map.put("date_to", to_formatted)
+        |> Map.delete("time_at")
 
       path = build_uri_with_all_params("/search", new_params, %{})
       Logger.info("[Timeline] Patching to: #{path}")
@@ -1895,12 +1907,13 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("timeline_reset_zoom", _params, socket) do
-    # Reset to default time range (e.g., last 5 minutes)
+    # Reset to the shortest time range, the last 10 minutes
     filters =
       socket.assigns.filters
-      |> Map.put("time_range", "5")
+      |> Map.put("time_range", "10")
       |> Map.put("date_from", "")
       |> Map.put("date_to", "")
+      |> Map.put("time_at", "")
 
     socket =
       socket
@@ -4390,23 +4403,39 @@ defmodule ReactiveProxyWeb.SearchLive do
         {nil, nil}
 
       time_range ->
-        # Calculate relative time range; fall back to no-filter for unrecognised values
-        # (e.g. stale bookmarks from a removed "All Time" option).
-        # `UUIDv7.now/0`, not `DateTime.utc_now/0`: the range becomes id
-        # bounds, and the ids are minted from Erlang system time.
-        now = UUIDv7.now()
-
-        case calculate_relative_time(now, time_range) do
-          nil ->
-            Logger.warning(
-              "[Search] Unrecognised time_range #{inspect(time_range)}, falling back to no date filter"
-            )
-
-            {nil, nil}
-
-          from_date ->
-            {from_date, now}
+        case Periods.anchor(time_range, filters["time_at"], timezone) do
+          nil -> relative_date_range(time_range, timezone)
+          anchor -> anchored_date_range(time_range, anchor, timezone)
         end
+    end
+  end
+
+  # An earlier window the range's ‹ › stepped to. Its end is the next one's
+  # start, so it stops a microsecond short: `apply_date_filter/2` rounds an
+  # end on the minute up to the minute's end, which would take in the first
+  # minute of the next day.
+  defp anchored_date_range(time_range, anchor, timezone) do
+    {from, to} = Periods.bounds(Periods.range_value(time_range), anchor, timezone, nil)
+    {from, DateTime.add(to, -1, :microsecond)}
+  end
+
+  # Falls back to no date filter for an unrecognised value (e.g. a stale
+  # bookmark from a removed "All Time" option). `UUIDv7.now/0`, not
+  # `DateTime.utc_now/0`: the range becomes id bounds, and the ids are minted
+  # from Erlang system time.
+  defp relative_date_range(time_range, timezone) do
+    now = UUIDv7.now()
+
+    case calculate_relative_time(now, time_range, timezone) do
+      nil ->
+        Logger.warning(
+          "[Search] Unrecognised time_range #{inspect(time_range)}, falling back to no date filter"
+        )
+
+        {nil, nil}
+
+      from_date ->
+        {from_date, now}
     end
   end
 
@@ -4438,17 +4467,22 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Calculate relative time from now
   # time_range is in minutes as an integer string
-  defp calculate_relative_time(now, time_range) when is_binary(time_range) do
+  # Today, This week and This month start at the viewer's midnight, Monday
+  # and the first.
+  defp calculate_relative_time(now, period, timezone) when period in ["today", "week", "month"],
+    do: Periods.range_from(String.to_existing_atom(period), timezone, now)
+
+  defp calculate_relative_time(now, time_range, _timezone) when is_binary(time_range) do
     case Integer.parse(time_range) do
       {minutes, ""} when minutes > 0 ->
-        DateTime.add(now, -minutes * 60, :second)
+        DateTime.add(now, -min(minutes, Periods.max_minutes()) * 60, :second)
 
       _ ->
         nil
     end
   end
 
-  defp calculate_relative_time(_now, _time_range), do: nil
+  defp calculate_relative_time(_now, _time_range, _timezone), do: nil
 
   # Apply date filter to query
   defp apply_date_filter(query, {nil, nil}), do: query
@@ -5241,7 +5275,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       "row_limit" => get_filter(params, default_filters, "row_limit", "100"),
       "time_range" => get_filter(params, default_filters, "time_range"),
       "date_from" => get_filter(params, default_filters, "date_from"),
-      "date_to" => get_filter(params, default_filters, "date_to")
+      "date_to" => get_filter(params, default_filters, "date_to"),
+      "time_at" => get_filter(params, default_filters, "time_at")
     })
   end
 

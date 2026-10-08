@@ -175,17 +175,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   """
   def time_range_options do
     [
-      {"Last 5 minutes", "5"},
-      {"Last 15 minutes", "15"},
-      {"Last 30 minutes", "30"},
+      {"Last 1 minute", "1"},
+      {"Last 10 minutes", "10"},
       {"Last 1 hour", "60"},
-      {"Last 3 hours", "180"},
-      {"Last 6 hours", "360"},
-      {"Last 12 hours", "720"},
+      {"Last 8 hours", "480"},
+      {"Today", "today"},
       {"Last 24 hours", "1440"},
       {"Last 3 days", "4320"},
+      {"This week", "week"},
       {"Last 7 days", "10080"},
-      {"Custom Range", "custom"}
+      {"This month", "month"},
+      {"Last 30 days", "43200"},
+      {"Custom", "custom"}
     ]
   end
 

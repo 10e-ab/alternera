@@ -23,7 +23,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
@@ -56,6 +58,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok,
      socket
      |> assign(:initialized, false)
+     |> assign(:time_anchor, nil)
      |> assign(:ws_message_filters, default_filters())
      |> assign(:ws_active_filter_count, 0)
      |> assign(:ws_messages_displayed_count, 0)
@@ -122,11 +125,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  # The parent sends the shared range with the window the range's ‹ ›
+  # stepped to, and a custom range's dates when a step moved them. The
+  # window rides in the filters as `time_at`, beside `time_range`.
+  def update(%{set_time_range: :custom} = update, socket) do
     timezone = socket.assigns[:timezone] || "UTC"
-    current_filters = socket.assigns.ws_message_filters
-    existing_from = current_filters["date_from"]
-    existing_to = current_filters["date_to"]
+    current_filters = Map.delete(socket.assigns.ws_message_filters, "time_at")
+
+    existing_from =
+      DatetimeHelpers.sent_or_kept(update[:set_date_from], current_filters["date_from"])
+
+    existing_to = DatetimeHelpers.sent_or_kept(update[:set_date_to], current_filters["date_to"])
 
     # Only fill defaults when BOTH dates are empty — if one was intentionally cleared,
     # preserve the validation error state instead of refilling.
@@ -153,6 +162,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     socket =
       socket
       |> assign(:ws_message_filters, filters)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
@@ -169,16 +179,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: time_range}, socket) do
+  def update(%{set_time_range: time_range} = update, socket) do
+    anchor = update[:set_time_anchor]
+
     filters =
       socket.assigns.ws_message_filters
       |> Map.put("time_range", to_string(time_range))
+      |> put_time_at(anchor)
       |> Map.put("date_from", "")
       |> Map.put("date_to", "")
 
     {:ok,
      socket
      |> assign(:ws_message_filters, filters)
+     |> assign(:time_anchor, anchor)
      |> assign(:ws_messages_page, 1)
      |> load_websocket_messages()}
   end
@@ -261,12 +275,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         end
 
       # Merge shared time_range into filters if not already set
+      initial_anchor = assigns[:initial_time_anchor]
+
       filters_with_time_range =
-        Map.merge(initial_filters, %{
+        initial_filters
+        |> Map.merge(%{
           "time_range" => to_string(initial_time_range),
           "date_from" => initial_date_from,
           "date_to" => initial_date_to
         })
+        |> put_time_at(initial_anchor)
 
       initial_filter_errors =
         if initial_time_range == :custom do
@@ -281,6 +299,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       # local set is authoritative and pushes changes back to the URL.
       |> assign(:expanded_rows, RowExpansion.parse(assigns[:initial_expanded]))
       |> assign(:ws_message_filters, filters_with_time_range)
+      |> assign(:time_anchor, initial_anchor)
       |> assign(:ws_active_filter_count, count_active_filters(filters_with_time_range))
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -305,7 +324,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def handle_event("update_ws_message_filters", params, socket) do
-    incoming = Map.get(params, "ws_message_filters", %{})
+    incoming =
+      params
+      |> Map.get("ws_message_filters", %{})
+      # "" is the option naming an earlier window the range's ‹ › stepped
+      # back to: the range stays as it is.
+      |> then(&if(&1["time_range"] == "", do: Map.delete(&1, "time_range"), else: &1))
+
     filters = Map.merge(socket.assigns.ws_message_filters, incoming)
 
     # Cancel previous timer if it exists
@@ -316,8 +341,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     # Check if clearing a field (should apply immediately)
     is_clearing = clearing_filter?(socket.assigns.ws_message_filters, filters)
 
-    # Check if time_range changed (should apply immediately)
-    time_range_changed = filters["time_range"] != socket.assigns.ws_message_filters["time_range"]
+    # Check if a range was picked (should apply immediately). Picking one —
+    # the one on show included, which the select names differently while
+    # stepped back — leaves any earlier window the range's ‹ › stepped to.
+    range_picked? = Map.has_key?(incoming, "time_range")
+
+    time_range_changed =
+      range_picked? and
+        (filters["time_range"] != socket.assigns.ws_message_filters["time_range"] or
+           socket.assigns.time_anchor != nil)
+
+    {filters, socket} =
+      if range_picked?,
+        do: {Map.delete(filters, "time_at"), assign(socket, :time_anchor, nil)},
+        else: {filters, socket}
 
     # Switching to "custom" — fill defaults and show date inputs
     if time_range_changed and filters["time_range"] == "custom" do
@@ -344,7 +381,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         |> assign(:filter_errors, %{})
         |> assign(:ws_message_filter_timer, nil)
 
-      notify_parent({:url_params_changed, filters_to_url_params(filters)})
+      notify_parent({:url_params_changed, Map.put(filters_to_url_params(filters), "time_at", "")})
       {:noreply, socket}
     else
       # For text inputs, use debounce (unless clearing or time_range changed)
@@ -754,8 +791,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     filters = socket.assigns.ws_message_filters
     paused_at = socket.assigns[:paused_at]
 
-    case filters["time_range"] do
-      "custom" ->
+    case range_window(filters, paused_at, socket.assigns.timezone) do
+      :custom ->
         case calculate_date_range(
                :custom,
                filters["date_from"],
@@ -771,17 +808,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
             nil
         end
 
-      minutes when is_binary(minutes) and minutes != "" ->
-        case Integer.parse(minutes) do
-          {n, ""} ->
-            cutoff = paused_at |> FrozenWindow.now() |> DateTime.add(-n * 60, :second)
-            {UUIDv7.from_datetime(cutoff), nil}
+      {from, to} ->
+        {UUIDv7.from_datetime(from), to && UUIDv7.upper_bound(to)}
 
-          _ ->
-            nil
-        end
-
-      _ ->
+      nil ->
         nil
     end
   end
@@ -898,7 +928,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         socket
       end
 
-    notify_parent({:url_params_changed, filters_to_url_params(filters)})
+    # A range picked has to say so: `time_at` is gone from the filters, and
+    # the parent only drops an anchor it is told to.
+    params = filters_to_url_params(filters)
+    params = if filters["time_at"], do: params, else: Map.put(params, "time_at", "")
+    notify_parent({:url_params_changed, params})
 
     socket
   end
@@ -934,6 +968,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
       {"direction", "all"} -> false
       {"message_type", "all"} -> false
       {"time_range", _} -> false
+      {"time_at", _} -> false
       {"date_from", ""} -> false
       {"date_to", ""} -> false
       {_key, value} -> value != nil and value != ""
@@ -1227,8 +1262,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
         {from_date || DateTime.add(now, -5 * 60, :second), "custom"}
 
       time_range when is_binary(time_range) and time_range != "" ->
-        minutes = String.to_integer(time_range)
-        {DateTime.add(now, -minutes * 60, :second), "#{minutes} minutes"}
+        {from, _to} = range_window(filters, socket.assigns[:paused_at], timezone)
+        {from, time_range}
 
       _ ->
         minutes = 1440
@@ -1249,7 +1284,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     |> filter_by_url(filters["url"])
     |> filter_by_direction(filters["direction"])
     |> filter_by_message_type(filters["message_type"])
-    |> filter_by_time_range(filters["time_range"], paused_at)
+    |> filter_by_window(filters, paused_at, timezone)
     |> filter_by_custom_date_range(filters["date_from"], filters["date_to"], timezone)
     |> filter_by_payload(filters["payload"], MaskedSearch.config(search_scope))
     |> filter_by_size(filters["size_min"], filters["size_max"])
@@ -1288,19 +1323,46 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   defp filter_by_message_type(query, _), do: query
 
-  defp filter_by_time_range(query, "custom", _paused_at), do: query
+  # The range's window on the id: from its start, and up to its end when it
+  # has one — an earlier window the range's ‹ › stepped back to. A custom
+  # range is `filter_by_custom_date_range/4`'s.
+  defp filter_by_window(query, filters, paused_at, timezone) do
+    case range_window(filters, paused_at, timezone) do
+      {from, to} ->
+        query
+        |> Ash.Query.filter(id >= ^UUIDv7.from_datetime(from))
+        |> then(&if(to, do: Ash.Query.filter(&1, id <= ^UUIDv7.upper_bound(to)), else: &1))
 
-  defp filter_by_time_range(query, time_range_str, paused_at)
-       when is_binary(time_range_str) and time_range_str != "" do
-    minutes = String.to_integer(time_range_str)
-    cutoff = FrozenWindow.now(paused_at) |> DateTime.add(-minutes * 60, :second)
-    cutoff_id = UUIDv7.from_datetime(cutoff)
-    Ash.Query.filter(query, id >= ^cutoff_id)
-  rescue
-    _ -> query
+      _custom_or_none ->
+        query
+    end
   end
 
-  defp filter_by_time_range(query, _, _paused_at), do: query
+  # The window the filters' range covers, as `{from, to}`, `to` being `nil`
+  # while it runs up to now; `:custom` for a custom range, `nil` for none.
+  # Minutes, Today and the other periods, and an earlier window the range's
+  # ‹ › stepped back to (`time_at`) — see `ReactiveProxyWeb.Periods`.
+  defp range_window(filters, paused_at, timezone) do
+    case DatetimeHelpers.parse_time_range(filters["time_range"], nil) do
+      nil ->
+        nil
+
+      :custom ->
+        :custom
+
+      range ->
+        case Periods.parse_anchor(range, filters["time_at"], timezone) do
+          nil ->
+            {Periods.range_from(range, timezone, FrozenWindow.now(paused_at)), nil}
+
+          anchor ->
+            DatetimeHelpers.window(range, nil, nil, timezone, paused_at, 1440, anchor)
+        end
+    end
+  end
+
+  defp put_time_at(filters, nil), do: Map.delete(filters, "time_at")
+  defp put_time_at(filters, anchor), do: Map.put(filters, "time_at", Periods.to_param(anchor))
 
   defp filter_by_custom_date_range(query, date_from, date_to, timezone)
        when is_binary(date_from) and date_from != "" and is_binary(date_to) and date_to != "" do

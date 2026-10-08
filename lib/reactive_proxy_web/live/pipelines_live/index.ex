@@ -53,6 +53,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
   alias ReactiveProxyWeb.PipelineWriteAccess
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
@@ -229,6 +230,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:active_tab, new_tab)
       |> assign(:exec_filters, exec_filters_from_params(params))
       |> assign(:exec_time_range, DatetimeHelpers.parse_time_range(params["time_range"], 60))
+      |> then(fn socket ->
+        %{exec_time_range: range, timezone: tz} = socket.assigns
+        assign(socket, :exec_time_anchor, Periods.parse_anchor(range, params["time_at"], tz))
+      end)
       |> assign(:exec_date_from, params["pipelines_date_from"] || "")
       |> assign(:exec_date_to, params["pipelines_date_to"] || "")
       |> assign(:exec_expanded_rows, params["pipelines_exec_expanded"] || "")

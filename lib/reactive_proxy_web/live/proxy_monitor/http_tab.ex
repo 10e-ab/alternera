@@ -38,6 +38,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
@@ -127,6 +128,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:filter_timer, nil)
      |> assign(:filter_ref, nil)
      |> assign(:http_time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:http_page, 1)
@@ -203,17 +205,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:ok, refresh_http_stats(socket, now_ms)}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  def update(%{set_time_range: :custom} = update, socket) do
     timezone = socket.assigns.timezone
 
-    # Only fill defaults when both dates are absent (fresh switch to custom mode).
-    # When one date is already set, preserve current values so that user-cleared
-    # dates (which trigger a parent re-send of set_time_range) aren't overwritten.
+    # Dates the parent moved — a step of the range's ‹ › moves them there —
+    # are taken as they come. Otherwise defaults only fill in when both dates
+    # are absent (fresh switch to custom mode): when one is already set, the
+    # current values are kept so that user-cleared dates (which trigger a
+    # parent re-send of set_time_range) aren't overwritten.
     {date_from, date_to} =
-      if socket.assigns.date_from == "" and socket.assigns.date_to == "" do
-        FilterHelpers.default_custom_date_range("", "", timezone)
-      else
-        {socket.assigns.date_from, socket.assigns.date_to}
+      cond do
+        update[:set_date_from] not in [nil, ""] and update[:set_date_to] not in [nil, ""] ->
+          {update[:set_date_from], update[:set_date_to]}
+
+        socket.assigns.date_from == "" and socket.assigns.date_to == "" ->
+          FilterHelpers.default_custom_date_range("", "", timezone)
+
+        true ->
+          {socket.assigns.date_from, socket.assigns.date_to}
       end
 
     filter_errors =
@@ -226,6 +235,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket =
       socket
       |> assign(:http_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
@@ -238,12 +248,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: time_range}, socket) do
+  # With the window the range's ‹ › stepped to, `nil` for the current one.
+  def update(%{set_time_range: time_range} = update, socket) do
     RowExpansion.notify(@expanded_param, MapSet.new())
 
     socket =
       socket
       |> assign(:http_time_range, time_range)
+      |> assign(:time_anchor, update[:set_time_anchor])
       |> assign(:date_from, "")
       |> assign(:date_to, "")
       |> assign(:http_page, 1)
@@ -527,6 +539,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> put_filters(initial_filters)
       |> assign(:active_filter_count, count_active_filters(initial_filters))
       |> assign(:http_time_range, initial_time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:filter_errors, initial_filter_errors)
@@ -652,19 +665,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, do_clear_filters(socket)}
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_http_time_range", %{"time_range" => ""}, socket),
+    do: {:noreply, socket}
+
   def handle_event("change_http_time_range", %{"time_range" => "custom"}, socket) do
-    socket = assign(socket, :http_time_range, :custom)
+    socket = assign(socket, http_time_range: :custom, time_anchor: nil)
     notify_parent({:url_params_changed, time_range_url_params(socket, "custom")})
     {:noreply, socket}
   end
 
   def handle_event("change_http_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
     RowExpansion.notify(@expanded_param, MapSet.new())
 
     socket =
       socket
       |> assign(:http_time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:http_page, 1)
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:last_expanded_exchange_id, nil)
@@ -2118,10 +2137,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # The parent strips every filter key this tab owns from the URL unless the
   # message repeats it, so a time range change has to carry the filters along
   # or a reload afterwards would come back unfiltered.
+  # A range picked leaves any earlier window the range's ‹ › stepped to.
   defp time_range_url_params(socket, time_range_str) do
     socket.assigns.filters
     |> filters_to_url_params()
-    |> Map.put("time_range", time_range_str)
+    |> Map.merge(%{"time_range" => time_range_str, "time_at" => ""})
   end
 
   defp filters_to_url_params(filters) do
@@ -2628,11 +2648,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         |> parse_custom_dates(socket.assigns.date_to, timezone)
         |> FrozenWindow.cap_range(paused_at)
 
-      minutes when is_integer(minutes) ->
-        FrozenWindow.relative_range(minutes, paused_at)
-
-      _ ->
-        FrozenWindow.relative_range(60, paused_at)
+      # Minutes, Today and the other periods, and a window the range's ‹ ›
+      # stepped back to — see `DatetimeHelpers.window/7`.
+      range ->
+        DatetimeHelpers.window(
+          range,
+          nil,
+          nil,
+          timezone,
+          paused_at,
+          60,
+          socket.assigns[:time_anchor]
+        )
     end
   end
 

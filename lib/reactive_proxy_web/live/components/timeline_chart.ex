@@ -731,7 +731,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   defp format_resolution(:one_second), do: "1s buckets"
   defp format_resolution(:seconds), do: "10s buckets"
   defp format_resolution(:minutes), do: "1m buckets"
-  defp format_resolution(:quarter_hours), do: "15m buckets"
+  defp format_resolution(:ten_minutes), do: "10m buckets"
   defp format_resolution(:hours), do: "1h buckets"
   defp format_resolution(:four_hours), do: "4h buckets"
   defp format_resolution(:days), do: "1d buckets"

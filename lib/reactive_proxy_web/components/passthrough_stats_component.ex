@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
   attr :hosts_data, :map, default: nil
   attr :hosts_loading, :boolean, default: false
   attr :time_range, :any, default: 60
+  attr :time_anchor, :any, default: nil, doc: "An earlier window the range's ‹ › stepped to"
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
   attr :streams, :map, required: true
@@ -145,6 +146,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughStatsComponent do
         streams={@streams}
         passthrough_hosts_stream={@passthrough_hosts_stream}
         time_range={@time_range}
+        time_anchor={@time_anchor}
         date_from={@date_from}
         date_to={@date_to}
         paused={@paused}

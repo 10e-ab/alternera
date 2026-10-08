@@ -67,6 +67,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
      |> assign(:paused_at, nil)
      |> assign(:conn_pending_updates, 0)
      |> assign(:conn_time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:conn_custom_range, false)
      |> assign(:conn_filters, default_filters())
      |> assign(:conn_active_filter_count, 0)
@@ -119,27 +120,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {:ok, do_clear_conn_filters(socket)}
   end
 
-  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
+  # The parent sends the shared range with the window the range's ‹ ›
+  # stepped to, and a custom range's dates when a step moved them.
+  def update(%{set_time_range: time_range} = update, socket) when time_range != :custom do
     {:ok,
      socket
      |> assign(:conn_time_range, time_range)
+     |> assign(:time_anchor, update[:set_time_anchor])
      |> assign(:conn_custom_range, false)
      |> assign(:filter_errors, %{})
      |> assign(:conn_page, 1)
      |> load_connections()}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  def update(%{set_time_range: :custom} = update, socket) do
+    date_from = DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from)
+    date_to = DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to)
+
     filter_errors =
-      FilterHelpers.validate_date_range_fields(
-        socket.assigns.filter_errors,
-        socket.assigns.date_from,
-        socket.assigns.date_to
-      )
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
     socket =
       socket
       |> assign(:conn_time_range, :custom)
+      |> assign(:time_anchor, nil)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
       |> assign(:conn_custom_range, true)
       |> assign(:filter_errors, filter_errors)
       |> assign(:conn_page, 1)
@@ -242,6 +248,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       )
       |> assign(:subtab, initial_params.subtab)
       |> assign(:conn_time_range, initial_params.time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:conn_custom_range, initial_params.time_range == :custom)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
@@ -446,6 +453,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     {:noreply, socket}
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_conn_time_range", %{"time_range" => ""}, socket),
+    do: {:noreply, socket}
+
   def handle_event("change_conn_time_range", %{"time_range" => "custom"}, socket) do
     timezone = socket.assigns.timezone
 
@@ -459,6 +471,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
     socket =
       socket
       |> assign(:conn_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:conn_custom_range, true)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
@@ -467,21 +480,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
 
     notify_parent(
       {:url_params_changed,
-       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+       %{
+         "time_range" => "custom",
+         "time_at" => "",
+         "date_from" => date_from,
+         "date_to" => date_to
+       }}
     )
 
     {:noreply, socket}
   end
 
   def handle_event("change_conn_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
     filters = socket.assigns.conn_filters
 
+    socket =
+      socket
+      |> assign(:conn_time_range, DatetimeHelpers.parse_time_range(time_range_str, 60))
+      |> assign(:time_anchor, nil)
+
+    # As a window rather than minutes, so Today, This week and This month
+    # load as the ranges they are.
+    time_range = get_effective_time_range(socket)
     {connections, has_next_page} = load_connection_list(socket, time_range: time_range, page: 1)
 
     socket =
       socket
-      |> assign(:conn_time_range, time_range)
       |> assign(:conn_custom_range, false)
       |> assign(:filter_errors, %{})
       |> assign(:conn_page, 1)
@@ -491,7 +515,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       |> assign(:conn_displayed_count, length(connections))
       |> sync_expanded_rows(connections)
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str, "time_at" => ""}})
 
     {:noreply, socket}
   end
@@ -821,7 +845,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket.assigns.date_to,
       socket.assigns[:timezone],
       socket.assigns[:paused_at],
-      60
+      60,
+      socket.assigns[:time_anchor]
     )
   end
 

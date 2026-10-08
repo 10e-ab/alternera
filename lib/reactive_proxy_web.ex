@@ -110,6 +110,7 @@ defmodule ReactiveProxyWeb do
       import ReactiveProxyWeb.Components.ReactiveExpandableTable
       import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
       import ReactiveProxyWeb.Filters.ReactiveFilterSelect
+      import ReactiveProxyWeb.Filters.RangeSelect
       import ReactiveProxyWeb.Filters.ReactiveFilterActionBar
       import ReactiveProxyWeb.Filters.ReactiveFilterPanel
       # Contextual help links into the user guide (/docs)

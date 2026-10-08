@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   alias __MODULE__.ConformanceComponents
   alias __MODULE__.DownloadComponents
   alias __MODULE__.ExchangeLink
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
@@ -217,6 +218,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
            ReactiveProxy.Download.suite_available?(ReactiveProxy.Observatory.runner_root()),
          # Trends
          time_range: "60",
+         time_at: "",
+         time_anchor: nil,
          protocols: ["http"],
          scenarios: [1],
          payloads: ["small"],
@@ -318,6 +321,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> assign(
         active_tab: parsed.active_tab,
         time_range: parsed.time_range,
+        time_at: parsed.time_at,
+        time_anchor: Periods.anchor(parsed.time_range, parsed.time_at, socket.assigns.timezone),
         date_from: date_from,
         date_to: date_to,
         protocols: parsed.protocols,
@@ -357,6 +362,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     time_range = params["time_range"] || @defaults["time_range"]
     {date_from, date_to} = parse_date_range(params, time_range)
+    # The earlier window the range's ‹ › stepped to, see `Periods`.
+    time_at = if time_range == "custom", do: "", else: params["time_at"] || ""
     {protocols, scenarios_str, scenarios, payloads, methods} = parse_multi_select_params(params)
 
     toggles = parse_toggle_params(params)
@@ -369,6 +376,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         time_range: time_range,
         date_from: date_from,
         date_to: date_to,
+        time_at: time_at,
         protocol: serialize_multi_select(protocols, @load_test_protocols),
         scenario: serialize_multi_select(scenarios_str, @valid_scenarios),
         payload: serialize_multi_select(payloads, @valid_payloads),
@@ -390,6 +398,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       time_range: time_range,
       date_from: date_from,
       date_to: date_to,
+      time_at: time_at,
       protocols: protocols,
       scenarios: scenarios,
       payloads: payloads,
@@ -496,6 +505,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     time_range_changed =
       parsed.time_range != assigns.time_range or
+        parsed.time_at != assigns.time_at or
         parsed.date_from != assigns.date_from or
         parsed.date_to != assigns.date_to
 
@@ -1022,20 +1032,47 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("time_range", "custom")
       |> Map.put("date_from", date_from)
       |> Map.put("date_to", date_to)
+      |> Map.delete("time_at")
       |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
+  # The option naming an earlier window ‹ › stepped to: the range is kept.
+  def handle_event("change_time_range", %{"time_range" => ""}, socket), do: {:noreply, socket}
+
   def handle_event("change_time_range", %{"time_range" => time_range}, socket) do
     url_params =
       socket.assigns.url_params
       |> Map.put("time_range", time_range)
+      |> Map.delete("time_at")
       |> Map.delete("date_from")
       |> Map.delete("date_to")
       |> Map.delete("page")
 
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
+  # The time range's ‹ ›: the window before or after — see `Periods`. A
+  # period or rolling range keeps its range and moves its anchor; a custom one
+  # moves its dates.
+  def handle_event("step_range", %{"dir" => dir}, socket) do
+    %{time_range: time_range, time_anchor: anchor, date_from: from, date_to: to, timezone: tz} =
+      socket.assigns
+
+    params =
+      case Periods.step_target(Periods.range_value(time_range), anchor, from, to, tz, dir) do
+        {:anchor, anchor} -> %{"time_at" => Periods.to_param(anchor) || ""}
+        {:dates, date_from, date_to} -> %{"date_from" => date_from, "date_to" => date_to}
+        nil -> nil
+      end
+
+    if params do
+      url_params = socket.assigns.url_params |> Map.merge(params) |> Map.delete("page")
+      {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+    else
+      {:noreply, socket}
+    end
   end
 
   @palette_events ~w[switch_tab toggle_trends toggle_filters toggle_load_selector
@@ -2641,15 +2678,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         >
           <:collapsed_extra>
             <form id="observatory-time-range-form" phx-change="change_time_range">
-              <select
+              <.range_select
+                compact
+                id="observatory-time-range-compact"
                 name="time_range"
-                aria-label="Time Range"
-                class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-              >
-                <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-                  <option value={value} selected={@time_range == value}>{label}</option>
-                <% end %>
-              </select>
+                range={@time_range}
+                anchor={@time_anchor}
+                date_from={@date_from}
+                date_to={@date_to}
+                timezone={@timezone}
+              />
             </form>
             <form
               :if={@time_range == "custom"}
@@ -2744,12 +2782,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             value={@filters["suite"]}
             options={[{"All Suites", ""}] ++ Enum.map(@conformance_suites, &{&1.name, &1.id})}
           />
-          <.reactive_filter_select
-            label="Time Range"
+          <.range_select
+            id="observatory-time-range"
             name="time_range"
-            value={@time_range}
-            default="60"
-            options={FilterHelpers.time_range_options()}
+            range={@time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
             phx-change="change_time_range"
           />
           <.reactive_filter_text_input
@@ -6632,10 +6672,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       nil ->
         {nil, nil}
 
-      minutes_str ->
-        case Integer.parse(minutes_str) do
-          {minutes, _} -> {DateTime.add(DateTime.utc_now(), -minutes * 60, :second), nil}
-          :error -> {nil, nil}
+      time_range ->
+        case {Periods.range_value(time_range), socket.assigns.time_anchor} do
+          {nil, _anchor} ->
+            {nil, nil}
+
+          {range, nil} ->
+            {Periods.range_from(range, socket.assigns.timezone, DateTime.utc_now()), nil}
+
+          {range, anchor} ->
+            Periods.bounds(range, anchor, socket.assigns.timezone, nil)
         end
     end
   end
@@ -7218,7 +7264,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # `filter_run_id` were both passed to `build_url_params/2` and dropped —
   # the run id visibly so, keeping the untrimmed text of a pasted header
   # value in the URL while the query and the input used the trimmed one.
-  @observatory_params ~w(tab time_range date_from date_to protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct page)
+  @observatory_params ~w(tab time_range date_from date_to time_at protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct page)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -7226,6 +7272,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "time_range" => values.time_range,
       "date_from" => values.date_from,
       "date_to" => values.date_to,
+      "time_at" => values.time_at,
       "protocol" => values.protocol,
       "scenario" => values.scenario,
       "payload" => values.payload,

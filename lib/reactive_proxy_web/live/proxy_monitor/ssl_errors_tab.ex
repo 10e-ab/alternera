@@ -93,11 +93,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  # The parent sends the shared range, with its dates when they moved — a
+  # step of the range's ‹ › moves them there — and the window stepped to.
+  def update(%{set_time_range: :custom} = update, socket) do
     {date_from, date_to} =
       FilterHelpers.default_custom_date_range(
-        socket.assigns.date_from,
-        socket.assigns.date_to,
+        DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from),
+        DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to),
         socket.assigns.timezone
       )
 
@@ -107,6 +109,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     socket =
       socket
       |> assign(:errors_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:errors_custom_range, true)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
@@ -117,10 +120,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: time_range}, socket) do
+  def update(%{set_time_range: time_range} = update, socket) do
     {:ok,
      socket
      |> assign(:errors_time_range, time_range)
+     |> assign(:time_anchor, update[:set_time_anchor])
      |> assign(:errors_custom_range, false)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
@@ -229,6 +233,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
         |> assign(:errors_active_filter_count, count_active_filters(initial_filters))
         |> assign(:filter_errors, initial_filter_errors)
         |> assign(:errors_time_range, initial_time_range)
+        |> assign(:time_anchor, assigns[:initial_time_anchor])
         |> assign(:errors_custom_range, initial_time_range == :custom)
         |> assign(:date_from, date_from)
         |> assign(:date_to, date_to)
@@ -327,6 +332,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     {:noreply, socket}
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_errors_time_range", %{"time_range" => ""}, socket),
+    do: {:noreply, socket}
+
   def handle_event("change_errors_time_range", %{"time_range" => "custom"}, socket) do
     {date_from, date_to} =
       FilterHelpers.default_custom_date_range(
@@ -338,6 +348,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
     socket =
       socket
       |> assign(:errors_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:errors_custom_range, true)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
@@ -349,18 +360,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       {:url_params_changed,
        socket.assigns.error_filters
        |> filters_to_url_params()
-       |> Map.merge(%{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to})}
+       |> Map.merge(%{
+         "time_range" => "custom",
+         "time_at" => "",
+         "date_from" => date_from,
+         "date_to" => date_to
+       })}
     )
 
     {:noreply, socket}
   end
 
   def handle_event("change_errors_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
     socket =
       socket
       |> assign(:errors_time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:errors_custom_range, false)
       |> assign(:filter_errors, %{})
       |> assign(:errors_page, 1)
@@ -373,7 +390,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       {:url_params_changed,
        socket.assigns.error_filters
        |> filters_to_url_params()
-       |> Map.put("time_range", time_range_str)}
+       |> Map.merge(%{"time_range" => time_range_str, "time_at" => ""})}
     )
 
     {:noreply, socket}
@@ -641,7 +658,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
       socket.assigns.date_to,
       socket.assigns.timezone,
       socket.assigns[:paused_at],
-      60
+      60,
+      socket.assigns[:time_anchor]
     )
   end
 

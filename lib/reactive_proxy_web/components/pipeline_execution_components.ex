@@ -15,11 +15,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
   import ReactiveProxyWeb.CoreComponents, only: [format_integer: 1]
   import ReactiveProxyWeb.Filters.ReactiveFilterTextInput
+  import ReactiveProxyWeb.Filters.RangeSelect
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxyWeb.Components.ExchangeChanges
-  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Helper to check if an Ash relationship is loaded
@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :time_range, :any, default: 60
+  attr :time_anchor, :any, default: nil, doc: "See `ReactiveProxyWeb.Periods`"
   attr :date_from, :string, default: ""
   attr :date_to, :string, default: ""
   attr :page, :integer, default: 1
@@ -229,16 +230,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             />
 
             <%!-- Time Range --%>
-            <.reactive_filter_select
-              label="Time Range"
+            <.range_select
+              id="pipeline-executions-time-range"
               name="time_range"
-              value={
-                if @time_range == :custom or @time_range == "custom",
-                  do: "custom",
-                  else: to_string(@time_range)
-              }
-              default="60"
-              options={FilterHelpers.time_range_options()}
+              range={@time_range}
+              anchor={@time_anchor}
+              date_from={@date_from}
+              date_to={@date_to}
+              timezone={@timezone}
+              step_target={@target}
               phx-change="change_executions_time_range"
               phx-target={@target}
             />

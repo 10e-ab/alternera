@@ -212,7 +212,7 @@ defmodule ReactiveProxyWeb.Features.ObservatoryRunsTest do
       %{current_path: path} =
         conn
         |> visit(@page <> "?page=2")
-        |> within(@form, &select(&1, "Time Range", option: "Custom Range"))
+        |> within(@form, &select(&1, "Time Range", option: "Custom"))
         |> settle_path()
 
       query = URI.decode_query(URI.parse(path).query || "")

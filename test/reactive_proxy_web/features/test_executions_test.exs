@@ -220,13 +220,13 @@ defmodule ReactiveProxyWeb.Features.TestExecutionsTest do
       session =
         session
         |> click_button("Next")
-        |> within(@form, &select(&1, "Time Range", option: "Last 3 hours"))
+        |> within(@form, &select(&1, "Time Range", option: "Last 8 hours"))
 
-      assert_url(session, "/tests", query_params: Map.put(with_result, "time_range", "180"))
+      assert_url(session, "/tests", query_params: Map.put(with_result, "time_range", "480"))
 
       # And Previous back to page 1.
       session = session |> click_button("Next") |> click_button("Previous")
-      assert_url(session, "/tests", query_params: Map.put(with_result, "time_range", "180"))
+      assert_url(session, "/tests", query_params: Map.put(with_result, "time_range", "480"))
     end
 
     test "a page past the end shows the last page", %{conn: conn, tenant: tenant, tests: t} do

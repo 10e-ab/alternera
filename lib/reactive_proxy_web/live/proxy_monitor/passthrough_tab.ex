@@ -66,6 +66,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:protocol_filter, "")
      |> assign(:reason_filter, "")
      |> assign(:time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:paused, false)
@@ -96,17 +97,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:ok, do_clear_passthrough_filters(socket)}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  # The parent sends the shared range with the window the range's ‹ ›
+  # stepped to, and a custom range's dates when a step moved them.
+  def update(%{set_time_range: :custom} = update, socket) do
+    date_from = DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from)
+    date_to = DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to)
+
     filter_errors =
-      FilterHelpers.validate_date_range_fields(
-        socket.assigns.filter_errors,
-        socket.assigns.date_from,
-        socket.assigns.date_to
-      )
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
       |> assign(:hosts_page, 1)
 
@@ -124,10 +129,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   # it back down. Without this clause it fell through to the mount-time
   # `update/2` below, which reads `tenant_id` from the assigns and crashed the
   # whole monitor on a message that carries only the range.
-  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
+  def update(%{set_time_range: time_range} = update, socket) do
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:time_anchor, update[:set_time_anchor])
       |> assign(:filter_errors, %{})
       |> assign(:hosts_page, 1)
       |> load_passthrough_data()
@@ -190,6 +196,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       |> assign(:hosts_sort_order, parse_sort_order(assigns[:initial_sort_order]))
       |> assign(:hosts_page, SafeParams.to_page(assigns[:initial_page]))
       |> assign(:time_range, initial_time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:filter_errors, initial_filter_errors)
@@ -328,6 +335,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     {:noreply, socket}
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_time_range", %{"time_range" => ""}, socket), do: {:noreply, socket}
+
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
     timezone = socket.assigns.timezone
 
@@ -341,29 +352,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, %{})
 
     notify_parent(
       {:url_params_changed,
-       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+       %{
+         "time_range" => "custom",
+         "time_at" => "",
+         "date_from" => date_from,
+         "date_to" => date_to
+       }}
     )
 
     {:noreply, socket}
   end
 
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = String.to_integer(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:hosts_page, 1)
       |> assign(:hosts_loading, true)
       |> load_passthrough_data()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str, "time_at" => ""}})
 
     {:noreply, socket}
   end
@@ -612,39 +630,50 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   end
 
   defp handle_host_update(socket, host_update) do
-    if socket.assigns.paused do
-      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
-    else
-      # Only stream updates when on page 1 - otherwise just count new hosts
-      if socket.assigns.hosts_page == 1 do
-        # Ensure the host has an id
-        host_entry =
-          if Map.has_key?(host_update, :id) do
-            host_update
-          else
-            Map.put(host_update, :id, "host-#{host_update.host}")
-          end
+    cond do
+      # An earlier window the range's ‹ › stepped back to takes no live
+      # hosts: what is happening now is not in it.
+      socket.assigns[:time_anchor] ->
+        socket
 
-        # Convert stats_type to types array if not already present
-        host_entry =
-          if Map.has_key?(host_entry, :types) do
-            host_entry
-          else
-            stats_type = Map.get(host_entry, :stats_type)
-            types = if stats_type, do: [stats_type], else: []
-            Map.put(host_entry, :types, types)
-          end
+      socket.assigns.paused ->
+        assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
 
-        # Only insert if host passes current filters
-        if host_passes_filters?(host_entry, socket) do
-          stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+      true ->
+        live_host_update(socket, host_update)
+    end
+  end
+
+  defp live_host_update(socket, host_update) do
+    # Only stream updates when on page 1 - otherwise just count new hosts
+    if socket.assigns.hosts_page == 1 do
+      # Ensure the host has an id
+      host_entry =
+        if Map.has_key?(host_update, :id) do
+          host_update
         else
-          socket
+          Map.put(host_update, :id, "host-#{host_update.host}")
         end
+
+      # Convert stats_type to types array if not already present
+      host_entry =
+        if Map.has_key?(host_entry, :types) do
+          host_entry
+        else
+          stats_type = Map.get(host_entry, :stats_type)
+          types = if stats_type, do: [stats_type], else: []
+          Map.put(host_entry, :types, types)
+        end
+
+      # Only insert if host passes current filters
+      if host_passes_filters?(host_entry, socket) do
+        stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
       else
-        # Not on page 1 - just increment the new hosts counter
-        update(socket, :new_hosts_count, &(&1 + 1))
+        socket
       end
+    else
+      # Not on page 1 - just increment the new hosts counter
+      update(socket, :new_hosts_count, &(&1 + 1))
     end
   end
 
@@ -832,13 +861,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     # Add date range or time range
     paused_at = socket.assigns[:paused_at]
 
-    case socket.assigns.time_range do
-      :custom ->
+    # Minutes ending now go as minutes, resolved downstream; anything else —
+    # a custom range, Today and the other periods, a window the range's ‹ ›
+    # stepped to — as the dates it covers.
+    case {socket.assigns.time_range, socket.assigns[:time_anchor]} do
+      {minutes, nil} when is_integer(minutes) ->
+        put_time_range(base_opts, minutes, paused_at)
+
+      _window ->
         {from_date, to_date} = effective_date_range(socket)
         Keyword.merge(base_opts, from_date: from_date, to_date: to_date)
-
-      minutes when is_integer(minutes) ->
-        put_time_range(base_opts, minutes, paused_at)
     end
   end
 
@@ -865,7 +897,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       socket.assigns.date_to,
       socket.assigns[:timezone],
       socket.assigns[:paused_at],
-      60
+      60,
+      socket.assigns[:time_anchor]
     )
   end
 

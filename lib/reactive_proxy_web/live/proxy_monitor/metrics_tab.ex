@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.SafeParams
@@ -330,6 +331,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:paused_at, nil)
      # Time range filter
      |> assign(:time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:time_range_minutes, 60)
      |> assign(:custom_range, false)
      |> assign(:date_from, "")
@@ -402,17 +404,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @impl true
   def update(%{new_snapshot: snapshot_data}, socket) do
     # A minute was flushed: append its bucket instead of reloading the range.
+    # Not onto a window that has ended — a custom range, or one the range's
+    # ‹ › stepped back to — whose chart a bucket from now would stretch.
     graph_type = socket.assigns.timeline_graph
 
     socket =
-      case format_snapshot_for_graph(graph_type, snapshot_data) do
-        :skip ->
-          socket
-
-        bucket ->
-          socket
-          |> assign(:timeline_has_data, true)
-          |> push_event("timeline:append", %{graph_type: graph_type, bucket: bucket})
+      with true <- live_window?(socket),
+           bucket when bucket != :skip <- format_snapshot_for_graph(graph_type, snapshot_data) do
+        socket
+        |> assign(:timeline_has_data, true)
+        |> push_event("timeline:append", %{graph_type: graph_type, bucket: bucket})
+      else
+        _ended_or_skipped -> socket
       end
 
     {:ok, assign(socket, :last_refresh, System.system_time(:second))}
@@ -446,13 +449,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: time_range}, socket) when is_integer(time_range) do
+  # The parent sends the shared range with the window the range's ‹ ›
+  # stepped to, and a custom range's dates when a step moved them.
+  def update(%{set_time_range: time_range} = update, socket) when time_range != :custom do
+    anchor = update[:set_time_anchor]
+
     socket =
       socket
-      |> forget_zoom_history_unless(time_range == socket.assigns.time_range)
+      |> forget_zoom_history_unless(
+        {time_range, anchor} == {socket.assigns.time_range, socket.assigns.time_anchor}
+      )
       |> assign(:time_range, time_range)
+      |> assign(:time_anchor, anchor)
       |> assign(:custom_range, false)
-      |> assign(:time_range_minutes, time_range)
+      |> assign(
+        :time_range_minutes,
+        effective_minutes(time_range, nil, nil, socket.assigns.timezone)
+      )
       |> assign(:filter_errors, %{})
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
@@ -462,17 +475,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  def update(%{set_time_range: :custom} = update, socket) do
+    date_from = DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from)
+    date_to = DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to)
+
     filter_errors =
-      FilterHelpers.validate_date_range_fields(
-        socket.assigns.filter_errors,
-        socket.assigns.date_from,
-        socket.assigns.date_to
-      )
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
+      |> assign(
+        :time_range_minutes,
+        effective_minutes(:custom, date_from, date_to, socket.assigns.timezone)
+      )
       |> assign(:custom_range, true)
       |> assign(:filter_errors, filter_errors)
 
@@ -548,6 +567,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       socket
       |> assign(:initialized, true)
       |> assign(:time_range, initial_time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:custom_range, initial_time_range == :custom)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -640,7 +660,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     minutes
   end
 
-  defp effective_minutes(_, _, _, _), do: 60
+  # Today, This week and This month so far.
+  defp effective_minutes(period, _date_from, _date_to, timezone),
+    do: DatetimeHelpers.get_time_range_minutes(period, nil, nil, timezone, 60)
 
   # ------------------------------------------------------------------
   # Live, node-local state (source badge: "this instance, live")
@@ -945,6 +967,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_time_range", %{"time_range" => ""}, socket), do: {:noreply, socket}
+
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
     timezone = socket.assigns.timezone
 
@@ -959,6 +985,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       socket
       |> assign(:zoom_history, [])
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:custom_range, true)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
@@ -966,27 +993,36 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     notify_parent(
       {:url_params_changed,
-       %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+       %{
+         "time_range" => "custom",
+         "time_at" => "",
+         "date_from" => date_from,
+         "date_to" => date_to
+       }}
     )
 
     {:noreply, socket}
   end
 
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
     socket =
       socket
       |> assign(:zoom_history, [])
       |> assign(:time_range, time_range)
-      |> assign(:time_range_minutes, time_range)
+      |> assign(:time_anchor, nil)
+      |> assign(
+        :time_range_minutes,
+        effective_minutes(time_range, nil, nil, socket.assigns.timezone)
+      )
       |> assign(:custom_range, false)
       |> assign(:timeline_cache, %{})
       |> load_pool_data()
       |> load_metrics()
       |> load_timeline_data()
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str}})
+    notify_parent({:url_params_changed, %{"time_range" => time_range_str, "time_at" => ""}})
 
     {:noreply, socket}
   end
@@ -1209,6 +1245,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           FilterHelpers.push_zoom_history(socket.assigns.zoom_history, current_range(socket))
         )
         |> assign(:time_range, :custom)
+        |> assign(:time_anchor, nil)
         |> assign(:custom_range, true)
         |> assign(:date_from, date_from)
         |> assign(:date_to, date_to)
@@ -1220,7 +1257,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
       notify_parent(
         {:url_params_changed,
-         %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}}
+         %{
+           "time_range" => "custom",
+           "time_at" => "",
+           "date_from" => date_from,
+           "date_to" => date_to
+         }}
       )
 
       socket
@@ -1234,6 +1276,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp current_range(socket) do
     Map.take(socket.assigns, [
       :time_range,
+      :time_anchor,
       :custom_range,
       :date_from,
       :date_to,
@@ -1246,9 +1289,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # carries the range the tab already shows, so only a different range means
   # the stack no longer leads back to where the user is.
   defp range_url_params(%{time_range: :custom, date_from: date_from, date_to: date_to}),
-    do: %{"time_range" => "custom", "date_from" => date_from, "date_to" => date_to}
+    do: %{
+      "time_range" => "custom",
+      "time_at" => "",
+      "date_from" => date_from,
+      "date_to" => date_to
+    }
 
-  defp range_url_params(%{time_range: minutes}), do: %{"time_range" => to_string(minutes)}
+  defp range_url_params(%{time_range: range} = previous),
+    do: %{
+      "time_range" => to_string(range),
+      "time_at" => Periods.to_param(previous[:time_anchor]) || ""
+    }
 
   defp forget_zoom_history_unless(socket, true), do: socket
   defp forget_zoom_history_unless(socket, false), do: assign(socket, :zoom_history, [])
@@ -1999,7 +2051,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # operator put it — by typing dates, or by dragging a zoom, which is the same
   # thing once `handle_timeline_zoom/3` has written the selection into the date
   # fields.
-  defp live_window?(socket), do: socket.assigns.time_range != :custom
+  defp live_window?(socket),
+    do: socket.assigns.time_range != :custom and is_nil(socket.assigns[:time_anchor])
 
   # While paused the timeline ends at the pause anchor, so reopening the tab
   # redraws the same window instead of scrolling on to fresh snapshots.
@@ -2022,8 +2075,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
             FrozenWindow.relative_range(60, paused_at)
         end
 
-      _ ->
-        FrozenWindow.relative_range(socket.assigns.time_range_minutes, paused_at)
+      # Minutes, Today and the other periods, and a window the range's ‹ ›
+      # stepped back to — see `DatetimeHelpers.window/7`.
+      range ->
+        DatetimeHelpers.window(
+          range,
+          nil,
+          nil,
+          socket.assigns.timezone,
+          paused_at,
+          socket.assigns.time_range_minutes,
+          socket.assigns[:time_anchor]
+        )
     end
   end
 

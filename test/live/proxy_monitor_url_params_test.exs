@@ -288,11 +288,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
     test "time_range is restored on page reload", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections&time_range=180")
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=connections&time_range=480")
 
       html = render(view)
       # The 3h / 180 option should be selected in the dropdown
-      assert html =~ ~r/value="180"[^>]*selected|selected[^>]*value="180"/
+      assert html =~ ~r/value="480"[^>]*selected|selected[^>]*value="480"/
     end
 
     test "time_range=custom with dates is restored on page reload", %{conn: conn, user: user} do
@@ -333,7 +333,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
   describe "cross-tab navigation" do
     test "time_range is preserved when switching between tabs", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=180")
+      {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&time_range=480")
 
       # Switch to ssl_errors tab
       view
@@ -341,8 +341,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorUrlParamsTest do
       |> render_click()
 
       html = render(view)
-      # The time_range=180 should still be selected in the ssl_errors tab dropdown
-      assert html =~ ~r/value="180"[^>]*selected|selected[^>]*value="180"/
+      # The time_range=480 should still be selected in the ssl_errors tab dropdown
+      assert html =~ ~r/value="480"[^>]*selected|selected[^>]*value="480"/
     end
   end
 end

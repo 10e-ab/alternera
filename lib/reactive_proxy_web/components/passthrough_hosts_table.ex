@@ -103,6 +103,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
   attr :time_range, :any, default: 60
+  attr :time_anchor, :any, default: nil, doc: "An earlier window the range's ‹ › stepped to"
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
   attr :paused, :boolean, default: false
@@ -178,15 +179,16 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           phx-change="change_time_range"
           phx-target={@target}
         >
-          <select
+          <.range_select
+            compact
+            id="passthrough-time-range-compact"
             name="time_range"
-            aria-label="Time Range"
-            class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-          >
-            <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-              <option value={value} selected={to_string(@time_range) == value}>{label}</option>
-            <% end %>
-          </select>
+            range={@time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
+          />
         </form>
         <%!-- Item count --%>
         <span
@@ -287,13 +289,14 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             id="reason-filter"
           />
           <%!-- Time Range Filter --%>
-          <.reactive_filter_select
-            label="Time Range"
-            name="time_range"
-            value={to_string(@time_range)}
-            default="60"
-            options={FilterHelpers.time_range_options()}
+          <.range_select
             id="time-range"
+            name="time_range"
+            range={@time_range}
+            anchor={@time_anchor}
+            date_from={@date_from}
+            date_to={@date_to}
+            timezone={@timezone}
             phx-change="change_time_range"
             phx-target={@target}
           />

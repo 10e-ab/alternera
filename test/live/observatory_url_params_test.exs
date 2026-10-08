@@ -30,10 +30,10 @@ defmodule ReactiveProxyWeb.ObservatoryUrlParamsTest do
     test "time_range is restored on page reload", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/observatory?time_range=720")
+      {:ok, view, _html} = live(conn, "/observatory?time_range=480")
 
       html = render(view)
-      assert html =~ ~r/value="720"[^>]*selected|selected[^>]*value="720"/
+      assert html =~ ~r/value="480"[^>]*selected|selected[^>]*value="480"/
     end
 
     test "time_range=custom with dates is restored on page reload", %{conn: conn, user: user} do

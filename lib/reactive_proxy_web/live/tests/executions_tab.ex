@@ -14,8 +14,8 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
-  alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   @page_param "tests_exec_page"
   @url_param_keys ~w(
     tests_result tests_exec_type tests_exec_name tests_exec_page
-    time_range date_from date_to
+    time_range date_from date_to time_at
   )
 
   @doc "The URL params this tab owns, which the parent replaces on every change."
@@ -67,6 +67,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
      |> assign(:active_filter_count, 0)
      |> assign(:filter_errors, %{})
      |> assign(:time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> stream(:executions, [], reset: true)}
@@ -131,6 +132,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
@@ -148,6 +150,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:filter_errors, %{})
       |> assign(:current_page, 1)
       |> load_executions()
@@ -218,7 +221,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
       "test_name" => params["tests_exec_name"] || ""
     }
 
-    time_range = parse_time_range(params["time_range"])
+    time_range = DatetimeHelpers.parse_time_range(params["time_range"], 60)
     timezone = socket.assigns.timezone
 
     {date_from, date_to} =
@@ -243,6 +246,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> assign(:filters, filters)
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:time_range, time_range)
+    |> assign(:time_anchor, Periods.parse_anchor(time_range, params["time_at"], timezone))
     |> assign(:date_from, date_from)
     |> assign(:date_to, date_to)
     |> assign(:filter_errors, filter_errors)
@@ -272,18 +276,6 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     end
   end
 
-  defp parse_time_range(nil), do: 60
-  defp parse_time_range("custom"), do: :custom
-
-  defp parse_time_range(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} -> int
-      _ -> 60
-    end
-  end
-
-  defp parse_time_range(_), do: 60
-
   # Notify parent to update URL params
   defp notify_url_params_change(socket) do
     params = build_url_params(socket)
@@ -311,10 +303,11 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     |> maybe_put_param("time_range", format_time_range(time_range), "60")
     |> maybe_put_param("date_from", socket.assigns.date_from, "")
     |> maybe_put_param("date_to", socket.assigns.date_to, "")
+    |> maybe_put_param("time_at", Periods.to_param(socket.assigns.time_anchor), "")
     |> maybe_put_param(@page_param, to_string(socket.assigns.current_page), "1")
   end
 
-  defp format_time_range(:custom), do: "custom"
+  defp format_time_range(range) when is_atom(range), do: Atom.to_string(range)
   defp format_time_range(val) when is_integer(val), do: to_string(val)
   defp format_time_range(_), do: "60"
 
@@ -479,20 +472,8 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
   # While paused `now` is the pause anchor, pinning both ends of the window so a
   # reload of the frozen view returns the same executions.
   defp calculate_date_range(socket, timezone) do
-    paused_at = socket.assigns[:paused_at]
-
-    case socket.assigns.time_range do
-      :custom ->
-        from = DatetimeHelpers.parse_datetime(socket.assigns.date_from, timezone)
-        to = DatetimeHelpers.parse_datetime(socket.assigns.date_to, timezone)
-        FrozenWindow.cap_range({from, to}, paused_at)
-
-      minutes when is_integer(minutes) ->
-        FrozenWindow.relative_range(minutes, paused_at)
-
-      _ ->
-        FrozenWindow.relative_range(60, paused_at)
-    end
+    %{time_range: range, date_from: from, date_to: to, time_anchor: anchor} = socket.assigns
+    DatetimeHelpers.window(range, from, to, timezone, socket.assigns[:paused_at], 60, anchor)
   end
 
   # Event handlers
@@ -546,6 +527,7 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     socket =
       socket
       |> assign(:time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
@@ -557,18 +539,47 @@ defmodule ReactiveProxyWeb.Tests.ExecutionsTab do
     {:noreply, socket}
   end
 
+  # The option naming an earlier window ‹ › stepped to: the range is kept.
+  def handle_event("change_time_range", %{"time_range" => ""}, socket), do: {:noreply, socket}
+
   def handle_event("change_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = SafeParams.to_time_range(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
     socket =
       socket
       |> assign(:time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:filter_errors, %{})
       |> assign(:current_page, 1)
       |> load_executions()
       |> notify_url_params_change()
 
     {:noreply, socket}
+  end
+
+  # The time range's ‹ ›: the window before or after — see `Periods`. A
+  # period or rolling range keeps its range and moves its anchor; a custom one
+  # moves its dates.
+  def handle_event("step_range", %{"dir" => dir}, socket) do
+    %{time_range: range, time_anchor: anchor, date_from: from, date_to: to, timezone: tz} =
+      socket.assigns
+
+    stepped =
+      case Periods.step_target(range, anchor, from, to, tz, dir) do
+        {:anchor, anchor} -> assign(socket, :time_anchor, anchor)
+        {:dates, date_from, date_to} -> assign(socket, date_from: date_from, date_to: date_to)
+        nil -> nil
+      end
+
+    if stepped do
+      {:noreply,
+       stepped
+       |> assign(:current_page, 1)
+       |> load_executions()
+       |> notify_url_params_change()}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_event("change_date_range", %{"date_from" => date_from}, socket) do

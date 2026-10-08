@@ -27,7 +27,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.RowExpansion
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.ProxyMonitor.Shared.StatsRefresh
@@ -70,6 +72,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
      |> assign(:ws_session_filters, default_filters())
      |> assign(:ws_session_active_filter_count, 0)
      |> assign(:ws_time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:ws_page, 1)
@@ -154,17 +157,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     end
   end
 
-  def update(%{set_time_range: :custom}, socket) do
+  # The parent sends the shared range with the window the range's ‹ ›
+  # stepped to, and a custom range's dates when a step moved them.
+  def update(%{set_time_range: :custom} = update, socket) do
+    date_from = DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from)
+    date_to = DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to)
+
     filter_errors =
-      FilterHelpers.validate_date_range_fields(
-        socket.assigns.filter_errors,
-        socket.assigns.date_from,
-        socket.assigns.date_to
-      )
+      FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
     socket =
       socket
       |> assign(:ws_time_range, :custom)
+      |> assign(:time_anchor, nil)
+      |> assign(:date_from, date_from)
+      |> assign(:date_to, date_to)
       |> assign(:filter_errors, filter_errors)
       |> assign(:ws_page, 1)
 
@@ -178,10 +185,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:ok, socket}
   end
 
-  def update(%{set_time_range: time_range}, socket) do
+  def update(%{set_time_range: time_range} = update, socket) do
     socket =
       socket
       |> assign(:ws_time_range, time_range)
+      |> assign(:time_anchor, update[:set_time_anchor])
       |> assign(:date_from, "")
       |> assign(:date_to, "")
       |> assign(:filter_errors, %{})
@@ -266,6 +274,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
       |> assign(:ws_session_active_filter_count, count_active_filters(initial_filters))
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:ws_time_range, initial_time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
       |> assign(:ws_page, SafeParams.to_page(assigns[:initial_page]))
@@ -382,6 +391,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     {:noreply, do_clear_ws_session_filters(socket)}
   end
 
+  # "" is the option naming an earlier window the range's ‹ › stepped back
+  # to: nothing to change.
+  def handle_event("change_ws_time_range", %{"time_range" => ""}, socket),
+    do: {:noreply, socket}
+
   def handle_event("change_ws_time_range", %{"time_range" => "custom"}, socket) do
     timezone = socket.assigns.timezone
 
@@ -395,23 +409,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     socket =
       socket
       |> assign(:ws_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:date_from, date_from)
       |> assign(:date_to, date_to)
       |> assign(:filter_errors, %{})
 
-    notify_parent(
-      {:url_params_changed, filters_with_time_range(socket.assigns.ws_session_filters, socket)}
-    )
+    notify_parent({:url_params_changed, range_picked_params(socket)})
 
     {:noreply, socket}
   end
 
   def handle_event("change_ws_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = String.to_integer(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
     socket =
       socket
       |> assign(:ws_time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:filter_errors, %{})
       |> assign(:ws_page, 1)
       |> load_websocket_data()
@@ -419,9 +433,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     # The parent strips every filter key this tab owns from the URL unless the
     # message repeats it, so the filters ride along or a reload afterwards
     # would come back unfiltered.
-    notify_parent(
-      {:url_params_changed, filters_with_time_range(socket.assigns.ws_session_filters, socket)}
-    )
+    notify_parent({:url_params_changed, range_picked_params(socket)})
 
     {:noreply, socket}
   end
@@ -755,6 +767,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     else
       socket
     end
+  end
+
+  # A range picked leaves any earlier window the range's ‹ › stepped to.
+  defp range_picked_params(socket) do
+    socket.assigns.ws_session_filters
+    |> filters_with_time_range(socket)
+    |> Map.put("time_at", "")
   end
 
   defp filters_with_time_range(filters, socket) do
@@ -1105,11 +1124,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketTab do
     |> FrozenWindow.cap_range(socket.assigns[:paused_at])
   end
 
-  defp resolve_ws_date_range(minutes, socket, _timezone) do
+  # The current window is left open above, so live sessions keep arriving; an
+  # earlier one the range's ‹ › stepped back to is closed at both ends.
+  defp resolve_ws_date_range(range, socket, timezone) do
     paused_at = socket.assigns[:paused_at]
-    now = FrozenWindow.now(paused_at)
 
-    FrozenWindow.cap_range({DateTime.add(now, -minutes * 60, :second), nil}, paused_at)
+    case socket.assigns[:time_anchor] do
+      nil ->
+        now = FrozenWindow.now(paused_at)
+        FrozenWindow.cap_range({Periods.range_from(range, timezone, now), nil}, paused_at)
+
+      anchor ->
+        DatetimeHelpers.window(range, nil, nil, timezone, paused_at, 60, anchor)
+    end
   end
 
   # Fallback for expansion toggles on rows that are not in loaded_rows (i.e.

@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
@@ -108,6 +109,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     time_range_changed = new_time_range != socket.assigns.time_range
 
+    new_time_anchor =
+      Periods.parse_anchor(new_time_range, Map.get(params, "time_at"), socket.assigns.timezone)
+
+    time_anchor_changed = new_time_anchor != socket.assigns.time_anchor
+
     # Check for custom date range parameter changes
     new_date_from = Map.get(params, "date_from", "")
     new_date_to = Map.get(params, "date_to", "")
@@ -145,6 +151,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
       params
       |> Map.put("monitor_tab", new_tab)
       |> Map.put("time_range", time_range_str)
+      |> put_time_anchor(new_time_anchor)
       |> FrozenWindow.put_param(new_paused_at)
       |> Map.put("stats_collapsed", to_string(new_stats_collapsed))
       |> Map.put("monitor_filters_collapsed", to_string(new_filters_collapsed))
@@ -185,6 +192,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     time_range_opts = %{
       new_time_range: new_time_range,
+      new_time_anchor: new_time_anchor,
       new_date_from: new_date_from,
       new_date_to: new_date_to,
       url_params: url_params
@@ -193,7 +201,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     socket =
       apply_time_range_update(
         socket,
-        time_range_changed or date_range_changed,
+        time_range_changed or time_anchor_changed or date_range_changed,
         time_range_opts
       )
 
@@ -385,8 +393,11 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   end
 
   def handle_info({:passthrough_stats_update, %{current: _stats, timestamp: _timestamp}}, socket) do
-    # Forward to PassthroughTab if we're on that tab (component owns its own stats)
-    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id do
+    # Forward to PassthroughTab if we're on that tab (component owns its own stats).
+    # Not to an earlier window the range's ‹ › stepped back to: these totals
+    # end now, and would overwrite the ones the tab read for that window.
+    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id and
+         is_nil(socket.assigns.time_anchor) do
       # Calculate time_range_minutes from custom dates if applicable
       time_range_minutes =
         DatetimeHelpers.get_time_range_minutes(
@@ -1039,10 +1050,39 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  # The ‹ › beside every tab's Time Range — see `ReactiveProxyWeb.Periods`.
+  # Today, This week, This month and a rolling range step to the window
+  # before or after, kept as `time_at`; a custom range moves its dates. The
+  # tabs share the range, so it is stepped here, and `handle_params` hands
+  # the new window to the tab on show as it does any range change.
+  def handle_event("step_range", %{"dir" => dir}, socket) do
+    %{time_range: range, time_anchor: anchor, date_from: from, date_to: to, timezone: tz} =
+      socket.assigns
+
+    params =
+      case Periods.step_target(range, anchor, from, to, tz, dir) do
+        {:anchor, anchor} -> %{"time_at" => Periods.to_param(anchor)}
+        {:dates, date_from, date_to} -> %{"date_from" => date_from, "date_to" => date_to}
+        nil -> nil
+      end
+
+    if params do
+      url_params =
+        socket.assigns.url_params
+        |> Map.merge(params)
+        |> put_time_anchor_param(params)
+
+      {:noreply, push_patch(socket, to: build_current_uri(url_params), replace: true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
     updated_params =
       socket.assigns.url_params
       |> Map.put("time_range", "custom")
+      |> Map.delete("time_at")
       |> Map.put("date_from", socket.assigns.date_from)
       |> Map.put("date_to", socket.assigns.date_to)
 
@@ -1056,6 +1096,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     updated_params =
       socket.assigns.url_params
       |> Map.put("time_range", time_range_str)
+      |> Map.delete("time_at")
       |> Map.delete("date_from")
       |> Map.delete("date_to")
 
@@ -1497,6 +1538,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp parse_mount_params(params) do
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
     time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 60)
+    time_at = Map.get(params, "time_at")
     date_from = Map.get(params, "date_from", "")
     date_to = Map.get(params, "date_to", "")
     active_tab = Map.get(params, "monitor_tab", "http")
@@ -1523,6 +1565,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     %{
       filters: filters,
       time_range: time_range,
+      time_at: time_at,
       date_from: date_from,
       date_to: date_to,
       active_tab: active_tab,
@@ -1585,6 +1628,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> assign(:stats_collapsed, mount_params.stats_collapsed)
     |> assign(:filters_collapsed, mount_params.filters_collapsed)
     |> assign(:time_range, mount_params.time_range)
+    # An earlier window the range's ‹ › stepped back to — see `Periods`.
+    |> assign(
+      :time_anchor,
+      Periods.parse_anchor(
+        mount_params.time_range,
+        mount_params.time_at,
+        socket.assigns[:timezone]
+      )
+    )
     |> assign(:metric_timeline_graph, mount_params.metric_timeline_graph)
     |> assign(:metric_timeline_node, mount_params.metric_timeline_node)
     |> assign(:ws_session_filters, FilterHelpers.default_ws_session_filters())
@@ -1703,6 +1755,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   defp apply_time_range_update(socket, true, opts) do
     %{
       new_time_range: new_time_range,
+      new_time_anchor: new_time_anchor,
       new_date_from: new_date_from,
       new_date_to: new_date_to,
       url_params: url_params
@@ -1712,12 +1765,22 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
     # Notify the active tab component so it reloads with the new time range
     case Map.get(@all_tabs, socket.assigns.active_tab) do
-      {module, id} -> send_update(module, id: id, set_time_range: new_time_range)
-      nil -> :ok
+      {module, id} ->
+        send_update(module,
+          id: id,
+          set_time_range: new_time_range,
+          set_time_anchor: new_time_anchor,
+          set_date_from: new_date_from,
+          set_date_to: new_date_to
+        )
+
+      nil ->
+        :ok
     end
 
     socket
     |> assign(:time_range, new_time_range)
+    |> assign(:time_anchor, new_time_anchor)
     |> assign(:date_from, new_date_from)
     |> assign(:date_to, new_date_to)
     |> assign(:url_params, url_params)
@@ -1808,6 +1871,19 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     |> Map.put("monitor_filters_collapsed", to_string(filters_collapsed))
     |> FrozenWindow.put_param(paused_at)
     |> maybe_add_date_range(time_range, date_from, date_to)
+  end
+
+  # The anchor in the URL, or out of it while the range is on the current
+  # window.
+  defp put_time_anchor(params, nil), do: Map.delete(params, "time_at")
+  defp put_time_anchor(params, anchor), do: Map.put(params, "time_at", Periods.to_param(anchor))
+
+  # A tab picking a range sends `time_at` as "" (or a step sends nil), which
+  # leaves the window it stepped back to.
+  defp put_time_anchor_param(url_params, params) do
+    if Map.get(params, "time_at") in [nil, ""] and Map.has_key?(params, "time_at"),
+      do: Map.delete(url_params, "time_at"),
+      else: url_params
   end
 
   defp maybe_add_date_range(params, :custom, date_from, date_to) do

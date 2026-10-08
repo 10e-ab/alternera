@@ -58,17 +58,16 @@
           phx-change="time_range_changed"
           phx-target={@myself}
         >
-          <select
+          <.range_select
+            compact
+            id="advanced-search-time-range-compact"
             name="filters[time_range]"
-            aria-label="Time Range"
-            class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-          >
-            <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-              <option value={value} selected={(@filters["time_range"] || "") == value}>
-                {label}
-              </option>
-            <% end %>
-          </select>
+            range={@filters["time_range"] || ""}
+            anchor={@filters["time_at"]}
+            date_from={@filters["date_from"]}
+            date_to={@filters["date_to"]}
+            timezone={@timezone}
+          />
         </form>
         <form
           :if={@filters["time_range"] == "custom"}
@@ -272,12 +271,14 @@
               <div class="flex flex-col gap-3">
                 <%!-- Time Range Row: Time Range + optional From/To + Timezone --%>
                 <div class="flex items-end gap-4 flex-wrap">
-                  <.reactive_filter_select
-                    label="Time Range"
+                  <.range_select
+                    id="advanced-search-time-range"
                     name="filters[time_range]"
-                    value={@filters["time_range"] || ""}
-                    default="60"
-                    options={FilterHelpers.time_range_options()}
+                    range={@filters["time_range"] || ""}
+                    anchor={@filters["time_at"]}
+                    date_from={@filters["date_from"]}
+                    date_to={@filters["date_to"]}
+                    timezone={@timezone}
                     phx-change="time_range_changed"
                   />
                   <.reactive_filter_text_input

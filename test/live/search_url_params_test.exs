@@ -32,11 +32,11 @@ defmodule ReactiveProxyWeb.SearchUrlParamsTest do
     test "time_range is restored on page reload", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/search?time_range=180")
+      {:ok, view, _html} = live(conn, "/search?time_range=480")
 
       html = render(view)
       # The 3h / 180 option should be selected in the dropdown
-      assert html =~ ~r/value="180"[^>]*selected|selected[^>]*value="180"/
+      assert html =~ ~r/value="480"[^>]*selected|selected[^>]*value="480"/
     end
 
     test "time_range=custom with dates is restored on page reload", %{conn: conn, user: user} do

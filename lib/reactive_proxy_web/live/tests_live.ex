@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
   alias ReactiveProxyWeb.Tests.TestsListTab
@@ -651,18 +652,7 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   def handle_event("palette_set_time_range", %{"time_range" => value}, socket) do
     if socket.assigns.active_tab == "executions" do
-      time_range =
-        case value do
-          "custom" ->
-            :custom
-
-          v ->
-            case Integer.parse(v) do
-              {n, ""} -> n
-              _ -> nil
-            end
-        end
-
+      time_range = DatetimeHelpers.parse_time_range(value, 60)
       send_update(ExecutionsTab, id: "executions-tab", set_time_range: time_range)
     end
 

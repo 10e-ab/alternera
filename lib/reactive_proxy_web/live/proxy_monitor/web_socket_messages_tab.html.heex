@@ -27,17 +27,16 @@
         phx-change="update_ws_message_filters"
         phx-target={@myself}
       >
-        <select
+        <.range_select
+          compact
+          id="ws-messages-time-range-compact"
           name="ws_message_filters[time_range]"
-          aria-label="Time Range"
-          class="text-xs border border-gray-300 dark:border-gray-600 rounded px-2 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-        >
-          <%= for {label, value} <- FilterHelpers.time_range_options() do %>
-            <option value={value} selected={(@ws_message_filters["time_range"] || "") == value}>
-              {label}
-            </option>
-          <% end %>
-        </select>
+          range={@ws_message_filters["time_range"]}
+          anchor={@time_anchor}
+          date_from={@date_from}
+          date_to={@date_to}
+          timezone={@timezone}
+        />
       </form>
       <form
         :if={@ws_message_filters["time_range"] == "custom"}
@@ -166,12 +165,14 @@
 
     <%!-- Time Range Filter --%>
     <div>
-      <.reactive_filter_select
-        label="Time Range"
+      <.range_select
+        id="ws-messages-time-range"
         name="ws_message_filters[time_range]"
-        value={@ws_message_filters["time_range"] || "60"}
-        default="60"
-        options={FilterHelpers.time_range_options()}
+        range={@ws_message_filters["time_range"]}
+        anchor={@time_anchor}
+        date_from={@date_from}
+        date_to={@date_to}
+        timezone={@timezone}
       />
     </div>
 

@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Search.Timeline do
   def repo, do: Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
 
   @type resolution ::
-          :one_second | :seconds | :minutes | :quarter_hours | :hours | :four_hours | :days
+          :one_second | :seconds | :minutes | :ten_minutes | :hours | :four_hours | :days
 
   @type timeline_bucket :: %{
           bucket_start: DateTime.t(),
@@ -62,7 +62,7 @@ defmodule ReactiveProxy.Search.Timeline do
   def bucket_duration_seconds(:one_second), do: 1
   def bucket_duration_seconds(:seconds), do: 10
   def bucket_duration_seconds(:minutes), do: 60
-  def bucket_duration_seconds(:quarter_hours), do: 900
+  def bucket_duration_seconds(:ten_minutes), do: 600
   def bucket_duration_seconds(:hours), do: 3600
   def bucket_duration_seconds(:four_hours), do: 14_400
   def bucket_duration_seconds(:days), do: 86_400
@@ -75,10 +75,10 @@ defmodule ReactiveProxy.Search.Timeline do
     range_seconds = DateTime.diff(to, from, :second)
 
     cond do
-      range_seconds < 60 -> :one_second
-      range_seconds < 300 -> :seconds
+      range_seconds <= 60 -> :one_second
+      range_seconds <= 600 -> :seconds
       range_seconds < 7200 -> :minutes
-      range_seconds < 43_200 -> :quarter_hours
+      range_seconds < 43_200 -> :ten_minutes
       range_seconds < 172_800 -> :hours
       range_seconds < 1_209_600 -> :four_hours
       true -> :days

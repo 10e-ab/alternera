@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
@@ -52,6 +53,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
      |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:pipelines_time_range, 60)
+     |> assign(:time_anchor, nil)
      |> assign(:pipelines_custom_range, false)
      |> assign(:pipelines_filters, default_filters())
      |> assign(:pipelines_active_filter_count, 0)
@@ -126,6 +128,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
     {:ok,
      socket
      |> assign(:pipelines_time_range, :custom)
+     |> assign(:time_anchor, nil)
      |> assign(:pipelines_custom_range, true)}
   end
 
@@ -133,6 +136,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
     {:ok,
      socket
      |> assign(:pipelines_time_range, time_range)
+     |> assign(:time_anchor, nil)
      |> assign(:pipelines_custom_range, false)
      |> assign(:date_from, "")
      |> assign(:date_to, "")
@@ -188,6 +192,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       |> assign(:pipelines_active_filter_count, count_active_filters(initial_filters))
       |> assign(:filter_errors, initial_filter_errors)
       |> assign(:pipelines_time_range, initial_time_range)
+      |> assign(:time_anchor, assigns[:initial_time_anchor])
       |> assign(:pipelines_custom_range, initial_time_range == :custom)
       |> assign(:date_from, initial_date_from)
       |> assign(:date_to, initial_date_to)
@@ -299,30 +304,65 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
     {:noreply, do_clear_pipelines_filters(socket)}
   end
 
+  # The option naming an earlier window ‹ › stepped to: the range is kept.
+  def handle_event("change_executions_time_range", %{"time_range" => ""}, socket),
+    do: {:noreply, socket}
+
   def handle_event("change_executions_time_range", %{"time_range" => "custom"}, socket) do
     socket =
       socket
       |> assign(:pipelines_time_range, :custom)
+      |> assign(:time_anchor, nil)
       |> assign(:pipelines_custom_range, true)
 
-    notify_parent({:url_params_changed, %{"time_range" => "custom"}})
+    notify_parent({:url_params_changed, %{"time_range" => "custom", "time_at" => ""}})
 
     {:noreply, socket}
   end
 
   def handle_event("change_executions_time_range", %{"time_range" => time_range_str}, socket) do
-    time_range = String.to_integer(time_range_str)
+    time_range = DatetimeHelpers.parse_time_range(time_range_str, 60)
 
-    notify_parent({:url_params_changed, %{"time_range" => time_range_str, @page_param => ""}})
+    notify_parent(
+      {:url_params_changed, %{"time_range" => time_range_str, "time_at" => "", @page_param => ""}}
+    )
 
     socket =
       socket
       |> assign(:pipelines_time_range, time_range)
+      |> assign(:time_anchor, nil)
       |> assign(:pipelines_custom_range, false)
       |> assign(:pipelines_page, 1)
       |> load_pipeline_executions()
 
     {:noreply, socket}
+  end
+
+  # The time range's ‹ ›: the window before or after — see `Periods`. A
+  # period or rolling range keeps its range and moves its anchor; a custom one
+  # moves its dates.
+  def handle_event("step_range", %{"dir" => dir}, socket) do
+    %{pipelines_time_range: range, time_anchor: anchor, date_from: from, date_to: to} =
+      socket.assigns
+
+    case Periods.step_target(range, anchor, from, to, socket.assigns.timezone, dir) do
+      {:anchor, anchor} ->
+        notify_parent(
+          {:url_params_changed, %{"time_at" => Periods.to_param(anchor) || "", @page_param => ""}}
+        )
+
+        {:noreply,
+         socket
+         |> assign(:time_anchor, anchor)
+         |> assign(:pipelines_page, 1)
+         |> load_pipeline_executions()}
+
+      {:dates, date_from, date_to} ->
+        handle_date_range_change(socket, date_from, date_to)
+
+      nil ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("change_executions_date_range", %{"pipelines_date_from" => date_from}, socket) do
@@ -988,7 +1028,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       socket.assigns.date_to,
       socket.assigns.timezone,
       socket.assigns[:paused_at],
-      5
+      5,
+      socket.assigns.time_anchor
     )
   end
 

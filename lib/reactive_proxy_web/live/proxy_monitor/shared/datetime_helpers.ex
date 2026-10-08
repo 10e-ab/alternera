@@ -13,18 +13,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
 
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Periods
 
-  # Parse time_range from URL params, with default fallback
+  # Parse time_range from URL params, with default fallback. Today, This week
+  # and This month are atoms — see `ReactiveProxyWeb.Periods`.
   def parse_time_range("custom", _default), do: :custom
+  def parse_time_range("today", _default), do: :today
+  def parse_time_range("week", _default), do: :week
+  def parse_time_range("month", _default), do: :month
   def parse_time_range(nil, default), do: default
   def parse_time_range("", default), do: default
 
   def parse_time_range(value, default) when is_binary(value) do
     case Integer.parse(value) do
-      {num, ""} when num > 0 -> num
+      {num, ""} when num > 0 -> min(num, Periods.max_minutes())
       _ -> default
     end
   end
+
+  @doc """
+  A custom range's date as the parent sent it with the range, or the one the
+  tab already has when it sent none. `""` is none too: the parent's own dates
+  are empty until a custom range has been chosen on it.
+  """
+  def sent_or_kept(sent, _kept) when sent not in [nil, ""], do: sent
+  def sent_or_kept(_sent, kept), do: kept
 
   # Calculate date range based on time_range value and custom dates
   # Returns {from_date, to_date} tuple
@@ -40,6 +53,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
     now = UUIDv7.now()
     from_date = DateTime.add(now, -time_range_minutes, :minute)
     {from_date, now}
+  end
+
+  def calculate_date_range(period, _date_from, _date_to, timezone)
+      when period in [:today, :week, :month] do
+    Periods.bounds(period, nil, timezone, UUIDv7.now())
   end
 
   def calculate_date_range(_, _, _, _), do: {nil, nil}
@@ -77,17 +95,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
   @doc """
   The absolute `{from, to}` window a time-range control selects.
 
-  `time_range` is either a positive number of minutes or `:custom`, in which
-  case `date_from`/`date_to` are the raw `datetime-local` strings and are read
-  in `timezone`. A custom range that does not parse, or is missing an end,
-  falls back to `default_minutes` rather than to an unbounded scan.
+  `time_range` is a positive number of minutes, `:today`/`:week`/`:month`,
+  or `:custom`, in which case `date_from`/`date_to` are the raw
+  `datetime-local` strings and are read in `timezone`. A custom range that
+  does not parse, or is missing an end, falls back to `default_minutes`
+  rather than to an unbounded scan.
+
+  `anchor` is an earlier window the range's ‹ › stepped back to (see
+  `ReactiveProxyWeb.Periods`): that window whole, rather than one ending now.
 
   Both ends are pinned to `paused_at` while frozen, so the window stops
   sliding and rows recorded after the pause stay out of a reloaded view.
   """
-  def window(time_range, date_from, date_to, timezone, paused_at \\ nil, default_minutes \\ 60)
+  def window(
+        time_range,
+        date_from,
+        date_to,
+        timezone,
+        paused_at \\ nil,
+        default_minutes \\ 60,
+        anchor \\ nil
+      )
 
-  def window(:custom, date_from, date_to, timezone, paused_at, default_minutes) do
+  def window(:custom, date_from, date_to, timezone, paused_at, default_minutes, _anchor) do
     zone = timezone || "UTC"
 
     case {parse_datetime(date_from, zone), parse_datetime(date_to, zone)} do
@@ -99,12 +129,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
     end
   end
 
-  def window(minutes, _date_from, _date_to, _timezone, paused_at, _default_minutes)
+  def window(range, _date_from, _date_to, timezone, paused_at, _default_minutes, anchor)
+      when anchor != nil do
+    range
+    |> Periods.bounds(anchor, timezone, FrozenWindow.now(paused_at))
+    |> FrozenWindow.cap_range(paused_at)
+  end
+
+  def window(period, _date_from, _date_to, timezone, paused_at, _default_minutes, nil)
+      when period in [:today, :week, :month] do
+    Periods.bounds(period, nil, timezone, FrozenWindow.now(paused_at))
+  end
+
+  def window(minutes, _date_from, _date_to, _timezone, paused_at, _default_minutes, nil)
       when is_integer(minutes) and minutes > 0 do
     FrozenWindow.relative_range(minutes, paused_at)
   end
 
-  def window(_time_range, _date_from, _date_to, _timezone, paused_at, default_minutes) do
+  def window(_time_range, _date_from, _date_to, _timezone, paused_at, default_minutes, _anchor) do
     FrozenWindow.relative_range(default_minutes, paused_at)
   end
 
@@ -148,4 +190,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers do
   def get_time_range_minutes(time_range, _date_from, _date_to, _timezone, _default)
       when is_integer(time_range),
       do: time_range
+
+  # A period so far: from its start to now.
+  def get_time_range_minutes(period, _date_from, _date_to, timezone, _default)
+      when period in [:today, :week, :month] do
+    {from, to} = calculate_date_range(period, nil, nil, timezone || "UTC")
+    max(DateTime.diff(to, from, :minute), 1)
+  end
 end

@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Search.TimelineTest do
       assert Timeline.bucket_duration_seconds(:one_second) == 1
       assert Timeline.bucket_duration_seconds(:seconds) == 10
       assert Timeline.bucket_duration_seconds(:minutes) == 60
-      assert Timeline.bucket_duration_seconds(:quarter_hours) == 900
+      assert Timeline.bucket_duration_seconds(:ten_minutes) == 600
       assert Timeline.bucket_duration_seconds(:hours) == 3600
       assert Timeline.bucket_duration_seconds(:four_hours) == 14_400
       assert Timeline.bucket_duration_seconds(:days) == 86_400
@@ -17,21 +17,25 @@ defmodule ReactiveProxy.Search.TimelineTest do
   end
 
   describe "calculate_resolution/2" do
-    test "returns :one_second for time range < 1 minute" do
+    test "returns :one_second for time range up to 1 minute, Last 1 minute included" do
       now = DateTime.utc_now()
-      from = DateTime.add(now, -30, :second)
 
-      assert Timeline.calculate_resolution(from, now) == :one_second
+      for seconds <- [30, 60] do
+        from = DateTime.add(now, -seconds, :second)
+        assert Timeline.calculate_resolution(from, now) == :one_second
+      end
     end
 
-    test "returns :seconds for time range 1-5 minutes" do
+    test "returns :seconds for time range over 1 and up to 10 minutes, Last 10 minutes included" do
       now = DateTime.utc_now()
-      from = DateTime.add(now, -3, :minute)
 
-      assert Timeline.calculate_resolution(from, now) == :seconds
+      for minutes <- [3, 10] do
+        from = DateTime.add(now, -minutes, :minute)
+        assert Timeline.calculate_resolution(from, now) == :seconds
+      end
     end
 
-    test "returns :minutes for time range 5 min - 2 hours" do
+    test "returns :minutes for time range 10 min - 2 hours" do
       now = DateTime.utc_now()
       from = DateTime.add(now, -30, :minute)
 
@@ -45,11 +49,11 @@ defmodule ReactiveProxy.Search.TimelineTest do
       assert Timeline.calculate_resolution(from, now) == :minutes
     end
 
-    test "returns :quarter_hours for time range 2 - 12 hours" do
+    test "returns :ten_minutes for time range 2 - 12 hours" do
       now = DateTime.utc_now()
       from = DateTime.add(now, -6, :hour)
 
-      assert Timeline.calculate_resolution(from, now) == :quarter_hours
+      assert Timeline.calculate_resolution(from, now) == :ten_minutes
     end
 
     test "returns :hours for time range 12 - 48 hours" do

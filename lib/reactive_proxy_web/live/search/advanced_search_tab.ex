@@ -7,7 +7,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   require Logger
 
   alias ReactiveProxy.Search.{QueryHelper, SavedSearch}
-  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.Search.TimeRangeFilters
 
   import ReactiveProxyWeb.Components.AdvancedSearch
   import ReactiveProxyWeb.Components.SearchTiming
@@ -268,7 +268,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     # Merge into existing filters so partial forms (e.g. collapsed date form) don't lose other
     # filter values like time_range.
-    merged = Map.merge(socket.assigns.filters, filters)
+    merged = TimeRangeFilters.merge(socket.assigns.filters, filters)
     send(self(), {:update_advanced_filters, merged})
 
     {:noreply,
@@ -278,38 +278,13 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
   @impl true
   def handle_event("time_range_changed", %{"filters" => filters}, socket) do
-    # Merge new time range into existing filters (don't lose other filter values)
-    updated_filters = Map.merge(socket.assigns.filters, filters)
-
-    updated_filters =
-      if updated_filters["time_range"] != "custom" do
-        updated_filters
-        |> Map.put("date_from", "")
-        |> Map.put("date_to", "")
-      else
-        now = DateTime.utc_now()
-        timezone = socket.assigns.timezone
-
-        date_from =
-          if updated_filters["date_from"] in ["", nil],
-            do: FilterHelpers.format_datetime_local(DateTime.add(now, -10, :hour), timezone),
-            else: updated_filters["date_from"]
-
-        date_to =
-          if updated_filters["date_to"] in ["", nil],
-            do: FilterHelpers.format_datetime_local(now, timezone),
-            else: updated_filters["date_to"]
-
-        updated_filters
-        |> Map.put("date_from", date_from)
-        |> Map.put("date_to", date_to)
-      end
+    {updated_filters, search?} =
+      TimeRangeFilters.range_changed(socket.assigns.filters, filters, socket.assigns.timezone)
 
     send(self(), {:update_advanced_filters, updated_filters})
+    if search?, do: send(self(), :advanced_search)
 
-    {:noreply,
-     socket
-     |> assign(:filters, updated_filters)}
+    {:noreply, assign(socket, :filters, updated_filters)}
   end
 
   @impl true
