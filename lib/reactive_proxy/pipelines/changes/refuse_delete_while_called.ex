@@ -2,8 +2,8 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
   @moduledoc """
   Refuses to delete a pipeline that another pipeline of the tenant calls,
   naming the callers: the calls would otherwise fail with `not_found` on
-  every exchange. A caller is a pipeline with a `call` step naming it (in
-  any section, at any depth), or a Script step whose source calls
+  every exchange. A caller is a pipeline with a `call` step naming it by
+  id or name (in any section, at any depth), or a Script step whose source calls
   `pipeline.call` with a literal string that is its id or its name, the
   two `CallTargets.fetch/2` resolves. A name a script builds at run time
   cannot be seen here. Disabling the pipeline is allowed; deleting it after
@@ -74,7 +74,7 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
       {:ok, pipelines} ->
         {:ok,
          pipelines
-         |> Enum.filter(&calls?(&1, to_string(id), targets))
+         |> Enum.filter(&calls?(&1, targets))
          |> Enum.map(& &1.name)
          |> Enum.sort()}
 
@@ -88,26 +88,28 @@ defmodule ReactiveProxy.Pipelines.Changes.RefuseDeleteWhileCalled do
     end
   end
 
-  defp calls?(pipeline, id, targets) do
+  defp calls?(pipeline, targets) do
     Sections.keys()
     |> Enum.flat_map(&Sections.get(pipeline, &1))
     |> Node.steps_in()
-    |> Enum.any?(&calls_step?(&1, id, targets))
+    |> Enum.any?(&calls_step?(&1, targets))
   end
 
-  # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
-  defp calls_step?(%{"plugin" => "call"} = step, id, _targets) do
+  # Trimmed, as `Plugins.Call.init/1` trims it before the step runs, and
+  # matched by id or name: `CallTargets.fetch/2` resolves either (a save
+  # checks for an id, an import does not).
+  defp calls_step?(%{"plugin" => "call"} = step, targets) do
     case get_in(step, ["settings", "pipeline_id"]) do
-      stored when is_binary(stored) -> String.trim(stored) == id
+      stored when is_binary(stored) -> String.trim(stored) in targets
       _other -> false
     end
   end
 
-  defp calls_step?(%{"plugin" => "script", "settings" => %{"source" => source}}, _id, targets)
+  defp calls_step?(%{"plugin" => "script", "settings" => %{"source" => source}}, targets)
        when is_binary(source),
        do: Enum.any?(lua_call_targets(source), &(&1 in targets))
 
-  defp calls_step?(_step, _id, _targets), do: false
+  defp calls_step?(_step, _targets), do: false
 
   defp lua_call_targets(source) do
     List.flatten(

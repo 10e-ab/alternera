@@ -78,6 +78,21 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     assert Exception.message(error) =~ "tax is called by padded"
   end
 
+  test "a call step naming its callee by name is a caller too", %{tenant_id: t} do
+    {:ok, tax} = create_named(t, "tax")
+    {:ok, by_name} = create_named(t, "by name")
+
+    # A save only takes an id; an import can store a name, which the call
+    # resolves (`CallTargets.fetch/2`).
+    ReactiveProxy.Repo.query!("UPDATE pipelines SET on_receive = $1 WHERE id = $2", [
+      [call("tax")],
+      Ecto.UUID.dump!(by_name.id)
+    ])
+
+    assert {:error, error} = destroy(tax)
+    assert Exception.message(error) =~ "tax is called by by name"
+  end
+
   test "a called pipeline can be disabled", %{tenant_id: t} do
     {:ok, tax} = create_named(t, "tax")
     {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
