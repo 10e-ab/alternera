@@ -3,8 +3,6 @@ defmodule ReactiveProxyWeb.PeriodsTest do
 
   import ExUnit.CaptureLog
 
-  require Logger
-
   alias ReactiveProxy.LocalTime
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers

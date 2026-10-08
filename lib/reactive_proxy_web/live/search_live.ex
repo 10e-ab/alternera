@@ -33,12 +33,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
   alias ReactiveProxyWeb.Periods
-  alias ReactiveProxyWeb.Search.TimeRangeFilters
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.Search.ResultCache
   alias ReactiveProxyWeb.Search.Targets
+  alias ReactiveProxyWeb.Search.TimeRangeFilters
   alias ReactiveProxyWeb.TestWriteAccess
   alias ReactiveProxyWeb.XmlFormatter
   import ReactiveProxyWeb.NotificationHelpers

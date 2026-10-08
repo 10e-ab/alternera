@@ -55,9 +55,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelinesLive.ExecutionsTab
   alias ReactiveProxyWeb.PipelineWriteAccess
-  alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree

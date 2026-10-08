@@ -19,8 +19,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
-  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.Periods
+  alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
 
