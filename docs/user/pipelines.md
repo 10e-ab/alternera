@@ -1476,8 +1476,13 @@ Where the columns sit side by side (**Details**, the fields above;
 in a column's header collapses it to a narrow strip with its name, giving
 the others its room; clicking the strip opens it again. The last open
 column cannot be collapsed. A collapsed column's fields are still saved,
-and your browser remembers which columns you collapsed. On a narrow
-screen, where the columns stack, all of them show. The editor's heading,
+and your browser remembers which columns you collapsed. Where columns
+stack (**Details** above **Pipeline** on a narrow screen and beside an
+open **Preview** on a medium one, **Preview** under the form below a
+wide screen), the control is named, **Hide Details**, **Hide
+Pipeline** or **Hide Preview**, and collapses its column to a bar
+across the page with its name; clicking the bar opens it again.
+**Hide Preview** is named beside the form on a medium screen too. The editor's heading,
 each column's header row (with **Preview against:**) and each section's
 header (with its **Add step...** picker) stay in view while the content
 under them scrolls.
