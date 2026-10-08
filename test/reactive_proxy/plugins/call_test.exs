@@ -176,6 +176,50 @@ defmodule ReactiveProxy.Plugins.CallTest do
     assert Runner.max_call_depth() == 8
   end
 
+  test "mutual recursion ends in depth_exceeded", %{tenant: t} do
+    cache(t, [
+      stored(t, "ping", %{on_receive: [call("pong")]}),
+      stored(t, "pong", %{on_receive: [call("ping")]})
+    ])
+
+    capture_log(fn ->
+      result = Runner.run_request(caller(t, %{on_receive: [call("ping")]}), @request)
+      assert result.status == :error
+      assert result.error.type == "depth_exceeded"
+    end)
+  end
+
+  test "a catch that calls back into the cycle is bounded by the depth too", %{tenant: t} do
+    # Each level's body and its catch both call the next level: a catch does
+    # not catch its own failure, so every path ends at max_call_depth.
+    retry = %{
+      "type" => "try",
+      "steps" => [call("retry")],
+      "catches" => [%{"steps" => [call("retry")], "then" => "continue"}]
+    }
+
+    cache(t, [stored(t, "retry", %{on_receive: [retry]})])
+
+    capture_log(fn ->
+      result = Runner.run_request(caller(t, %{on_receive: [call("retry")]}), @request)
+      assert result.status == :error
+      assert result.error.type == "depth_exceeded"
+    end)
+  end
+
+  test "an On error that calls its own pipeline ends", %{tenant: t} do
+    cache(t, [stored(t, "caller", %{on_receive: [fail("broken")]})])
+    p = caller(t, %{on_receive: [fail("broken")], on_error: [call("caller")]})
+
+    capture_log(fn ->
+      result = Runner.run_request(p, @request)
+      assert result.status == :error
+
+      {request, _applied} = Runner.finish_cascade(@request, [Runner.applied(p, result)])
+      assert %{pipeline_result: %{status: :error}} = request
+    end)
+  end
+
   test "the callee's deadline does not apply: the caller's budget does", %{tenant: t} do
     cache(t, [stored(t, "tax", %{deadline_ms: 1, on_receive: [set("X-Tax", "1")]})])
     p = caller(t, %{on_receive: [call("tax")]})
