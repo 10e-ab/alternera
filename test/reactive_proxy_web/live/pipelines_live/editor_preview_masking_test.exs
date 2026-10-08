@@ -91,7 +91,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
             %{
               "plugin" => "transform",
               "settings" => %{
-                "direction" => "request",
                 "actions" => [
                   %{"action" => "json_set", "field" => "password", "value" => "pw-step"}
                 ]

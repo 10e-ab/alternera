@@ -318,7 +318,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
     end
 
     test "maps the response body before it is returned", %{tenant: tenant} do
-      create_pipeline(tenant, on_send: [map_step(ItemMappingFixture.map_settings())])
+      settings = Map.delete(ItemMappingFixture.map_settings(), "direction")
+      create_pipeline(tenant, on_send: [map_step(settings)])
 
       {head, body} = get(tenant, ok_response(ItemMappingFixture.input(25)))
 

@@ -898,7 +898,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-preview-request-headers [data-header='x-branch']",
+               "#pipeline-preview-request-headers [data-header='X-Branch']",
                "post"
              )
 
@@ -941,7 +941,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-preview-request-headers [data-header='x-caught']",
+               "#pipeline-preview-request-headers [data-header='X-Caught']",
                "yes"
              )
 

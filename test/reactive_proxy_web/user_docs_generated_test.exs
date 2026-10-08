@@ -25,6 +25,13 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
   defp rows(html), do: Regex.scan(~r/<tr>.*?<\/tr>/s, html) |> List.flatten()
 
+  # The HTML from the heading with `id` to the next h2 or h3: one plugin's
+  # settings, so a key two plugins share (`status`) is looked up in its own.
+  defp section_html(html, id) do
+    [_before, rest] = String.split(html, ~s(id="#{id}"), parts: 2)
+    rest |> String.split(~r/<h[23][\s>]/, parts: 2) |> hd()
+  end
+
   # `x` renders as <code class="inline">x</code>
   defp code(text), do: ~s(<code class="inline">#{text}</code>)
   defp cell(text), do: ~r/>\s*#{Regex.escape(text)}\s*</
@@ -213,13 +220,14 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
         heading = "#{meta.name} settings"
 
         # Under the plugin's h2, so a gated plugin's settings are gated too.
-        assert {3, _id, ^heading, gated?} =
+        assert {3, heading_id, ^heading, gated?} =
                  Enum.find(page.toc, fn {_level, _id, text, _pro} -> text == heading end)
 
         assert gated? == (meta.feature != nil)
+        settings_html = section_html(page.html, heading_id)
 
         for field <- fields do
-          row = Enum.find(rows(page.html), &(&1 =~ code(field.key)))
+          row = Enum.find(rows(settings_html), &(&1 =~ code(field.key)))
           assert row, "no row for #{meta.id} #{field.key}"
           assert row =~ cell(if field.required, do: "yes", else: "no")
 

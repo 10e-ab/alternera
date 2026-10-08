@@ -309,7 +309,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2MapScriptBodyTest do
   end
 
   test "Map on the response: the item mapping", ctx do
-    create_pipeline(ctx.tenant, [map_step("response", ItemMappingFixture.map_settings())])
+    settings = Map.delete(ItemMappingFixture.map_settings(), "direction")
+    create_pipeline(ctx.tenant, [map_step("response", settings)])
 
     body = post(ctx, "{}", {:fixture, 40})
     assert Jason.decode!(body, objects: :ordered_objects) == ItemMappingFixture.expected(40)

@@ -194,6 +194,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     pipeline = create_pipeline(tenant, %{on_receive: [Map.put(@header, "id", "a")]})
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
+    # The test build mutes Logger; the level is raised for the editor alone.
+    Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
+
     log = capture_log(fn -> drop(view, "pipeline-step-on_receive-0", "nowhere", 0) end)
 
     assert log =~ "ignored drop_node"

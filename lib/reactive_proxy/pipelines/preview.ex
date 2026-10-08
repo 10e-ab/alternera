@@ -435,7 +435,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {%{
            before: before,
            after: after_response,
-           outcomes: outcomes,
+           outcomes: in_phase(outcomes),
            stop: stop_of(result),
            changed: %{
              status: before.status != after_response.status,

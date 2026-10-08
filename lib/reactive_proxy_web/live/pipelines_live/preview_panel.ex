@@ -294,6 +294,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     <div id="pipeline-preview-result" class="mt-3 space-y-4">
       <.match match={@result.match} host_pattern={@result.host_pattern} />
 
+      <.stop
+        id="pipeline-preview-request-stop"
+        phase="request"
+        stop={Map.get(@result, :request_stop)}
+        outcomes={@result.request_outcomes}
+      />
+      <.stop
+        :if={@result.response}
+        id="pipeline-preview-response-stop"
+        phase="response"
+        stop={Map.get(@result.response, :stop)}
+        outcomes={@result.response.outcomes}
+      />
+
       <.section id="pipeline-preview-request-section" title="Request" remember="request">
         <:summary>
           <.change_note
@@ -425,6 +439,88 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </div>
     """
   end
+
+  # How a phase's steps ended when they did not go on: the step that
+  # answered (Respond), with the answer's status, content type and size,
+  # or the error no try caught. The answer's headers and body are not
+  # shown: they are built from the exchange's values and are not masked.
+  attr :id, :string, required: true
+  attr :phase, :string, required: true
+  attr :stop, :any, default: nil
+  attr :outcomes, :list, default: []
+
+  defp stop(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :responder,
+        Enum.find_value(Enum.reverse(assigns.outcomes || []), fn outcome ->
+          if Map.get(outcome, :outcome) == :responded, do: Map.get(outcome, :id)
+        end)
+      )
+
+    ~H"""
+    <div
+      :if={@stop && @stop.status == :respond}
+      id={@id}
+      data-stop="respond"
+      class="p-2 rounded-md border border-teal-300 bg-teal-50 text-xs text-teal-900 dark:border-teal-700 dark:bg-teal-900/30 dark:text-teal-100"
+    >
+      <p class="font-medium">
+        Answered on the {@phase}{if @responder, do: " by step #{@responder}", else: ""}: {answer_status(
+          @stop.answer
+        )}
+      </p>
+      <p class="mt-0.5 text-teal-800 dark:text-teal-200">
+        {answer_details(@stop.answer)}{if @phase == "request",
+          do: " The upstream would not be contacted.",
+          else: " The answer replaces the upstream's response."}
+      </p>
+    </div>
+    <div
+      :if={@stop && @stop.status == :error}
+      id={@id}
+      data-stop="error"
+      role="alert"
+      class="p-2 rounded-md border border-red-300 bg-red-50 text-xs text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200"
+    >
+      <p class="font-medium">
+        Failed on the {@phase}: {error_line(@stop.error)}
+      </p>
+      <p class="mt-0.5">
+        No try caught it, and On error did not answer: the exchange would fail.
+      </p>
+    </div>
+    """
+  end
+
+  defp answer_status(%{status: status}), do: "status #{status}"
+  defp answer_status(_answer), do: "an answer"
+
+  defp answer_details(%{} = answer) do
+    type = Map.get(answer, :content_type)
+    size = byte_size(Map.get(answer, :body) || "")
+    headers = length(Map.get(answer, :headers) || [])
+
+    [
+      if(type, do: type),
+      "#{size} #{if size == 1, do: "byte", else: "bytes"}",
+      if(headers > 0, do: "#{headers} #{if headers == 1, do: "header", else: "headers"}")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+    |> Kernel.<>(".")
+  end
+
+  defp answer_details(_answer), do: ""
+
+  defp error_line(%{} = error) do
+    type = Map.get(error, :type) || "failed"
+    step = Map.get(error, :step_id)
+    "#{type}: #{Map.get(error, :message)}" <> if(step, do: " (step #{step})", else: "")
+  end
+
+  defp error_line(_error), do: "an error"
 
   attr :match, :map, required: true
   attr :host_pattern, :string, default: nil
