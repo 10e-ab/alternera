@@ -3,6 +3,8 @@ defmodule ReactiveProxy.HostPattern.ReportUnusableTest do
   A stored entry that cannot be used is checked on every request or dial;
   `HostPattern.report_unusable/3` logs it once per node instead of each time.
   """
+  # async: false — changes the global Logger level and writes node-wide :persistent_term
+  # report keys.
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
