@@ -582,4 +582,11 @@ queues are summed, as are **Pools**, **Runtime Memory** and **Ports /
 Processes**. **Memory / Window** takes the lowest node and **Stream
 Budget** the most constrained budget, since free RAM does not add up
 across machines. **CPU** takes the busiest node: two nodes at 60 % are
-not a cluster at 120 %.
+not a cluster at 120 %. On the tenant graphs, **Req/sec**, **Errors**
+and **WebSocket** add the nodes together. **Response Time** and **TLS
+Handshake** average across nodes weighted by how many requests or
+handshakes each node timed, and their P95 lines, and the Response Time
+max, are the worst node's for that minute, since a percentile cannot be
+added up. The hollow current-minute point is the instance serving the
+page alone, and is replaced by the all-node figure once the minute is
+saved.

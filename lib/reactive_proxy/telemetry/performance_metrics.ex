@@ -2176,6 +2176,44 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     })
   end
 
+  @doc """
+  Folds the rows several nodes wrote for one tenant-minute into one row of the
+  same shape, for a timeline bucket.
+
+  It is the range aggregate applied to a single minute, so a minute and a range
+  combine the same way: counters are summed, each average is weighted by its
+  own sample count (the stage overheads by `total_requests`), and each max is
+  the max. Each percentile is the WORST node's, not the weighted mean the range
+  aggregate reports: a percentile of the merged population cannot be rebuilt
+  from per-node percentiles, and a mean of them would hide the one node that
+  was slow — which, inside a single minute, is the story.
+
+  Rates are left out. A row's rate is its count over its own interval, the
+  nodes' intervals differ (a node that started mid-minute flushed a short
+  one), and the aggregate's summed `interval_seconds` is a range's length, not
+  a minute's. The caller sums per-row rates instead.
+  """
+  def merge_node_rows([_ | _] = rows) do
+    aggregate = aggregate_db_snapshots(rows)
+
+    worst =
+      for {_group, _avg, _samples, pcts, _max} <- @latency_groups,
+          pct <- pcts,
+          into: %{},
+          do: {pct, Map.fetch!(aggregate, :"#{pct}_worst")}
+
+    aggregate
+    |> Map.merge(worst)
+    |> Map.drop([
+      :requests_per_second,
+      :max_requests_per_second,
+      :interval_seconds,
+      :snapshot_count,
+      :from_time,
+      :to_time
+    ])
+  end
+
   defp aggregate_db_snapshots([]), do: empty_aggregated_metrics()
 
   defp aggregate_db_snapshots(snapshots) do

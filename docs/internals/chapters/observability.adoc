@@ -140,10 +140,27 @@ timeline plots the per-minute *average*, since a maximum would show
 whichever half-second sample caught a burst.
 
 The Metrics tab reads history from the snapshot tables and merges the
-current minute live. Under a multi-node installation the timeline merges
-same-minute rows across nodes, summing counts and queues, taking the
-minimum of free memory and stream budget (a total is true of no node), and
-the maximum of percentages. A page-wide node picker narrows both the
+current minute live. Under a multi-node installation every node writes its
+own row per minute, stamped with its own interval start, so the timeline
+groups rows by the minute that stamp falls in rather than by equal stamps.
+The node-scoped series sum counts and queues, take the minimum of free
+memory and stream budget (a total is true of no node), and the maximum of
+percentages. The tenant series fold a minute's rows with
+`PerformanceMetrics.merge_node_rows/1`, the range aggregate applied to one
+minute: counts are summed, averages weighted by their sample counts (stage
+overheads by `total_requests`), and each percentile and maximum is the
+worst node's, since a percentile of the merged population cannot be rebuilt
+from per-node ones. Rates are each row's count over its own interval,
+summed, and so is the peak requests per second. A flushed minute reaches an
+open tab as a broadcast of the flushing node's row alone, through the
+node-local stream buffer; the tab re-reads that minute and the one before
+it from the table and appends them merged, so the chart, which keeps one
+point per minute, replaces its point instead of keeping whichever node
+arrived last. Flushes run a minute apart, so another node's row for a
+minute has landed by this node's next flush. A node that never served the
+tenant broadcasts nothing for it, and the minutes its peers wrote appear
+on that tab only when it reloads. The provisional current-minute point is this
+node's live window alone. A page-wide node picker narrows both the
 timeline and the aggregated tiles; the live sections, which read
 node-local ETS and registries, cannot follow it and say so with a badge
 naming their node. The tab's Hosts table is a third kind of source:

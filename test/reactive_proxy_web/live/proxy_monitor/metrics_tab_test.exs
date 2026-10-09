@@ -845,6 +845,71 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
     end
+
+    test "a flushed minute appends the bucket merged across every node that wrote it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      minute =
+        DateTime.utc_now()
+        |> DateTime.add(-3 * 60, :second)
+        |> Map.merge(%{second: 0, microsecond: {0, 6}})
+
+      # Two nodes, each on its own flush clock, wrote the same minute.
+      local =
+        seed_tenant_snapshot(tenant.id, %{
+          node: "node-a@127.0.0.1",
+          snapshot_at: DateTime.add(minute, 10, :second),
+          latency_samples: 3,
+          latency_avg: 100_000.0,
+          latency_p95: 200_000.0,
+          latency_max: 300_000.0
+        })
+
+      seed_tenant_snapshot(tenant.id, %{
+        node: "node-b@127.0.0.1",
+        snapshot_at: DateTime.add(minute, 40, :second),
+        latency_samples: 1,
+        latency_avg: 500_000.0,
+        latency_p95: 900_000.0,
+        latency_max: 1_200_000.0
+      })
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # The broadcast carries the flushing node's row alone, and without its
+      # sample counts — appending it as-is would paint one node's numbers over
+      # the minute, or nothing at all.
+      Phoenix.LiveView.send_update(view.pid, MetricsTab,
+        id: "metrics-tab",
+        new_snapshot: %{
+          tenant_id: tenant.id,
+          snapshot_at: local.snapshot_at,
+          interval_seconds: 60,
+          total_requests: 3,
+          latency_avg: 100_000.0,
+          latency_p95: 200_000.0,
+          latency_max: 300_000.0
+        }
+      )
+
+      render_async(view)
+
+      t = DateTime.to_iso8601(minute)
+
+      # Pinned on the minute: the global PerformanceMetrics may flush a minute
+      # of its own while the test runs.
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "response_time",
+        bucket: %{t: ^t} = bucket
+      })
+
+      refute Map.get(bucket, :provisional)
+      assert bucket.avg == 200_000.0
+      assert bucket.p95 == 900_000.0
+      assert bucket.max == 1_200_000.0
+    end
   end
 
   describe "timeline window flags" do
@@ -1031,6 +1096,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   end
 
   describe "format_snapshots_as_buckets/2" do
+    # A bucket is stamped with the minute its row's interval started in, never
+    # with the row's own stamp: nodes flush on their own clocks.
+    defp minute_iso(%DateTime{microsecond: {_, precision}} = at),
+      do: DateTime.to_iso8601(%{at | second: 0, microsecond: {0, precision}})
+
     test "requests_per_sec derives the average rate and carries the peak", %{tenant: tenant} do
       snapshot =
         seed_tenant_snapshot(tenant.id, %{
@@ -1042,7 +1112,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert [bucket] = MetricsTab.format_snapshots_as_buckets("requests_per_sec", [snapshot])
       assert bucket.avg == 2.0
       assert bucket.peak == 9
-      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+      # The bucket is the minute the row's interval started in.
+      assert bucket.t == minute_iso(snapshot.snapshot_at)
     end
 
     test "response_time carries avg, p95 and max in microseconds", %{tenant: tenant} do
@@ -1165,7 +1236,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       refute Map.has_key?(bucket, :min)
       refute Map.has_key?(bucket, :avg)
       refute Map.has_key?(bucket, :max)
-      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+      assert bucket.t == minute_iso(snapshot.snapshot_at)
     end
 
     test "recording_depth peaks survive a buffer being idle" do
@@ -1236,7 +1307,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.outbound_http2_streams == 41
       assert bucket.db_main == 2
       assert bucket.db_traffic == 5
-      assert bucket.t == DateTime.to_iso8601(snapshot.snapshot_at)
+      assert bucket.t == minute_iso(snapshot.snapshot_at)
     end
 
     test "queue_pressure reports a quiet minute as a measured zero" do
@@ -1368,6 +1439,154 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.active == 40
       assert bucket.budget == 1_250
       assert bucket.initial == 10_000
+    end
+
+    # The tenant series have the same problem, and their rows are not stamped
+    # on a shared minute: `snapshot_at` is each node's own interval start, so
+    # two nodes' rows for one minute differ by the seconds between their flush
+    # timers. Merging is by the minute the row falls in, not by equal stamps.
+    defp tenant_node_row(node, second, attrs) do
+      Map.merge(
+        %{
+          snapshot_at: %{~U[2026-08-30 12:34:00.000000Z] | second: second},
+          node: node,
+          interval_seconds: 60
+        },
+        attrs
+      )
+    end
+
+    test "requests_per_sec sums the nodes' rates and peaks for one minute" do
+      a =
+        tenant_node_row("node-a@127.0.0.1", 10, %{total_requests: 120, max_requests_per_second: 9})
+
+      b =
+        tenant_node_row("node-b@127.0.0.1", 40, %{total_requests: 60, max_requests_per_second: 4})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("requests_per_sec", [a, b])
+      # 2/s + 1/s. Each rate is its own row's count over its own interval.
+      assert bucket.avg == 3.0
+      # Summed, not the max: a peak below the minute's average is no peak.
+      assert bucket.peak == 13
+      assert bucket.t == "2026-08-30T12:34:00.000000Z"
+    end
+
+    test "response_time weights the average by samples and plots the worst node's p95" do
+      a =
+        tenant_node_row("node-a@127.0.0.1", 10, %{
+          latency_samples: 3,
+          latency_avg: 100_000.0,
+          latency_p95: 200_000.0,
+          latency_max: 300_000.0
+        })
+
+      b =
+        tenant_node_row("node-b@127.0.0.1", 40, %{
+          latency_samples: 1,
+          latency_avg: 500_000.0,
+          latency_p95: 900_000.0,
+          latency_max: 1_200_000.0
+        })
+
+      # A node that served nothing writes zeros, not NULLs; with no samples
+      # it must weigh nothing and must not pull the p95 or the max.
+      idle =
+        tenant_node_row("node-c@127.0.0.1", 50, %{
+          latency_samples: 0,
+          latency_avg: 0.0,
+          latency_p95: 0.0,
+          latency_max: 0.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("response_time", [a, b, idle])
+      # (3 × 100ms + 1 × 500ms) / 4, not the plain mean of 300ms.
+      assert bucket.avg == 200_000.0
+      assert bucket.p95 == 900_000.0
+      assert bucket.max == 1_200_000.0
+    end
+
+    test "response_time stays nil when no node timed the minute" do
+      a = tenant_node_row("node-a@127.0.0.1", 10, %{latency_samples: 0, latency_avg: 0.0})
+      b = tenant_node_row("node-b@127.0.0.1", 40, %{latency_samples: 0, latency_avg: 0.0})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("response_time", [a, b])
+      assert bucket.avg == nil
+      assert bucket.p95 == nil
+      assert bucket.max == nil
+    end
+
+    test "errors_refusals sums both counts across the nodes in a minute" do
+      a = tenant_node_row("node-a@127.0.0.1", 10, %{responses_5xx: 7, front_door_refusals: 4})
+      b = tenant_node_row("node-b@127.0.0.1", 40, %{responses_5xx: 2, front_door_refusals: 1})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("errors_refusals", [a, b])
+      assert bucket.errors_5xx == 9
+      assert bucket.refusals == 5
+    end
+
+    test "websocket_throughput sums the nodes' rates for one minute" do
+      a =
+        tenant_node_row("node-a@127.0.0.1", 10, %{
+          ws_messages_c2u: 60,
+          ws_messages_u2c: 120,
+          ws_bytes_c2u: 6_000,
+          ws_bytes_u2c: 6_000
+        })
+
+      # A node that booted mid-minute flushed a shorter interval: its rate is
+      # its count over ITS seconds, not over the other node's.
+      b =
+        tenant_node_row("node-b@127.0.0.1", 40, %{
+          interval_seconds: 30,
+          ws_messages_c2u: 30,
+          ws_messages_u2c: 0,
+          ws_bytes_c2u: 3_000,
+          ws_bytes_u2c: 0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("websocket_throughput", [a, b])
+      assert bucket.messages_per_sec == 4.0
+      assert bucket.bytes_per_sec == 300.0
+    end
+
+    test "ssl_handshake weights each leg by its own samples and plots the worst p95" do
+      a =
+        tenant_node_row("node-a@127.0.0.1", 10, %{
+          ssl_handshake_samples: 1,
+          ssl_handshake_avg: 10_000.0,
+          ssl_handshake_p95: 10_000.0,
+          upstream_handshake_samples: 0,
+          upstream_handshake_avg: 0.0,
+          upstream_handshake_p95: 0.0
+        })
+
+      b =
+        tenant_node_row("node-b@127.0.0.1", 40, %{
+          ssl_handshake_samples: 3,
+          ssl_handshake_avg: 30_000.0,
+          ssl_handshake_p95: 50_000.0,
+          upstream_handshake_samples: 2,
+          upstream_handshake_avg: 8_000.0,
+          upstream_handshake_p95: 9_000.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("ssl_handshake", [a, b])
+      assert bucket.avg == 25_000.0
+      assert bucket.p95 == 50_000.0
+      # Node A dialled nothing: its 0μs is not a handshake and weighs nothing.
+      assert bucket.upstream_avg == 8_000.0
+      assert bucket.upstream_p95 == 9_000.0
+    end
+
+    test "rows from different minutes stay separate buckets, oldest first" do
+      later = tenant_node_row("node-a@127.0.0.1", 5, %{responses_5xx: 1})
+      earlier = %{later | snapshot_at: ~U[2026-08-30 12:33:59.000000Z], responses_5xx: 2}
+
+      assert [first, second] =
+               MetricsTab.format_snapshots_as_buckets("errors_refusals", [later, earlier])
+
+      assert {first.t, first.errors_5xx} == {"2026-08-30T12:33:00.000000Z", 2}
+      assert {second.t, second.errors_5xx} == {"2026-08-30T12:34:00.000000Z", 1}
     end
 
     # The node-scoped series have the same multi-node problem as the tenant

@@ -1491,8 +1491,10 @@ const TimelineChart = {
 
   // Merge new raw points into an existing raw series and sort ascending by timestamp.
   // Batches arrive newest→oldest, so the sort is the critical step here.
-  // The Map de-duplication by x is a safety net — each bucket has a unique bucket_start
-  // by construction, so in practice no point is ever overwritten.
+  // A point at an x already present REPLACES it. The metrics tab relies on that:
+  // a flushed minute is sent merged across nodes, and sent again on the next
+  // flush to pick up a node that flushed it later; the provisional current
+  // minute is re-pushed every few seconds.
   mergePoints(existing, newPoints) {
     // x is validated to skip malformed timestamps; y is intentionally allowed to be null
     // (ApexCharts renders null y as a gap, which is correct for sparse response-time buckets)
