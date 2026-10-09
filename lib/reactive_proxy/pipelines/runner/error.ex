@@ -82,6 +82,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
+      type: "validation",
+      source: "step",
+      description:
+        "A Validate step's body did not match its JSON Schema, or the proxy did not hold the body to check."
+    },
+    %{
       type: "connection",
       source: "upstream",
       description:

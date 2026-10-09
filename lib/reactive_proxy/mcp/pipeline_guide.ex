@@ -95,6 +95,14 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     settings: {"pipeline_id": "<id>"}. Runs the called pipeline's section
     for the current phase on the exchange; its failures are this step's.
     A pipeline another calls cannot be deleted.
+    """,
+    "validate" => """
+    settings: {"schema": {...}}. Checks the section's body against a JSON
+    Schema (draft 4, 6 or 7) and fails with type validation (error.status
+    400 on a request, 502 on a response, for On error to answer with) when
+    it does not match or is not JSON; the message names where it failed,
+    never a value. A body the proxy could not hold (body transformations
+    off, over the body inspection cap, an undecodable coding) fails it too.
     """
   }
 

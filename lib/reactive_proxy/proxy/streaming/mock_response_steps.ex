@@ -103,8 +103,35 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
       pipelines ->
         case skip_reason(headers, body, opts) do
-          nil -> run_rewrite(pipeline_meta, pipelines, headers, body, opts)
-          reason -> {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+          nil ->
+            run_rewrite(pipeline_meta, pipelines, headers, body, opts)
+
+          "response has no body" = reason ->
+            {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+
+          # A step that requires the body (Validate) fails instead of being
+          # skipped; the caller answers from the exchange's stop.
+          reason ->
+            content_type = header_value(headers, "content-type")
+
+            case BodyRewrite.unheld(
+                   pipelines,
+                   :response,
+                   reason,
+                   content_type,
+                   exchange_of(pipeline_meta)
+                 ) do
+              {:skip, reason} ->
+                {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+
+              {:unchanged, outcomes, exchange} ->
+                meta =
+                  pipeline_meta
+                  |> record_outcome({:unchanged, outcomes})
+                  |> put_exchange(exchange)
+
+                {meta, headers, body}
+            end
         end
     end
   end

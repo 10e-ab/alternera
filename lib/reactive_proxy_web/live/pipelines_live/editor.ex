@@ -681,6 +681,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp initial_settings("respond", _section), do: %{"status" => 200}
+  defp initial_settings("validate", _section), do: %{"schema" => %{"type" => "object"}}
   defp initial_settings(_id, _section), do: %{}
 
   # Whether a timeout interrupts a step of this plugin (`stoppable?/1`):

@@ -1334,8 +1334,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
           rewrite_request_body(state, parsed, pipelines)
         else
-          outcome = {:skipped, "body transformations are off for this tenant"}
-          {:ok, state, record_request_body_outcome(parsed, outcome)}
+          reason = "body transformations are off for this tenant"
+          {:ok, state, unheld_request_body(parsed, pipelines, reason)}
         end
     end
   end
@@ -1389,10 +1389,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:skip, state, reason} ->
-        {:ok, state, skip_request_body_rewrite(parsed, reason)}
+        {:ok, state, unheld_request_body(parsed, pipelines, reason)}
 
       :failed ->
         :failed
+    end
+  end
+
+  # A request body the forwarder did not hold for the steps (`reason`). A
+  # step that requires it (Validate) fails instead of being skipped
+  # (`BodyRewrite.unheld/5`); the caller then answers from the exchange's
+  # stop, and the connection closes after the answer, since the body may
+  # still be on the socket, unread.
+  defp unheld_request_body(parsed, pipelines, reason) do
+    content_type = header_value(parsed.headers, "content-type")
+
+    case BodyRewrite.unheld(pipelines, :request, reason, content_type, exchange_of(parsed)) do
+      {:skip, reason} ->
+        skip_request_body_rewrite(parsed, reason)
+
+      {:unchanged, outcomes, exchange} ->
+        %{parsed | keep_alive?: false}
+        |> record_request_body_outcome({:unchanged, outcomes})
+        |> put_exchange(exchange)
     end
   end
 
@@ -6751,22 +6770,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # spy: the spy, if any, evaluates the rewritten body the client gets.
     {parsed, rewrite} = response_body_rewrite(state, parsed, conn, status, resp_headers)
 
-    if rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) do
-      recv_spy_buffered_body(
-        state,
-        conn,
-        Map.put(parsed, :response_rewrite, rewrite),
-        acc,
-        status,
-        resp_headers
-      )
-    else
+    cond do
+      # A step that requires the body failed because it could not be held.
+      stop = Runner.stop(exchange_of(parsed)) ->
+        answer_response(state, conn, parsed, acc, status, resp_headers, stop)
+
+      rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) ->
+        recv_spy_buffered_body(
+          state,
+          conn,
+          Map.put(parsed, :response_rewrite, rewrite),
+          acc,
+          status,
+          resp_headers
+        )
+
       # T103: a spy matched but asserts only on URL/headers (or no
       # spy at all). Inject the `reactive-proxy-test-*` result headers
       # into `raw_resp_head` BEFORE sending it so the client sees them
       # as part of the response head — matches the H2HolderCodec
       # `inject_spy_result_headers/4` flow — then stream the body.
-      do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+      true ->
+        do_recv_phase_streaming(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
     end
   end
 
@@ -7173,27 +7198,54 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {parsed, []}
 
       pipelines ->
-        skip_reason =
-          cond do
-            not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-              "body transformations are off for this tenant"
+        case response_skip_reason(state, parsed, conn, status, resp_headers) do
+          nil ->
+            {parsed, pipelines}
 
-            not response_carries_body?(conn, status, parsed.method) ->
-              "response has no body"
+          # A response without a body by the protocol has nothing to check.
+          "response has no body" = reason ->
+            {record_body_outcome(parsed, :response, {:skipped, reason}), []}
 
-            status == 206 ->
-              "partial content"
+          reason ->
+            {unheld_response_body(parsed, pipelines, reason, resp_headers), []}
+        end
+    end
+  end
 
-            event_stream?(resp_headers) ->
-              "event stream"
+  defp response_skip_reason(state, parsed, conn, status, resp_headers) do
+    cond do
+      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        "body transformations are off for this tenant"
 
-            true ->
-              nil
-          end
+      not response_carries_body?(conn, status, parsed.method) ->
+        "response has no body"
 
-        if skip_reason,
-          do: {record_body_outcome(parsed, :response, {:skipped, skip_reason}), []},
-          else: {parsed, pipelines}
+      status == 206 ->
+        "partial content"
+
+      event_stream?(resp_headers) ->
+        "event stream"
+
+      true ->
+        nil
+    end
+  end
+
+  # A response body not held for the steps: a step that requires it
+  # (Validate) fails instead of being skipped (`BodyRewrite.unheld/5`), and
+  # `recv_phase_continue/7` answers from the exchange's stop before the
+  # head goes out.
+  defp unheld_response_body(parsed, pipelines, reason, resp_headers) do
+    content_type = header_value(resp_headers, "content-type")
+
+    case BodyRewrite.unheld(pipelines, :response, reason, content_type, exchange_of(parsed)) do
+      {:skip, reason} ->
+        record_body_outcome(parsed, :response, {:skipped, reason})
+
+      {:unchanged, outcomes, exchange} ->
+        parsed
+        |> record_body_outcome(:response, {:unchanged, outcomes})
+        |> put_exchange(exchange)
     end
   end
 

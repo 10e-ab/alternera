@@ -1456,18 +1456,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       [] ->
         open_upstream_stream(state, sid, decoded, end_stream?)
 
-      _transformations when end_stream? ->
-        state = record_request_body_outcome(state, sid, {:skipped, "request has no body"})
-        open_upstream_stream(state, sid, decoded, end_stream?)
+      transformations when end_stream? ->
+        unheld_or_open(state, sid, decoded, end_stream?, transformations, "request has no body")
 
-      _transformations ->
+      transformations ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
           defer_phase_b(state, sid, decoded, inspection_cap_bytes(state), :transform)
         else
-          outcome = {:skipped, "body transformations are off for this tenant"}
-          state = record_request_body_outcome(state, sid, outcome)
-          open_upstream_stream(state, sid, decoded, end_stream?)
+          reason = "body transformations are off for this tenant"
+          unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
         end
+    end
+  end
+
+  # A request body not held for the steps: skipped as before, unless a
+  # step requires it (Validate, `BodyRewrite.unheld/5`), which fails; the
+  # stream then gets the pipeline's answer (On error's, or the fail-closed
+  # 502) and the upstream is never contacted.
+  defp unheld_or_open(state, sid, decoded, end_stream?, pipelines, reason) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    case BodyRewrite.unheld(
+           pipelines,
+           :request,
+           reason,
+           content_type,
+           pending_exchange(state, sid)
+         ) do
+      {:skip, reason} ->
+        state
+        |> record_request_body_outcome(sid, {:skipped, reason})
+        |> open_upstream_stream(sid, decoded, end_stream?)
+
+      {:unchanged, outcomes, exchange} ->
+        state
+        |> record_request_body_outcome(sid, {:unchanged, outcomes})
+        |> put_pending_exchange(sid, exchange)
+        |> serve_pipeline_answer(sid, decoded, end_stream?, Runner.stop(exchange))
     end
   end
 
@@ -1537,9 +1562,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
           end
         else
-          outcome = {:skipped, "body transformations are off for this tenant"}
-          {record_request_body_outcome(state, sid, outcome), headers, buffered}
+          held_but_off(state, sid, headers, buffered, transformations)
         end
+    end
+  end
+
+  # The body was held (for body matching) but body transformations are off:
+  # the steps do not run on it, and a step that requires it fails
+  # (`BodyRewrite.unheld/5`); the caller serves the stop (`Runner.stop/1`).
+  defp held_but_off(state, sid, headers, buffered, transformations) do
+    reason = "body transformations are off for this tenant"
+    content_type = h2_header_value(headers, "content-type")
+    exchange = pending_exchange(state, sid)
+
+    case BodyRewrite.unheld(transformations, :request, reason, content_type, exchange) do
+      {:skip, reason} ->
+        {record_request_body_outcome(state, sid, {:skipped, reason}), headers, buffered}
+
+      {:unchanged, outcomes, exchange} ->
+        state =
+          state
+          |> record_request_body_outcome(sid, {:unchanged, outcomes})
+          |> put_pending_exchange(sid, exchange)
+
+        {state, headers, buffered}
     end
   end
 
@@ -2733,9 +2779,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # any, evaluates the rewritten body (`flush_spy_buffer/7`).
         {state, rewrite} = response_body_rewrite(state, sid, decoded)
 
-        if rewrite != [] or spy_needs_body_buffering?(state, sid),
-          do: begin_spy_buffering(state, sid, decoded, rewrite),
-          else: do_emit_response_headers(state, sid, decoded, false)
+        cond do
+          # A step that requires the body failed because it could not be held.
+          stop = Runner.stop(stream_exchange(state, sid)) ->
+            answer_response_stream(state, sid, decoded, stop, true)
+
+          rewrite != [] or spy_needs_body_buffering?(state, sid) ->
+            begin_spy_buffering(state, sid, decoded, rewrite)
+
+          true ->
+            do_emit_response_headers(state, sid, decoded, false)
+        end
     end
   end
 
@@ -2754,32 +2808,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         {state, []}
 
       transformations ->
-        status = find_pseudo(decoded, ":status")
+        case response_skip_reason(state, sid, decoded) do
+          nil ->
+            {state, transformations}
 
-        skip_reason =
-          cond do
-            not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-              "body transformations are off for this tenant"
+          # A response without a body by the protocol has nothing to check.
+          "response has no body" = reason ->
+            {record_response_body_outcome(state, sid, {:skipped, reason}), []}
 
-            response_without_content?(Map.get(state.streams, sid, %{}), status) ->
-              "response has no body"
+          reason ->
+            {unheld_response_body(state, sid, decoded, transformations, reason), []}
+        end
+    end
+  end
 
-            status == "206" ->
-              "partial content"
+  defp response_skip_reason(state, sid, decoded) do
+    status = find_pseudo(decoded, ":status")
 
-            String.starts_with?(
-              String.downcase(h2_header_value(decoded, "content-type") || ""),
-              "text/event-stream"
-            ) ->
-              "event stream"
+    cond do
+      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        "body transformations are off for this tenant"
 
-            true ->
-              nil
-          end
+      response_without_content?(Map.get(state.streams, sid, %{}), status) ->
+        "response has no body"
 
-        if skip_reason,
-          do: {record_response_body_outcome(state, sid, {:skipped, skip_reason}), []},
-          else: {state, transformations}
+      status == "206" ->
+        "partial content"
+
+      String.starts_with?(
+        String.downcase(h2_header_value(decoded, "content-type") || ""),
+        "text/event-stream"
+      ) ->
+        "event stream"
+
+      true ->
+        nil
+    end
+  end
+
+  # A response body not held for the steps: a step that requires it
+  # (Validate) fails instead of being skipped (`BodyRewrite.unheld/5`), and
+  # the head arm answers from the stream's stop before the head goes out.
+  defp unheld_response_body(state, sid, decoded, pipelines, reason) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    case BodyRewrite.unheld(
+           pipelines,
+           :response,
+           reason,
+           content_type,
+           stream_exchange(state, sid)
+         ) do
+      {:skip, reason} ->
+        record_response_body_outcome(state, sid, {:skipped, reason})
+
+      {:unchanged, outcomes, exchange} ->
+        state
+        |> record_response_body_outcome(sid, {:unchanged, outcomes})
+        |> put_stream_exchange(sid, exchange)
     end
   end
 

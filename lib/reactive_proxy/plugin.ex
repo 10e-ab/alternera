@@ -108,6 +108,12 @@ defmodule ReactiveProxy.Plugin do
   (`Pipelines.SectionsCheck`), the editor offers the plugin only there,
   and `Pipelines.Catalogue` reports it to the APIs.
 
+  `body_required?/1` (optional, false when absent) says a body step cannot
+  be left out: when the codec cannot hold the body (body transformations
+  off, over the cap, a coding it cannot decode) the step still runs, with
+  an empty body and `:unheld` (the reason) in its context, and fails;
+  any other body step is recorded as skipped (`Runner.run_body/6`).
+
   ## The exchange
 
   A step that reads or writes other places of the exchange than the
@@ -285,8 +291,10 @@ defmodule ReactiveProxy.Plugin do
   @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
   @callback sections() :: [:on_receive | :on_send | :on_error]
+  @callback body_required?(opts()) :: boolean()
 
-  @optional_callbacks request: 3,
+  @optional_callbacks body_required?: 1,
+                      request: 3,
                       response: 3,
                       request_body: 3,
                       response_body: 3,

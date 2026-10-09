@@ -250,6 +250,7 @@ its time. Each failure has a **type**:
 | `write_refused` | a step that wrote where its section may not |
 | `crashed` | a plugin that raised |
 | `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step |
+| `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
 | `connection`, `tls`, `timeout`, `unavailable` | an [upstream failure](#on-error) |
 | any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
 
@@ -1292,6 +1293,35 @@ A **Fail** step fails on purpose, for a [try](#choice-and-try) or
 Respond). A Fail step with **On failure: Continue** is recorded as
 failed and the steps after it run, like any failed step.
 
+## The Validate plugin
+
+A **Validate** step checks the body of its section's message, the
+request in On receive and the response in On send, against a JSON
+Schema (draft 4, 6 or 7):
+
+```json
+{"plugin": "validate", "settings": {"schema": {"type": "object", "required": ["texts"]}}}
+```
+
+The body is left as it is. When it does not match, or is not JSON, the
+step fails with type `validation`, and its message says where and why
+(`$.texts[1]: type must be string`) without quoting the body. The
+error's status is 400 for a request body and 502 for a response body
+(the upstream's): an [On error](#on-error) that answers with
+`"status": "${error.status}"` sends it, and without one the exchange
+fails closed with 502, like any failed step.
+
+A Validate step needs the body. Where another body step is skipped
+because the proxy does not hold the body, a Validate step fails with
+`validation` and the reason: when
+[body transformations](tenant-settings.md) are off for the tenant (the
+default), when the body is over the tenant's **Body inspection cap**,
+when its coding is one the proxy cannot decode, for a request that has
+no body, for a `206` partial response and for an event stream. A
+response that has no body by the protocol (to a `HEAD`, a `204`, a
+`304`) is not checked. So turn body transformations on for a tenant
+whose pipelines validate bodies.
+
 ## The Call pipeline plugin
 
 A **Call pipeline** step runs another pipeline of the tenant on the
@@ -1751,7 +1781,8 @@ Transform](#the-rewrite-and-transform-plugins) list, the
 [Configuration](#the-configuration-plugin) fields, or the
 [Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
 from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
-**Message**, **Status**) or [Call pipeline](#the-call-pipeline-plugin)
+**Message**, **Status**), [Validate](#the-validate-plugin) (**JSON
+Schema**, a problem parsing it shown under the field) or [Call pipeline](#the-call-pipeline-plugin)
 fields. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
 this one back ("Calls back into this pipeline …"). No step has a

@@ -175,6 +175,35 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
               {:skip, reason}
           end
       end
+    else
+      {:skip, reason} -> unheld(pipelines, side, reason, content_type, exchange)
+    end
+  end
+
+  @doc """
+  What becomes of a body the codec could not hold for the steps (`reason`:
+  body transformations off for the tenant, a body over the cap, a coding
+  the proxy cannot decode). `{:skip, reason}` as before, unless a step
+  requires the body (`Runner.requires_body?/2`, a Validate step): the
+  phase then runs without it (`Runner.run_body/6`'s `unheld:`), the step
+  that requires the body fails, and the result is `{:unchanged, outcomes,
+  exchange}` with the exchange's stop set, which the codec acts on as on
+  any failed body step. The original bytes are never changed.
+  """
+  @spec unheld([map()], side(), String.t(), String.t() | nil, Runner.exchange() | nil) ::
+          {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
+  def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
+    phase = phase(side)
+
+    if Runner.requires_body?(pipelines, phase) do
+      Logger.info(
+        "Body #{side} not held (#{reason}); a step requires it, so the phase runs without it"
+      )
+
+      result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, unheld: reason)
+      {:unchanged, result.outcomes, result.exchange}
+    else
+      {:skip, reason}
     end
   end
 
