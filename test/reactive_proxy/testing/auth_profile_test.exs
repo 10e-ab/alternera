@@ -129,7 +129,16 @@ defmodule ReactiveProxy.Testing.AuthProfileTest do
           "http://api.example.com",
           "api.example.com:8080",
           "api.example.com/path",
-          "a.*.com"
+          "a.*.com",
+          # Shapes HostPattern parses but auth profiles do not take
+          # (feature 044): any host, a regex, a malformed suffix.
+          "*",
+          "^api\\d+\\.example\\.com$",
+          "**.example.com",
+          ".example.com",
+          "api..example.com",
+          "*.0.0.1",
+          "-api.example.com"
         ] do
       test "rejects #{bad}", %{tenant: tenant} do
         assert {:error, _} =
@@ -147,6 +156,13 @@ defmodule ReactiveProxy.Testing.AuthProfileTest do
                create(tenant.id, %{host_pattern: "*.svc.example.com"}, authorize?: false)
 
       assert wild.host_pattern == "*.svc.example.com"
+    end
+
+    test "accepts a one-label suffix and IP literals", %{tenant: tenant} do
+      for pattern <- ["*.ai", "10.0.0.1", "localhost"] do
+        assert {:ok, profile} = create(tenant.id, %{host_pattern: pattern}, authorize?: false)
+        assert profile.host_pattern == pattern
+      end
     end
   end
 

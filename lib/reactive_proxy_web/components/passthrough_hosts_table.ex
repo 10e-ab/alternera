@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             phx-value-host={@host}
             phx-target={@target}
             class="rp-menu-item"
-            title="Add entire domain to recorded list (includes all subdomains)"
+            title="Add the domain and every host below it to recorded list (domain and *.domain)"
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
             <span>Record Domain</span>
@@ -75,7 +75,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             phx-value-host={@host}
             phx-target={@target}
             class="rp-menu-item"
-            title="Remove exact host from ignored list to start recording"
+            title="Remove the ignored-list entries matching this host to start recording it"
           >
             <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Stop Ignoring Host</span>
@@ -87,7 +87,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             phx-value-host={@host}
             phx-target={@target}
             class="rp-menu-item"
-            title="Remove domain from ignored list (stops ignoring all subdomains)"
+            title="Remove the domain, *.domain and the hosts below it from ignored list"
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Stop Ignoring Domain</span>

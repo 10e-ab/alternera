@@ -137,6 +137,23 @@ defmodule ReactiveProxy.Proxy.ReverseSiteHostnameLimitsTest do
       assert HostnameSyntax.verdict("*.other.example", own) == :ok
     end
 
+    # The shared grammar (`HostPattern`, exact and suffix tiers) runs first;
+    # every reason the site rules gave before it existed is unchanged.
+    test "verdicts keep their reasons with the shared grammar in front" do
+      assert HostnameSyntax.verdict("*.com", nil) == {:error, :wildcard_too_broad}
+      assert HostnameSyntax.verdict("192.0.2.1", nil) == {:error, :address}
+      assert HostnameSyntax.verdict("*.0.2.1", nil) == {:error, :address}
+
+      for hostname <-
+            ["api.*.acme.example", "*.*.acme.example", "api-*.acme.example"] ++
+              ["acme.example:443", "[::1]", "a..example", "^api\\.example$"] do
+        assert HostnameSyntax.verdict(hostname, nil) == {:error, :syntax}, hostname
+      end
+
+      assert HostnameSyntax.verdict("api.acme.example", nil) == :ok
+      assert HostnameSyntax.verdict("*.acme.example", nil) == :ok
+    end
+
     test "with no application hostname configured nothing is reserved" do
       assert HostnameSyntax.verdict("proxy.acme.example", nil) == :ok
     end

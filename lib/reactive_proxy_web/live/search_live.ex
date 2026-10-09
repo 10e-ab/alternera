@@ -1410,11 +1410,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       case Settings.add_domain_to_ignore_list(current_tenant.id, url, current_user) do
         {:ok, _tenant} ->
           # Extract domain for notification message
-          domain =
-            case URI.parse(url) do
-              %URI{host: host} when is_binary(host) -> Settings.extract_top_domain(host)
-              _ -> url
-            end
+          domain = Settings.extract_domain_from_input(url) || url
 
           {:noreply, notify_success(socket, "Added domain #{domain} to ignore list")}
 

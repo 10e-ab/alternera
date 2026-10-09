@@ -247,8 +247,9 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificate do
 
       description """
       Upstream hosts this identity applies to: exact hostnames or
-      single-level "*.example.com" wildcards. At least one entry
-      required.
+      "*.example.com" patterns, which match every host below
+      example.com at any depth but not example.com itself. Case does
+      not matter. At least one entry required.
       """
     end
 

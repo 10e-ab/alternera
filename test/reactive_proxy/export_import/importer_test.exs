@@ -322,14 +322,14 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "resource_type" => "pipeline",
           "id" => pipeline.id,
           "name" => "Replace Pipeline",
-          "host_pattern" => "new\\.example\\.com"
+          "host_pattern" => "^new\\.example\\.com$"
         })
 
       assert {:ok, %{pipelines: %{updated: 1}}} =
                Importer.apply_import(yaml, tenant.id, :update_existing)
 
       merged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-      assert merged.host_pattern == "new\\.example\\.com"
+      assert merged.host_pattern == "^new\\.example\\.com$"
       assert merged.description == "old"
       assert merged.continue == true
       assert merged.conditions == [%{"type" => "path", "value" => "/old"}]
@@ -495,7 +495,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 1,
           "resource_type" => "pipeline",
           "name" => "Imported Pipeline",
-          "host_pattern" => "api\\.example\\.com",
+          "host_pattern" => "^api\\.example\\.com$",
           "priority" => 50,
           "conditions" => [%{"type" => "path", "value" => "/api"}]
         })
@@ -514,7 +514,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 1,
           "resource_type" => "pipeline",
           "name" => "Stepped Pipeline",
-          "host_pattern" => "api\\.example\\.com",
+          "host_pattern" => "^api\\.example\\.com$",
           "steps" => [
             %{"plugin" => "configuration", "settings" => %{"retry_policy" => "safe_methods"}}
           ]
@@ -560,7 +560,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 2,
           "resource_type" => "pipeline",
           "name" => "Version 2 Pipeline",
-          "host_pattern" => "api\\.example\\.com",
+          "host_pattern" => "^api\\.example\\.com$",
           "steps" => [header.("response", "X-Out"), header.("request", "X-In")]
         })
 
@@ -586,7 +586,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 1,
           "resource_type" => "pipeline",
           "name" => "Unreadable Override",
-          "host_pattern" => "api\\.example\\.com",
+          "host_pattern" => "^api\\.example\\.com$",
           "steps" => [
             %{"plugin" => "configuration", "settings" => %{"protocol_preference" => "http3"}}
           ]
@@ -622,7 +622,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 1,
           "resource_type" => "pipeline",
           "name" => "Refused Pipeline",
-          "host_pattern" => "api\\.example\\.com"
+          "host_pattern" => "^api\\.example\\.com$"
         })
 
       assert {:ok, results} =
@@ -646,7 +646,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
           "format_version" => 1,
           "resource_type" => "pipeline",
           "name" => "Update Target",
-          "host_pattern" => "changed\\.example\\.com"
+          "host_pattern" => "^changed\\.example\\.com$"
         })
 
       assert {:ok, results} =
@@ -667,7 +667,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         "resource_type" => "pipeline",
         "id" => id,
         "name" => name,
-        "host_pattern" => "calls\\.example\\.com",
+        "host_pattern" => "^calls\\.example\\.com$",
         "on_receive" => on_receive
       })
     end
@@ -806,7 +806,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     defaults = %{
       tenant_id: tenant.id,
       name: "Pipeline #{System.unique_integer([:positive])}",
-      host_pattern: "example\\.com",
+      host_pattern: "^example\\.com$",
       priority: 100,
       enabled: true
     }

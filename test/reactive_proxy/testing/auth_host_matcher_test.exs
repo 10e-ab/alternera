@@ -4,7 +4,8 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
 
   Host matching compares a target hostname (case-insensitive) against enabled
   profile patterns: exact beats wildcard; among wildcards the longest suffix
-  wins; disabled profiles never participate.
+  wins; a `*.suffix` matches at any depth, never the suffix itself; disabled
+  profiles never participate.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -85,6 +86,37 @@ defmodule ReactiveProxy.Testing.AuthHostMatcherTest do
       create_profile(tenant_id, %{host_pattern: "api.example.com"})
 
       assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://other.example.org/")
+    end
+
+    # host-pattern-cases.md row 11: a one-label suffix is accepted and
+    # matches below it (reverse sites refuse it; auth profiles never did).
+    test "*.ai matches openai.ai but not ai", %{tenant_id: tenant_id} do
+      profile = create_profile(tenant_id, %{host_pattern: "*.ai"})
+
+      assert {:ok, matched} = AuthHostMatcher.match_url(tenant_id, "https://openai.ai/")
+      assert matched.id == profile.id
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://ai/")
+    end
+
+    # Row 9: the suffix has a dot boundary.
+    test "*.ms.com does not match forms.com", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "*.ms.com"})
+
+      assert :nomatch = AuthHostMatcher.match_url(tenant_id, "https://forms.com/")
+    end
+
+    test "a trailing dot on the target names the same host", %{tenant_id: tenant_id} do
+      create_profile(tenant_id, %{host_pattern: "api.example.com"})
+
+      assert {:ok, _} = AuthHostMatcher.match_url(tenant_id, "https://api.example.com./")
+    end
+
+    test "the port test runs before the most-specific pick", %{tenant_id: tenant_id} do
+      _exact = create_profile(tenant_id, %{host_pattern: "api.example.com", port: 8443})
+      wild = create_profile(tenant_id, %{host_pattern: "*.example.com"})
+
+      assert {:ok, matched} = AuthHostMatcher.match_url(tenant_id, "https://api.example.com/")
+      assert matched.id == wild.id
     end
   end
 

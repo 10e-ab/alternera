@@ -250,9 +250,20 @@ The recording mode and host lists sit at the bottom of the
 pass through without TLS interception or recording — use it for
 certificate-pinned apps and telemetry endpoints; **Record Selected**
 records only the **Recorded Hosts**. Only the list for the current mode
-is shown; the other keeps its value. A host entry is an exact name, a
-`*.example.com` wildcard, or a bare `example.com` that also matches its
-subdomains. The **Large Payload File Storage** card lists domain
+is shown; the other keeps its value. A host entry takes one of three
+shapes:
+
+- `example.com` matches that host only, not `www.example.com`;
+- `*.example.com` matches every host below `example.com`, at any depth,
+  but never `example.com` itself;
+- both lines together cover the domain and every host below it, which
+  is what **Ignore Domain** writes.
+
+Names are compared without regard to case or a trailing dot. An entry
+may name a port (`example.com:8443`) and then matches only requests to
+that port. Any other wildcard (`api-*.example.com`, `*`) or a regular
+expression is refused when the settings are saved, with the entry named.
+The **Large Payload File Storage** card lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files

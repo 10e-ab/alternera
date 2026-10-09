@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
@@ -907,19 +908,38 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # Generates the has_pipelines_for_host?/1 function that checks if ANY pipeline's
   # host_pattern matches a given host. This is used for the fast path to
   # skip pipeline evaluation entirely for hosts that don't match any pattern.
+  #
+  # The patterns are read by `ReactiveProxy.HostPattern.parse/1`, the parser
+  # the interpreted matcher uses, and grouped by tier the way
+  # `HostPattern.Index.any_for?/2` reads them: exact hosts, `*.suffix`
+  # suffixes (any depth, never the apex), pattern-tier regexes, and any
+  # host, which makes the answer `true` for every host. Ports are ignored
+  # here, as in the index. A pattern that does not parse matches nothing
+  # in the interpreted matcher and is left out.
   defp generate_host_check_function(pipelines) do
-    # Extract unique host patterns from enabled pipelines
-    host_patterns =
+    parsed =
       pipelines
       |> Enum.map(& &1["host_pattern"])
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
+      |> Enum.flat_map(fn pattern ->
+        case HostPattern.parse(pattern) do
+          {:ok, parsed} ->
+            [parsed]
 
-    # Check if we have a catch-all pattern
-    has_catch_all = Enum.any?(host_patterns, &catch_all_pattern?/1)
+          {:error, reason} ->
+            Logger.warning(
+              "Pipeline host pattern #{inspect(pattern)} does not parse (#{reason}); " <>
+                "the compiled host check leaves it out"
+            )
 
-    if has_catch_all do
-      # If there's a catch-all pattern, all hosts have pipelines
+            []
+        end
+      end)
+
+    # A catch-all pattern (`HostPattern`'s `:any` tier: "*", ".*", "^.*$")
+    # means all hosts have pipelines.
+    if :any in parsed do
       ~s'''
       @doc """
       Checks if any pipeline's host_pattern could match the given host.
@@ -928,43 +948,20 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       def has_pipelines_for_host?(_host), do: true
       '''
     else
-      # Generate pattern-specific checks
-      generate_host_pattern_checks(host_patterns)
+      generate_host_pattern_checks(parsed)
     end
   end
 
-  # Check if a pattern matches all hosts
-  defp catch_all_pattern?("*"), do: true
-  defp catch_all_pattern?(".*"), do: true
-  defp catch_all_pattern?("^.*$"), do: true
-  defp catch_all_pattern?(_), do: false
-
-  # Generate the has_pipelines_for_host? function with pattern checks.
-  #
-  # The interpreted matcher compiles exact host patterns into anchored
-  # case-INSENSITIVE regexes, so the baked exact check must also be
-  # case-insensitive — a case-sensitive literal clause would report "no
-  # pipelines" for a host an actual pipeline matches, and that false negative gets
-  # cached upstream.
-  defp generate_host_pattern_checks(host_patterns) do
-    # Separate patterns into exact matches and wildcards/regex
-    {exact_patterns, wildcard_patterns} =
-      Enum.split_with(host_patterns, &exact_pattern?/1)
-
-    exact_hosts =
-      exact_patterns
-      # Remove port from pattern for host-only matching
-      |> Enum.map(&extract_host_from_pattern/1)
-      |> Enum.map(&String.downcase/1)
-      |> Enum.uniq()
-
-    regex_patterns =
-      wildcard_patterns
-      |> Enum.map(&pattern_to_regex/1)
-      |> Enum.reject(&is_nil/1)
+  # Generate the has_pipelines_for_host? function with one check per tier.
+  # The host is normalised as the interpreted matcher normalises it
+  # (`HostPattern.normalize/1`: downcased, trailing dot and port stripped).
+  defp generate_host_pattern_checks(parsed) do
+    exact_hosts = for {:exact, host, _port} <- parsed, uniq: true, do: host
+    suffixes = for {:suffix, suffix, _port} <- parsed, uniq: true, do: "." <> suffix
+    regexes = for {:pattern, regex, _port} <- parsed, uniq: true, do: Regex.source(regex)
 
     checks =
-      [exact_host_check(exact_hosts), regex_host_check(regex_patterns)]
+      [exact_host_check(exact_hosts), suffix_host_check(suffixes), regex_host_check(regexes)]
       |> Enum.reject(&is_nil/1)
 
     doc = ~s'''
@@ -982,7 +979,13 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         doc <>
           """
           def has_pipelines_for_host?(host) when is_binary(host) do
-            #{Enum.join(parts, " or\n    ")}
+            case ReactiveProxy.HostPattern.normalize(host) do
+              nil ->
+                false
+
+              host ->
+                #{Enum.join(parts, " or\n        ")}
+            end
           end
 
           def has_pipelines_for_host?(_), do: false
@@ -991,62 +994,18 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   end
 
   defp exact_host_check([]), do: nil
+  defp exact_host_check(exact_hosts), do: "host in #{code_literal(exact_hosts)}"
 
-  defp exact_host_check(exact_hosts) do
-    "String.downcase(host) in #{code_literal(exact_hosts)}"
-  end
+  defp suffix_host_check([]), do: nil
+  defp suffix_host_check(suffixes), do: "String.ends_with?(host, #{code_literal(suffixes)})"
 
   defp regex_host_check([]), do: nil
 
   defp regex_host_check(regex_patterns) do
     """
     Enum.any?(#{code_literal(regex_patterns)}, fn pattern ->
-        ReactiveProxy.RegexCache.match_case_insensitive?(pattern, host)
-      end)\
+              ReactiveProxy.RegexCache.match_case_insensitive?(pattern, host)
+            end)\
     """
   end
-
-  # Check if a pattern is an exact match (no wildcards or regex)
-  defp exact_pattern?(pattern) when is_binary(pattern) do
-    not (String.contains?(pattern, "*") or String.starts_with?(pattern, "^"))
-  end
-
-  defp exact_pattern?(_), do: false
-
-  # Extract host from pattern (remove port if present)
-  defp extract_host_from_pattern(pattern) when is_binary(pattern) do
-    case String.split(pattern, ":") do
-      [host] -> host
-      [host, _port] -> host
-      _ -> pattern
-    end
-  end
-
-  defp extract_host_from_pattern(pattern), do: pattern
-
-  # Convert a wildcard pattern to a regex pattern string
-  defp pattern_to_regex(pattern) when is_binary(pattern) do
-    cond do
-      # Already a regex pattern
-      String.starts_with?(pattern, "^") ->
-        pattern
-
-      # Contains wildcards - convert to regex
-      String.contains?(pattern, "*") ->
-        # Escape regex special chars except *
-        escaped =
-          pattern
-          |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")
-          # Convert * to regex .*
-          |> String.replace("*", ".*")
-
-        "^#{escaped}$"
-
-      # Exact match - shouldn't reach here but handle anyway
-      true ->
-        nil
-    end
-  end
-
-  defp pattern_to_regex(_), do: nil
 end

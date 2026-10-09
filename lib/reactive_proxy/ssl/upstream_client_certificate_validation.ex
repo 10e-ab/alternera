@@ -13,6 +13,7 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
   wires the two together in order.
   """
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.SSL.X509
 
   # -- leaf certificate -----------------------------------------------------
@@ -170,9 +171,11 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
   # -- host patterns (rule 7) -----------------------------------------------------
 
   @doc """
-  `host_patterns` must be non-empty; each entry must be either an exact
-  hostname (no `*`) or a single-level `*.rest` wildcard where `rest`
-  contains at least one dot and no further `*`.
+  `host_patterns` must be non-empty; each entry must be a
+  `ReactiveProxy.HostPattern` exact host (a hostname or an IP literal) or
+  a `*.suffix` pattern, which matches every host below the suffix at any
+  depth and never the suffix itself. A `:port` suffix is refused: the
+  identity is chosen by host alone.
   """
   @spec validate_host_patterns(term()) :: :ok | {:error, :invalid_host_pattern}
   def validate_host_patterns(patterns) when is_list(patterns) and patterns != [] do
@@ -185,14 +188,9 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateValidation do
 
   def validate_host_patterns(_other), do: {:error, :invalid_host_pattern}
 
-  defp valid_host_pattern?(pattern) when is_binary(pattern) and pattern != "" do
-    case pattern do
-      "*." <> rest ->
-        rest != "" and String.contains?(rest, ".") and not String.contains?(rest, "*")
-
-      _other ->
-        not String.contains?(pattern, "*")
-    end
+  defp valid_host_pattern?(pattern) when is_binary(pattern) do
+    HostPattern.validate(pattern, tiers: [:exact, :suffix]) == :ok and
+      match?({:ok, {_tier, _host, nil}}, HostPattern.parse(pattern))
   end
 
   defp valid_host_pattern?(_other), do: false

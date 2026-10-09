@@ -102,6 +102,29 @@ defmodule ReactiveProxy.ReverseProxy.SiteCacheTest do
     end
   end
 
+  describe "SiteCache.vhost_rows/1 (built through HostPattern.Index)" do
+    test "exact hostnames become exact rows and *.suffix wildcards suffix rows" do
+      rows =
+        SiteCache.vhost_rows([
+          {"api.sitecache-test.example", @exact_entry},
+          {"*.sitecache-test.example", @wild_entry}
+        ])
+
+      assert Enum.sort(rows) ==
+               Enum.sort([
+                 {"api.sitecache-test.example", @exact_entry},
+                 {{:wildcard, "sitecache-test.example"}, @wild_entry}
+               ])
+    end
+
+    test "a row that reads as a pattern or as any host is left out" do
+      entry = Map.put(@exact_entry, :hostname, "api-*.sitecache-test.example")
+
+      assert SiteCache.vhost_rows([{"api-*.sitecache-test.example", entry}]) == []
+      assert SiteCache.vhost_rows([{"*", Map.put(@exact_entry, :hostname, "*")}]) == []
+    end
+  end
+
   describe "SiteCache.effective?/1 (four-layer gating state machine)" do
     test "serves only when all four layers are enabled" do
       assert SiteCache.effective?(%{

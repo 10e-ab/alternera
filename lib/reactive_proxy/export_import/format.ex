@@ -22,11 +22,19 @@ defmodule ReactiveProxy.ExportImport.Format do
       A version 2 document's steps are split into sections by their
       direction and marked `on_error: "continue"`, the rule the database
       migration applies (`Pipelines.Sections.split_flat/2`).
+    * 4 — a bare entry in the tenant host lists (`ignored_hosts`,
+      `recorded_hosts`, `save_large_payload_to_file_domains`) matches only
+      that host; `*.x` covers the hosts below `x` (`HostPattern`). A
+      version 3 document's `recording` section gets the `*.` twin beside
+      each bare entry, as the database migration
+      (`20261009140000_twin_bare_host_entries.exs`) gives stored lists, so
+      the lists import meaning what they meant (`twin_host_list/1`). The
+      TLS skip list is left as it is.
   """
 
   alias ReactiveProxy.Pipelines.Sections
 
-  @current_version 3
+  @current_version 4
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -52,6 +60,8 @@ defmodule ReactiveProxy.ExportImport.Format do
 
   def migrate(data, 2), do: data |> split_sections() |> migrate(3)
 
+  def migrate(data, 3), do: data |> twin_host_lists() |> migrate(4)
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -59,6 +69,69 @@ defmodule ReactiveProxy.ExportImport.Format do
   def migrate(_data, version) when version > @current_version do
     {:error,
      "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
+  end
+
+  @twinned_lists ["ignored_hosts", "recorded_hosts", "save_large_payload_to_file_domains"]
+
+  # Version 3 → 4, on the importer's parsed document (`:settings`, the
+  # tenant-settings map or nil) or on a tenant-settings map itself.
+  defp twin_host_lists(%{settings: settings} = data),
+    do: %{data | settings: twin_host_lists(settings)}
+
+  defp twin_host_lists(%{"recording" => recording} = settings) when is_map(recording) do
+    twinned =
+      Enum.reduce(@twinned_lists, recording, fn list, acc ->
+        case acc do
+          %{^list => entries} when is_list(entries) -> %{acc | list => twin_host_list(entries)}
+          _ -> acc
+        end
+      end)
+
+    %{settings | "recording" => twinned}
+  end
+
+  defp twin_host_lists(data), do: data
+
+  @doc """
+  A version 3 host list in version 4's meaning: every string entry
+  trimmed, lowercased and stripped of one trailing dot; each entry with no
+  `*`, no `:` and no all-digit last label followed by its `*.` twin, a
+  single label such as `localhost` included. An IPv4 address, an IPv6
+  literal and an entry with a port (which the old matcher never matched,
+  so a twin would widen it) get none. Duplicates are dropped after their
+  first place, empty entries dropped. The rule the database migration
+  applies to stored lists.
+
+      iex> ReactiveProxy.ExportImport.Format.twin_host_list(["MS.com.", "*.old.com", "localhost:9999"])
+      ["ms.com", "*.ms.com", "*.old.com", "localhost:9999"]
+  """
+  @spec twin_host_list([term()]) :: [term()]
+  def twin_host_list(entries) when is_list(entries) do
+    entries
+    |> Enum.flat_map(fn
+      entry when is_binary(entry) ->
+        entry |> normalize_entry() |> with_twin()
+
+      other ->
+        [other]
+    end)
+    |> Enum.uniq()
+  end
+
+  defp normalize_entry(entry) do
+    entry = entry |> String.trim() |> String.downcase()
+    if String.ends_with?(entry, "."), do: binary_part(entry, 0, byte_size(entry) - 1), else: entry
+  end
+
+  defp with_twin(""), do: []
+
+  defp with_twin(entry) do
+    if twin?(entry), do: [entry, "*." <> entry], else: [entry]
+  end
+
+  defp twin?(entry) do
+    not String.contains?(entry, "*") and not String.contains?(entry, ":") and
+      not Regex.match?(~r/(^|\.)[0-9]+$/, entry)
   end
 
   # Version 2 → 3, on the importer's parsed document (`:pipelines`) or on a

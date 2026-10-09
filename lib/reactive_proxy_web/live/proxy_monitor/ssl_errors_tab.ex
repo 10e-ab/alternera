@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Search.QueryBuilder
@@ -439,6 +440,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.SSLErrorsTab do
   def handle_event("add_host_to_skip_list", %{"host" => host, "error-id" => error_id}, socket) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
+    # Stored as the skip list matches it: lowercased, no trailing dot or port.
+    host = HostPattern.normalize(host) || host
 
     with {:ok, _} <- validate_tenant_id(tenant_id),
          {:ok, tenant} <- Tenant.get_by_id(tenant_id, actor: current_user),

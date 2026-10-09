@@ -424,7 +424,8 @@ defmodule ReactiveProxy.Mcp.CertificateTools do
       argument :host_patterns, {:array, :string} do
         description """
         Upstream hosts this identity applies to: exact hostnames or
-        single-level "*.example.com" wildcards. At least one entry required.
+        "*.example.com" patterns, which match every host below example.com
+        at any depth but not example.com itself. At least one entry required.
         """
 
         allow_nil? false

@@ -23,12 +23,18 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       refute Regex.match?(regex, "example.com")
     end
 
-    test "compiles patterns with port wildcards" do
-      regex = Pipelines.Matcher.compile_pattern("localhost:808*")
-      assert Regex.match?(regex, "localhost:8080")
-      assert Regex.match?(regex, "localhost:8088")
-      assert Regex.match?(regex, "localhost:8089")
-      refute Regex.match?(regex, "localhost:8090")
+    # A port is digits after the host; a glob in the port never matched a
+    # request host (the host is compared without its port) and is refused.
+    test "refuses a wildcard in the port" do
+      assert Pipelines.Matcher.compile_pattern("localhost:808*") == nil
+      assert {:error, :syntax} = Pipelines.Matcher.parse_host_pattern("localhost:808*")
+    end
+
+    test "a pattern with a port compiles its host part" do
+      regex = Pipelines.Matcher.compile_pattern("localhost:8080")
+      assert Regex.match?(regex, "localhost")
+      assert Regex.match?(regex, "LOCALHOST")
+      refute Regex.match?(regex, "localhost2")
     end
 
     test "compiles prefix wildcards" do
@@ -46,11 +52,14 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       refute Regex.match?(regex, "api.example.com")
     end
 
-    test "handles special regex characters in patterns" do
-      regex = Pipelines.Matcher.compile_pattern("example.com?query=test")
-      # ? is a special regex character, should be escaped
-      refute Regex.match?(regex, "exampleXcom?query=test")
-      assert Regex.match?(regex, "example.com?query=test")
+    test "escapes the dots of an exact host" do
+      regex = Pipelines.Matcher.compile_pattern("example.com")
+      refute Regex.match?(regex, "exampleXcom")
+    end
+
+    test "refuses characters no host has" do
+      assert Pipelines.Matcher.compile_pattern("example.com?query=test") == nil
+      assert Pipelines.Matcher.compile_pattern("example\\.com") == nil
     end
   end
 

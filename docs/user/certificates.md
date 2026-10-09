@@ -219,9 +219,12 @@ ten per page.
 **Certificate (PEM)**, an optional **Intermediate Chain (PEM,
 optional)**, the **Private Key (PEM)** — plaintext, traditional
 encrypted PEM or PKCS#8 with PBES2 — a **Key Password** when the key is
-encrypted, and **Host Patterns**, one per line: an exact hostname or a
-single-level wildcard such as `*.partner.example.com`, which matches
-`api.partner.example.com` but not `a.b.partner.example.com`. The chain
+encrypted, and **Host Patterns**, one per line: an exact hostname or IP
+address, or a wildcard such as `*.partner.example.com`, which matches
+every host below `partner.example.com` at any depth
+(`api.partner.example.com`, `a.b.partner.example.com`) but never
+`partner.example.com` itself. Case does not matter, and a pattern takes
+no port. The chain
 is re-ordered leaf first whatever order it was pasted in. The key is
 encrypted at rest on upload and never shown again; the password is used
 once to decrypt it and not stored. A PKCS#12 bundle must be converted
@@ -249,12 +252,14 @@ the **Code** as the error's `code` and the same text as its `detail`:
 | "certificate has already expired"                                        | `certificate_expired` | The leaf's validity has ended              |
 | "the certificate is not valid until <date> — upload it once it becomes valid" | `certificate_not_yet_valid` | The leaf's validity has not started; a stored identity is selectable at once, so one that is not valid yet would fail on the first request instead |
 | "the chain certificates could not be linked into a single path from the leaf" | `broken_chain` | A chain certificate does not issue the one below it |
-| "host_patterns must be non-empty; each entry must be an exact hostname or a single-level \"*.example.com\" wildcard" | `invalid_host_pattern` | No or malformed pattern |
+| "host_patterns must be non-empty; each entry must be an exact hostname or a \"*.example.com\" pattern (every host below example.com, at any depth), without a port" | `invalid_host_pattern` | No or malformed pattern, or one with a port |
 
 ### Which identity is used, deactivating and rotating
 
 When several active identities match a host, an exact hostname beats a
-wildcard and, at equal specificity, the newest wins; the proxy logs the
+wildcard, a longer wildcard beats a shorter one (`*.ingest.example.com`
+beats `*.example.com` for `a.ingest.example.com`) and, at equal
+specificity, the newest wins; the proxy logs the
 tie and asks you to narrow the patterns. A host with no matching
 identity is dialled without one. Certificate material is immutable —
 rotate by uploading a new identity and deleting the old — and
@@ -340,9 +345,14 @@ dials again under the new rules.
 ### Skipping verification for specific hosts
 
 **Skip Verification for Specific Hostnames** lists hosts — one per
-line, saved with **Save Hostname Skip List**, wildcards such as
-`*.internal.example.com` allowed and matching exactly one label — that
-are dialled without verification whatever the mode. A matching upstream
+line, saved with **Save Hostname Skip List** — that are dialled without
+verification whatever the mode. An entry is an exact hostname or IP
+address, or a wildcard such as `*.internal.example.com`, which matches
+every host below `internal.example.com` at any depth
+(`api.internal.example.com`, `a.b.internal.example.com`) but never
+`internal.example.com` itself; list that host on its own line as well
+when it needs skipping too. Case does not matter. Any other shape (`*`,
+`api.*.com`, a host with a port) is saved but matches nothing. A matching upstream
 client certificate is still presented to a host on the skip list. Use
 the skip list for a development host with a self-signed certificate
 rather than switching the whole tenant to **No Verification**.

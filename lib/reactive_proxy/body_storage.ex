@@ -11,6 +11,7 @@ defmodule ReactiveProxy.BodyStorage do
   require Logger
 
   alias ReactiveProxy.BinarySlice
+  alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Settings.Defaults
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
@@ -825,8 +826,7 @@ defmodule ReactiveProxy.BodyStorage do
   defp matches_any_pattern?(_url, nil), do: false
 
   defp matches_any_pattern?(url, patterns) when is_list(patterns) do
-    host = URI.parse(url).host || ""
-    Enum.any?(patterns, &match_domain_pattern?(host, &1))
+    ProxyHelpers.host_in_list?(URI.parse(url).host || "", patterns)
   end
 
   @doc """
@@ -851,9 +851,7 @@ defmodule ReactiveProxy.BodyStorage do
           uri = URI.parse(url)
           host = uri.host || ""
 
-          Enum.any?(patterns, fn pattern ->
-            match_domain_pattern?(host, pattern)
-          end)
+          ProxyHelpers.host_in_list?(host, patterns)
       end
 
     # Debug logging to trace file storage decision
@@ -865,33 +863,6 @@ defmodule ReactiveProxy.BodyStorage do
   end
 
   def should_store_to_file?(_url, _tenant), do: false
-
-  defp match_domain_pattern?(_host, nil), do: false
-  defp match_domain_pattern?(_host, ""), do: false
-
-  defp match_domain_pattern?(host, pattern) when is_binary(host) and is_binary(pattern) do
-    cond do
-      # Exact match
-      host == pattern ->
-        true
-
-      # Wildcard subdomain match (e.g., *.example.com)
-      String.starts_with?(pattern, "*.") ->
-        domain = String.slice(pattern, 2..-1//1)
-        String.ends_with?(host, domain)
-
-      # Check if pattern is a base domain that should match subdomains
-      # e.g., "google.com" should match "www.google.com", "api.google.com", etc.
-      !String.contains?(pattern, "*") ->
-        host == pattern || String.ends_with?(host, "." <> pattern)
-
-      # No match
-      true ->
-        false
-    end
-  end
-
-  defp match_domain_pattern?(_host, _pattern), do: false
 
   # Decompresses body content if it has content-encoding header.
   # Returns {decompressed_body, was_decompressed} tuple.

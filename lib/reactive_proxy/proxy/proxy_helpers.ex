@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   in ETS keyed by the handler pid.
   """
   require Logger
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.ConnectionAdmission
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
@@ -265,13 +266,6 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def should_ignore_host?(_host, nil), do: false
 
   def should_ignore_host?(host, tenant_id) when is_binary(host) do
-    # Strip any port that might be in the host string
-    clean_host =
-      case String.split(host, ":", parts: 2) do
-        [hostname, _port] -> hostname
-        [hostname] -> hostname
-      end
-
     # Get recording mode and host lists from cache for the specific tenant (no database query!)
     recording_mode = Settings.get_recording_mode(tenant_id)
 
@@ -282,54 +276,98 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
           recorded_hosts = Settings.get_recorded_hosts(tenant_id)
 
           Logger.debug(
-            "Checking if #{clean_host} should be recorded for tenant #{inspect(tenant_id)} (record_selected mode). Recorded hosts: #{inspect(recorded_hosts)}"
+            "Checking if #{host} should be recorded for tenant #{inspect(tenant_id)} (record_selected mode). Recorded hosts: #{inspect(recorded_hosts)}"
           )
 
-          # Return true (ignore/passthrough) if host is NOT in recorded_hosts
-          not Enum.any?(recorded_hosts, fn pattern ->
-            match_host_pattern?(clean_host, pattern)
-          end)
+          not host_in_list?(host, recorded_hosts)
 
         _ ->
-          # Default :record_all mode: record everything EXCEPT ignored_hosts (current behavior)
+          # Default :record_all mode: record everything EXCEPT ignored_hosts
           ignored_hosts = Settings.get_ignored_hosts(tenant_id)
 
           Logger.debug(
-            "Checking if #{clean_host} should be ignored for tenant #{inspect(tenant_id)} (record_all mode). Ignored hosts: #{inspect(ignored_hosts)}"
+            "Checking if #{host} should be ignored for tenant #{inspect(tenant_id)} (record_all mode). Ignored hosts: #{inspect(ignored_hosts)}"
           )
 
-          # Return true (ignore/passthrough) if host is in ignored_hosts
-          Enum.any?(ignored_hosts, fn pattern ->
-            match_host_pattern?(clean_host, pattern)
-          end)
+          host_in_list?(host, ignored_hosts)
       end
 
-    Logger.debug("Host #{clean_host} should be ignored (passthrough): #{result}")
+    Logger.debug("Host #{host} should be ignored (passthrough): #{result}")
     result
   end
 
   def should_ignore_host?(_, _), do: false
 
-  def match_host_pattern?(host, pattern) do
-    cond do
-      # Exact match
-      host == pattern ->
-        true
+  @list_tiers [:exact, :suffix]
 
-      # Wildcard subdomain match (e.g., *.example.com)
-      String.starts_with?(pattern, "*.") ->
-        domain = String.slice(pattern, 2..-1//1)
-        String.ends_with?(host, domain)
+  @doc """
+  Whether `host` matches any entry of a tenant host list: the ignored and
+  recorded hosts, and the large-payload file-storage domains
+  (`BodyStorage`). One implementation for all three, so the lists cannot
+  drift apart. Matching is `HostPattern.match?/3`.
 
-      # Check if pattern is a base domain that should match subdomains
-      # e.g., "google.com" should match "www.google.com", "mail.google.com", etc.
-      !String.contains?(pattern, "*") ->
-        host == pattern || String.ends_with?(host, "." <> pattern)
+  `host` may carry a port (`api.example.com:443`, `[::1]:8443`). Both
+  sides are compared lowercased, without a trailing dot. An entry is one of
+  the two tiers a host list accepts (`HostPattern.validate/2` with
+  `tiers: [:exact, :suffix]`, enforced on the tenant):
 
-      # No match
-      true ->
+    * an exact host — `example.com` matches `example.com` and nothing
+      else, not even `www.example.com`;
+    * a wildcard `*.example.com` — every host below `example.com` at any
+      depth, never `example.com` itself, and never a host that merely ends
+      in the same letters (`forms.com` is not below `ms.com`).
+
+  Either may name a port (`example.com:8443`), and then matches only a
+  host that carries that port. Covering a domain and everything below it
+  takes both entries, which is what the "Ignore Domain" actions write.
+  An entry of any other tier (a glob such as `api-*.ms.com`, a regex, `*`)
+  or one that does not parse matches nothing and is logged.
+  """
+  @spec host_in_list?(String.t() | nil, [String.t()] | nil) :: boolean()
+  def host_in_list?(host, entries) when is_binary(host) and is_list(entries) do
+    case HostPattern.split_host(host) do
+      {nil, _port} ->
+        false
+
+      {normalized, port} ->
+        Enum.any?(entries, &list_entry_matches?(&1, normalized, port))
+    end
+  end
+
+  def host_in_list?(_host, _entries), do: false
+
+  @doc """
+  Whether one host-list entry matches `host` with request `port` (`nil`
+  when unknown; a port the host carries is used then): `host_in_list?/2`
+  for a single entry, the rule each entry of the list is held to. An
+  entry outside the list tiers (`[:exact, :suffix]`) matches nothing.
+  """
+  @spec host_list_entry_match?(term(), String.t() | nil, pos_integer() | nil) :: boolean()
+  def host_list_entry_match?(entry, host, port \\ nil) do
+    case HostPattern.split_host(host) do
+      {nil, _host_port} -> false
+      {normalized, host_port} -> list_entry_matches?(entry, normalized, port || host_port)
+    end
+  end
+
+  defp list_entry_matches?(entry, host, port) when is_binary(entry) do
+    with {:ok, parsed} <- HostPattern.parse(entry),
+         :ok <- HostPattern.validate(parsed, tiers: @list_tiers) do
+      HostPattern.match_normalized?(parsed, host, port)
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "Tenant host-list entry #{inspect(entry)} is not a host or *.domain " <>
+            "(#{reason}); it matches nothing"
+        )
+
         false
     end
+  end
+
+  defp list_entry_matches?(entry, _host, _port) do
+    Logger.warning("Tenant host-list entry #{inspect(entry)} is not a string; it matches nothing")
+    false
   end
 
   def get_header_value(headers, header_name) do

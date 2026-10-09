@@ -272,7 +272,7 @@ defmodule ReactiveProxy.ExportImport.ArchiveTest do
     defaults = %{
       tenant_id: tenant.id,
       name: "Pipeline #{System.unique_integer([:positive])}",
-      host_pattern: "example\\.com",
+      host_pattern: "^example\\.com$",
       priority: 100,
       enabled: true
     }

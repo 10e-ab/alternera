@@ -91,13 +91,24 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
       assert ClientIdentityStore.select(ctx.tenant.id, "other.example.com") == :none
     end
 
-    test "wildcard matches one level only (HostnameMatcher semantics)", ctx do
+    # host-pattern-cases.md rows 7 and 8 (feature 044 widened the suffix
+    # from one label to any depth, as for the skip list).
+    test "suffix matches at any depth, never the apex", ctx do
       create_cert!(ctx, %{host_patterns: ["*.ingest.example.com"]})
 
       assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "eu1.ingest.example.com")
-      # No multi-level match, no bare-domain match — same as the skip list.
-      assert ClientIdentityStore.select(ctx.tenant.id, "a.b.ingest.example.com") == :none
+      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "a.b.ingest.example.com")
       assert ClientIdentityStore.select(ctx.tenant.id, "ingest.example.com") == :none
+      assert ClientIdentityStore.select(ctx.tenant.id, "foringest.example.com") == :none
+    end
+
+    # Rows 2, 3 and 10.
+    test "matching is case-insensitive and ignores a trailing dot", ctx do
+      create_cert!(ctx, %{host_patterns: ["Exact.Example.com", "*.ingest.example.com"]})
+
+      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "EXACT.example.COM")
+      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "exact.example.com.")
+      assert {:ok, _} = ClientIdentityStore.select(ctx.tenant.id, "EU1.INGEST.EXAMPLE.COM")
     end
 
     test "returned identity is handshake-ready", ctx do
@@ -151,6 +162,44 @@ defmodule ReactiveProxy.SSL.ClientIdentityStoreTest do
       # A host only the wildcard covers still gets the wildcard.
       assert {:ok, other} = ClientIdentityStore.select(ctx.tenant.id, "us1.ingest.example.com")
       refute other.id == exact.id
+    end
+
+    test "a longer suffix beats a shorter one created later", ctx do
+      ingest = create_cert!(ctx, %{host_patterns: ["*.ingest.example.com"]})
+      Process.sleep(5)
+      deep = MtlsFixtures.deep_client()
+
+      example =
+        create_cert!(ctx, %{
+          cert_pem: deep.cert_pem,
+          chain_pem: deep.chain_pem_ordered,
+          key_pem: deep.key_pem,
+          host_patterns: ["*.example.com"]
+        })
+
+      assert {:ok, identity} = ClientIdentityStore.select(ctx.tenant.id, "a.ingest.example.com")
+      assert identity.id == ingest.id
+
+      assert {:ok, identity} = ClientIdentityStore.select(ctx.tenant.id, "b.example.com")
+      assert identity.id == example.id
+    end
+
+    test "a deep host: exact still beats a suffix created later", ctx do
+      exact = create_cert!(ctx, %{host_patterns: ["a.eu1.ingest.example.com"]})
+      deep = MtlsFixtures.deep_client()
+
+      _wildcard =
+        create_cert!(ctx, %{
+          cert_pem: deep.cert_pem,
+          chain_pem: deep.chain_pem_ordered,
+          key_pem: deep.key_pem,
+          host_patterns: ["*.ingest.example.com"]
+        })
+
+      assert {:ok, identity} =
+               ClientIdentityStore.select(ctx.tenant.id, "a.eu1.ingest.example.com")
+
+      assert identity.id == exact.id
     end
 
     test "same specificity: newest wins and a warning is logged", ctx do

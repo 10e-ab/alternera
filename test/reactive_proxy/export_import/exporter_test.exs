@@ -134,7 +134,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert result["format_version"] == Format.current_version()
       assert result["resource_type"] == "pipeline"
       assert result["name"] == pipeline.name
-      assert result["host_pattern"] == "example\\.com"
+      assert result["host_pattern"] == "^example\\.com$"
       assert result["priority"] == 100
       assert result["enabled"] == true
     end
@@ -296,7 +296,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
     defaults = %{
       tenant_id: tenant.id,
       name: "Pipeline #{System.unique_integer([:positive])}",
-      host_pattern: "example\\.com",
+      host_pattern: "^example\\.com$",
       priority: 100,
       enabled: true
     }

@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   """
 
   require Logger
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
@@ -19,25 +20,62 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   @body_condition_types ~w(request_body request_body_json request_body_xml)
 
   @doc """
-  Compiles a host pattern into a regex for efficient matching.
-  Supports wildcards (*) and exact matches.
-  Uses ETS cache to avoid recompilation.
+  Parses a pipeline's host pattern with `ReactiveProxy.HostPattern` (see
+  its moduledoc for the grammar: exact host, `*.suffix`, glob or `^regex`
+  pattern, any host, each with an optional `:port`), memoised per pattern
+  text in `:pipelines_cache`. A pattern that does not parse is logged once
+  when it is first met and matches nothing.
   """
-  def compile_pattern(pattern) when is_binary(pattern) do
-    # Try to get from cache first
-    case :ets.lookup(:pipelines_cache, {:pattern, pattern}) do
-      [{{:pattern, ^pattern}, compiled_regex}] ->
-        compiled_regex
+  @spec parse_host_pattern(String.t() | nil) :: {:ok, HostPattern.parsed()} | {:error, atom()}
+  def parse_host_pattern(pattern) when is_binary(pattern) do
+    key = {:host_pattern, pattern}
+
+    case :ets.lookup(:pipelines_cache, key) do
+      [{^key, result}] ->
+        result
 
       [] ->
-        # Compile and cache
-        compiled = do_compile_pattern(pattern)
-        :ets.insert(:pipelines_cache, {{:pattern, pattern}, compiled})
-        compiled
+        result = HostPattern.parse(pattern)
+
+        with {:error, reason} <- result do
+          Logger.warning(
+            "Pipeline host pattern #{inspect(pattern)} does not parse (#{reason}); " <>
+              "it matches no host"
+          )
+        end
+
+        :ets.insert(:pipelines_cache, {key, result})
+        result
+    end
+  end
+
+  def parse_host_pattern(_pattern), do: {:error, :syntax}
+
+  @doc """
+  The regex a host pattern's host part matches, ignoring any `:port`:
+  anchored and case-insensitive, built from the `HostPattern` tier (an
+  exact host, a `*.suffix` that never matches its apex, the pattern
+  tier's own regex, `^.*$` for any host). `nil` for a pattern that does
+  not parse.
+  """
+  @spec compile_pattern(String.t() | nil) :: Regex.t() | nil
+  def compile_pattern(pattern) when is_binary(pattern) do
+    case parse_host_pattern(pattern) do
+      {:ok, parsed} -> parsed_regex(parsed)
+      {:error, _reason} -> nil
     end
   end
 
   def compile_pattern(_), do: nil
+
+  defp parsed_regex(:any), do: RegexCache.compile!("^.*$", "i")
+  defp parsed_regex({:pattern, regex, _port}), do: regex
+
+  defp parsed_regex({:exact, host, _port}),
+    do: RegexCache.compile!("^" <> Regex.escape(host) <> "$", "i")
+
+  defp parsed_regex({:suffix, suffix, _port}),
+    do: RegexCache.compile!("^.+\\." <> Regex.escape(suffix) <> "$", "i")
 
   @doc """
   Checks if a pipeline matches the given request.
@@ -89,94 +127,41 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   end
 
   @doc """
-  Checks if a host pattern matches a given host string.
-  Used for determining if any pipeline could potentially match a host.
-  Does NOT check other conditions (path, headers, etc.).
+  Checks if a host pattern matches a given host string, ignoring any port
+  the pattern names. Used for determining if any pipeline could
+  potentially match a host. Does NOT check other conditions (path,
+  headers, etc.).
   """
   def host_pattern_matches?(pattern, host) when is_binary(pattern) and is_binary(host) do
-    # Handle patterns with ports - extract just the host part
-    {pattern_host, _pattern_port} = split_host_port(pattern)
-
-    # For patterns with ports, we only match the host part here
-    # (port matching would need to be done separately with request port)
-    pattern_to_check = pattern_host || pattern
-
-    case compile_pattern(pattern_to_check) do
-      %Regex{} = regex -> RegexCache.match_compiled?(regex, host)
-      nil -> false
+    case parse_host_pattern(pattern) do
+      {:ok, parsed} -> HostPattern.match?(without_port(parsed), host, nil)
+      {:error, _reason} -> false
     end
   end
 
   def host_pattern_matches?(_, _), do: false
 
+  defp without_port(:any), do: :any
+  defp without_port({tier, value, _port}), do: {tier, value, nil}
+
   @doc """
-  Checks if the host pattern matches the request host.
-  Handles patterns with explicit ports (e.g., "example.com:443").
+  Checks if the host pattern matches the request host, through
+  `ReactiveProxy.HostPattern.match?/3`: exact hosts and `*.suffix`
+  patterns compare downcased labels (a suffix never matches its apex),
+  globs and `^regex` patterns match case-insensitively, and a pattern with
+  a `:port` (e.g. "example.com:443") matches only that request port (the
+  request's `:port`, else the one its Host header, URL or scheme implies).
   """
   def host_matches?(pipeline, request) do
-    pattern = pipeline.host_pattern
+    case parse_host_pattern(pipeline.host_pattern) do
+      {:ok, parsed} ->
+        request_port = request[:port] || HttpUtils.extract_port_from_request(request)
+        HostPattern.match?(parsed, get_request_host(request), request_port)
 
-    # Check if the pattern includes a port
-    {pattern_host, pattern_port} = split_host_port(pattern)
-
-    # Get request host (without port) and port separately
-    request_host = get_request_host(request)
-    request_port = request[:port] || HttpUtils.extract_port_from_request(request)
-
-    # First check if the host part matches
-    # Note: Don't use the pre-compiled pattern if we split off a port,
-    # as it was compiled from the full pattern including port
-    host_pattern_matches =
-      if pattern_port do
-        # Pattern had a port, so compile just the host part
-        case compile_pattern(pattern_host) do
-          %Regex{} = regex ->
-            RegexCache.match_compiled?(regex, request_host)
-
-          nil ->
-            false
-        end
-      else
-        # No port in pattern, can use the pre-compiled pattern
-        case pipeline[:compiled_pattern] || compile_pattern(pattern_host) do
-          %Regex{} = regex ->
-            RegexCache.match_compiled?(regex, request_host)
-
-          nil ->
-            false
-        end
-      end
-
-    # If host matches and pattern had a port, also check port
-    if host_pattern_matches && pattern_port do
-      request_port == pattern_port
-    else
-      host_pattern_matches
+      {:error, _reason} ->
+        false
     end
   end
-
-  # Helper to split host:port pattern
-  defp split_host_port(pattern) when is_binary(pattern) do
-    # Don't split if it's a regex pattern or wildcard without port
-    if String.starts_with?(pattern, "^") || String.contains?(pattern, "*") do
-      # For wildcards and regex, check if there's a port at the end
-      case Regex.run(~r/^(.+):(\d+)$/, pattern) do
-        [_, host, port_str] ->
-          case Integer.parse(port_str) do
-            {port, ""} -> {host, port}
-            _ -> {pattern, nil}
-          end
-
-        _ ->
-          {pattern, nil}
-      end
-    else
-      # For exact matches, use the utility function
-      HttpUtils.parse_host_port(pattern)
-    end
-  end
-
-  defp split_host_port(_), do: {nil, nil}
 
   @doc """
   Evaluates all conditions in the pipeline against the request.
@@ -443,6 +428,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   # included) is `ReactiveProxy.Matching`'s.
   defp condition_holds?(condition, request), do: Matching.evaluate(condition, request)
 
+  # The glob/regex compile the `url` (wildcard) and `path` (matches)
+  # conditions use. Host patterns go through `HostPattern` instead.
   defp do_compile_pattern(pattern) do
     # Check if pattern is already in regex format (starts with ^)
     if String.starts_with?(pattern, "^") do

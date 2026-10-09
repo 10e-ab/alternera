@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.HostPattern.Index
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
@@ -1132,6 +1133,51 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [pipeline(%{})], version: 1)
 
       assert result.module_name.has_pipelines_for_host?("anything.at.all")
+    end
+
+    # The host check reads patterns with `HostPattern.parse/1`, as the
+    # interpreted matcher and its index do: suffix any depth, never the
+    # apex, a port ignored, a malformed pattern left out.
+    test "agrees with the interpreted index tier by tier" do
+      patterns = ["api.example.com:8443", "*.svc.example.com", "*.local:443", "api-*.ms.com"]
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(
+          Ecto.UUID.generate(),
+          Enum.map(patterns, &pipeline(%{"host_pattern" => &1})),
+          version: 1
+        )
+
+      index = Index.build(Enum.map(patterns, &{&1, &1}))
+
+      for host <- [
+            "api.example.com",
+            "API.example.com.",
+            "a.b.svc.example.com",
+            "svc.example.com",
+            "erp.local",
+            "local",
+            "api-1.ms.com",
+            "api.ms.com",
+            "other.org"
+          ] do
+        assert result.module_name.has_pipelines_for_host?(host) ==
+                 Index.any_for?(index, host),
+               host
+      end
+    end
+
+    test "every any-host spelling is a catch-all" do
+      for pattern <- ["*", ".*", "^.*$"] do
+        {:ok, result} =
+          Pipelines.Compiler.compile_pipelines(
+            Ecto.UUID.generate(),
+            [pipeline(%{"host_pattern" => pattern})],
+            version: 1
+          )
+
+        assert result.module_name.has_pipelines_for_host?("anything.at.all"), pattern
+      end
     end
   end
 

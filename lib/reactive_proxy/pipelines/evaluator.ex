@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
@@ -762,8 +763,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     end
   end
 
-  # `{:ok, pipelines}` or `:error` — callers that CACHE a verdict derived from the
-  # pipelines need to know the difference between "no pipelines" and "could not read".
+  # `{:ok, pipelines}` or `:error` (logged): "could not read" is not "no pipelines".
   defp fetch_tenant_pipelines(tenant_id) do
     case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
@@ -835,13 +835,22 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   Returns:
   - :has_pipelines - at least one pipeline's host_pattern matches this host
   - :no_pipelines - no pipeline's host_pattern matches (safe to skip evaluation)
-  - :not_cached - need to compute (will cache result)
+  - :not_cached - no host to check (a nil host); evaluate
 
-  This function caches results and is invalidated when pipelines change.
-  For compiled mode, it delegates to the compiled module's has_pipelines_for_host?/1.
-  For interpreted mode, it checks against cached pipelines' host patterns.
+  The answer comes from a `HostPattern.Index` over the tenant's cached
+  pipeline list (`Pipelines.Engine.tenant_pipelines/1`), itself cached
+  under `{tenant_id, :host_has_pipelines, :index}` so every invalidation
+  of the per-host entries drops it too. Exact and `*.suffix` patterns are
+  map lookups, and an any-host pipeline answers at once, so a per-host
+  answer `{tenant_id, :host_has_pipelines, host}` (host normalised by
+  `HostPattern.normalize/1`) is written only when the tenant has
+  pattern-tier pipelines (a glob or a `^regex`), whose answer took a regex
+  scan. In compiled mode the compiled module's `has_pipelines_for_host?/1`
+  gives the answer, cached per host as before (a compiled tenant never
+  reads the pipeline list on the request path, so it has no index).
   """
   def has_pipelines_for_host?(tenant_id, host) when is_binary(host) do
+    host = HostPattern.normalize(host) || host
     cache_key = {tenant_id, :host_has_pipelines, host}
 
     # Check cache first
@@ -853,55 +862,66 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         :no_pipelines
 
       [] ->
-        # Not cached - compute and cache
-        compute_and_cache_host_pipelines(tenant_id, host, cache_key)
+        compute_host_pipelines(tenant_id, host, cache_key)
     end
   end
 
   def has_pipelines_for_host?(_tenant_id, _host), do: :not_cached
 
-  # Compute whether any pipeline matches the host and cache the result
-  defp compute_and_cache_host_pipelines(tenant_id, host, cache_key) do
-    result =
+  # Compute whether any pipeline matches the host. Interpreted, the answer
+  # comes from the tenant's index and is cached only when the index had to
+  # scan regexes for it. Compiled, the module answers and the answer is
+  # cached as before: building the index would read the pipeline list,
+  # which a compiled tenant never fetches on the request path.
+  defp compute_host_pipelines(tenant_id, host, cache_key) do
+    {result, cache?} =
       case get_evaluation_mode(tenant_id) do
         {:compiled, module_name, _version} ->
-          # Use compiled module's function if available
           if function_exported?(module_name, :has_pipelines_for_host?, 1) do
-            {:ok, module_name.has_pipelines_for_host?(host)}
+            {module_name.has_pipelines_for_host?(host), true}
           else
-            # Fallback to interpreted check if function not available
-            check_pipelines_for_host_interpreted(tenant_id, host)
+            interpreted_host_check(tenant_id, host)
           end
 
         :interpreted ->
-          check_pipelines_for_host_interpreted(tenant_id, host)
+          interpreted_host_check(tenant_id, host)
       end
 
-    case result do
-      {:ok, true} ->
-        :ets.insert(:pipelines_cache, {cache_key, true})
-        :has_pipelines
+    if cache?, do: :ets.insert(:pipelines_cache, {cache_key, result})
 
-      {:ok, false} ->
-        :ets.insert(:pipelines_cache, {cache_key, false})
-        :no_pipelines
-
-      :error ->
-        # The pipelines could not be read. This entry has no TTL — caching a
-        # `false` here would skip every pipeline for this host until the next
-        # pipeline edit. Answer for this request only; the next one retries.
-        :no_pipelines
-    end
+    if result, do: :has_pipelines, else: :no_pipelines
   end
 
-  # Check if any pipeline's host_pattern matches using interpreted pipelines
-  defp check_pipelines_for_host_interpreted(tenant_id, host) do
-    with {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id) do
-      {:ok,
-       Enum.any?(pipelines, fn pipeline ->
-         pattern = pipeline.host_pattern || pipeline[:host_pattern]
-         pattern && Pipelines.Matcher.host_pattern_matches?(pattern, host)
-       end)}
+  defp interpreted_host_check(tenant_id, host) do
+    index = host_index(tenant_id)
+    {check_pipelines_for_host_interpreted(index, host), HostPattern.Index.pattern_tier?(index)}
+  end
+
+  defp check_pipelines_for_host_interpreted(index, host),
+    do: HostPattern.Index.any_for?(index, host)
+
+  # The tenant's host index, built from the pipeline list the engine
+  # caches (no database read of its own) and kept beside the per-host
+  # entries, under a key the same invalidation removes.
+  defp host_index(tenant_id) do
+    key = {tenant_id, :host_has_pipelines, :index}
+
+    case :ets.lookup(:pipelines_cache, key) do
+      [{^key, index}] ->
+        index
+
+      [] ->
+        index =
+          tenant_id
+          |> Pipelines.Engine.tenant_pipelines()
+          # The id, not the pipeline: the index is copied out of ETS on
+          # every lookup.
+          |> Enum.map(&{&1[:host_pattern], &1[:id]})
+          |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
+          |> HostPattern.Index.build()
+
+        :ets.insert(:pipelines_cache, {key, index})
+        index
     end
   end
 

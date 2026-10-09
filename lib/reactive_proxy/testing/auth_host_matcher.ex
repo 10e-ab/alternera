@@ -4,15 +4,20 @@ defmodule ReactiveProxy.Testing.AuthHostMatcher do
   (025 FR-008 / FR-009). A profile's token goes only to https and only to one
   port: see `match_url/2`.
 
-  Precedence: an exact hostname pattern beats a wildcard; among wildcards, the
-  longest suffix wins. Comparison is case-insensitive and considers only
+  Precedence: an exact hostname pattern beats a `*.suffix` pattern; among
+  suffixes, the longest wins (`ReactiveProxy.HostPattern.Index.lookup/3`
+  order). A suffix matches every host below it at any depth, never the
+  suffix itself. Comparison is case-insensitive and considers only
   `enabled == true` profiles.
 
-  A per-tenant list of enabled profiles is cached in ETS (same pattern as
-  `VariableSubstitutor`) to keep the send-time lookup off the database. The
-  cache is dropped via `invalidate/1` whenever a profile changes.
+  A per-tenant `HostPattern.Index` of the enabled profiles is cached in ETS
+  (same pattern as `VariableSubstitutor`) to keep the send-time lookup off
+  the database. The cache is dropped via `invalidate/1` whenever a profile
+  changes.
   """
 
+  alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.HostPattern.Index
   alias ReactiveProxy.Testing.AuthProfile
 
   require Logger
@@ -66,23 +71,13 @@ defmodule ReactiveProxy.Testing.AuthHostMatcher do
 
       {scheme, host, port} ->
         tenant_id
-        |> enabled_profiles()
-        |> Enum.filter(&scheme_and_port_allowed?(&1, scheme, port))
-        |> pick_most_specific(host)
-    end
-  end
-
-  defp pick_most_specific(profiles, host) do
-    profiles
-    |> Enum.reduce({nil, nil}, fn profile, {_best, best_score} = acc ->
-      case specificity(profile.host_pattern, host) do
-        nil -> acc
-        score -> if best_score == nil or score > best_score, do: {profile, score}, else: acc
-      end
-    end)
-    |> case do
-      {nil, _} -> :nomatch
-      {profile, _} -> {:ok, profile}
+        |> enabled_profiles_index()
+        |> Index.lookup(host, nil)
+        |> Enum.find(&scheme_and_port_allowed?(&1, scheme, port))
+        |> case do
+          nil -> :nomatch
+          profile -> {:ok, profile}
+        end
     end
   end
 
@@ -142,27 +137,48 @@ defmodule ReactiveProxy.Testing.AuthHostMatcher do
 
   ## ── internals ───────────────────────────────────────────────────────────
 
-  # Specificity score for a (pattern, host) pair, or nil when it doesn't match.
-  # Exact match → {2, host_length}; wildcard → {1, suffix_length}. Comparing the
-  # tuples gives: exact beats any wildcard, and among wildcards the longest
-  # suffix wins.
-  defp specificity("*." <> suffix, host) do
-    if String.ends_with?(host, "." <> suffix), do: {1, String.length(suffix)}, else: nil
-  end
-
-  defp specificity(pattern, host) do
-    if pattern == host, do: {2, String.length(host)}, else: nil
-  end
-
-  defp enabled_profiles(tenant_id) do
+  # The profile's port is not part of its pattern (validation refuses a
+  # `:port` there), so the index is looked up without one and the scheme and
+  # port test runs on the ordered result.
+  defp enabled_profiles_index(tenant_id) do
     case lookup_cache(tenant_id) do
-      {:ok, profiles} ->
-        profiles
+      {:ok, index} ->
+        index
 
       :miss ->
-        profiles = load_enabled_profiles(tenant_id)
-        cache_put(tenant_id, profiles)
-        profiles
+        index = tenant_id |> load_enabled_profiles() |> build_index()
+        cache_put(tenant_id, index)
+        index
+    end
+  end
+
+  # Only exact and suffix patterns take part, the shapes `AuthProfile`
+  # accepts; a stored row of any other shape (written before validation
+  # moved to `HostPattern`) is logged and left out.
+  defp build_index(profiles) do
+    profiles
+    |> Enum.flat_map(fn profile ->
+      case parse_pattern(profile) do
+        {:ok, parsed} -> [{parsed, profile}]
+        :error -> []
+      end
+    end)
+    |> Index.build()
+  end
+
+  defp parse_pattern(profile) do
+    case HostPattern.parse(profile.host_pattern) do
+      {:ok, {tier, _host, nil} = parsed} when tier in [:exact, :suffix] ->
+        {:ok, parsed}
+
+      other ->
+        Logger.warning(
+          "[AuthHostMatcher] profile #{profile.id} host pattern " <>
+            "#{inspect(profile.host_pattern)} is not an exact host or *.suffix " <>
+            "(#{inspect(other)}); the profile matches no host"
+        )
+
+        :error
     end
   end
 
@@ -173,16 +189,17 @@ defmodule ReactiveProxy.Testing.AuthHostMatcher do
 
       _ ->
         case :ets.lookup(@cache_table, tenant_id) do
-          [{^tenant_id, profiles}] -> {:ok, profiles}
+          [{^tenant_id, %{exact: _} = index}] -> {:ok, index}
+          [{^tenant_id, _stale}] -> :miss
           [] -> :miss
         end
     end
   end
 
-  defp cache_put(tenant_id, profiles) do
+  defp cache_put(tenant_id, index) do
     case :ets.info(@cache_table) do
       :undefined -> :ok
-      _ -> :ets.insert(@cache_table, {tenant_id, profiles})
+      _ -> :ets.insert(@cache_table, {tenant_id, index})
     end
   end
 

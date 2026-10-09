@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Settings do
   """
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Settings.Defaults
 
   # Delegate cache operations to internal SettingsCache GenServer
@@ -662,7 +663,7 @@ defmodule ReactiveProxy.Settings do
     host = extract_host_from_input(url_or_host)
 
     if host do
-      add_to_ignore_list(tenant_id, host, actor)
+      add_to_ignore_list(tenant_id, [host], actor)
     else
       {:error, :invalid_host}
     end
@@ -672,7 +673,9 @@ defmodule ReactiveProxy.Settings do
   Add a domain (top-level) to a tenant's ignore list.
 
   Extracts the top-level domain from a URL or host. For example,
-  "api.example.com" becomes "example.com".
+  "api.example.com" becomes "example.com", and the list gains both
+  `example.com` and `*.example.com` (`domain_entries/1`): a bare entry
+  matches only that host, so the domain and every host below it take two.
 
   ## Returns
 
@@ -685,62 +688,148 @@ defmodule ReactiveProxy.Settings do
   ## Examples
 
       Settings.add_domain_to_ignore_list(tenant_id, "https://api.example.com/path", actor)
-      # Adds "example.com" to ignore list
+      # Adds "example.com" and "*.example.com" to ignore list
   """
   def add_domain_to_ignore_list(tenant_id, url_or_host, actor) do
-    host = extract_host_from_input(url_or_host)
-    domain = if host, do: extract_top_domain(host), else: nil
+    case extract_domain_from_input(url_or_host) do
+      nil -> {:error, :invalid_domain}
+      domain -> add_to_ignore_list(tenant_id, domain_entries(domain), actor)
+    end
+  end
 
-    if domain do
-      add_to_ignore_list(tenant_id, domain, actor)
-    else
-      {:error, :invalid_domain}
+  @doc """
+  The domain (see `extract_top_domain/1`) of a URL or host, normalised as
+  the host lists store it; `nil` when there is none. An IP address is its
+  own domain: it has no registrable part to strip.
+  """
+  @spec extract_domain_from_input(term()) :: String.t() | nil
+  def extract_domain_from_input(url_or_host) do
+    case extract_host_from_input(url_or_host) do
+      nil -> nil
+      host -> domain_of_host(host)
+    end
+  end
+
+  @doc """
+  The domain of a host (`extract_top_domain/1`), normalised as the host
+  lists store it (`HostPattern.normalize/1`, which also drops a port). An
+  IP address is its own domain. `nil` for an empty host.
+  """
+  @spec domain_of_host(String.t() | nil) :: String.t() | nil
+  def domain_of_host(host) do
+    case HostPattern.normalize(host) do
+      nil -> nil
+      host -> if ip_address?(host), do: host, else: extract_top_domain(host)
+    end
+  end
+
+  @doc """
+  The host-list entries that cover a domain and every host below it:
+  `[domain, "*." <> domain]`. A bare entry matches only that host
+  (`ProxyHelpers.host_in_list?/2`), so both are needed. A single label
+  (`localhost`) is twinned too. An IP address, an entry with a port (a
+  twin would widen it), or any name whose `*.` form is not a valid
+  wildcard gets the one entry.
+
+      iex> ReactiveProxy.Settings.domain_entries("example.com")
+      ["example.com", "*.example.com"]
+
+      iex> ReactiveProxy.Settings.domain_entries("10.0.0.1")
+      ["10.0.0.1"]
+  """
+  @spec domain_entries(String.t()) :: [String.t()]
+  def domain_entries(domain) when is_binary(domain) do
+    wildcard = "*." <> domain
+
+    if not String.contains?(domain, ":") and
+         HostPattern.validate(wildcard, tiers: [:suffix]) == :ok,
+       do: [domain, wildcard],
+       else: [domain]
+  end
+
+  @doc """
+  The entries of a host list that match `host` (`HostPattern.match?/3`):
+  removing all of them is what stops the list from covering that host.
+  """
+  @spec entries_matching_host([String.t()], String.t()) :: [String.t()]
+  def entries_matching_host(entries, host) when is_list(entries) do
+    Enum.filter(entries, &(is_binary(&1) and HostPattern.match?(&1, host)))
+  end
+
+  @doc """
+  The entries of a host list that concern `domain`: every entry matching
+  the domain itself or a host below it (the bare domain, its `*.` twin, a
+  wider `*.` above it) and every exact or `*.` entry for a host below it.
+  Removing all of them stops the list from covering any host of the domain.
+  """
+  @spec entries_for_domain([String.t()], String.t()) :: [String.t()]
+  def entries_for_domain(entries, domain) when is_list(entries) and is_binary(domain) do
+    domain = HostPattern.normalize(domain)
+
+    Enum.filter(entries, fn entry ->
+      is_binary(entry) and
+        (HostPattern.match?(entry, domain) or entry_within_domain?(entry, domain))
+    end)
+  end
+
+  defp entry_within_domain?(entry, domain) do
+    case HostPattern.parse(entry) do
+      {:ok, {tier, name, _port}} when tier in [:exact, :suffix] ->
+        name == domain or String.ends_with?(name, "." <> domain)
+
+      _ ->
+        false
+    end
+  end
+
+  defp ip_address?(host) do
+    case :inet.parse_address(String.to_charlist(host)) do
+      {:ok, _address} -> true
+      {:error, _} -> false
     end
   end
 
   # Private helpers for ignore list management
 
+  # The host lists store hosts lowercased without a trailing dot
+  # (`HostPattern.normalize/1`), the form their matcher compares.
   defp extract_host_from_input(input) when is_binary(input) do
     case URI.parse(input) do
       %URI{host: nil} ->
         # Not a URL, treat as hostname directly
         if String.contains?(input, ".") or input == "localhost" do
-          input
+          HostPattern.normalize(input)
         else
           nil
         end
 
       %URI{host: host} ->
-        host
+        HostPattern.normalize(host)
     end
   end
 
   defp extract_host_from_input(_), do: nil
 
-  defp add_to_ignore_list(tenant_id, host_or_domain, actor) do
+  defp add_to_ignore_list(tenant_id, entries, actor) do
     case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
       {:ok, tenant} ->
         current_hosts = tenant.ignored_hosts || []
 
-        if host_or_domain in current_hosts do
-          {:error, :already_ignored}
-        else
-          updated_hosts = [host_or_domain | current_hosts]
+        case entries -- current_hosts do
+          [] ->
+            {:error, :already_ignored}
 
-          case Tenant.update(
-                 tenant,
-                 %{ignored_hosts: updated_hosts},
-                 actor: actor
-               ) do
-            {:ok, updated_tenant} ->
-              # Update the cache with the new tenant settings
-              update_tenant_settings(tenant_id, updated_tenant)
-              {:ok, updated_tenant}
+          missing ->
+            case Tenant.update(tenant, %{ignored_hosts: missing ++ current_hosts}, actor: actor) do
+              {:ok, updated_tenant} ->
+                # Update the cache with the new tenant settings
+                update_tenant_settings(tenant_id, updated_tenant)
+                {:ok, updated_tenant}
 
-            {:error, error} ->
-              Logger.error("Failed to update ignore list: #{inspect(error)}")
-              {:error, error}
-          end
+              {:error, error} ->
+                Logger.error("Failed to update ignore list: #{inspect(error)}")
+                {:error, error}
+            end
         end
 
       {:error, error} ->
@@ -752,20 +841,24 @@ defmodule ReactiveProxy.Settings do
   @doc """
   Remove a specific host from a tenant's recorded hosts list.
 
+  Every entry that matches the host goes (`entries_matching_host/2`): its
+  exact entry and any `*.` entry above it, so the host stops being
+  recorded.
+
   ## Returns
 
-    - `{:ok, tenant}` - Host was removed successfully
+    - `{:ok, tenant, removed}` - Entries were removed; `removed` names them
     - `{:error, :not_recorded}` - Host is not in the recorded list
     - `{:error, :tenant_not_found}` - Tenant could not be loaded
     - `{:error, reason}` - Update failed
   """
   def remove_host_from_recorded_list(tenant_id, url_or_host, actor) do
-    host = extract_host_from_input(url_or_host)
+    case extract_host_from_input(url_or_host) do
+      nil ->
+        {:error, :invalid_host}
 
-    if host do
-      remove_from_recorded_list(tenant_id, host, actor)
-    else
-      {:error, :invalid_host}
+      host ->
+        remove_from_recorded_list(tenant_id, &entries_matching_host(&1, host), actor)
     end
   end
 
@@ -773,58 +866,49 @@ defmodule ReactiveProxy.Settings do
   Remove a domain (top-level) from a tenant's recorded hosts list.
 
   Extracts the top-level domain from a URL or host. For example,
-  "api.example.com" becomes "example.com".
+  "api.example.com" becomes "example.com". Every entry for that domain
+  goes (`entries_for_domain/2`): `example.com`, `*.example.com` and any
+  host below it, so no host of the domain stays recorded.
 
   ## Returns
 
-    - `{:ok, tenant}` - Domain was removed successfully
+    - `{:ok, tenant, removed}` - Entries were removed; `removed` names them
     - `{:error, :not_recorded}` - Domain is not in the recorded list
     - `{:error, :invalid_domain}` - Could not extract domain from input
     - `{:error, :tenant_not_found}` - Tenant could not be loaded
     - `{:error, reason}` - Update failed
   """
   def remove_domain_from_recorded_list(tenant_id, url_or_host, actor) do
-    host = extract_host_from_input(url_or_host)
-    domain = if host, do: extract_top_domain(host), else: nil
+    case extract_domain_from_input(url_or_host) do
+      nil ->
+        {:error, :invalid_domain}
 
-    if domain do
-      remove_from_recorded_list(tenant_id, domain, actor)
-    else
-      {:error, :invalid_domain}
+      domain ->
+        remove_from_recorded_list(tenant_id, &entries_for_domain(&1, domain), actor)
     end
   end
 
-  defp remove_from_recorded_list(tenant_id, host_or_domain, actor) do
+  defp remove_from_recorded_list(tenant_id, select_entries, actor) do
     case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
       {:ok, tenant} ->
         current_hosts = tenant.recorded_hosts || []
 
-        # Find exact match or matching entry (for domains matching subdomains)
-        matching_entry =
-          Enum.find(current_hosts, fn recorded ->
-            recorded == host_or_domain ||
-              String.ends_with?(host_or_domain, recorded) ||
-              String.ends_with?(host_or_domain, "." <> recorded)
-          end)
+        case select_entries.(current_hosts) do
+          [] ->
+            {:error, :not_recorded}
 
-        if matching_entry do
-          updated_hosts = Enum.reject(current_hosts, &(&1 == matching_entry))
+          matching ->
+            updated_hosts = Enum.reject(current_hosts, &(&1 in matching))
 
-          case Tenant.update(
-                 tenant,
-                 %{recorded_hosts: updated_hosts},
-                 actor: actor
-               ) do
-            {:ok, updated_tenant} ->
-              update_tenant_settings(tenant_id, updated_tenant)
-              {:ok, updated_tenant, matching_entry}
+            case Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: actor) do
+              {:ok, updated_tenant} ->
+                update_tenant_settings(tenant_id, updated_tenant)
+                {:ok, updated_tenant, Enum.join(matching, ", ")}
 
-            {:error, error} ->
-              Logger.error("Failed to update recorded list: #{inspect(error)}")
-              {:error, error}
-          end
-        else
-          {:error, :not_recorded}
+              {:error, error} ->
+                Logger.error("Failed to update recorded list: #{inspect(error)}")
+                {:error, error}
+            end
         end
 
       {:error, error} ->
@@ -856,7 +940,7 @@ defmodule ReactiveProxy.Settings do
     host = extract_host_from_input(url_or_host)
 
     if host do
-      add_to_file_storage_domains(tenant_id, host, actor)
+      add_to_file_storage_domains(tenant_id, host, [host], actor)
     else
       {:error, :invalid_host}
     end
@@ -866,7 +950,8 @@ defmodule ReactiveProxy.Settings do
   Add a domain (top-level) to a tenant's file storage domains list.
 
   Extracts the top-level domain from a URL or host. For example,
-  "api.example.com" becomes "example.com".
+  "api.example.com" becomes "example.com", written as `example.com` and
+  `*.example.com` (`domain_entries/1`).
   Domains in this list will have large payloads (>64KB) saved to files instead of being truncated.
 
   ## Returns
@@ -880,42 +965,38 @@ defmodule ReactiveProxy.Settings do
   ## Examples
 
       Settings.add_domain_to_file_storage_domains(tenant_id, "https://api.example.com/path", actor)
-      # Adds "example.com" to file storage domains list
+      # Adds "example.com" and "*.example.com" to file storage domains list
   """
   def add_domain_to_file_storage_domains(tenant_id, url_or_host, actor) do
-    host = extract_host_from_input(url_or_host)
-    domain = if host, do: extract_top_domain(host), else: nil
-
-    if domain do
-      add_to_file_storage_domains(tenant_id, domain, actor)
-    else
-      {:error, :invalid_domain}
+    case extract_domain_from_input(url_or_host) do
+      nil -> {:error, :invalid_domain}
+      domain -> add_to_file_storage_domains(tenant_id, domain, domain_entries(domain), actor)
     end
   end
 
-  defp add_to_file_storage_domains(tenant_id, host_or_domain, actor) do
+  defp add_to_file_storage_domains(tenant_id, label, entries, actor) do
     case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do
       {:ok, tenant} ->
         current_domains = tenant.save_large_payload_to_file_domains || []
 
-        if host_or_domain in current_domains do
-          {:error, :already_in_list}
-        else
-          updated_domains = [host_or_domain | current_domains]
+        case entries -- current_domains do
+          [] ->
+            {:error, :already_in_list}
 
-          case Tenant.update(
-                 tenant,
-                 %{save_large_payload_to_file_domains: updated_domains},
-                 actor: actor
-               ) do
-            {:ok, updated_tenant} ->
-              update_tenant_settings(tenant_id, updated_tenant)
-              {:ok, updated_tenant, host_or_domain}
+          missing ->
+            case Tenant.update(
+                   tenant,
+                   %{save_large_payload_to_file_domains: missing ++ current_domains},
+                   actor: actor
+                 ) do
+              {:ok, updated_tenant} ->
+                update_tenant_settings(tenant_id, updated_tenant)
+                {:ok, updated_tenant, label}
 
-            {:error, error} ->
-              Logger.error("Failed to update file storage domains: #{inspect(error)}")
-              {:error, error}
-          end
+              {:error, error} ->
+                Logger.error("Failed to update file storage domains: #{inspect(error)}")
+                {:error, error}
+            end
         end
 
       {:error, error} ->

@@ -24,7 +24,7 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: source.id,
         name: "Half off",
-        host_pattern: "api\\.example\\.com",
+        host_pattern: "^api\\.example\\.com$",
         on_receive: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
       })
       |> Ash.create!(authorize?: false, tenant: source.id)

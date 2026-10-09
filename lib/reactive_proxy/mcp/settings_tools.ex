@@ -125,15 +125,15 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :recorded_hosts, {:array, :string} do
-        description "Hosts to record (when recording_mode is record_selected)"
+        description "Hosts to record (when recording_mode is record_selected). Each entry is a host (example.com: that host only) or *.example.com (every host below example.com at any depth, never example.com itself); a domain and its subdomains take both. Other wildcards are refused."
       end
 
       argument :ignored_hosts, {:array, :string} do
-        description "Hosts to ignore (pass through without recording)"
+        description "Hosts to ignore (pass through without recording). Each entry is a host (example.com: that host only) or *.example.com (every host below example.com at any depth, never example.com itself); a domain and its subdomains take both. Other wildcards are refused."
       end
 
       argument :save_large_payload_to_file_domains, {:array, :string} do
-        description "Domains whose large payloads save to files"
+        description "Domains whose large payloads save to files. Each entry is a host (example.com: that host only) or *.example.com (every host below example.com at any depth, never example.com itself); a domain and its subdomains take both. Other wildcards are refused."
       end
 
       argument :websocket_close_on_recording_stop, :boolean do
@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :ssl_skip_verification_hostnames, {:array, :string} do
-        description "Hostnames to skip SSL verification (supports wildcards like *.example.com)"
+        description "Hostnames to skip SSL verification. Each entry is a host (example.com: that host only) or *.example.com (every host below example.com at any depth, never example.com itself); a domain and its subdomains take both. Other wildcards are refused."
       end
 
       argument :body_inspect_max_bytes, :integer do

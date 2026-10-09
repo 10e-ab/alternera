@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   use ReactiveProxyWeb, :live_component
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
   alias ReactiveProxy.Search.QueryBuilder
@@ -404,8 +405,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     with {:ok, host} <- validate_host(host),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
          {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         :ok <- check_host_not_in_recorded_list(host, tenant),
-         {:ok, updated_tenant} <- add_host_to_recorded_list(tenant, host, current_user) do
+         :ok <- check_not_in_recorded_list(host, [host], tenant),
+         {:ok, updated_tenant} <- add_to_recorded_list(tenant, [host], current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_recorded_host_added(socket, host)}
     else
@@ -420,8 +421,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     with {:ok, domain} <- extract_domain_from_host(host),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
          {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         :ok <- check_domain_not_in_recorded_list(domain, tenant),
-         {:ok, updated_tenant} <- add_domain_to_recorded_list(tenant, domain, current_user) do
+         entries = Settings.domain_entries(domain),
+         :ok <- check_not_in_recorded_list(domain, entries, tenant),
+         {:ok, updated_tenant} <- add_to_recorded_list(tenant, entries, current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
       {:noreply, notify_recorded_domain_added(socket, domain)}
     else
@@ -437,10 +439,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     with {:ok, host} <- validate_host(host),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
          {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         {:ok, matching_entry} <- find_matching_ignored_entry(host, tenant),
-         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching_entry, current_user) do
+         {:ok, matching} <- find_matching_ignored_entries(host, tenant),
+         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching, current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_stopped_ignoring(socket, matching_entry)}
+      {:noreply, notify_stopped_ignoring(socket, matching)}
     else
       {:error, reason} ->
         {:noreply,
@@ -458,10 +460,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     with {:ok, domain} <- extract_domain_from_host(host),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
          {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         {:ok, matching_entry} <- find_matching_ignored_domain_entry(domain, tenant),
-         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching_entry, current_user) do
+         {:ok, matching} <- find_ignored_domain_entries(domain, tenant),
+         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching, current_user) do
       Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_stopped_ignoring(socket, matching_entry)}
+      {:noreply, notify_stopped_ignoring(socket, matching)}
     else
       {:error, reason} ->
         {:noreply, notify_passthrough_error(socket, reason, %{entity: "Domain", scope: :ignored})}
@@ -936,9 +938,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     notify_error(socket, "Failed to update ignored hosts. Please try again.")
   end
 
-  defp validate_host(nil), do: {:error, :invalid_host}
-  defp validate_host(""), do: {:error, :invalid_host}
-  defp validate_host(host), do: {:ok, host}
+  # Hosts are stored as the host lists match them: lowercased, no
+  # trailing dot (`HostPattern.normalize/1`).
+  defp validate_host(host) do
+    case HostPattern.normalize(host) do
+      nil -> {:error, :invalid_host}
+      normalized -> {:ok, normalized}
+    end
+  end
 
   defp get_current_tenant_id(nil), do: {:error, :no_tenant}
   defp get_current_tenant_id(%{current_tenant_id: nil}), do: {:error, :no_tenant}
@@ -948,31 +955,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   defp extract_domain_from_host(""), do: {:error, :no_domain}
 
   defp extract_domain_from_host(host) do
-    case Settings.extract_top_domain(host) do
+    case Settings.domain_of_host(host) do
       nil -> {:error, :no_domain}
       domain -> {:ok, domain}
     end
   end
 
-  defp check_host_not_in_recorded_list(host, tenant) do
-    current_hosts = tenant.recorded_hosts || []
-    if host in current_hosts, do: {:error, {:already_in_list, host}}, else: :ok
+  defp check_not_in_recorded_list(label, entries, tenant) do
+    case entries -- (tenant.recorded_hosts || []) do
+      [] -> {:error, {:already_in_list, label}}
+      _missing -> :ok
+    end
   end
 
-  defp check_domain_not_in_recorded_list(domain, tenant) do
+  # A domain is recorded through two entries, `x` and `*.x`
+  # (`Settings.domain_entries/1`); only the missing ones are added.
+  defp add_to_recorded_list(tenant, entries, current_user) do
     current_hosts = tenant.recorded_hosts || []
-    if domain in current_hosts, do: {:error, {:already_in_list, domain}}, else: :ok
-  end
-
-  defp add_host_to_recorded_list(tenant, host, current_user) do
-    current_hosts = tenant.recorded_hosts || []
-    updated_hosts = [host | current_hosts]
-    Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user)
-  end
-
-  defp add_domain_to_recorded_list(tenant, domain, current_user) do
-    current_hosts = tenant.recorded_hosts || []
-    updated_hosts = [domain | current_hosts]
+    updated_hosts = (entries -- current_hosts) ++ current_hosts
     Tenant.update(tenant, %{recorded_hosts: updated_hosts}, actor: current_user)
   end
 
@@ -983,67 +983,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     do:
       notify_success(
         socket,
-        "Added domain #{domain} to recorded hosts. All subdomains will now be recorded."
+        "Added domain #{domain} to recorded hosts. It and every host below it will now be recorded."
       )
 
   # Stop ignoring helper functions
 
-  defp find_matching_ignored_entry(host, tenant) do
-    ignored_hosts = tenant.ignored_hosts || []
-
-    # First try exact match
-    if host in ignored_hosts do
-      {:ok, host}
-    else
-      # Try to find a domain pattern that matches
-      matching =
-        Enum.find(ignored_hosts, fn ignored ->
-          # Check if the host ends with the ignored pattern (domain matching)
-          String.ends_with?(host, ignored) or
-            String.ends_with?(host, "." <> ignored)
-        end)
-
-      if matching do
-        {:ok, matching}
-      else
-        {:error, :not_in_list}
-      end
+  # Every entry that matches the host (its exact entry, any `*.` above
+  # it), so the host is really recorded afterwards.
+  defp find_matching_ignored_entries(host, tenant) do
+    case Settings.entries_matching_host(tenant.ignored_hosts || [], host) do
+      [] -> {:error, :not_in_list}
+      matching -> {:ok, matching}
     end
   end
 
-  defp find_matching_ignored_domain_entry(domain, tenant) do
-    ignored_hosts = tenant.ignored_hosts || []
-
-    # First try exact match
-    if domain in ignored_hosts do
-      {:ok, domain}
-    else
-      # Try to find a pattern that matches the domain
-      matching =
-        Enum.find(ignored_hosts, fn ignored ->
-          String.ends_with?(domain, ignored) or
-            String.ends_with?(domain, "." <> ignored) or
-            ignored == domain
-        end)
-
-      if matching do
-        {:ok, matching}
-      else
-        {:error, :not_in_list}
-      end
+  # Both twins of the domain (`x`, `*.x`) and every entry below it.
+  defp find_ignored_domain_entries(domain, tenant) do
+    case Settings.entries_for_domain(tenant.ignored_hosts || [], domain) do
+      [] -> {:error, :not_in_list}
+      matching -> {:ok, matching}
     end
   end
 
-  defp remove_from_ignored_hosts(tenant, entry, current_user) do
+  defp remove_from_ignored_hosts(tenant, entries, current_user) do
     current_hosts = tenant.ignored_hosts || []
-    updated_hosts = Enum.reject(current_hosts, &(&1 == entry))
+    updated_hosts = Enum.reject(current_hosts, &(&1 in entries))
     Tenant.update(tenant, %{ignored_hosts: updated_hosts}, actor: current_user)
   end
 
-  defp notify_stopped_ignoring(socket, entry),
+  defp notify_stopped_ignoring(socket, entries),
     do:
       notify_success(
         socket,
-        "Removed #{entry} from ignored list. This host will now be recorded."
+        "Removed #{Enum.join(entries, ", ")} from ignored list. This host will now be recorded."
       )
 end

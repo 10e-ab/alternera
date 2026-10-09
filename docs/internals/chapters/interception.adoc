@@ -289,12 +289,12 @@ goes to the upstream without a test match, as for a test-held stream
 below.
 
 `Pipelines.Changes.ValidateConditions` refuses a pipeline whose conditions
-are body conditions only unless its host pattern names one host (no `*`,
-no `^` regex): such a pipeline could match every request, and every
-request with a body would be read. Body conditions are always residual in
-a compiled pipeline module and delegated to
-`Pipelines.Matcher.compiled_conditions_match?/2`, which answers them
-through `Matching`, the evaluator tests use too.
+are body conditions only unless its host pattern names one host
+(`HostPattern`'s exact tier, with or without a port): such a pipeline
+could match every request, and every request with a body would be read.
+Body conditions are always residual in a compiled pipeline module and
+delegated to `Pipelines.Matcher.compiled_conditions_match?/2`, which
+answers them through `Matching`, the evaluator tests use too.
 
 ==== Tests
 
@@ -1249,16 +1249,32 @@ preview already masked them (`Preview.mask/2`).
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
-process. Its fast path asks an ETS cache whether *any* pipeline's host
-pattern matches this host; most requests to most hosts end here without
-evaluating a single condition, and carry the evaluation mode
-`:no_host_pipelines` (exchange rows recorded earlier hold
-`:no_host_rules`, which the monitor reads as the same). The fast path
-emits the same `[:reactive_proxy, :pipelines, :apply, :start]` and `:stop`
-pair as a full evaluation, with `evaluation_mode: :no_host_pipelines` in
-the metadata, so the pipelines stage-overhead series that `PerformanceMetrics`
-builds from `:stop` describes every request, not only those with candidate
-pipelines. Otherwise `Pipelines.Evaluator` evaluates the tenant's pipelines
+process. Its fast path asks whether *any* pipeline's host pattern matches
+this host; most requests to most hosts end here without evaluating a
+single condition, and carry the evaluation mode `:no_host_pipelines`
+(exchange rows recorded earlier hold `:no_host_rules`, which the monitor
+reads as the same). The fast path emits the same
+`[:reactive_proxy, :pipelines, :apply, :start]` and `:stop` pair as a full
+evaluation, with `evaluation_mode: :no_host_pipelines` in the metadata, so
+the pipelines stage-overhead series that `PerformanceMetrics` builds from
+`:stop` describes every request, not only those with candidate pipelines.
+`Pipelines.Evaluator.has_pipelines_for_host?/2` answers the question from
+a `HostPattern.Index` built from the engine's cached pipeline list
+(`Pipelines.Engine.tenant_pipelines/1`, no database read of its own) and
+kept in `:pipelines_cache` under `{tenant_id, :host_has_pipelines, :index}`.
+The index has the tiers of `ReactiveProxy.HostPattern`: exact hosts and
+`*.suffix` patterns are map lookups (a suffix walk that never tries the
+apex), an any-host pipeline (`*`, `.*`, `^.*$`) answers yes at once, and
+only glob and `^regex` patterns are a scan. A per-host verdict
+`{tenant_id, :host_has_pipelines, host}`, the host normalised by
+`HostPattern.normalize/1`, is written only when the index has such
+pattern-tier entries, since otherwise the lookup costs no more than
+reading the verdict would; it has no TTL, and the invalidations below drop
+the verdicts and the index together. A compiled tenant gets the answer
+from its module's `has_pipelines_for_host?/1`, which the compiler generates
+from the same tiers, and caches every per-host verdict: it never reads the
+pipeline list on the request path, so it has no index. Otherwise
+`Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and
 `apply_with_decision/3` returns one of two decisions: unchanged, or
@@ -1272,7 +1288,9 @@ the request as `:pipeline_result`. The compiled module's generated
 cascade calls the same two functions. The engine's
 interpreted cache lives in the `:pipelines_cache` ETS table owned by
 `Pipelines.Cache`, one entry per tenant holding each pipeline with its
-host pattern compiled and its steps already prepared; it is read only
+steps already prepared (host patterns are parsed by `HostPattern` and
+memoised per pattern text under `{:host_pattern, text}` by
+`Pipelines.Matcher.parse_host_pattern/1`); it is read only
 when the tenant's mode is interpreted, so a compiled tenant skips the
 fetch. The engine resolves the mode once per request and hands it to
 `Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
@@ -1357,7 +1375,7 @@ reacts to change notifications; evaluation never queues behind it. A
 write hook on the pipeline resource
 (`Pipelines.Changes.ClearCacheAfterChange`) broadcasts on
 `pipelines:changes` after the transaction commits, which drops the
-tenant's entry in `:pipelines_cache`, the compiled host patterns and the
+tenant's entry in `:pipelines_cache`, its host index and the
 per-host "any pipeline matches" verdicts. The same hook repeats the event
 on the tenant's own `pipelines:<tenant_id>` topic, which the pipelines
 page subscribes to, so a write in one tenant reaches only that tenant's

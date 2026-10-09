@@ -31,6 +31,10 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
       (a local tunnel, a port-forward) serves the dashboard there on
       purpose, and it is reserved like any other hostname.
 
+  The syntax is `ReactiveProxy.HostPattern`'s, restricted to its exact and
+  suffix tiers (`HostPattern.validate/2`); the wildcard minimum, the
+  address rule and the reserved name are this adopter's own, on top.
+
   Does not normalize/mutate the changeset — `ReverseSite.Changes.ManageHostnames`
   does the actual normalization when building the child rows. This
   validation exists purely to reject bad syntax with a `422
@@ -40,6 +44,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.ReverseSite.Errors.InvalidHostname
 
   @label_re ~r/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -121,6 +126,23 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.HostnameSyntax do
     do: {:error, :syntax}
 
   def verdict(hostname, reserved) do
+    # The shared grammar first (`HostPattern`, exact names and `*.suffix`
+    # only); a name it reads with a port or as an address literal is still
+    # refused by the label checks below. A name it refuses keeps the reason
+    # these rules give (`*.0.2.1` is an address), else it is `:syntax`.
+    case HostPattern.validate(hostname, tiers: [:exact, :suffix]) do
+      :ok ->
+        site_verdict(hostname, reserved)
+
+      {:error, _syntax_or_tier} ->
+        case site_verdict(hostname, reserved) do
+          :ok -> {:error, :syntax}
+          refused -> refused
+        end
+    end
+  end
+
+  defp site_verdict(hostname, reserved) do
     case String.split(hostname, ".") do
       ["*" | rest] when rest != [] -> wildcard_verdict(rest, reserved)
       labels -> plain_verdict(hostname, labels, reserved)

@@ -45,6 +45,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   require Logger
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ReverseSite
@@ -113,11 +114,13 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   end
 
   @doc """
-  Resolves a raw SNI/Host hostname against the live vhost table:
+  Resolves a raw SNI/Host hostname against the live vhost table, in
+  `HostPattern.Index.lookup/3`'s order over the rows `vhost_rows/1` built:
   exact row first, then wildcard rows walking suffixes longest-first
   (drop one leading label at a time), so the most specific wildcard wins
   and a wildcard never matches its own apex. Normalization (downcase,
-  trailing-dot strip, charlist input) via `Matcher.normalize/1`.
+  trailing-dot strip, charlist input) via `Matcher.normalize/1`; callers
+  strip the port.
   """
   @spec match(String.t() | charlist() | nil) :: {:ok, entry()} | :no_match
   def match(hostname) do
@@ -340,7 +343,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
       end)
       |> Map.new(fn site -> {site.id, site} end)
 
-    rows =
+    entries =
       for row <- hostname_rows,
           site = Map.get(sites_by_id, row.reverse_site_id),
           site != nil,
@@ -350,14 +353,42 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
             tenant_enabled: Map.get(tenant_enabled_by_id, row.tenant_id, false),
             site_enabled: site.enabled
           }) do
-        {vhost_key(row), build_entry(site, row)}
+        {row.hostname, build_entry(site, row)}
       end
 
-    {:ok, rows}
+    {:ok, vhost_rows(entries)}
   end
 
-  defp vhost_key(%{wildcard: true, hostname: "*." <> suffix}), do: {:wildcard, suffix}
-  defp vhost_key(%{hostname: hostname}), do: hostname
+  @doc false
+  # `{hostname, entry}` pairs → table rows, through `HostPattern.Index`:
+  # its exact tier becomes `{hostname, entry}` rows and its suffix tier
+  # `{{:wildcard, suffix}, entry}` rows, so the table holds the two keyed
+  # maps of an index and `match/1` walks them in the index's order.
+  # Hostnames are unique across the installation, so each key holds one
+  # entry. `HostnameSyntax` admits only exact names and `*.suffix`
+  # wildcards; a stored row that reads as anything else is logged and left
+  # out.
+  @spec vhost_rows([{String.t(), entry()}]) :: [{String.t() | {:wildcard, String.t()}, entry()}]
+  def vhost_rows(entries) do
+    index = HostPattern.Index.build(entries)
+
+    for {tier, values} <- [patterns: index.patterns, any: index.any], value <- values do
+      Logger.warning(
+        "[ReverseProxy.SiteCache] Hostname #{inspect(entry_hostname(value))} is a " <>
+          "#{tier} pattern, not a hostname or *.suffix; site #{inspect(entry_site(value))} " <>
+          "is not served under it"
+      )
+    end
+
+    exact = for {host, [{_port, entry} | _]} <- index.exact, do: {host, entry}
+    suffix = for {suffix, [{_port, entry} | _]} <- index.suffix, do: {{:wildcard, suffix}, entry}
+    exact ++ suffix
+  end
+
+  defp entry_hostname({_regex, _port, %{hostname: hostname}}), do: hostname
+  defp entry_hostname(%{hostname: hostname}), do: hostname
+  defp entry_site({_regex, _port, %{site_id: site_id}}), do: site_id
+  defp entry_site(%{site_id: site_id}), do: site_id
 
   defp build_entry(site, hostname_row) do
     %{

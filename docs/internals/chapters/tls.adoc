@@ -365,9 +365,14 @@ options for every outbound dial from the tenant's settings:
   store, `:verify_peer_custom_ca` against *only* the tenant's uploaded
   `UpstreamCaCertificate` rows (the system store is not added, so a tenant
   in this mode must upload every anchor it needs), or `:verify_none`;
-* `ssl_skip_verification_hostnames` lists hosts, with `*.suffix`
-  wildcards matched by `SSL.HostnameMatcher`, for which verification is
-  skipped regardless of the mode;
+* `ssl_skip_verification_hostnames` lists hosts for which verification is
+  skipped regardless of the mode. `SSL.HostnameMatcher` matches them with
+  the exact and suffix tiers of `HostPattern`: both sides are downcased
+  and lose a trailing dot, `*.example.com` covers every host below
+  `example.com` at any depth and never `example.com` itself, and an entry
+  of any other shape (`*`, a glob, a regex, a port) matches nothing and is
+  logged with a warning on each dial. The list is not validated on write;
+  each entry is parsed per dial, which costs about a microsecond;
 * both verifying modes also pin a maximum chain depth of 4 and turn on
   hostname verification with the HTTPS match function and SNI set to the
   dialled host; neither is tenant-settable, so a chain deeper than four
@@ -440,7 +445,18 @@ and runs a periodic reload for other nodes. A row whose key cannot be
 decrypted is cached as *poisoned* and the dial fails closed for hosts it
 matches. Skipping it silently would let the dial proceed without an
 identity and reproduce the upstream's rejection with a far more confusing
-symptom. Selection precedence is exact pattern, then wildcard, then newest.
+symptom. Host patterns are `HostPattern` exact and suffix patterns,
+parsed into each cache entry at refresh time (`parsed_patterns`), with
+`UpstreamClientCertificateValidation.validate_host_patterns/1` refusing
+any other tier and any `:port` on write. The selected host is normalised
+the same way, so matching is case-insensitive and `*.example.com` covers
+every host below `example.com` at any depth. Selection precedence is
+exact pattern, then the longest matching suffix (more labels, then more
+bytes, the order `HostPattern.Index.lookup/3` and `AuthHostMatcher` use),
+then newest `inserted_at` among entries of equal specificity, with the id
+as the last tiebreak;
+poisoned entries take part in that ranking so they can win and fail
+closed.
 
 Two failures are classified precisely because they look alike on the
 wire. An identity-less dial to an upstream that demands a certificate is

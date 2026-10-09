@@ -7,14 +7,22 @@ verified: "0.1.0"
 ---
 
 Tests, pipelines and tenant settings can leave a tenant as YAML and be
-loaded into another. The format is versioned (`format_version: 2`); a
+loaded into another. The format is versioned (`format_version: 4`); a
 file without the field is read as version 1, a newer one is refused with
-"Unsupported format version N. This system supports up to version 2."
-A version 1 file is brought up to date as it is read: a [Script](pipelines.md#the-script-plugin)
+"Unsupported format version N. This system supports up to version 4."
+An older file is brought up to date as it is read, one version at a
+time. From version 1, a [Script](pipelines.md#the-script-plugin)
 step written when scripts read the body as `body` and `content_type` gets
 a first line that binds them from its side
 (`local body, content_type = req.body, req.content_type`, `res.` on a
-response step), so it imports running as it did.
+response step), so it imports running as it did. From version 2, a
+pipeline's flat step list is split into its sections by each step's
+direction. From version 3, every bare entry in the recording section's
+ignored hosts, recorded hosts and large-payload domains gets its
+`*.` twin beside it (`example.com` gains `*.example.com`), because a
+bare entry now matches only that host. Single names such as `localhost`
+are twinned too; IP addresses and entries with a port
+(`localhost:9999`, which never matched a request before) get none. The TLS skip list is imported as written.
 
 What travels:
 

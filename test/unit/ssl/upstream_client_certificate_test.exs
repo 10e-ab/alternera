@@ -292,10 +292,37 @@ defmodule ReactiveProxy.SSL.UpstreamClientCertificateTest do
     end
 
     test "invalid host patterns → InvalidHostPattern", ctx do
-      for patterns <- [[], [""], ["*."], ["foo.*"], ["*.example.com", "*"]] do
+      for patterns <- [
+            [],
+            [""],
+            ["*."],
+            ["foo.*"],
+            ["*.example.com", "*"],
+            ["*.0.0.1"],
+            ["**.example.com"],
+            ["api..example.com"],
+            ["api.example.com:8443"],
+            ["^api\\d+\\.example\\.com$"]
+          ] do
         valid_params(ctx.fx, %{host_patterns: patterns})
         |> create_cert(ctx)
         |> assert_error(InvalidHostPattern)
+      end
+    end
+
+    # Feature 044: the patterns are HostPattern exact + suffix tiers, so a
+    # one-label suffix, mixed case and IP literals are accepted.
+    test "validate_host_patterns/1 accepts exact hosts and *.suffix patterns" do
+      alias ReactiveProxy.SSL.UpstreamClientCertificateValidation, as: Validation
+
+      for patterns <- [
+            ["eu1.ingest.example.com", "*.ingest.example.com"],
+            ["*.com"],
+            ["API.Example.com", "*.Example.COM"],
+            ["10.0.0.1", "[::1]"],
+            ["localhost"]
+          ] do
+        assert Validation.validate_host_patterns(patterns) == :ok, inspect(patterns)
       end
     end
 
