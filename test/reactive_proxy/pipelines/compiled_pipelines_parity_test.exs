@@ -207,6 +207,50 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       pipelines = [pipeline(%{"host_pattern" => nil})]
       assert_parity(pipelines, [{base_request(), :no_match}])
     end
+
+    # The dhost slot is normalised with HostPattern.normalize/1, as the
+    # interpreted matcher normalises the request host: a trailing dot on the
+    # request host matches in both modes.
+    test "a trailing-dot request host matches an exact pattern" do
+      pipelines = [pipeline(%{"host_pattern" => "api.example.com"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(), :match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "a trailing-dot request host matches a suffix pattern" do
+      pipelines = [pipeline(%{"host_pattern" => "*.example.com"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(), :match},
+        {base_request(%{host: "example.com.", headers: %{"host" => "example.com."}}), :no_match}
+      ])
+    end
+
+    test "a trailing-dot request host matches a port-qualified pattern on that port" do
+      pipelines = [pipeline(%{"host_pattern" => "api.example.com:8443"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(%{port: 8443}), :match},
+        {trailing_dot_request(), :no_match}
+      ])
+    end
+
+    test "an unparseable host pattern never matches" do
+      pipelines = [pipeline(%{"host_pattern" => "ex ample..com"})]
+      assert_parity(pipelines, [{base_request(), :no_match}])
+    end
+  end
+
+  defp trailing_dot_request(overrides \\ %{}) do
+    base_request(
+      Map.merge(
+        %{host: "api.example.com.", headers: %{"host" => "api.example.com."}},
+        overrides
+      )
+    )
   end
 
   # ---------------------------------------------------------------------------

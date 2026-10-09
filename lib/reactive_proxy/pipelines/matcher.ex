@@ -428,42 +428,6 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   # included) is `ReactiveProxy.Matching`'s.
   defp condition_holds?(condition, request), do: Matching.evaluate(condition, request)
 
-  # The glob/regex compile the `url` (wildcard) and `path` (matches)
-  # conditions use. Host patterns go through `HostPattern` instead.
-  defp do_compile_pattern(pattern) do
-    # Check if pattern is already in regex format (starts with ^)
-    if String.starts_with?(pattern, "^") do
-      case Regex.compile(pattern) do
-        {:ok, regex} -> regex
-        {:error, _} -> compile_wildcard_pattern(pattern)
-      end
-    else
-      compile_wildcard_pattern(pattern)
-    end
-  end
-
-  defp compile_wildcard_pattern(pattern) do
-    # Escape special regex characters except *
-    escaped =
-      pattern
-      |> String.replace(~r/([.+?^${}()|[\]\\])/, "\\\\\\1")
-      # Convert * to regex .*
-      |> String.replace("*", ".*")
-
-    # Add anchors to ensure full match
-    regex_pattern = "^#{escaped}$"
-
-    # Case insensitive
-    case Regex.compile(regex_pattern, "i") do
-      {:ok, regex} ->
-        regex
-
-      {:error, reason} ->
-        Logger.warning("Failed to compile pattern #{pattern}: #{inspect(reason)}")
-        nil
-    end
-  end
-
   defp get_request_host(request) do
     HttpUtils.get_host_from_request(request)
   end

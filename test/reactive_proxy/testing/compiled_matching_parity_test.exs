@@ -312,7 +312,37 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
 
       assert_parity(tests, [{base_request(%{port: 8080}), false}])
     end
+
+    # Wildcard host conditions go through HostPattern: `*.example.com` is the
+    # suffix tier (any depth below, never the apex) and the request host is
+    # normalised (case, trailing dot).
+    for operator <- ["wildcard", "matches"] do
+      test "#{operator} *.example.com: any depth below, not the apex, trailing dot" do
+        tests = [
+          mock_test([
+            %{"type" => "host", "operator" => unquote(operator), "value" => "*.example.com"}
+          ])
+        ]
+
+        assert_parity(tests, [
+          {host_request("a.b.example.com"), true},
+          {host_request("example.com"), false},
+          {host_request("API.EXAMPLE.COM."), true}
+        ])
+      end
+    end
+
+    test "equals ignores a trailing dot on the request host" do
+      tests = [mock_test([%{"type" => "host", "operator" => "equals", "value" => "Example.com"}])]
+
+      assert_parity(tests, [
+        {host_request("EXAMPLE.COM."), true},
+        {host_request("example.org"), false}
+      ])
+    end
   end
+
+  defp host_request(host), do: base_request(%{host: host, headers: %{"host" => host}})
 
   # ---------------------------------------------------------------------------
   # path conditions

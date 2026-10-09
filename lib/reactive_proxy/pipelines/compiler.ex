@@ -11,15 +11,15 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   (shared with the tests compiler) and only encode facts that are provably
   equivalent to what `ReactiveProxy.Matching` answers:
 
-    * exact host patterns (no `*`, not a `^`-anchored regex, ASCII) match a
-      downcased host slot — the interpreted matcher compiles them to an
-      anchored case-INSENSITIVE regex
+    * exact host patterns (`HostPattern`'s exact tier) match a host slot
+      normalised with `HostPattern.normalize/1` — the interpreted matcher
+      normalises the request host the same way
     * an explicit port in the pattern matches the port slot
     * `path` equals/starts_with match a leading-slash-trimmed path slot,
       which is exactly the interpreted comparison (`paths_equal?` and
       `path_starts_with?` both reduce to the trimmed form)
     * single-value `method` conditions match the upcased method slot
-    * a `host` equals condition matches the downcased host slot when the
+    * a `host` equals condition matches the normalised host slot when the
       host pattern does not pin it
     * `headers`/`query` equals conditions with a concrete value match a map
       pattern
@@ -285,6 +285,18 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   @head_slots [:method, :path, :host, :port, :header, :query]
 
   defp build_entry(%{"host_pattern" => host_pattern} = pipeline) when is_binary(host_pattern) do
+    case Pipelines.Matcher.parse_host_pattern(host_pattern) do
+      {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern)
+      # The interpreted matcher matches no host with it (and logs why).
+      {:error, _reason} -> :never_matches
+    end
+  end
+
+  # compile_pattern(nil) returns nil and host_matches? is then false, so a
+  # pipeline without a usable host pattern can never match.
+  defp build_entry(_pipeline), do: :never_matches
+
+  defp build_parsed_entry(pipeline, host_pattern) do
     conditions = pipeline["conditions"] || []
     conditions = if is_list(conditions), do: conditions, else: []
 
@@ -313,10 +325,6 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       data: matched_pipeline_data(pipeline)
     }
   end
-
-  # compile_pattern(nil) returns nil and host_matches? is then false, so a
-  # pipeline without a usable host pattern can never match.
-  defp build_entry(_pipeline), do: :never_matches
 
   defp extract_pipelines_metadata(pipelines) do
     # Use string keys to avoid keyword list syntax ambiguity in inspect output
@@ -460,7 +468,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
      "request[:method] === previous[:method]"},
     {"tpath", "String.trim_leading(request[:path] || \"/\", \"/\")",
      "request[:path] === previous[:path]"},
-    {"dhost", "String.downcase(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request))",
+    {"dhost",
+     "ReactiveProxy.HostPattern.normalize(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)) || \"\"",
      "ReactiveProxy.Proxy.HttpUtils.host_inputs_equal?(request, previous)"},
     {"port", "request[:port] || ReactiveProxy.Proxy.HttpUtils.extract_port_from_request(request)",
      "ReactiveProxy.Proxy.HttpUtils.port_inputs_equal?(request, previous)"},
