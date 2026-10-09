@@ -185,6 +185,19 @@ defmodule ReactiveProxy.Repo.Migrations.BackfillTestHostPatternTest do
     end
   end
 
+  test "running it again changes nothing", %{tenant: tenant} do
+    exact = test_with(tenant, [host("equals", "api.example.com")])
+    from_url = test_with(tenant, [url("equals", "https://other.example.com/path")])
+    any = test_with(tenant, %{"0" => %{"type" => "method", "value" => "GET"}})
+
+    @migration.backfill(Repo)
+    first = Enum.map([exact, from_url, any], &host_pattern/1)
+
+    @migration.backfill(Repo)
+    assert Enum.map([exact, from_url, any], &host_pattern/1) == first
+    assert first == ["api.example.com", "other.example.com", nil]
+  end
+
   test "down clears the column", %{tenant: tenant} do
     id = test_with(tenant, [host("equals", "api.example.com")])
     @migration.backfill(Repo)
