@@ -1385,7 +1385,9 @@ The URL's scheme, host and port are fixed in the step; its path and
 query may hold templates (`${var.lang}`, `${path}`), and so may header
 values. A template's value in the path or query is percent-encoded, all
 but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
-cannot end the path or add a query parameter. **From** (`source`) is the body sent, chosen like a Transform
+cannot end the path or add a query parameter. A value with a `.` or
+`..` segment (`../admin`) fails the step with `invalid_request`, so it
+cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
 step's [From](#from-and-to); a value that is not text, a JSON object in
 a variable say, is sent as JSON. Without one the call has no body.
 **To** (`target`) is where the response body goes: a whole body as it
@@ -1429,8 +1431,9 @@ call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),
 `not_found` (the grant is gone), `depth_exceeded` and `invalid_request`
-(a header value resolved to text with a line break, so a value read
-from the exchange cannot add header lines to the call). Each reaches the
+(a header value resolved to text with a line break, or a URL value with a
+`.` or `..` segment, so a value read from the exchange can neither add
+header lines to the call nor move it to another path). Each reaches the
 step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
 `blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for

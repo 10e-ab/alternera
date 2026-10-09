@@ -302,6 +302,27 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert url == "https://api.example.com/v2/translate?lang=sv%26x%3D1%23frag%20/"
     end
 
+    test "a template value cannot climb to another path of the origin" do
+      for name <- ["../admin", "a/./b", ".."] do
+        assert %Result{error: %Error{type: "invalid_request"}} =
+                 run(
+                   settings(%{"url" => "https://api.example.com/files/${var.name}"}),
+                   put_in(@request, [:pipeline_vars, "name"], name)
+                 )
+      end
+
+      refute_received {:called, _}
+
+      script([{:ok, 200, "ok"}])
+
+      run(
+        settings(%{"url" => "https://api.example.com/files/${var.name}"}),
+        put_in(@request, [:pipeline_vars, "name"], "v1.2/..x")
+      )
+
+      assert_received {:called, %{url: "https://api.example.com/files/v1.2/..x"}}
+    end
+
     test "a redirect is a status unless follow_redirects, which follows the same origin" do
       location = [{"Location", "/v2/moved"}]
       script([{:ok, 302, "", location}])

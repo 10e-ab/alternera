@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Plugins.Request do
   keeps its type: `blocked`, `connection`, `tls`, `timeout`,
   `unavailable`, `forward_pipeline_failed`, `not_found`,
   `depth_exceeded`, `invalid_request` (a resolved header holds a line
-  break or NUL) (FR-055). A redirect is a status like any other unless
+  break or NUL, or a URL value a `.` or `..` segment) (FR-055). A redirect is a status like any other unless
   `follow_redirects` is on, which follows at most five redirects to the
   same origin, each a call of its own (FR-044).
 
@@ -401,7 +401,12 @@ defmodule ReactiveProxy.Plugins.Request do
   # A preview sends nothing: the step says what it would call, and as whom.
   defp would_call(opts, context) do
     view = Map.get(context, :view) || Location.empty_view()
-    url = opts.origin <> resolve_path(opts.path, view)
+
+    url =
+      case resolve_path(opts.path, view) do
+        {:ok, path} -> opts.origin <> path
+        {:error, _type, message} -> "(#{message})"
+      end
 
     %{
       would_call: "#{opts.method} #{url}",
@@ -416,10 +421,11 @@ defmodule ReactiveProxy.Plugins.Request do
     view = Map.get(context, :view) || Location.empty_view()
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
-    with {:ok, body, content_type} <- outgoing_body(opts.source, view) do
+    with {:ok, path} <- resolve_path(opts.path, view),
+         {:ok, body, content_type} <- outgoing_body(opts.source, view) do
       request = %{
         method: opts.method,
-        url: opts.origin <> resolve_path(opts.path, view),
+        url: opts.origin <> path,
         headers: outgoing_headers(opts.headers, content_type, view),
         body: body,
         tenant_id: Map.get(context, :tenant_id),
@@ -449,19 +455,36 @@ defmodule ReactiveProxy.Plugins.Request do
   # Each `${…}` in the path and query is resolved on its own and
   # percent-encoded, so a `#`, `?`, a space, `&` or `=` in a value stays
   # data and cannot end the path or start a query parameter. `/` is kept,
-  # so `${path}` reads as a path. The text around the templates is sent
-  # as written.
+  # so `${path}` reads as a path. A value with a `.` or `..` segment is
+  # refused (`invalid_request`): encoding its dots would not stop a service
+  # that decodes before it resolves them from reaching another path. The
+  # text around the templates is sent as written.
   defp resolve_path(path, view) do
-    resolved =
+    parts =
       ~r/\$\{[^}]*\}/
       |> Regex.split(path, include_captures: true)
-      |> Enum.map_join(fn
-        "${" <> _ = template -> template |> Template.resolve(view) |> encode_value()
-        text -> text
+      |> Enum.map(fn
+        "${" <> _ = template -> {:value, Template.resolve(template, view)}
+        text -> {:text, text}
       end)
 
-    if String.starts_with?(resolved, ["/", "?"]), do: resolved, else: "/" <> resolved
+    if Enum.any?(parts, &dot_segment?/1) do
+      {:error, "invalid_request", "a template value in the URL holds a . or .. segment"}
+    else
+      resolved =
+        Enum.map_join(parts, fn
+          {:value, value} -> encode_value(value)
+          {:text, text} -> text
+        end)
+
+      {:ok, if(String.starts_with?(resolved, ["/", "?"]), do: resolved, else: "/" <> resolved)}
+    end
   end
+
+  defp dot_segment?({:value, value}),
+    do: Enum.any?(String.split(value, "/"), &(&1 in [".", ".."]))
+
+  defp dot_segment?({:text, _text}), do: false
 
   defp encode_value(value), do: URI.encode(value, &(URI.char_unreserved?(&1) or &1 == ?/))
 
