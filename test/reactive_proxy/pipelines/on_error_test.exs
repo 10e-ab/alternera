@@ -225,7 +225,11 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
 
   describe "upstream_failure/5" do
     test "runs On error of the last applied pipeline that has one, with the error and its status" do
-      first = pipeline("first", %{on_error: [respond("${error.status}", "${error.type}")]})
+      first =
+        pipeline("first", %{
+          on_error: [respond("${error.status}", "${error.type} ${error.status}")]
+        })
+
       last = pipeline("last", %{on_receive: [set("X", "1")]})
 
       assert {:respond, answer, %{handled_by: "first"}} =
@@ -238,7 +242,7 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
                )
 
       assert answer.status == 502
-      assert answer.body == "connection"
+      assert answer.body == "connection 502"
     end
 
     test "nothing to run: the proxy's own answer stands" do

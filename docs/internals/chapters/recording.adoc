@@ -803,6 +803,16 @@ synthesized, and NULL when no response head was ever captured. There is no
 substitute status for a client that went away, because one would overwrite
 the upstream's real status.
 
+A pipeline's On error answer to an upstream failure is both: the client
+got the answer, so `status_code` is the answer's and `answered_by` is
+`pipeline`, and the exchange still ended with the upstream failing, so
+the row carries the termination the proxy's own failure row would have
+carried (`upstream_unreachable` for a refused dial, `upstream_timeout`
+for a head that never came, and so on). Every codec passes it: the H1
+forwarder's `emit_answer_recording/5`, the holder codec through the
+stop's `upstream_termination`, and the H1→H2 bridge through the
+translator's summary reason.
+
 The four terminations separate fault from correct behaviour.
 `client_aborted` is the client closing, resetting or stalling;
 `upstream_aborted` is the upstream closing, resetting, timing out, being
@@ -858,7 +868,9 @@ that module first, never at an emit site:
 
 | `upstream_timeout`
 | `upstream_aborted`
-| A connect, read, `SETTINGS` or backpressure timeout toward the upstream.
+| A connect, read, `SETTINGS` or backpressure timeout toward the upstream,
+  or the H2→H1 bridge translator's wait for the response head
+  (`:recv_timeout`).
 
 | `upstream_unreachable`
 | `upstream_aborted`

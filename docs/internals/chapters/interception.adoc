@@ -1186,16 +1186,47 @@ in the response phase on an empty response, with an error of type
 status the proxy would send. When it answers, the codec sends the answer
 (with `Connection: close` on HTTP/1.1, the request body possibly still on
 the socket) and records it, the handler's outcomes on its execution;
-otherwise the proxy's own failure path runs unchanged. The H1 forwarder
-does this at every failure site (`on_error_answer/6`): a full pool (503),
-retries exhausted, a dial or TLS failure (502), the TLS connect gate
-(503), a response head that does not arrive (504) and one that fails
-(502). The holder codec does it for a failed dial or handshake before
-the stream is promoted (502) and for the bridge translator's full pool
-(503) (`on_error_stop/4`); its stop is marked `upstream_failure` so no
-On send runs on the answer. An HTTP/2 client's other upstream failures,
-the ones after the stream is promoted, take the codec's own failure path
-and never reach On error.
+otherwise the proxy's own failure path runs unchanged. The answered row
+keeps the failure as its termination beside the pipeline's answer
+(`answered_by`), the termination the failure path would have recorded,
+so the monitor shows both and the row always lands. The H1 forwarder
+does this at every failure site (`on_error_answer/7`, whose last argument
+is that termination): a full pool (503), retries exhausted, a dial or
+TLS failure (502), the TLS connect gate (503), a response head that does
+not arrive (504) and one that fails (502).
+
+The holder codec does it before the stream is promoted, for a failed
+dial or handshake (502), and after it, wherever the upstream fails before
+the response head reached the client (`after_promotion_failure/6`): the
+upstream resets the stream, its connection closes (for every stream on
+that holder), a send to it fails, it sends a malformed head, or, through
+the H2→H1 bridge, the translator reports a full pool (503), no head
+within the read timeout (504) or any other failure of the upstream
+(502). The stream entry's `head_sent?`, set where the codec sends a
+final head (`do_emit_response_headers/4`, the spy-buffer flush), tells
+the two apart: once the head is out nothing can answer in its place,
+and the stream is reset as before. A failure counts when `Termination`
+classifies it `upstream_aborted`; its kind gives the error type
+(`upstream_timeout` is `timeout` 504, `upstream_tls_error` `tls` 502,
+the rest `connection` 502), and the bridge's `:no_capacity` and `:goaway`
+stay retryable `REFUSED_STREAM` resets. `on_error_stop/5` marks the stop
+`upstream_failure`, so no On send runs on the answer, and carries the
+failure as `upstream_termination`, which `release_stream/3` records
+however the stream ends. The H1→H2 bridge translator does the same in
+`finalize/2` before its best-effort 502 (`answer_upstream_failure/2`,
+then `answer_in_place/4`): an upstream connection that died, a reset
+(`{:rst_stream, code}`, the upstream's), or `:idle_timeout` with no head,
+which is the upstream not answering within the read timeout. An H2→H2
+stream gets the same bound from a per-stream head timer (D5): the
+tenant's `read_timeout_ms`, or a matched pipeline's `timeout_ms`
+override, started when the client's request half is complete (at
+promotion when it already is, else in `mark_inbound_done/3`, so a slow
+upload stays the body-idle check's 408) and stopped by the final
+response head (a 1xx does not stop it) or the stream's release. When it
+fires, `response_head_timeout/3` resets the upstream stream (CANCEL) and
+hands `:timeout` to `after_promotion_failure/6`: On error answers
+`timeout` 504, else `refuse_head_timeout/2` answers 504 like the H1 door,
+both recorded as `upstream_timeout`.
 
 [[body-transformations]]
 === Body transformations

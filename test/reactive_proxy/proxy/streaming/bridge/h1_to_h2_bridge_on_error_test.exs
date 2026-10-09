@@ -1,0 +1,237 @@
+defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
+  @moduledoc """
+  FR-097 on the HTTP/1.1 door with an HTTP/2 upstream (`H1PoolForwarder` +
+  `H1ToH2Translator`): an upstream that fails before any response head
+  (its connection dies, it sends no head within the read timeout) reaches
+  the matched pipeline's On error, whose answer replaces the translator's
+  best-effort 502. The row keeps the failure as its termination beside the
+  pipeline's answer. Without an On error the client gets the 502 as before.
+
+  Harness: as `H1ToH2BridgeTerminationTest` (raw H1 client socket →
+  forwarder → Bandit HTTP/2 upstream that reports back and waits).
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
+  alias ReactiveProxy.Proxy.Streaming.H2HolderRegistry
+  alias ReactiveProxy.TrafficRepo
+
+  @gate :h1_to_h2_bridge_on_error_gate
+
+  setup do
+    ReactiveProxy.TestHelpers.checkout_proxy_repos!()
+
+    H2HolderRegistry
+    |> Registry.select([{{:_, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.each(fn pid ->
+      if Process.alive?(pid) do
+        try do
+          GenServer.stop(pid, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    Application.put_env(:reactive_proxy, :streaming_bridge_h1_to_h2, true)
+    on_exit(fn -> Application.delete_env(:reactive_proxy, :streaming_bridge_h1_to_h2) end)
+
+    Process.register(self(), @gate)
+    :ok
+  end
+
+  defmodule HeldPlug do
+    @behaviour Plug
+    @gate :h1_to_h2_bridge_on_error_gate
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      send(@gate, {:upstream_has_request, self()})
+
+      receive do
+        :respond -> :ok
+      after
+        5_000 -> :ok
+      end
+
+      Plug.Conn.send_resp(conn, 200, "released")
+    end
+  end
+
+  # H2-only outbound makes the forwarder engage the H1→H2 translator.
+  defp tenant(attrs \\ %{}),
+    do:
+      ReactiveProxy.TestHelpers.create_tenant(
+        Map.merge(%{allowed_outbound_protocols: [:h2c, :h2]}, attrs)
+      )
+
+  defp on_error_pipeline!(tenant) do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "answers upstream failures",
+      host_pattern: "^127\\.0\\.0\\.1.*$",
+      enabled: true,
+      on_error: [
+        %{
+          "plugin" => "respond",
+          "settings" => %{
+            "status" => "${error.status}",
+            "body" => "${error.type}",
+            "content_type" => "text/plain"
+          }
+        }
+      ]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp start_bandit(plug) do
+    {:ok, sup} =
+      Bandit.start_link(
+        plug: plug,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn ->
+      if Process.alive?(sup) do
+        try do
+          Supervisor.stop(sup, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end)
+
+    listener =
+      sup
+      |> Supervisor.which_children()
+      |> Enum.find_value(fn
+        {:listener, pid, _, _} -> pid
+        _ -> nil
+      end) || raise "listener not found"
+
+    {_ip, port} = ThousandIsland.Listener.listener_info(listener)
+    {sup, port}
+  end
+
+  defp start_forwarder(opts) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+    ref = make_ref()
+
+    spawn_link(fn ->
+      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      :gen_tcp.close(listener)
+      :ok = :gen_tcp.controlling_process(sock, parent)
+      send(parent, {ref, sock})
+    end)
+
+    {:ok, client_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+
+    inbound_sock =
+      receive do
+        {^ref, sock} -> sock
+      after
+        2_000 -> raise "inbound accept timeout"
+      end
+
+    task = Task.async(fn -> H1PoolForwarder.handle_connection(inbound_sock, opts) end)
+    {client_sock, task}
+  end
+
+  defp drain(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 5_000) do
+      {:ok, bytes} -> drain(sock, acc <> bytes)
+      _ -> acc
+    end
+  end
+
+  defp get_request(port, path),
+    do: "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nConnection: close\r\n\r\n"
+
+  defp kill(sup) do
+    Process.unlink(sup)
+    Process.exit(sup, :kill)
+  end
+
+  defp fetch_row(tenant_id, attempts \\ 100) do
+    case TrafficRepo.query(
+           "SELECT status_code, termination, termination_reason, answered_by " <>
+             "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[status, termination, reason, answered_by]]}} ->
+        %{status: status, termination: termination, reason: reason, answered_by: answered_by}
+
+      _ when attempts > 0 ->
+        Process.sleep(30)
+        fetch_row(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no exchange row recorded: #{inspect(other)}")
+    end
+  end
+
+  test "the upstream dies before a head: On error answers in place of the 502" do
+    tenant = tenant()
+    on_error_pipeline!(tenant)
+    {sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, _plug}, 5_000
+    kill(sup)
+
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 502"
+    assert response =~ "\r\n\r\nconnection"
+
+    row = fetch_row(tenant.id)
+    assert row.status == 502
+    assert row.answered_by == "pipeline"
+    assert row.termination == "upstream_aborted"
+  end
+
+  test "no head within the read timeout: On error answers 504 timeout" do
+    tenant = tenant(%{read_timeout_ms: 1_000})
+    on_error_pipeline!(tenant)
+    {_sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/slow"))
+
+    assert_receive {:upstream_has_request, _plug}, 5_000
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 504"
+    assert response =~ "\r\n\r\ntimeout"
+    assert fetch_row(tenant.id).answered_by == "pipeline"
+  end
+
+  test "with no On error the client gets the translator's 502" do
+    tenant = tenant()
+    {sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, _plug}, 5_000
+    kill(sup)
+
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0"
+    assert fetch_row(tenant.id).answered_by == nil
+  end
+end
