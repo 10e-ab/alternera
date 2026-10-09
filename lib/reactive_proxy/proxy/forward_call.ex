@@ -337,6 +337,13 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       end
 
     unless exited? do
+      # The response is read; a handler still running may be mid-recording,
+      # and killing it can leave the call's exchange row incomplete.
+      Logger.warning(
+        "[ForwardCall] the call's handler had not exited #{@handler_exit_grace_ms} ms " <>
+          "after the response; killed (exchange #{exchange_id})"
+      )
+
       Process.demonitor(monitor, [:flush])
       Process.exit(handler, :kill)
     end
