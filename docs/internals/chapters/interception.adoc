@@ -1286,6 +1286,14 @@ head is sent. A response without a body by the protocol (`HEAD`, `204`,
 `304`) is not checked. A response body over the cap that a spy-buffered
 response has already started to send cannot fail: its head is out.
 
+`JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
+regexes inside `JsonXema`, which compiles them with `Regex` itself: they
+do not go through `RegexCache` and its `match_limit` of 100,000, but run
+under the VM's default limit (10,000,000), in the process that runs the
+step. A tenant's catastrophic pattern therefore costs at most that limit
+per match, on a body within the tenant's cap; it is not interrupted
+otherwise.
+
 An action of a Transform step rewrites the request body or the response
 body, by the step's direction: `replace`, `append`, `prepend`,
 `regex_replace`, and on a JSON object `json_set`, `json_remove` and

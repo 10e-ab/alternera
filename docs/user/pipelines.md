@@ -1322,6 +1322,10 @@ response that has no body by the protocol (to a `HEAD`, a `204`, a
 `304`) is not checked. So turn body transformations on for a tenant
 whose pipelines validate bodies.
 
+A schema's `pattern` and `patternProperties` are regular expressions run
+on the body for every request the step sees. Keep them simple: a pattern
+that backtracks heavily on some input costs time on every such request.
+
 ## The Call pipeline plugin
 
 A **Call pipeline** step runs another pipeline of the tenant on the

@@ -6,7 +6,7 @@ defmodule ReactiveProxy.JsonSchema do
   `check/1` refuses a schema `JsonXema` cannot build, with its reason.
   `validate/2` checks a decoded JSON value against a schema, compiling it
   once per distinct schema (in the `:pipelines_cache` ETS table, keyed by
-  a SHA-256 of the schema and checked against it, at most 512 entries).
+  a SHA-256 of the schema and checked against it, about 512 entries).
   A `$schema` naming 2019-09 or 2020-12, which `JsonXema` does
   not read, is dropped first, as the test assertions do.
 
@@ -43,9 +43,10 @@ defmodule ReactiveProxy.JsonSchema do
   # Compiled schemas live in the `:pipelines_cache` ETS table, as
   # `RegexCache`'s regexes do. The key is a SHA-256 of the schema, and the
   # schema is stored with its build and compared on every hit, so two
-  # schemas never share a build. At most `@max_cached` entries are kept:
-  # past that they are all dropped and rebuilt as they are used, since a
-  # tenant writes the schemas.
+  # schemas never share a build. About `@max_cached` entries are kept (the
+  # count is not atomic and may run a little ahead, so the flush can come
+  # early): past that they are all dropped and rebuilt as they are used,
+  # since a tenant writes the schemas.
   @table :pipelines_cache
   @max_cached 512
 
