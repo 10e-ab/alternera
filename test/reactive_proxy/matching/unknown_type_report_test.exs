@@ -1,0 +1,38 @@
+defmodule ReactiveProxy.Matching.UnknownTypeReportTest do
+  @moduledoc """
+  An unknown condition type never matches, where pipelines used to ignore
+  it, so a stored condition of such a type turns its pipeline off. It is
+  reported once per type per node.
+  """
+
+  # async: false — changes the global Logger level and writes node-wide
+  # :persistent_term report keys.
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Matching
+
+  setup do
+    previous = Logger.level()
+    Logger.configure(level: :warning)
+    on_exit(fn -> Logger.configure(level: previous) end)
+    :ok
+  end
+
+  test "an unknown type is reported once and never matches" do
+    type = "legacy_#{System.unique_integer([:positive])}"
+    condition = %{"type" => type, "value" => "x"}
+
+    first = capture_log(fn -> refute Matching.evaluate(condition, %{method: "GET"}) end)
+    second = capture_log(fn -> refute Matching.evaluate(condition, %{method: "GET"}) end)
+
+    assert first =~ type
+    assert second == ""
+  end
+
+  test "a known type missing its value is not reported as unknown" do
+    log = capture_log(fn -> refute Matching.evaluate(%{"type" => "method"}, %{method: "GET"}) end)
+    refute log =~ "is not known"
+  end
+end

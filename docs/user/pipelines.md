@@ -475,8 +475,13 @@ These conditions mean the same on a pipeline as on a
 [mock or spy](tests.md#the-test-editor). A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
-applies. A `scheme` condition, which older pipelines may carry, is read as
-**Protocol**: it matches the scheme of the listener the request arrived on.
+applies. Older condition types that stored pipelines may carry are read
+as their current equivalent: `scheme` as **Protocol** (the scheme of the
+listener the request arrived on), `header_exists` and `header_equals` as a
+**Headers** condition, `query_param_exists` as a **Query Parameters**
+condition, and `user_agent` and `content_type` as a condition on the
+`User-Agent` and `Content-Type` headers. A `request_size` condition has no
+equivalent and never matches; the proxy logs a warning naming the type.
 
 `has_request_body` is answered from the request's head, since a pipeline
 runs before the body has arrived: a request has a body when it declares

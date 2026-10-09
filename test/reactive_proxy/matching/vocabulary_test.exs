@@ -295,6 +295,76 @@ defmodule ReactiveProxy.Matching.VocabularyTest do
     end
   end
 
+  describe "legacy pipeline condition types" do
+    # Types the pipelines list still labels and stored pipelines may carry.
+    # Pipelines answered them `true`; each is read as the header or query
+    # condition it names.
+    defp with_headers(headers),
+      do: base_request(%{headers: Map.merge(%{"host" => "example.com"}, headers)})
+
+    test "header_exists and header_equals" do
+      req = with_headers(%{"x-token" => "secret"})
+      assert_both(%{"type" => "header_exists", "value" => "X-Token"}, req, true)
+      assert_both(%{"type" => "header_exists", "value" => "x-missing"}, req, false)
+
+      assert_both(
+        %{"type" => "header_equals", "name" => "x-token", "value" => "secret"},
+        req,
+        true
+      )
+
+      assert_both(
+        %{"type" => "header_equals", "name" => "x-token", "value" => "other"},
+        req,
+        false
+      )
+    end
+
+    test "query_param_exists" do
+      assert_both(%{"type" => "query_param_exists", "value" => "a"}, base_request(), true)
+      assert_both(%{"type" => "query_param_exists", "value" => "z"}, base_request(), false)
+    end
+
+    test "user_agent is a regex on the user-agent header by default" do
+      req = with_headers(%{"user-agent" => "curl/8.4.0"})
+      assert_both(%{"type" => "user_agent", "pattern" => "^curl/"}, req, true)
+      assert_both(%{"type" => "user_agent", "value" => "^wget/"}, req, false)
+
+      assert_both(
+        %{"type" => "user_agent", "operator" => "contains", "value" => "curl"},
+        req,
+        true
+      )
+    end
+
+    test "content_type compares the content-type header, = meaning equals" do
+      req = with_headers(%{"content-type" => "application/json"})
+      assert_both(%{"type" => "content_type", "value" => "application/json"}, req, true)
+
+      assert_both(
+        %{"type" => "content_type", "operator" => "=", "value" => "text/plain"},
+        req,
+        false
+      )
+
+      assert_both(
+        %{"type" => "content_type", "operator" => "contains", "value" => "json"},
+        req,
+        true
+      )
+    end
+
+    test "negate carries over" do
+      req = with_headers(%{"x-token" => "secret"})
+
+      assert_both(
+        %{"type" => "header_exists", "value" => "x-token", "negate" => true},
+        req,
+        false
+      )
+    end
+  end
+
   describe "negate" do
     # §2 "negate": honoured everywhere (tests ignored it).
     test "true inverts" do

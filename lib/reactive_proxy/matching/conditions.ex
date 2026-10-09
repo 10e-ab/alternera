@@ -347,6 +347,33 @@ defmodule ReactiveProxy.Matching.Conditions do
   defp evaluate_type(%{"type" => "scheme"} = condition, request),
     do: evaluate_type(Map.put(condition, "type", "protocol"), request)
 
+  # Legacy pipeline condition types the pipelines list still labels
+  # (`PipelinesLive.Index.format_condition/1`) and that stored pipelines or
+  # API clients may carry. Pipelines answered all of them `true`; each maps
+  # exactly onto a header or query condition, read as such. `negate` and
+  # `enabled` carry over; the name and value keys are rewritten so
+  # `field_name/2` reads the right one.
+  defp evaluate_type(%{"type" => "header_exists"} = c, request),
+    do: evaluate_type(legacy(c, "header", "exists", c["value"], nil), request)
+
+  defp evaluate_type(%{"type" => "header_equals"} = c, request),
+    do: evaluate_type(legacy(c, "header", "equals", c["name"], c["value"]), request)
+
+  defp evaluate_type(%{"type" => "query_param_exists"} = c, request),
+    do: evaluate_type(legacy(c, "query", "exists", c["value"], nil), request)
+
+  defp evaluate_type(%{"type" => "user_agent"} = c, request),
+    do:
+      evaluate_type(
+        legacy(c, "header", c["operator"] || "matches", "user-agent", c["pattern"] || c["value"]),
+        request
+      )
+
+  defp evaluate_type(%{"type" => "content_type"} = c, request) do
+    operator = if c["operator"] in [nil, "="], do: "equals", else: c["operator"]
+    evaluate_type(legacy(c, "header", operator, "content-type", c["value"]), request)
+  end
+
   defp evaluate_type(%{"type" => "protocol", "value" => expected}, request) do
     scheme = request_scheme(request)
 
@@ -439,8 +466,38 @@ defmodule ReactiveProxy.Matching.Conditions do
   # The same clause catches a known type missing the keys its clause reads,
   # which pipelines also answered `true` here and tests `false`.
   defp evaluate_type(condition, _request) do
-    Logger.debug("[Matching] Unknown or incomplete condition: #{inspect(condition)}")
+    report_unknown(condition)
     :no_match
+  end
+
+  # An unknown type now fails where pipelines used to ignore it, so a stored
+  # condition of a type nobody reads turns its pipeline off. Say so, once per
+  # type per node (types are few; a known type missing its keys is logged at
+  # debug, as before, since its type says what it meant).
+  defp report_unknown(%{"type" => type} = condition) when is_binary(type) do
+    if type in @types or type in ~w(headers scheme) do
+      Logger.debug("[Matching] Incomplete condition: #{inspect(condition)}")
+    else
+      key = {__MODULE__, :unknown_type_reported, type}
+
+      unless :persistent_term.get(key, false) do
+        :persistent_term.put(key, true)
+
+        Logger.warning(
+          "[Matching] Condition type #{inspect(type)} is not known; a condition of this type " <>
+            "never matches, so its pipeline or test never applies (reported once per node)"
+        )
+      end
+    end
+  end
+
+  defp report_unknown(condition),
+    do: Logger.debug("[Matching] Condition without a type: #{inspect(condition)}")
+
+  defp legacy(condition, type, operator, name, value) do
+    condition
+    |> Map.drop(~w(pattern name key field value operator comparison))
+    |> Map.merge(%{"type" => type, "operator" => operator, "name" => name, "value" => value})
   end
 
   # -- helpers ----------------------------------------------------------------
