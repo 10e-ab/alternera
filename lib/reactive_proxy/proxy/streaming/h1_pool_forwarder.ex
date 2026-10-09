@@ -783,7 +783,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %{parsed | pipeline_meta: meta}
   end
 
-  defp add_test_matching(parsed, _lookup_us, _mode), do: parsed
+  # Every parsed request that reaches test matching carries pipeline_meta
+  # (build_pipeline_meta/2 seeds it); one without it would record the
+  # exchange as never matched, so say so rather than drop the time quietly.
+  defp add_test_matching(parsed, lookup_us, mode) do
+    Logger.warning(
+      "[H1PoolForwarder] test-matching time (#{lookup_us} µs, #{inspect(mode)}) not recorded: " <>
+        "the request carries no pipeline_meta"
+    )
+
+    parsed
+  end
 
   defp dispatch_head_match(state, parsed, {:read_body, _lookup_us, _mode}) do
     cap = body_match_cap(state)
