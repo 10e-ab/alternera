@@ -90,7 +90,6 @@ defmodule ReactiveProxy.JsonSchema do
 
   defp clean(schema), do: schema
 
-  defp schema_error(%JsonXema.SchemaError{} = error), do: Exception.message(error)
   defp schema_error(error), do: Exception.message(error)
 
   # `reason` mirrors the value: `properties` and `items` hold the reasons of
@@ -124,8 +123,20 @@ defmodule ReactiveProxy.JsonSchema do
   defp path_text(path) do
     Enum.reduce(path, "$", fn
       index, acc when is_integer(index) -> acc <> "[#{index}]"
-      name, acc -> acc <> "." <> to_string(name)
+      name, acc -> acc <> "." <> path_name(to_string(name))
     end)
+  end
+
+  # A member reported under `patternProperties` or `additionalProperties`
+  # is named by the body, not the schema: a long name, or one with a
+  # control character, is shown as `*` so a body cannot write into the
+  # error text.
+  @max_path_name 64
+
+  defp path_name(name) do
+    if byte_size(name) <= @max_path_name and not String.match?(name, ~r/[[:cntrl:]]/u),
+      do: name,
+      else: "*"
   end
 
   defp constraint(:type, type), do: "type must be #{type_text(type)}"

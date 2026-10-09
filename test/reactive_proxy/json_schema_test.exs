@@ -24,6 +24,19 @@ defmodule ReactiveProxy.JsonSchemaTest do
     assert :ok = JsonSchema.validate(strict, %{"a" => 1})
   end
 
+  test "a member the body names is shown as * when long or with a control character" do
+    schema = %{"type" => "object", "additionalProperties" => %{"type" => "string"}}
+    long = String.duplicate("k", 200)
+
+    assert {:error, errors} =
+             JsonSchema.validate(schema, %{long => 1, "bad\nname" => 2, "ok" => 3})
+
+    paths = Enum.map(errors, & &1.path)
+    assert "$.ok" in paths
+    assert Enum.count(paths, &(&1 == "$.*")) == 2
+    refute Enum.any?(paths, &String.contains?(&1, long))
+  end
+
   test "the cache holds at most 512 schemas" do
     for n <- 1..600 do
       assert :ok = JsonSchema.validate(%{"type" => "object", "title" => "s#{n}"}, %{})
