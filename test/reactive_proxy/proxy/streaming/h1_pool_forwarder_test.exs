@@ -2068,7 +2068,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     test "0 disables the floor — the drip completes under the idle bound alone" do
       {server, client} = tcp_pair()
       handle = %{pid: self(), ref: make_ref()}
-      _drip = drip_client(client, 250, 3)
+      # 100 ms between bytes against the 400 ms idle bound: a loaded runner
+      # stretched the 250 ms it was past the bound. With a floor, any drip
+      # this slow is refused (the test above); without one it completes.
+      _drip = drip_client(client, 100, 3)
 
       assert {:ok, _state, _acc} =
                H1PoolForwarder.drain_inbound_body_to_translator(
