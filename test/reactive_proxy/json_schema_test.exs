@@ -37,6 +37,11 @@ defmodule ReactiveProxy.JsonSchemaTest do
     refute Enum.any?(paths, &String.contains?(&1, long))
   end
 
+  test "a remote $ref is refused, never fetched: no :xema loader fetches" do
+    assert Application.get_env(:xema, :loader) in [nil, Xema.NoLoader]
+    assert {:error, _reason} = JsonSchema.check(%{"$ref" => "http://169.254.169.254/schema.json"})
+  end
+
   test "the cache holds at most 512 schemas" do
     for n <- 1..600 do
       assert :ok = JsonSchema.validate(%{"type" => "object", "title" => "s#{n}"}, %{})
