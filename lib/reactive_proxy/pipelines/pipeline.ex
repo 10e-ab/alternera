@@ -24,6 +24,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     extensions: [AshJsonApi.Resource, AshPaperTrail.Resource],
     primary_read_warning?: false
 
+  alias ReactiveProxy.Pipelines.ApiActions
+  alias ReactiveProxy.Pipelines.Calculations
+  alias ReactiveProxy.Pipelines.Catalogue
+
   postgres do
     table "pipelines"
     repo ReactiveProxy.Repo
@@ -44,12 +48,17 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
     routes do
       base "/tenants/:tenant_id/pipelines"
+      # Before `get :read`, whose `/:id` would take "describe" for an id.
+      route :get, "/describe", :describe
       get :read
       post :create
       patch :update
       delete :destroy
       index :api_read
       post :create_from_exchange, route: "/from-exchange"
+      route :post, "/validate", :validate
+      route :post, "/preview", :preview
+      route :post, "/match-test", :match_test
     end
   end
 
@@ -265,6 +274,117 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       # Clear pipeline cache after deletion
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
     end
+
+    # ── Capabilities a program needs besides CRUD (FR-083 to FR-088) ────
+    # Each runs `Pipelines.ApiActions`, which the MCP tools of the same
+    # names run too. They read; none writes.
+
+    action :validate, :map do
+      description """
+      Check a pipeline as a save would, without saving: the same checks the
+      create action runs (or, with pipeline_id, the update action against
+      that stored pipeline: only the given fields change). Returns valid,
+      errors (each with field, section, node and message) and sections (as
+      save would store them, every node with its id).
+      """
+
+      argument :pipeline_id, :uuid do
+        description "A stored pipeline to check the input against as an update."
+      end
+
+      argument :name, :string
+      argument :description, :string
+      argument :host_pattern, :string
+      argument :priority, :integer
+      argument :enabled, :boolean
+      argument :continue, :boolean
+      argument :conditions, {:array, :map}
+      argument :on_receive, {:array, :map}
+      argument :on_send, {:array, :map}
+      argument :on_error, {:array, :map}
+      argument :deadline_ms, :integer
+      argument :labels, :map
+      argument :source_exchange_id, :uuid
+
+      run fn input, context ->
+        ApiActions.validate(input.arguments, context)
+      end
+    end
+
+    action :preview, :map do
+      description """
+      Run a pipeline against a recorded exchange without sending anything:
+      what the editor's preview shows (match, request and response before
+      and after, bodies, each step's outcome, the branch taken), masked for
+      the caller. The pipeline is the stored one (pipeline_id) with any
+      field given replacing its own, or the fields given alone. The exchange
+      is exchange_id, else the pipeline's linked exchange (or its copy).
+      """
+
+      argument :pipeline_id, :uuid do
+        description "A stored pipeline to preview."
+      end
+
+      argument :exchange_id, :uuid do
+        description "The recorded exchange to run against; default: the pipeline's linked exchange."
+      end
+
+      argument :name, :string
+      argument :host_pattern, :string
+      argument :conditions, {:array, :map}
+      argument :on_receive, {:array, :map}
+      argument :on_send, {:array, :map}
+      argument :on_error, {:array, :map}
+      argument :deadline_ms, :integer
+
+      run fn input, context ->
+        ApiActions.preview(input.arguments, context)
+      end
+    end
+
+    action :describe, :map do
+      description """
+      What a program needs to build a pipeline, read from the code that
+      enforces it (Pipelines.Catalogue): plugins (id, name, description,
+      licence feature, whether this installation may use it, the sections it
+      may sit in, whether a timeout stops it, its phases and settings) and
+      vocabulary (location kinds with the sections they may be read and
+      written in, condition types and operators, error types, limits).
+      """
+
+      run fn _input, _context -> {:ok, Catalogue.describe()} end
+    end
+
+    action :match_test, :map do
+      description """
+      Run a request built from method, url and headers through the tenant's
+      enabled, saved pipelines, as live traffic runs them (request head
+      only, nothing sent): the request before and after, the changes in
+      words, and every pipeline that matched with its steps' outcomes, in
+      evaluation order. With pipeline_id, matched says whether that one did.
+      """
+
+      argument :method, :string do
+        default "GET"
+      end
+
+      argument :url, :string do
+        allow_nil? false
+        description "An absolute http or https URL."
+      end
+
+      argument :headers, :map do
+        description "Request headers by name; a Host header wins over the URL's host."
+      end
+
+      argument :pipeline_id, :uuid do
+        description "A pipeline whose match the result reports as matched."
+      end
+
+      run fn input, context ->
+        ApiActions.match_test(input.arguments, context)
+      end
+    end
   end
 
   policies do
@@ -277,6 +397,12 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:super_admin]}
       authorize_if always()
+    end
+
+    # The read-only capabilities (validate, preview, match test, describe):
+    # any enabled member of the tenant, whatever the role, as for reads.
+    policy action_type(:action) do
+      authorize_if {ReactiveProxy.Checks.ActorTenantMembership, []}
     end
 
     # Users can only access pipelines in their tenants
@@ -461,6 +587,12 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     calculate :steps_count,
               :integer,
               expr(length(on_receive) + length(on_send) + length(on_error))
+
+    calculate :callers, {:array, :map}, Calculations.Callers do
+      public? true
+
+      description "The tenant's other pipelines that call this one (Call steps by id or name, literal pipeline.call in a Script), as id and name, sorted by name; nil when they could not be read. A pipeline with callers cannot be deleted."
+    end
   end
 
   identities do

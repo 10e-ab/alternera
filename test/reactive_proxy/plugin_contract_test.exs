@@ -7,6 +7,7 @@ defmodule ReactiveProxy.PluginContractTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Plugins
 
   @context %{
@@ -67,6 +68,17 @@ defmodule ReactiveProxy.PluginContractTest do
     assert "configuration" in ids
     refute "request_transform" in ids
     refute "response_transform" in ids
+  end
+
+  test "Configuration sits in On receive only; every other plugin anywhere" do
+    for plugin <- Plugins.all() do
+      expected =
+        if plugin.__plugin__().id == "configuration",
+          do: [:on_receive],
+          else: Sections.keys()
+
+      assert plugin.sections() == expected, inspect(plugin)
+    end
   end
 
   test "plugin ids are unique" do
@@ -131,6 +143,13 @@ defmodule ReactiveProxy.PluginContractTest do
       test "names an editor module and describes a step" do
         assert is_atom(call(@plugin, :editor, []))
         assert is_binary(call(@plugin, :describe, [%{}]))
+      end
+
+      test "names the sections it may sit in, a non-empty subset of all three" do
+        sections = call(@plugin, :sections, [])
+        assert is_list(sections) and sections != []
+        assert sections -- Sections.keys() == []
+        assert sections == Enum.uniq(sections)
       end
     end
   end

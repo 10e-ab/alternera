@@ -47,7 +47,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Preview
-  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
@@ -66,24 +65,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   time, never stored masked.
   """
   @spec load_exchange(String.t(), term(), String.t()) :: exchange_state()
-  def load_exchange(exchange_id, user, tenant_id) do
-    case Ash.get(HttpExchange, exchange_id, actor: user, tenant: tenant_id) do
-      {:ok, exchange} ->
-        {:ok, exchange}
-
-      {:error, error} ->
-        if not_found?(error) do
-          Logger.info("Pipeline preview: exchange #{exchange_id} is no longer stored")
-          :gone
-        else
-          Logger.error(
-            "Pipeline preview: failed to read exchange #{exchange_id}: #{inspect(error)}"
-          )
-
-          :error
-        end
-    end
-  end
+  def load_exchange(exchange_id, user, tenant_id),
+    do: Preview.load_exchange(exchange_id, user, tenant_id)
 
   @doc """
   Previews `pipeline` (the map `Preview.run/3` takes) against the exchange
@@ -116,10 +99,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
       :error
   end
-
-  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
-  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
-  defp not_found?(_error), do: false
 
   @doc """
   "Preview against": one segment per exchange the preview can run against,

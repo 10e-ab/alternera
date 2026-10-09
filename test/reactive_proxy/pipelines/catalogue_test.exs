@@ -1,0 +1,147 @@
+defmodule ReactiveProxy.Pipelines.CatalogueTest do
+  @moduledoc """
+  `Pipelines.Catalogue` describes what a program needs to build a pipeline
+  (the plugins and the vocabulary) from the code that enforces it, as
+  JSON-ready data, so the MCP tools, the JSON:API and the editor cannot
+  drift from what a save accepts.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.SectionsCheck
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Location
+
+  test "describe/0 is JSON-ready: it round-trips through JSON unchanged" do
+    described = Catalogue.describe()
+    assert %{plugins: _, vocabulary: _} = described
+    assert described |> Jason.encode!() |> Jason.decode!() == stringify(described)
+  end
+
+  describe "plugins/0" do
+    test "lists every installed plugin in registry order" do
+      assert Enum.map(Catalogue.plugins(), & &1.id) ==
+               Enum.map(Plugins.all(), & &1.__plugin__().id)
+    end
+
+    test "carries each plugin's metadata, sections, phases and settings" do
+      by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
+
+      for plugin <- Plugins.all() do
+        meta = plugin.__plugin__()
+        entry = Map.fetch!(by_id, meta.id)
+
+        assert entry.name == meta.name
+        assert entry.description == meta.description
+        assert entry.feature == if(meta.feature, do: Atom.to_string(meta.feature))
+        assert entry.licensed == Plugins.licensed?(plugin)
+        assert entry.sections == Enum.map(plugin.sections(), &Atom.to_string/1)
+        assert is_boolean(entry.stoppable)
+        assert entry.phases != []
+
+        assert Enum.map(entry.settings, & &1.key) ==
+                 plugin.settings_schema() |> Enum.map(& &1.key) |> List.delete("direction")
+      end
+    end
+
+    test "Script and Call can be stopped by a timeout; Respond and Fail cannot" do
+      by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
+      assert by_id["script"].stoppable
+      assert by_id["call"].stoppable
+      refute by_id["respond"].stoppable
+      refute by_id["fail"].stoppable
+    end
+
+    test "settings fields are plain data: types as strings, a range as min and max" do
+      fail = Enum.find(Catalogue.plugins(), &(&1.id == "fail"))
+      status = Enum.find(fail.settings, &(&1.key == "status"))
+      assert status.type == "integer"
+      assert status.range == %{min: 100, max: 599}
+    end
+
+    test "Configuration names its licence feature and On receive only" do
+      config = Enum.find(Catalogue.plugins(), &(&1.id == "configuration"))
+      assert config.feature == "configuration_plugin"
+      assert config.sections == ["on_receive"]
+    end
+  end
+
+  describe "vocabulary/0" do
+    test "every location kind, with the sections a step may read and write it in as save checks it" do
+      %{locations: locations} = Catalogue.vocabulary()
+      assert Enum.map(locations, & &1.kind) == Location.kinds()
+
+      by_kind = Map.new(locations, &{&1.kind, &1})
+      # On error is checked as a request step (SectionsCheck).
+      assert by_kind["request_headers"].read == ["on_receive", "on_send", "on_error"]
+      assert by_kind["request_headers"].write == ["on_receive", "on_error"]
+      assert by_kind["response_headers"].read == ["on_send"]
+      assert by_kind["response_headers"].write == ["on_send"]
+      assert by_kind["vars"].read == Sections.names()
+      assert by_kind["vars"].write == Sections.names()
+      assert by_kind["error"].write == []
+      assert Enum.all?(locations, &(is_binary(&1.description) and &1.description != ""))
+    end
+
+    test "the condition vocabulary is the one SectionsCheck enforces" do
+      %{conditions: conditions} = Catalogue.vocabulary()
+      assert Enum.map(conditions.match, & &1.type) == SectionsCheck.match_types()
+      assert Enum.map(conditions.node, & &1.type) == Matcher.node_condition_types()
+
+      var = Enum.find(conditions.node, &(&1.type == "var"))
+      assert var.operators == SectionsCheck.var_operators()
+
+      status = Enum.find(conditions.node, &(&1.type == "response_status"))
+      assert status.operators == SectionsCheck.status_operators()
+      assert status.sections == ["on_send", "on_error"]
+
+      error = Enum.find(conditions.node, &(&1.type == "error"))
+      assert error.names == SectionsCheck.error_fields()
+
+      path = Enum.find(conditions.match, &(&1.type == "path"))
+      assert path.operators == Map.fetch!(Matcher.match_operators(), "path")
+      assert "starts_with" in path.operators and "regex" in path.operators
+
+      assert conditions.body_conditions_allowed == false
+    end
+
+    test "every match type has an operator list" do
+      assert Enum.sort(Map.keys(Matcher.match_operators())) ==
+               Enum.sort(SectionsCheck.match_types())
+    end
+
+    test "the error types are Error.types/0, each described" do
+      %{error_types: types} = Catalogue.vocabulary()
+      assert Enum.map(types, & &1.type) == Enum.map(Error.types(), & &1.type)
+      assert Enum.all?(types, &(is_binary(&1.description) and &1.description != ""))
+    end
+
+    test "the limits are the ones the code enforces" do
+      %{limits: limits} = Catalogue.vocabulary()
+      assert limits.max_vars == Location.max_vars()
+      assert limits.max_var_bytes == Location.max_var_bytes()
+      assert limits.max_call_depth == Runner.max_call_depth()
+
+      assert limits.timeout_ms == %{
+               min: 1,
+               max: Runner.max_timeout_ms(),
+               default: Runner.default_timeout_ms()
+             }
+
+      assert limits.deadline_ms.default == Runner.default_deadline_ms()
+      assert limits.max_id_length == Step.max_id_length()
+      assert limits.max_description_length == Step.max_description_length()
+    end
+  end
+
+  defp stringify(value) when is_map(value),
+    do: Map.new(value, fn {k, v} -> {to_string(k), stringify(v)} end)
+
+  defp stringify(value) when is_list(value), do: Enum.map(value, &stringify/1)
+  defp stringify(value), do: value
+end

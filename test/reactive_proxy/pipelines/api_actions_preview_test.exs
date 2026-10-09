@@ -1,0 +1,168 @@
+defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
+  @moduledoc """
+  `ApiActions.preview/2`, which the MCP tool `preview_pipeline` and the
+  JSON:API route `POST …/pipelines/preview` run: the editor's preview of a
+  stored or unsaved pipeline against a recorded exchange, masked for the
+  caller and JSON-ready. It sends, records and writes nothing.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Pipelines.ApiActions
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.TestHelpers
+
+  @header %{
+    "plugin" => "rewrite",
+    "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Added" => "yes"}}]}
+  }
+
+  setup do
+    tenant = TestHelpers.create_tenant()
+    actor = TestHelpers.member_with_key(tenant, :log_viewer)
+
+    exchange =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        method: "POST",
+        url: "https://preview.example.test/orders/7",
+        status_code: 201,
+        request_headers: %{"content-type" => "application/json"},
+        response_headers: %{"content-type" => "application/json"},
+        request_text_body: ~s({"qty":1}),
+        request_content_type: "application/json",
+        response_text_body: ~s({"ok":true}),
+        response_content_type: "application/json",
+        client_ip: "127.0.0.1",
+        requested_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {:ok,
+     tenant: tenant, actor: actor, exchange: exchange, context: %{actor: actor, tenant: tenant.id}}
+  end
+
+  defp create_pipeline(tenant, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "p#{System.unique_integer([:positive])}",
+          host_pattern: "preview.example.test"
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  test "an unsaved pipeline against an exchange: the editor's preview, JSON-ready",
+       %{exchange: exchange, context: context} do
+    args = %{
+      exchange_id: exchange.id,
+      host_pattern: "preview.example.test",
+      on_receive: [@header]
+    }
+
+    assert {:ok, result} = ApiActions.preview(args, context)
+    assert result |> Jason.encode!() |> is_binary()
+
+    assert result.match.matched? == true
+    assert result.request.after.headers["X-Added"] == "yes"
+    refute Map.has_key?(result.request.before.headers, "X-Added")
+    assert [%{outcome: "applied", plugin: "rewrite"}] = result.request_outcomes
+    assert result.exchange == %{id: exchange.id}
+  end
+
+  test "a stored pipeline, with a section given replacing its own",
+       %{tenant: tenant, exchange: exchange, context: context} do
+    pipeline = create_pipeline(tenant, %{on_receive: [@header]})
+
+    assert {:ok, %{request_outcomes: [_]}} =
+             ApiActions.preview(%{pipeline_id: pipeline.id, exchange_id: exchange.id}, context)
+
+    assert {:ok, %{request_outcomes: []}} =
+             ApiActions.preview(
+               %{pipeline_id: pipeline.id, exchange_id: exchange.id, on_receive: []},
+               context
+             )
+  end
+
+  test "without exchange_id: the linked exchange", %{
+    tenant: tenant,
+    exchange: exchange,
+    context: context
+  } do
+    pipeline = create_pipeline(tenant, %{on_receive: [@header], source_exchange_id: exchange.id})
+
+    assert {:ok, %{exchange: %{id: id}}} =
+             ApiActions.preview(%{pipeline_id: pipeline.id}, context)
+
+    assert id == exchange.id
+  end
+
+  test "with no exchange to run against: an error that says what to pass", %{context: context} do
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :exchange_id} = error} =
+             ApiActions.preview(%{host_pattern: "x", on_receive: [@header]}, context)
+
+    assert Exception.message(error) =~ "pass exchange_id"
+  end
+
+  test "an exchange that is not stored: not found", %{context: context} do
+    assert {:error, %Ash.Error.Query.NotFound{}} =
+             ApiActions.preview(%{exchange_id: Ecto.UUID.generate(), host_pattern: "x"}, context)
+  end
+
+  test "a branch taken shows in the outcomes", %{exchange: exchange, context: context} do
+    choice = %{
+      "type" => "choice",
+      "branches" => [
+        %{"when" => [%{"type" => "method", "value" => "POST"}], "steps" => [@header]}
+      ]
+    }
+
+    assert {:ok, %{request_outcomes: outcomes}} =
+             ApiActions.preview(
+               %{
+                 exchange_id: exchange.id,
+                 host_pattern: "preview.example.test",
+                 on_receive: [choice]
+               },
+               context
+             )
+
+    assert Enum.any?(outcomes, &(&1[:outcome] == "branched"))
+  end
+
+  describe "Preview.external/1" do
+    test "a skipped body, an error and a binary body become plain data" do
+      error = Error.new("failed", "no", step_id: "fail-1")
+
+      result =
+        Preview.external(%{
+          bodies: %{request: {:skipped, "body transformations are off"}, response: nil},
+          request_stop: %{error: error, status: 502},
+          raw: <<255, 0, 1>>,
+          at: ~U[2026-10-09 10:00:00Z]
+        })
+
+      assert result.bodies.request == %{skipped: "body transformations are off"}
+
+      assert result.request_stop.error == %{
+               type: "failed",
+               message: "no",
+               step_id: "fail-1",
+               attempt: 1
+             }
+
+      assert result.raw == %{base64: Base.encode64(<<255, 0, 1>>)}
+      assert result.at == "2026-10-09T10:00:00Z"
+      assert Jason.encode!(result)
+    end
+  end
+end

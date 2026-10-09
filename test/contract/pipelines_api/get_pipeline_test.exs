@@ -91,6 +91,36 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       assert attributes["labels"] == %{"team" => "payments"}
     end
 
+    test "callers is a field asked for by name, not sent by default", %{
+      conn: conn,
+      tenant_id: tenant_id,
+      pipeline: pipeline
+    } do
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant_id,
+          name: "Caller",
+          host_pattern: "caller.example.com",
+          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant_id)
+
+      plain = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}")
+      refute Map.has_key?(json_response(plain, 200)["data"]["attributes"], "callers")
+
+      asked =
+        get(
+          conn,
+          "/api/tenants/#{tenant_id}/pipelines/#{pipeline.id}?fields[pipeline]=name,callers"
+        )
+
+      assert %{"callers" => [%{"id" => id, "name" => "Caller"}]} =
+               json_response(asked, 200)["data"]["attributes"]
+
+      assert id == caller.id
+    end
+
     test "returns 404 for an unknown id", %{conn: conn, tenant_id: tenant_id} do
       conn = get(conn, "/api/tenants/#{tenant_id}/pipelines/#{Ecto.UUID.generate()}")
       assert json_response(conn, 404)

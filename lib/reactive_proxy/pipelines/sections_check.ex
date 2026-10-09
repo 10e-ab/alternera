@@ -53,6 +53,22 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   @error_fields ~w(type message step_id status attempt)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
 
+  @doc "The pipeline match types a branch or catch condition may use (no body types)."
+  @spec match_types() :: [String.t()]
+  def match_types, do: @match_types
+
+  @doc "The operators of a `var` (and `error`) condition."
+  @spec var_operators() :: [String.t()]
+  def var_operators, do: @var_operators
+
+  @doc "The operators of a `response_status` condition."
+  @spec status_operators() :: [String.t()]
+  def status_operators, do: @status_operators
+
+  @doc "The fields of the error an `error` condition may name."
+  @spec error_fields() :: [String.t()]
+  def error_fields, do: @error_fields
+
   @choice_keys ~w(id type description enabled branches otherwise)
   @try_keys ~w(id type description enabled steps catches)
   @branch_keys ~w(id description when steps)
@@ -594,11 +610,25 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
   defp direction_errors(_step, _path, _ctx), do: []
 
-  defp section_errors(%{"plugin" => "configuration"} = step, path, %{section: section} = ctx)
-       when section != :on_receive,
-       do: [err(ctx, step, path, "a Configuration step runs in On receive only")]
+  # A plugin sits only in the sections its `sections/0` names. An unknown
+  # plugin is `plugin_errors/3`'s to report.
+  defp section_errors(%{"plugin" => id} = step, path, %{section: section} = ctx) do
+    with {:ok, plugin} <- Plugins.fetch(id),
+         sections = plugin.sections(),
+         false <- section in sections do
+      name = plugin.__plugin__().name
+      [err(ctx, step, path, "a #{name} step runs in #{section_names(sections)} only")]
+    else
+      _ -> []
+    end
+  end
 
   defp section_errors(_step, _path, _ctx), do: []
+
+  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
+
+  defp section_names(sections),
+    do: Enum.map_join(sections, " and ", &Map.fetch!(@section_labels, &1))
 
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
     case Plugins.fetch(id) do

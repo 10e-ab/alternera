@@ -1323,7 +1323,9 @@ points the call at the pipeline of that name. A Script can do the same
 with [`pipeline.call`](#calling-another-pipeline-from-a-script); a
 script that names the pipeline in quotes, `pipeline.call("tax")`,
 counts as a caller too, but one that builds the name while it runs does
-not, so deleting the pipeline is not refused for it.
+not, so deleting the pipeline is not refused for it. The MCP tool
+`get_pipeline` and the API's `callers` field list a pipeline's callers
+before a delete is tried ([Using MCP](mcp.md#building-a-pipeline-from-a-program)).
 
 ## Order and continue
 
@@ -1471,7 +1473,9 @@ Request** after every matching pipeline, **Request Changes** (the URL
 change and the headers added, changed or removed, or "The request was
 not changed"), and **Matching Pipelines**: every pipeline that matched,
 in evaluation order, the one under test marked **(this pipeline)**, each
-with its steps' outcomes as on the [Executions](#executions) tab.
+with its steps' outcomes as on the [Executions](#executions) tab. The MCP
+tool `match_test_pipelines` and the API route `POST
+/tenants/:tenant_id/pipelines/match-test` run the same check.
 
 ## The pipeline editor
 
@@ -1600,6 +1604,9 @@ every row of the list.
 A pipeline with a linked exchange or a match in the last hour shows
 **Preview against the recorded exchange** in the editor's **Preview**
 column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
+The MCP tool `preview_pipeline` and the API route `POST
+/tenants/:tenant_id/pipelines/preview` run the same preview against any
+exchange you name, or the linked one (its copy once it is gone).
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
@@ -1803,9 +1810,12 @@ entries were not applied; **Show** opens the list.
 **Create Pipeline** or **Update Pipeline** validates the pipeline — a
 duplicate name, a condition without a type, a step its plugin refuses, a
 choice without a branch, a call to a pipeline that does not exist — and
-shows the problem without saving: a node's problem under that node,
-anything else above the form. A successful save clears the tenant's
-pipeline cache.
+shows the problem without saving: a node's problem under that node (a
+branch's or a catch's under its container), anything else above the
+form. A successful save clears the tenant's pipeline cache. The MCP
+tool `validate_pipeline` and the API route `POST
+/tenants/:tenant_id/pipelines/validate` run the same checks without
+saving.
 
 ## Executions
 

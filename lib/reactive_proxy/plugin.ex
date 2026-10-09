@@ -103,6 +103,11 @@ defmodule ReactiveProxy.Plugin do
   then) and `calls/1` (the pipelines the step calls, for the editor's
   cycle note).
 
+  `sections/0` names the sections a step of the plugin may sit in; the
+  default is all three. A write that places a step elsewhere is refused
+  (`Pipelines.SectionsCheck`), the editor offers the plugin only there,
+  and `Pipelines.Catalogue` reports it to the APIs.
+
   ## The exchange
 
   A step that reads or writes other places of the exchange than the
@@ -279,6 +284,7 @@ defmodule ReactiveProxy.Plugin do
   @callback any_phase?(opts()) :: boolean()
   @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
+  @callback sections() :: [:on_receive | :on_send | :on_error]
 
   @optional_callbacks request: 3,
                       response: 3,
@@ -357,50 +363,47 @@ defmodule ReactiveProxy.Plugin do
 
   # The defaults for a plugin that does not define its own: `requirements/1`
   # names the request phase when the plugin has it, `settings_schema/0`
-  # describes no settings, and `load/1` is `init/1` skipping nothing.
+  # describes no settings, `sections/0` allows all three sections, and
+  # `load/1` is `init/1` skipping nothing.
   defmacro __before_compile__(env) do
-    load =
-      unless Module.defines?(env.module, {:load, 1}) do
-        quote do
-          @impl ReactiveProxy.Plugin
-          # Called through `apply/3` so the type checker does not judge the
-          # match against what this plugin's `init/1` can return.
-          def load(settings),
-            do: ReactiveProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
-        end
-      end
+    phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
-    requirements =
-      unless Module.defines?(env.module, {:requirements, 1}) do
-        phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
+    defaults = [
+      {{:requirements, 1},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def requirements(_opts), do: unquote(phases)
+       end},
+      {{:exchange?, 1},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def exchange?(_opts), do: false
+       end},
+      {{:settings_schema, 0},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def settings_schema, do: []
+       end},
+      {{:sections, 0},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def sections, do: [:on_receive, :on_send, :on_error]
+       end},
+      {{:load, 1},
+       quote do
+         @impl ReactiveProxy.Plugin
+         # Called through `apply/3` so the type checker does not judge the
+         # match against what this plugin's `init/1` can return.
+         def load(settings),
+           do: ReactiveProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
+       end}
+    ]
 
-        quote do
-          @impl ReactiveProxy.Plugin
-          def requirements(_opts), do: unquote(phases)
-        end
-      end
+    definitions =
+      for {function, definition} <- defaults,
+          not Module.defines?(env.module, function),
+          do: definition
 
-    exchange =
-      unless Module.defines?(env.module, {:exchange?, 1}) do
-        quote do
-          @impl ReactiveProxy.Plugin
-          def exchange?(_opts), do: false
-        end
-      end
-
-    schema =
-      unless Module.defines?(env.module, {:settings_schema, 0}) do
-        quote do
-          @impl ReactiveProxy.Plugin
-          def settings_schema, do: []
-        end
-      end
-
-    quote do
-      unquote(requirements)
-      unquote(exchange)
-      unquote(schema)
-      unquote(load)
-    end
+    {:__block__, [], definitions}
   end
 end

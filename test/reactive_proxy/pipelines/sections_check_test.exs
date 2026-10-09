@@ -6,7 +6,9 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.SectionsCheck
+  alias ReactiveProxy.Plugins
 
   @header %{
     "plugin" => "rewrite",
@@ -64,6 +66,18 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
 
     assert message =~
              "on_send step on_send/0: a Configuration step runs in On receive only"
+
+    assert [message] = messages(check(%{"on_error" => [config]}))
+    assert message =~ "on_error step on_error/0: a Configuration step runs in On receive only"
+  end
+
+  test "the section rule is each plugin's sections/0" do
+    for plugin <- Plugins.all(),
+        section <- Sections.keys() -- plugin.sections() do
+      step = %{"plugin" => plugin.__plugin__().id, "settings" => %{}}
+      result = check(%{Atom.to_string(section) => [step]})
+      assert Enum.any?(messages(result), &(&1 =~ "step runs in")), inspect({plugin, section})
+    end
   end
 
   test "on_error is continue (or fail, the default); timeout_ms is 1..600000" do

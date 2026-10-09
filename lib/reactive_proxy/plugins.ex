@@ -68,6 +68,16 @@ defmodule ReactiveProxy.Plugins do
   @spec available() :: [module()]
   def available, do: Enum.filter(all(), &licensed?/1)
 
+  @doc """
+  Whether a step of `plugin` may sit in `section` (an atom or the stored
+  string), as the plugin's `sections/0` says.
+  """
+  @spec allowed_in?(module(), atom() | String.t()) :: boolean()
+  def allowed_in?(plugin, section) when is_atom(section), do: section in plugin.sections()
+
+  def allowed_in?(plugin, section) when is_binary(section),
+    do: Enum.any?(plugin.sections(), &(Atom.to_string(&1) == section))
+
   @doc "Whether this installation may use `plugin` (a plugin without a feature always may)."
   @spec licensed?(module()) :: boolean()
   def licensed?(plugin) do

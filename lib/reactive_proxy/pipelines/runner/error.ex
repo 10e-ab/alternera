@@ -3,14 +3,10 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
   An error raised while a pipeline's steps run, or an upstream failure
   handed to a pipeline's On error section.
 
-    * `type` — a slug naming what went wrong. The runner's own types are
-      `timeout`, `deadline`, `script_error`, `crashed` (a step raised,
-      threw or exited), `invalid_result` (a step returned a shape the
-      plugin contract does not allow), `write_refused`, `not_found`,
-      `depth_exceeded` and `failed` (the Fail plugin's default); upstream
-      failures are `connection`, `tls`, `timeout` and `unavailable`. A
-      step may raise a type of its own (`{:error, type, message}`), so a
-      pipeline can define its own vocabulary: any slug is a type.
+    * `type` — a slug naming what went wrong. The proxy's own types are
+      `types/0`. A step may raise a type of its own
+      (`{:error, type, message}`), so a pipeline can define its own
+      vocabulary: any slug is a type.
     * `message` — what a person reads; never a body.
     * `step_id` — the step that failed, nil for an upstream failure.
     * `pipeline_id` — the pipeline the step belongs to.
@@ -41,6 +37,76 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
         }
 
   @type_pattern ~r/^[a-z0-9][a-z0-9_-]{0,63}$/
+
+  @types [
+    %{
+      type: "timeout",
+      source: "step or upstream",
+      description:
+        "A step ran past its timeout_ms, or the upstream sent no response head within the read timeout."
+    },
+    %{
+      type: "deadline",
+      source: "step",
+      description:
+        "The pipeline's deadline_ms (its budget of step time for the exchange) ran out."
+    },
+    %{
+      type: "script_error",
+      source: "step",
+      description:
+        "A Script step's Lua raised, returned a value its target cannot take, or hit its memory cap."
+    },
+    %{type: "crashed", source: "step", description: "A step raised, threw or exited."},
+    %{
+      type: "invalid_result",
+      source: "step",
+      description: "A step returned a shape the plugin contract does not allow."
+    },
+    %{
+      type: "write_refused",
+      source: "step",
+      description:
+        "A step's write was refused: a location its section cannot write, or a variable over its limits."
+    },
+    %{
+      type: "not_found",
+      source: "step",
+      description:
+        "A Call step or pipeline.call named a pipeline that does not exist or is disabled."
+    },
+    %{
+      type: "depth_exceeded",
+      source: "step",
+      description: "Pipeline calls nested deeper than the cap."
+    },
+    %{type: "failed", source: "step", description: "A Fail step's default type."},
+    %{
+      type: "connection",
+      source: "upstream",
+      description:
+        "The upstream could not be reached, refused the connection, reset or closed it before a response head."
+    },
+    %{
+      type: "tls",
+      source: "upstream",
+      description: "The TLS handshake with the upstream failed."
+    },
+    %{
+      type: "unavailable",
+      source: "upstream",
+      description:
+        "No upstream connection was available (the pool was full or the connect gate shed the request)."
+    }
+  ]
+
+  @doc """
+  The error types the proxy itself raises, in a stable order, each with
+  where it comes from (`"step"`, `"upstream"` or both) and what it means.
+  A Fail step or a plugin may raise any other slug.
+  """
+  @spec types() :: [%{type: String.t(), source: String.t(), description: String.t()}]
+  def types, do: @types
 
   @doc "Builds an error; `type` may be an atom or a string."
   @spec new(atom() | String.t(), String.t(), keyword()) :: t()

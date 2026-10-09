@@ -15,15 +15,10 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
   heading, so it is gated with it.
   """
 
+  alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxyWeb.UserDocs.Generated.Markdown
 
-  # The order a step's phases run in for one exchange.
-  @phases [
-    {:request, 3, "request head"},
-    {:request_body, 3, "request body"},
-    {:response, 3, "response head"},
-    {:response_body, 3, "response body"}
-  ]
+  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
 
   @doc "The complete page, front matter included."
   @spec markdown() :: String.t()
@@ -52,10 +47,12 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       from running; see [Step ids](pipelines.md#step-ids) and [Disabling a
       step](pipelines.md#disabling-a-step).
 
-      A plugin runs in the phases listed for it, and a step only in those
-      its settings ask for: a Rewrite, Transform or Script step runs on
-      the side its `direction` names. A body phase runs only on a body the proxy can hold
-      within the tenant's limits.
+      A step sits in one of the sections listed for its plugin, and a save
+      that puts it anywhere else is refused. It runs in the phases listed
+      for the plugin, and only in those its settings ask for: a Rewrite,
+      Transform or Script step runs on the side of its section, the
+      request in On receive and the response in On send. A body phase runs
+      only on a body the proxy can hold within the tenant's limits.
 
       Each plugin's settings table lists the keys a step's `settings` object
       takes; a key marked required must be there, and a step whose
@@ -65,12 +62,14 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       """ <> Enum.map_join(ReactiveProxy.Plugins.shipped(), "\n", &section/1)
   end
 
-  @doc "The phases `plugin` implements, in the order they run (e.g. `[\"request head\"]`)."
+  @doc "The phases `plugin` implements, in the order they run (`Pipelines.Catalogue.phases/1`)."
   @spec phases(module()) :: [String.t()]
-  def phases(plugin) do
-    Code.ensure_compiled!(plugin)
-    for {fun, arity, label} <- @phases, function_exported?(plugin, fun, arity), do: label
-  end
+  def phases(plugin), do: Catalogue.phases(plugin)
+
+  @doc "The sections a step of `plugin` may sit in, in words (\"On receive, On send, On error\")."
+  @spec sections_label(module()) :: String.t()
+  def sections_label(plugin),
+    do: Enum.map_join(plugin.sections(), ", ", &Map.fetch!(@section_labels, &1))
 
   defp section(plugin) do
     meta = plugin.__plugin__()
@@ -80,24 +79,24 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
     "## #{meta.name}#{marker}\n\n" <>
       meta.description <>
       "\n\n" <>
-      Markdown.table(["Plugin id", "Licence feature", "Phases"], [
-        [Markdown.code(meta.id), feature, Enum.join(phases(plugin), ", ")]
+      Markdown.table(["Plugin id", "Licence feature", "Sections", "Phases"], [
+        [
+          Markdown.code(meta.id),
+          feature,
+          sections_label(plugin),
+          Enum.join(phases(plugin), ", ")
+        ]
       ]) <> settings_section(meta, documented_fields(plugin, meta))
   end
 
   @doc """
   The settings fields the reference lists for `plugin`: its
   `settings_schema/0`, without `direction` for a directional plugin, whose
-  direction is the section its step sits in (a stored step carries none).
+  direction is the section its step sits in (a stored step carries none;
+  `Pipelines.Catalogue.settings_fields/2`).
   """
   @spec documented_fields(module(), map()) :: [map()]
-  def documented_fields(plugin, meta) do
-    fields = plugin.settings_schema()
-
-    if Map.get(meta, :directional),
-      do: Enum.reject(fields, &(&1.key == "direction")),
-      else: fields
-  end
+  def documented_fields(plugin, meta), do: Catalogue.settings_fields(plugin, meta)
 
   defp direction_note(%{directional: true}),
     do:

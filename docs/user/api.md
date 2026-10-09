@@ -190,6 +190,21 @@ recorded exchange exactly as the UI does, `POST
 `name`, `enabled`, `priority`), and
 `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns a
 generated access certificate's private key once in the response `meta`.
+
+Four pipeline routes give a program what the
+[pipeline editor](pipelines.md) gives a person, and answer as the MCP
+tools of the same purpose do ([Using MCP](mcp.md#building-a-pipeline-from-a-program)):
+`GET /tenants/:tenant_id/pipelines/describe` (the plugins and the
+pipeline vocabulary as data), `POST …/pipelines/validate` (a pipeline
+checked as a save would check it, nothing saved),
+`POST …/pipelines/preview` (a pipeline run against a recorded exchange,
+nothing sent) and `POST …/pipelines/match-test` (a request run through
+the tenant's saved pipelines). They take their arguments flat under
+`data` (`{"data": {"exchange_id": "…", "host_pattern": "…"}}`), answer
+plain JSON rather than a JSON:API document (`201` for a `POST`), and are
+open to every member of the tenant. A pipeline's `callers` field, the
+pipelines that call it, is sent only when asked for:
+`?fields[pipeline]=name,callers`.
 Index routes that paginate take `page[limit]` and `page[offset]` (default
 100, at most 1000 per page; the traffic resources — exchanges,
 connections, WebSocket messages, passthrough statistics, certificate

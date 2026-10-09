@@ -19,7 +19,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   Each list (a section, a branch's steps, a choice's **Otherwise**, a
   try's **Try**, a catch's steps) has an **Add step...** picker
-  (`ReactiveProxy.Plugins.available/0`; Configuration in On receive only)
+  (`ReactiveProxy.Plugins.available/0`, each plugin only in the sections
+  its `sections/0` names: Configuration in On receive only)
   whose last entries, **Choice** and **Try**, add a container: a
   section's in its header, which stays in view while the section scrolls,
   a nested list's under it. A section folds to its header
@@ -1683,7 +1684,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     with {:list, section} when is_binary(section) <- {:list, section},
          {:plugin, {:ok, plugin}} <- {:plugin, Plugins.fetch(id)},
          {:licensed, true} <- {:licensed, Plugins.licensed?(plugin)},
-         {:section, true} <- {:section, id != "configuration" or section == "on_receive"} do
+         {:section, true} <- {:section, Plugins.allowed_in?(plugin, section)} do
       taken =
         sections
         |> node_info(previous_sections(socket.assigns))
@@ -1946,10 +1947,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp node_error(%{field: field, message: message}, info)
        when field in @section_fields and is_binary(message) do
-    with [_section, label, text] <-
-           Regex.run(~r/^(on_receive|on_send|on_error) step (\S+): (.*)$/s, message,
-             capture: :all_but_first
-           ),
+    with {_section, label, text} <- Pipelines.Validation.locate(message),
          {key, _info} <-
            Enum.find(info, fn {_key, %{id: id}} -> id == label end) ||
              Enum.find(info, fn {_key, %{path: path}} -> path == label end) do
@@ -2421,9 +2419,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assign(
         assigns,
         :plugins,
-        Enum.reject(assigns.ctx.available, fn plugin ->
-          plugin.__plugin__().id == "configuration" and assigns.section != "on_receive"
-        end)
+        Enum.filter(assigns.ctx.available, &Plugins.allowed_in?(&1, assigns.section))
       )
 
     ~H"""

@@ -119,7 +119,7 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
-| Pipelines                 | `list_pipelines`, `create_pipeline`, `create_pipeline_from_exchange`, `compile_pipelines`, `activate_compiled_pipelines` | Reads any role; writes `tenant_admin`   |
+| Pipelines                 | `list_pipelines`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
@@ -140,8 +140,37 @@ no tenant, so its tools fail with their missing-tenant error. The same capabilit
 surfaces are compared under
 [what each role may do](members-and-proxy-users.md#what-each-role-may-do).
 
-The traffic and test tools return [masked](recording.md#masking) values
-masked unless the key acts as `tenant_admin`.
+The traffic and test tools, and `preview_pipeline`, return
+[masked](recording.md#masking) values masked unless the key acts as
+`tenant_admin`.
+
+### Building a pipeline from a program
+
+The tools give an assistant what the [pipeline editor](pipelines.md)
+gives a person, from the same code, so a pipeline that passes them
+passes a save:
+
+1. `describe_pipelines` returns the plugins (their settings, the
+   sections each may sit in, whether a timeout stops it) and the
+   vocabulary (the places a step may read and write in each section, the
+   condition types and operators, the error types, the limits) as data.
+2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
+   it, or with `pipeline_id` as `update_pipeline` would change that one,
+   and saves nothing. Each error names its field, its section and its
+   node: the node's step id, or its place such as `on_receive/2` when it
+   has none.
+3. `preview_pipeline` runs a pipeline, saved or not, against a recorded
+   exchange, as the editor's preview does: whether it matches, the
+   request and response before and after, the bodies and what each step
+   did. Nothing is sent.
+4. `create_pipeline` or `update_pipeline` saves it.
+5. `match_test_pipelines` runs a request you describe through the
+   tenant's saved pipelines, as the editor's Test tab does, and lists
+   every pipeline that matched with what its steps did.
+
+`get_pipeline` also lists the pipeline's callers: the pipelines that call
+it, which keep it from being deleted. The `create_pipeline` description
+is the whole pipeline format, built from the same code.
 
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a

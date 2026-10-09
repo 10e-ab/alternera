@@ -7,6 +7,8 @@ defmodule ReactiveProxy.Mcp do
     extensions: [AshAi],
     validate_config_inclusion?: false
 
+  alias ReactiveProxy.Mcp.PipelineGuide
+
   tools do
     tool :search_http_proxy_logs, ReactiveProxy.Mcp.ProxyTools, :search_http_proxy_logs do
       description """
@@ -166,25 +168,16 @@ defmodule ReactiveProxy.Mcp do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and steps.
+      Returns the full pipeline details including conditions and steps, and
+      callers: the other pipelines that call it (id and name), which keep it
+      from being deleted.
       """
     end
 
+    # The client sees this text, not the action's: the whole format, built
+    # from the code that enforces it (`Mcp.PipelineGuide`).
     tool :create_pipeline, ReactiveProxy.Mcp.PipelinesTools, :create_pipeline do
-      description """
-      Create a new pipeline.
-
-      Host pattern: Use "^.*example\\.com.*$" (regex) or "*example.com*" (glob)
-
-      Conditions: [{"type": "path", "operator": "equals", "pattern": "/test"}]
-      Steps: [{"plugin": "rewrite", "settings": {"direction": "request", "rewrites": [{"type": "headers", "add": {"X-Custom": "value"}}]}}]
-      A step's "id" (the step id, not the plugin id) is optional: a slug (lowercase letters, digits and "-"), at most
-      64 characters, unique in the pipeline; one left out becomes "<plugin>-<n>", e.g. "rewrite-1". A step may also carry
-      a "description" (free text, at most 500 characters) and "enabled" (boolean, default true): a step with
-      "enabled": false is kept but does not run, and its executions list it as "disabled".
-
-      See create_pipeline action for full format documentation.
-      """
+      description "Create a new pipeline.\n\n" <> PipelineGuide.format()
     end
 
     tool :create_pipeline_from_exchange,
@@ -201,8 +194,11 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update an existing pipeline.
 
-      Only provided fields will be updated. Steps keep their step ids when sent back with them.
-      A step's "enabled": false disables it (kept, not run); true or no key enables it.
+      Only provided fields will be updated, in the format create_pipeline
+      describes; a section given replaces that section. Steps keep their
+      step ids when sent back with them. A step's "enabled": false disables
+      it (kept, not run); true or no key enables it. validate_pipeline with
+      pipeline_id checks an update without saving it.
       """
     end
 
@@ -220,6 +216,38 @@ defmodule ReactiveProxy.Mcp do
 
       Shows when pipelines matched requests and their results.
       Supports filtering by pipeline_id, success status, and limit.
+      """
+    end
+
+    tool :validate_pipeline, ReactiveProxy.Mcp.PipelinesTools, :validate_pipeline do
+      description """
+      Check a pipeline as create_pipeline (or, with pipeline_id,
+      update_pipeline) would save it, without saving. Returns valid, errors
+      (field, section, node, message) and sections as save would store them.
+      """
+    end
+
+    tool :preview_pipeline, ReactiveProxy.Mcp.PipelinesTools, :preview_pipeline do
+      description """
+      Run a pipeline (stored, or the fields given) against a recorded
+      exchange without sending anything: match, request and response before
+      and after, bodies and each step's outcome, masked for you.
+      """
+    end
+
+    tool :describe_pipelines, ReactiveProxy.Mcp.PipelinesTools, :describe_pipelines do
+      description """
+      Describe the plugins (settings, sections, phases) and the pipeline
+      vocabulary (locations, conditions, error types, limits) as data. Call
+      it before writing a pipeline.
+      """
+    end
+
+    tool :match_test_pipelines, ReactiveProxy.Mcp.PipelinesTools, :match_test_pipelines do
+      description """
+      Run a request (method, url, headers) through the tenant's enabled
+      pipelines without sending it: which pipelines matched, in order, what
+      each step did, and the request before and after.
       """
     end
 

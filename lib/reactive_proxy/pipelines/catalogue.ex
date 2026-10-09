@@ -1,0 +1,261 @@
+defmodule ReactiveProxy.Pipelines.Catalogue do
+  @moduledoc """
+  What a program needs to know to build a pipeline, read from the code
+  that enforces it: the installed plugins (`plugins/0`) and the pipeline
+  vocabulary (`vocabulary/0`), as JSON-ready data (atom keys, string and
+  integer values, lists; no tuples or structs).
+
+  The MCP tool `describe_pipelines` and the JSON:API route
+  `GET /tenants/:tenant_id/pipelines/describe` return `describe/0`; the
+  pipeline tools' descriptions and the generated plugin reference are
+  built from it. Nothing here is a second copy of a rule: each value comes
+  from the module that applies it (`Plugins`, the plugin's own callbacks,
+  `Plugins.Location`, `Pipelines.SectionsCheck`, `Pipelines.Matcher`,
+  `Runner.Error`, `Runner`, `Step`), so the description cannot say what a
+  save would refuse.
+
+  ## Sections and directions
+
+  A location's `read` and `write` lists are the sections in which a step
+  may read or write it, as a save checks it: On receive with the request
+  direction, On send with the response direction, and On error as a
+  request step (`SectionsCheck` checks it so; at run time an On error step
+  sees the phase of the error it handles).
+  """
+
+  alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.SectionsCheck
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Location
+
+  # The order a step's phases run in for one exchange.
+  @phases [
+    {:request, 3, "request head"},
+    {:request_body, 3, "request body"},
+    {:response, 3, "response head"},
+    {:response_body, 3, "response body"}
+  ]
+
+  # One location of each kind, as a step would name it, and what it means.
+  @locations [
+    {"query", %{in: :query, name: "q"},
+     %{"name" => "the parameter; without one all of them as one JSON object (read only)"},
+     "A query parameter of the request URL."},
+    {"request_headers", %{in: :request_headers, name: "x"},
+     %{"name" => "the header, any case; without one all of them as one JSON object (read only)"},
+     "A request header."},
+    {"request_body", %{in: :request_body, path: nil},
+     %{"path" => "optional: a JSON dot path in the body (`user.id`); the whole body without one"},
+     "The request body."},
+    {"response_headers", %{in: :response_headers, name: "x"},
+     %{"name" => "the header, any case; without one all of them as one JSON object (read only)"},
+     "A response header."},
+    {"response_body", %{in: :response_body, path: nil},
+     %{"path" => "optional: a JSON dot path in the body; the whole body without one"},
+     "The response body."},
+    {"vars", %{in: :vars, name: "v"},
+     %{"name" => "the variable: letters, digits and _, at most 64, not starting with a digit"},
+     "A variable of the exchange: set in one phase, read in a later one."},
+    {"response_status", %{in: :response_status}, %{}, "The response status code."},
+    {"error", %{in: :error, name: "type"},
+     %{"name" => "one of type, message, step_id, status, attempt"},
+     "The error a catch or On error handles (read only)."}
+  ]
+
+  @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
+  @spec describe() :: %{plugins: [map()], vocabulary: map()}
+  def describe, do: %{plugins: plugins(), vocabulary: vocabulary()}
+
+  @doc """
+  Every installed plugin (`Plugins.all/0`), in registry order: its id,
+  name, description, licence `feature` (nil when it has none), whether
+  this installation may use it (`licensed`), the `sections` it may sit
+  in, whether a timeout stops it (`stoppable`; otherwise a late result is
+  discarded), the `phases` it implements and its `settings`
+  (`settings_schema/0` without `direction`, which a step takes from its
+  section).
+  """
+  @spec plugins() :: [map()]
+  def plugins, do: Enum.map(Plugins.all(), &plugin/1)
+
+  defp plugin(plugin) do
+    meta = plugin.__plugin__()
+
+    %{
+      id: meta.id,
+      name: meta.name,
+      description: meta.description,
+      feature: if(meta.feature, do: Atom.to_string(meta.feature)),
+      licensed: Plugins.licensed?(plugin),
+      sections: Enum.map(plugin.sections(), &Atom.to_string/1),
+      stoppable: stoppable?(plugin),
+      phases: phases(plugin),
+      settings: plugin |> settings_fields(meta) |> Enum.map(&field/1)
+    }
+  end
+
+  @doc """
+  Whether a timeout stops a step of `plugin` (otherwise a late result is
+  discarded). Every implementation answers for the plugin as a whole (none
+  reads its options), so it is asked with none.
+  """
+  @spec stoppable?(module()) :: boolean()
+  def stoppable?(plugin) do
+    Code.ensure_loaded!(plugin)
+    function_exported?(plugin, :stoppable?, 1) and plugin.stoppable?(%{}) == true
+  end
+
+  @doc "The phases `plugin` implements, in the order they run (e.g. `[\"request head\"]`)."
+  @spec phases(module()) :: [String.t()]
+  def phases(plugin) do
+    Code.ensure_compiled!(plugin)
+    for {fun, arity, label} <- @phases, function_exported?(plugin, fun, arity), do: label
+  end
+
+  @doc """
+  The settings fields of `plugin` as a step stores them: its
+  `settings_schema/0`, without `direction` for a directional plugin.
+  """
+  @spec settings_fields(module(), map()) :: [ReactiveProxy.Plugin.schema_field()]
+  def settings_fields(plugin, meta \\ nil) do
+    meta = meta || plugin.__plugin__()
+    fields = plugin.settings_schema()
+
+    if Map.get(meta, :directional),
+      do: Enum.reject(fields, &(&1.key == "direction")),
+      else: fields
+  end
+
+  defp field(field) do
+    field
+    |> Map.update!(:type, &Atom.to_string/1)
+    |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
+    |> maybe_update(:item, &item/1)
+  end
+
+  defp item(:string), do: "string"
+  defp item(%{fields: fields}), do: %{fields: Enum.map(fields, &field/1)}
+
+  defp item(%{tag: tag, variants: variants}) do
+    %{
+      tag: tag,
+      variants:
+        Enum.map(variants, fn variant ->
+          Map.update!(variant, :fields, fn fields -> Enum.map(fields, &field/1) end)
+        end)
+    }
+  end
+
+  defp maybe_update(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> Map.put(map, key, fun.(value))
+      :error -> map
+    end
+  end
+
+  @doc """
+  The pipeline vocabulary:
+
+    * `locations` — every location kind with its keys, a description and
+      the sections a step may `read` and `write` it in;
+    * `conditions` — the head condition types a pipeline match, a branch
+      and a catch use (`match`), the types only a branch or a catch use
+      (`node`), and `body_conditions_allowed: false` (a branch or catch is
+      decided on the head);
+    * `error_types` — `Runner.Error.types/0`;
+    * `limits` — variables, timeouts, the deadline, the call depth, step
+      ids and descriptions.
+  """
+  @spec vocabulary() :: map()
+  def vocabulary do
+    %{
+      locations: Enum.map(@locations, &location/1),
+      conditions: conditions(),
+      error_types: Error.types(),
+      limits: limits()
+    }
+  end
+
+  defp location({kind, location, keys, description}) do
+    %{
+      kind: kind,
+      keys: keys,
+      description: description,
+      read: sections_where(location, :read),
+      write: sections_where(location, :write)
+    }
+  end
+
+  defp sections_where(location, access) do
+    for section <- Sections.keys(),
+        direction = direction(section),
+        Location.allowed(location, direction, access) == :ok,
+        do: Atom.to_string(section)
+  end
+
+  defp direction(section) do
+    case Sections.direction(section) do
+      "response" -> :response
+      _request_or_on_error -> :request
+    end
+  end
+
+  defp conditions do
+    vocabulary = Matcher.match_vocabulary()
+
+    %{
+      match:
+        Enum.map(SectionsCheck.match_types(), fn type ->
+          entry = Map.fetch!(vocabulary, type)
+          %{type: type, operators: entry.operators, keys: entry.keys}
+        end),
+      node: Enum.map(Matcher.node_condition_types(), &node_condition/1),
+      negate: "every condition takes `negate: true`, which inverts it",
+      body_conditions_allowed: false
+    }
+  end
+
+  defp node_condition("var") do
+    %{
+      type: "var",
+      operators: SectionsCheck.var_operators(),
+      keys: %{"name" => "the variable", "value" => "compared as text; a JSON value as its JSON"},
+      sections: Sections.names()
+    }
+  end
+
+  defp node_condition("response_status") do
+    %{
+      type: "response_status",
+      operators: SectionsCheck.status_operators(),
+      keys: %{"value" => "a status, a list (in_list), a class like 5xx, a range like 500-599"},
+      sections: ["on_send", "on_error"]
+    }
+  end
+
+  defp node_condition("error") do
+    %{
+      type: "error",
+      operators: SectionsCheck.var_operators(),
+      names: SectionsCheck.error_fields(),
+      keys: %{"name" => "the error field", "value" => "compared as text"},
+      sections: Sections.names()
+    }
+  end
+
+  defp limits do
+    %{
+      max_vars: Location.max_vars(),
+      max_var_bytes: Location.max_var_bytes(),
+      timeout_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_timeout_ms()},
+      deadline_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_deadline_ms()},
+      max_call_depth: Runner.max_call_depth(),
+      max_id_length: Step.max_id_length(),
+      max_description_length: Step.max_description_length()
+    }
+  end
+end

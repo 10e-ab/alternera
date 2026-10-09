@@ -237,6 +237,80 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   @doc """
+  Reads exchange `exchange_id` raw, as `actor` in `tenant_id`, for `run/3`.
+  Answers `{:ok, exchange}`, `:gone` when the exchange is no longer
+  stored, or `:error` when it could not be read (logged). The values it
+  holds are masked by `mask/2` on the result, never stored masked.
+  """
+  @spec load_exchange(String.t(), term(), String.t()) :: {:ok, struct()} | :gone | :error
+  def load_exchange(exchange_id, actor, tenant_id) do
+    case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id, actor: actor, tenant: tenant_id) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        if not_found?(error) do
+          Logger.info("Pipeline preview: exchange #{exchange_id} is no longer stored")
+          :gone
+        else
+          Logger.error(
+            "Pipeline preview: failed to read exchange #{exchange_id}: #{inspect(error)}"
+          )
+
+          :error
+        end
+    end
+  end
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
+  defp not_found?(_error), do: false
+
+  @doc """
+  A (masked) result as plain JSON-ready data, for the APIs: structs become
+  maps (a `Runner.Error` its summary, a date its ISO 8601 text), tuples
+  lists, a skipped body `%{skipped: reason}`, and a binary that is not
+  valid UTF-8 (a binary body) `%{base64: data}`. Keys and the `:changed`
+  flags are kept as they are.
+  """
+  @spec external(result() | map()) :: map()
+  def external(result) when is_map(result) do
+    result
+    |> Map.update(:bodies, nil, &external_bodies/1)
+    |> jsonable()
+  end
+
+  defp external_bodies(bodies) when is_map(bodies), do: Map.new(bodies, &external_body/1)
+  defp external_bodies(other), do: other
+
+  defp external_body({side, {:skipped, reason}}), do: {side, %{skipped: to_string(reason)}}
+  defp external_body(entry), do: entry
+
+  defp jsonable(%Runner.Error{} = error), do: error |> Runner.Error.summary() |> jsonable()
+
+  defp jsonable(%DateTime{} = value), do: DateTime.to_iso8601(value)
+  defp jsonable(%NaiveDateTime{} = value), do: NaiveDateTime.to_iso8601(value)
+  defp jsonable(%Date{} = value), do: Date.to_iso8601(value)
+
+  defp jsonable(%_{} = struct),
+    do: struct |> Map.from_struct() |> Map.drop([:__meta__, :__metadata__]) |> jsonable()
+
+  defp jsonable(map) when is_map(map), do: Map.new(map, fn {k, v} -> {key(k), jsonable(v)} end)
+  defp jsonable(list) when is_list(list), do: Enum.map(list, &jsonable/1)
+  defp jsonable(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> jsonable()
+
+  defp jsonable(binary) when is_binary(binary) do
+    if String.valid?(binary), do: binary, else: %{base64: Base.encode64(binary)}
+  end
+
+  defp jsonable(other) when is_number(other) or is_boolean(other) or is_nil(other), do: other
+  defp jsonable(atom) when is_atom(atom), do: Atom.to_string(atom)
+  defp jsonable(other), do: inspect(other)
+
+  defp key(key) when is_atom(key) or is_binary(key), do: key
+  defp key(key), do: inspect(key)
+
+  @doc """
   Prepares a result for display to a viewer: `scope` is
   `MaskingAccess.scope/2`'s answer, `:unmasked` or the tenant id whose
   masking settings apply. Every value is redacted by the result's tenant

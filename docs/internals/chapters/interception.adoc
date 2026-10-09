@@ -480,6 +480,22 @@ the licence feature that gates the plugin, or `nil`, and defines
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use
   ReactiveProxy.Plugin` defines it as `[]` for a plugin that does not.
+* `sections/0` names the sections a step of the plugin may sit in; the
+  default, injected like the others, is all three, and Configuration
+  answers `[:on_receive]`. `SectionsCheck` refuses a step elsewhere
+  ("a Configuration step runs in On receive only"), and the editor's
+  Add step picker offers a plugin only where it may sit
+  (`Plugins.allowed_in?/2`).
+
+`Pipelines.Catalogue` reads these callbacks, with `Location.allowed/3`,
+the `SectionsCheck` condition lists, `Matcher.match_vocabulary/0`,
+`Runner.Error.types/0` and the limits, into one JSON-ready description of
+the plugins and the vocabulary: what the `describe` action and the MCP
+`describe_pipelines` tool return, what the generated plugin reference
+and the MCP pipeline format (`Mcp.PipelineGuide`) are built from. A
+location's `read` and `write` lists are the sections in which a save
+accepts the access, so On error is listed as a request step, as
+`SectionsCheck` checks it.
 
 A `{:halt, response, extras}` result, a WebSocket-message phase and
 plugins outside the release are reserved; the runner treats a halt as an
@@ -487,7 +503,8 @@ invalid result.
 
 `ReactiveProxy.Plugins` is the registry: two compiled-in lists. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
-`Plugins.Script` and `Plugins.Configuration`. The experimental ones,
+`Plugins.Script`, `Plugins.Configuration`, `Plugins.Respond`,
+`Plugins.Fail` and `Plugins.Call`. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:reactive_proxy, :experimental_plugins` is `true`, which no config file
@@ -603,7 +620,8 @@ node at every depth of the changed sections. Each step must normalise
 (`Pipelines.Step.normalize/1`: string keys, `settings` defaulting to
 `%{}`, `on_error` kept only as `"continue"`, `timeout_ms` kept), carry no
 `direction`, name an installed plugin, and pass that plugin's `init/1`
-for its section's side; a Configuration step must sit in `on_receive`.
+for its section's side; it must sit in a section its plugin's
+`sections/0` names (a Configuration step in `on_receive`).
 A choice needs a branch and each branch a condition, a try a catch and
 each catch a `then` of `continue` or `propagate` with error types that
 are slugs; containers carry no policy, timeout or unknown key; branch and
@@ -891,9 +909,11 @@ time left reports `timeout`, the step's, not `deadline`
 `Pipelines.Changes.RefuseDeleteWhileCalled` refuses to destroy a pipeline
 a `call` step of another pipeline of the tenant names, at any depth of
 any section, or a Script step's `pipeline.call` names with a literal
-string, its id or its name (`callers/1`; a name built at run time is not
-seen). When the tenant's pipelines cannot be read it refuses the delete
-too, since the callers are unknown. `ValidateSections` refuses a call to an id
+string, its id or its name (`Pipelines.Callers.callers_of/1`, which also
+backs the resource's `callers` calculation and the MCP `get_pipeline`
+result; a name built at run time is not seen). When the tenant's
+pipelines cannot be read it refuses the delete too, since the callers are
+unknown. `ValidateSections` refuses a call to an id
 the tenant does not have, except on import, which writes every pipeline
 first and remaps the calls afterwards (`Importer.remap_calls/2`, by the
 document id the callee landed as, else by `pipeline_name`, which the
@@ -1869,7 +1889,11 @@ for pipelines whose exchange was still stored, building the same map in SQL
 SQL and the Elixir builder on one exchange.
 
 `Pipelines.Preview.run/3` is the editor's preview against that exchange
-or the pipeline's last match. It takes the pipeline as the editor holds it, unsaved, prepares its steps
+or the pipeline's last match, and the `preview` action's and the MCP
+`preview_pipeline` tool's (`Pipelines.ApiActions.preview/2`, which loads
+the exchange with `Preview.load_exchange/3` as the editor does, falls back
+to the pipeline's copy of a deleted linked exchange, and hands the masked
+result to `Preview.external/1`). It takes the pipeline as the editor holds it, unsaved, prepares its steps
 with `Runner.prepare/2` and runs them with the code live traffic uses,
 without sending or recording anything:
 

@@ -188,6 +188,76 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
   @node_condition_types ~w(var response_status error)
 
+  # What each head condition type reads and the operators its clause
+  # below tells apart; any other operator is read as `equals`. Kept here,
+  # beside `evaluate_condition_object/2`, so a change to a clause is a
+  # change to this table (`Pipelines.Catalogue` reports it to the APIs).
+  @match_vocabulary %{
+    "path" => %{
+      operators: ~w(equals starts_with contains regex matches),
+      keys: %{"pattern" => "the request path; `matches` takes a glob or a regex starting with ^"}
+    },
+    "method" => %{
+      operators: ~w(equals),
+      keys: %{"value" => "a method or a list of methods, any case"}
+    },
+    "header" => %{
+      operators: ~w(exists equals contains_key),
+      keys: %{
+        "pattern" => "the header name, any case; a `*` makes it a prefix",
+        "value" =>
+          "the value to equal; without one the condition asks whether the header is present"
+      }
+    },
+    "headers" => %{
+      operators: ~w(exists equals contains_key),
+      keys: %{
+        "pattern" => "the header name, any case; a `*` makes it a prefix",
+        "value" =>
+          "the value to equal; without one the condition asks whether the header is present"
+      }
+    },
+    "query" => %{
+      operators: ~w(exists equals),
+      keys: %{
+        "pattern" => "the query parameter name",
+        "value" =>
+          "the value to equal; without one the condition asks whether the parameter is present"
+      }
+    },
+    "protocol" => %{operators: ~w(equals), keys: %{"value" => "http or https"}},
+    "port" => %{operators: ~w(equals), keys: %{"value" => "the port the request was sent to"}},
+    "client_ip" => %{
+      operators: ~w(equals starts_with contains regex in_list),
+      keys: %{"pattern" => "an address, a prefix, a regex or a comma-separated list"}
+    },
+    "proxy_user" => %{
+      operators: ~w(equals),
+      keys: %{"value" => "the id of the proxy user the request authenticated as"}
+    },
+    "url" => %{
+      operators: ~w(equals equals_without_query starts_with contains regex wildcard),
+      keys: %{"pattern" => "the full request URL"}
+    },
+    "boolean" => %{
+      operators: ~w(equals),
+      keys: %{"field" => "ssl or has_request_body", "value" => "true or false"}
+    }
+  }
+
+  @doc """
+  The head condition types with what each reads (`keys`, a description per
+  key) and the operators it tells apart. Every condition also takes
+  `negate`. Body types (`request_body`, `request_body_json`,
+  `request_body_xml`) are left out: they serve the pipeline match only.
+  """
+  @spec match_vocabulary() :: %{String.t() => %{operators: [String.t()], keys: map()}}
+  def match_vocabulary, do: @match_vocabulary
+
+  @doc "The operators each head condition type tells apart (`match_vocabulary/0`)."
+  @spec match_operators() :: %{String.t() => [String.t()]}
+  def match_operators, do: Map.new(@match_vocabulary, fn {type, v} -> {type, v.operators} end)
+
   @doc """
   The condition types a `choice` branch or a `try` catch may use besides
   the pipeline match's own vocabulary: `var` (an exchange variable),
