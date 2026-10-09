@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Matching.SemanticsStampTest do
   positive control: it must still serve compiled.
   """
 
+  # async: false — loads compiled modules into the shared TestsRuntime and the code server,
+  # and writes node-wide :pipelines_cache entries (eval mode, stale-semantics flag).
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers
