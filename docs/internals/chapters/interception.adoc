@@ -2244,13 +2244,13 @@ back, is ranked against the interpreted scan over the enabled mocks alone,
 served when its `TestsCompiler.sort_key/1` is not after the spy's
 `:sort_key`, so a tie or a spy module without sort keys serves the mock,
 and otherwise the spy is; serving the spy outright would skip an enabled
-mock that the single interpreted scan reaches first. That mock lookup writes nothing to `:test_no_match_cache`, and
-a failed one is logged and serves the spy. The entry point computes the
-request's normalised URL once, and only when some clause matches on it,
-then calls the private `do_match/8`, whose clauses follow the
-interpreted order: priority ascending, then `inserted_at` ascending. Each
-clause carries its
-test's data inline. A test without conditions gets no clause, since the
+mock that the single interpreted scan reaches first. That mock lookup
+writes nothing to `:test_no_match_cache`, and a failed one is logged and
+serves the spy. The entry point computes the request's normalised URL
+once, and only when some clause matches on it, then calls the private
+`do_match/8`, whose clauses follow the interpreted order: priority
+ascending, then `inserted_at` ascending. Each clause carries its test's
+data inline. A test without conditions gets no clause, since the
 interpreted matcher never matches it by conditions either.
 
 What a test clause head proves, and so removes from the body:
