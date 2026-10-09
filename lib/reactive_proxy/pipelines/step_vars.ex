@@ -69,9 +69,71 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     |> DataMasker.shown_headers(tenant_id, scope)
   end
 
+  # The variable floor (`Location.max_var_bytes/0`): a value any tenant may
+  # hold is recorded whole; only a body-sized one is cut. Decided 2026-10-09.
+  @recorded_bytes 65_536
+
+  @doc "The most bytes of a variable's text an execution record keeps."
+  @spec recorded_bytes() :: pos_integer()
+  def recorded_bytes, do: @recorded_bytes
+
+  @doc """
+  The variables as an execution record keeps them: a value whose text (a
+  string as it is, any other value as JSON) is over `recorded_bytes/0` is
+  replaced by `%{"$cut" => true, "bytes" => size, "head" => first bytes}`,
+  the head cut on a character boundary. A variable may hold a body
+  (as large as the tenant's `body_inspect_max_bytes`), and the summary
+  copies the variables after every step that wrote, so the record would
+  otherwise hold the body once per step. String keys, so the stored and
+  the in-memory copy read alike.
+  """
+  @spec cut(map()) :: map()
+  def cut(vars) when is_map(vars),
+    do: Map.new(vars, fn {name, value} -> {name, cut_value(value)} end)
+
+  # A value cut by an earlier step's record passes as it is. Only the exact
+  # shape counts: a script or a body can hold a map that says `"$cut"`, and
+  # anything else is measured like any value.
+  defp cut_value(value) do
+    cond do
+      cut?(value) -> value
+      is_binary(value) -> cut_text(value, value)
+      is_map(value) or is_list(value) -> cut_text(text(value), value)
+      # A number, a boolean or nil is never near the limit.
+      true -> value
+    end
+  end
+
+  defp cut_text(text, value) do
+    if byte_size(text) > @recorded_bytes,
+      do: %{"$cut" => true, "bytes" => byte_size(text), "head" => head(text, @recorded_bytes)},
+      else: value
+  end
+
+  defp cut?(%{"$cut" => true, "bytes" => bytes, "head" => head} = marker)
+       when map_size(marker) == 3 and is_integer(bytes) and is_binary(head),
+       do: byte_size(head) <= @recorded_bytes
+
+  defp cut?(_value), do: false
+
+  # The longest prefix of at most `bytes` bytes that is valid UTF-8.
+  defp head(text, bytes) do
+    prefix = binary_part(text, 0, bytes)
+
+    if String.valid?(prefix) or bytes == 0,
+      do: prefix,
+      else: head(text, bytes - 1)
+  end
+
   defp text(value) when is_binary(value), do: value
 
-  defp text(value) do
+  defp text(%{"bytes" => bytes, "head" => head} = value) do
+    if cut?(value), do: head <> "… (cut, #{bytes} bytes)", else: json(value)
+  end
+
+  defp text(value), do: json(value)
+
+  defp json(value) do
     case Jason.encode(value) do
       {:ok, json} -> json
       {:error, _reason} -> inspect(value)

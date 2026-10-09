@@ -935,7 +935,18 @@ query write replaces the parameter where it first stands, drops its
 repeats, appends a new one, and rewrites `:url` to match; a body path
 write goes through `JsonPath.put/3` (an empty body starts as an object);
 a variable write checks that the value encodes as JSON and that the
-exchange keeps at most 64 variables of at most 65,536 bytes each.
+exchange keeps at most 64 variables. A variable's size cap rides on the
+view the runner writes into (`Runner.with_limits/2`, `limits.var_bytes`):
+the tenant's `body_inspect_max_bytes`, read only when a step writes,
+with `Location.max_var_bytes/0` (65,536 bytes) as its floor and as the
+cap without a tenant. The execution summary copies the variables after
+every step that wrote, so it keeps a cut copy (`StepVars.cut/1`): a value
+whose text is over 65,536 bytes, the variable floor, becomes
+`%{"$cut" => true, "bytes" => n, "head" => …}`, which `StepVars.shown/3`
+reads as its head and its size. A value any tenant may hold is recorded
+whole; only a body-sized one is cut.
+The Script sandbox sizes its memory limit from the bodies and the
+variables a call gets (`Sandbox.input_bytes/1`).
 
 A plugin opts in with `exchange?/1` (the default, from `use
 ReactiveProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and

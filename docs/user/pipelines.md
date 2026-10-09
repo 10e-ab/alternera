@@ -392,8 +392,13 @@ kept and a warning logged.
 A **variable** carries a value from one step to a later one for one
 exchange: set on the request, it is read on the response, by later
 steps of the same pipeline and of pipelines that run after it. It holds
-any JSON value, at most 64 KiB as JSON, and an exchange holds at most 64
-of them; a step that would go over either fails. Its name is letters,
+any JSON value, as large as the tenant's **Body inspection cap**
+([tenant settings](tenant-settings.md)) as JSON, but never less than
+64 KiB, so a variable can hold a request or response body. An exchange
+holds at most 64 of them; a step that would go over either limit fails.
+The [Executions](#executions) tab records a value of up to 64 KiB whole,
+and of a larger one its first 64 KiB, marked "(cut, N bytes)" with its
+full size; the exchange itself keeps the whole value. Its name is letters,
 digits and `_`, starting with a letter or `_`, at most 64 characters.
 Nothing outlives the exchange. A [Rewrite](#the-rewrite-and-transform-plugins)
 value reads one as `${var.order_id}`.

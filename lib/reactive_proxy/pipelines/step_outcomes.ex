@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   """
 
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.StepVars
 
   @entry_keys [:id, :path, :section, :phase, :type, :error_type, :branch, :caught]
 
@@ -120,8 +121,9 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   container), the outcome, the plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
-  wrote (redacted when the execution is recorded,
-  `StepVars.redact_summary/2`). The description is not recorded.
+  wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
+  redacted when the execution is recorded, `StepVars.redact_summary/2`).
+  The description is not recorded.
   """
   @spec summary(map()) :: map()
   def summary(outcome) do
@@ -153,8 +155,10 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
         _outcome -> base
       end
 
+    # The record keeps a cut copy of a large value (`StepVars.cut/1`): the
+    # summary copies the variables after every step that wrote.
     case outcome do
-      %{vars: vars} -> Map.put(base, :vars, vars)
+      %{vars: vars} -> Map.put(base, :vars, StepVars.cut(vars))
       _outcome -> base
     end
   end

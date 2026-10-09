@@ -115,7 +115,8 @@ defmodule ReactiveProxy.Plugins.Location do
           required(:request_body) => binary() | nil,
           required(:response_body) => binary() | nil,
           required(:vars) => map(),
-          optional(:error) => map() | nil
+          optional(:error) => map() | nil,
+          optional(:limits) => %{var_bytes: pos_integer()}
         }
 
   @doc "The kinds, as stored."
@@ -126,7 +127,12 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec max_vars() :: pos_integer()
   def max_vars, do: @max_vars
 
-  @doc "The most bytes a variable's value takes, as JSON."
+  @doc """
+  The floor of a variable's size, as JSON: the most a variable holds
+  without a tenant, and for a tenant whose `body_inspect_max_bytes` is
+  lower. A tenant's variables may be as large as its
+  `body_inspect_max_bytes` (the view's `limits.var_bytes`).
+  """
   @spec max_var_bytes() :: pos_integer()
   def max_var_bytes, do: @max_var_bytes
 
@@ -569,7 +575,7 @@ defmodule ReactiveProxy.Plugins.Location do
 
   def write(%{in: :vars, name: name}, value, view) do
     with {:ok, encoded} <- encode(value),
-         :ok <- check_var(view.vars, name, encoded) do
+         :ok <- check_var(view.vars, name, encoded, var_bytes(view)) do
       {:ok, %{view | vars: Map.put(view.vars, name, value)}}
     end
   end
@@ -609,11 +615,15 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  defp check_var(vars, name, encoded) do
+  # The runner puts the tenant's cap in the view it writes into
+  # (`Runner.with_limits/2`); a view without one has the floor.
+  defp var_bytes(%{limits: %{var_bytes: bytes}}) when is_integer(bytes), do: bytes
+  defp var_bytes(_view), do: @max_var_bytes
+
+  defp check_var(vars, name, encoded, max_bytes) do
     cond do
-      byte_size(encoded) > @max_var_bytes ->
-        {:error,
-         "variable #{name} would hold #{byte_size(encoded)} bytes, over #{@max_var_bytes}"}
+      byte_size(encoded) > max_bytes ->
+        {:error, "variable #{name} would hold #{byte_size(encoded)} bytes, over #{max_bytes}"}
 
       not Map.has_key?(vars, name) and map_size(vars) >= @max_vars ->
         {:error, "an exchange holds at most #{@max_vars} variables"}

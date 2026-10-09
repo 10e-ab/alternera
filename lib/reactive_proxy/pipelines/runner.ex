@@ -125,6 +125,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Settings
 
   @phases [:request, :response, :request_body, :response_body]
   @default_timeout_ms 10_000
@@ -1688,7 +1689,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
          outcome(step, frame, :applied, summary, nil)}
 
       writes ->
-        case write_all(head_view(frame, new_message), writes, frame.phase) do
+        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame.phase) do
           {:ok, view} ->
             frame = from_head_view(%{frame | directives: directives}, view)
             applied = outcome(step, frame, :applied, summary, nil)
@@ -1858,7 +1859,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        outcome(step, frame, :applied, summary, nil)}
 
   defp body_writes(step, frame, new_body, new_type, writes, summary) do
-    case write_all(body_view(frame, new_body), writes, frame.phase) do
+    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame.phase) do
       {:ok, view} ->
         ex = %{frame.ex | vars: view.vars, request: view.request, response: view.response}
         body = Map.fetch!(view, body_key(frame.phase))
@@ -2274,6 +2275,18 @@ defmodule ReactiveProxy.Pipelines.Runner do
     error in [FunctionClauseError, KeyError] ->
       {:error, "invalid write location (#{Exception.message(error)})"}
   end
+
+  # FR-096: the view a step's writes go into carries the variable cap, the
+  # tenant's `body_inspect_max_bytes` with `Location.max_var_bytes/0` as
+  # its floor (and the floor alone without a tenant). Only a step that
+  # writes pays for the settings read.
+  defp with_limits(view, frame),
+    do: Map.put(view, :limits, %{var_bytes: var_bytes(tenant_of(frame))})
+
+  defp var_bytes(nil), do: Location.max_var_bytes()
+
+  defp var_bytes(tenant_id),
+    do: max(Settings.get_body_inspect_max_bytes(tenant_id), Location.max_var_bytes())
 
   # A step that wrote records the variables after it, when there are any.
   defp with_vars(outcome, vars) when map_size(vars) == 0, do: outcome

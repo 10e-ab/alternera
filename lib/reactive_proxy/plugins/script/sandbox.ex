@@ -116,7 +116,8 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
           {result(), term()}
   def run_with_calls(source, hash, env, limits, calls) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    body_bytes = body_bytes(env)
+    # The memory limit is sized from what the call gets.
+    body_bytes = input_bytes(env)
 
     max_heap =
       Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(body_bytes) end)
@@ -179,14 +180,28 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     end
   end
 
-  # The bytes of the bodies a call gets.
-  defp body_bytes(env) do
-    for message <- [Map.get(env, :req), Map.get(env, :res)],
-        is_map(message),
-        body = Map.get(message, :body),
-        is_binary(body),
-        reduce: 0,
-        do: (sum -> sum + byte_size(body))
+  @doc """
+  The bytes of what a call gets: its bodies and its variables (a variable
+  may hold a body, FR-096). A string counts its bytes, any other value its
+  external size.
+  """
+  @spec input_bytes(map()) :: non_neg_integer()
+  def input_bytes(env) do
+    bodies =
+      for message <- [Map.get(env, :req), Map.get(env, :res)],
+          is_map(message),
+          body = Map.get(message, :body),
+          is_binary(body),
+          reduce: 0,
+          do: (sum -> sum + byte_size(body))
+
+    vars =
+      for {_name, value} <- Map.get(env, :vars) || %{}, reduce: 0 do
+        sum when is_binary(value) -> sum + byte_size(value)
+        sum -> sum + :erlang.external_size(value)
+      end
+
+    bodies + vars
   end
 
   @doc false
