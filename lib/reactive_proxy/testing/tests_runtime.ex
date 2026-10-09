@@ -92,7 +92,17 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   """
   @spec get_module_for_version(binary(), atom(), integer()) :: atom() | nil
   def get_module_for_version(tenant_id, test_type, version) do
-    GenServer.call(__MODULE__, {:get_module_for_version, tenant_id, test_type, version}, 30_000)
+    case lookup_module({:loaded, tenant_id, test_type, version}) do
+      nil ->
+        GenServer.call(
+          __MODULE__,
+          {:get_module_for_version, tenant_id, test_type, version},
+          30_000
+        )
+
+      module_name ->
+        module_name
+    end
   end
 
   # THE request-path resolver.
@@ -133,7 +143,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   """
   @spec ensure_active_module(binary(), atom(), integer()) :: atom() | nil
   def ensure_active_module(tenant_id, test_type, version) do
-    GenServer.call(__MODULE__, {:ensure_active_module, tenant_id, test_type, version})
+    expected = TestsCompiler.module_name_for_tenant(tenant_id, version, test_type)
+
+    case lookup_module({:active, tenant_id, test_type}) do
+      ^expected -> expected
+      _other -> GenServer.call(__MODULE__, {:ensure_active_module, tenant_id, test_type, version})
+    end
   catch
     :exit, reason ->
       Logger.warning("[TestsRuntime] ensure_active_module failed: #{inspect(reason)}")
@@ -368,6 +383,49 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     end
   end
 
+  # The request path asks which compiled module serves a tenant/type on every
+  # proxied request — twice when body matching runs both passes, once per
+  # test type. Answering that with `GenServer.call/2` sent every tenant's
+  # matching through this one process's mailbox. `@modules_table` mirrors
+  # the two maps the server owns so the warm path is an ETS read:
+  #
+  #   {{:active, tenant_id, test_type}, module_name}
+  #   {{:loaded, tenant_id, test_type, version}, module_name}
+  #
+  # The table is `:protected` and created in `init/1`, so only this process
+  # writes it and it dies with it: after a restart it is empty, the first
+  # request falls through to the call, and the load re-runs the enabled-state
+  # sync in `do_load_module/6`. Every change to `active_modules` or
+  # `loaded_modules` goes through `put_modules/2`, which rewrites the mirror
+  # for the tenants it touched. A hit is also checked against the code
+  # server, so a module purged behind our back is never handed out.
+  @modules_table :tests_runtime_modules
+
+  defp lookup_module(key) do
+    case :ets.whereis(@modules_table) do
+      :undefined ->
+        nil
+
+      table ->
+        case :ets.lookup(table, key) do
+          [{^key, module_name}] ->
+            if :erlang.module_loaded(module_name), do: module_name
+
+          [] ->
+            nil
+        end
+    end
+  end
+
+  @doc false
+  # Test support: what a restart does to the module bookkeeping — both maps,
+  # the remembered failures and the ETS mirror emptied — without killing a
+  # process other tests share. Replacing the state alone would leave the
+  # mirror answering for modules the server no longer tracks.
+  def reset_loaded_state do
+    GenServer.call(__MODULE__, :reset_loaded_state)
+  end
+
   # GenServer Implementation
 
   @impl GenServer
@@ -375,6 +433,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     # Create ETS table for tracking enabled state
     # Format: {{tenant_id, test_id}, enabled}
     :ets.new(:tests_enabled_state, [:named_table, :public, :set, read_concurrency: true])
+    :ets.new(@modules_table, [:named_table, :protected, :set, read_concurrency: true])
 
     # Track loaded modules: %{tenant_id => %{mock: %{version => module}, spy: %{version => module}}}
     state = %{
@@ -415,11 +474,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     new_active_modules = Map.delete(state.active_modules, tenant_id)
     new_loaded_modules = Map.delete(state.loaded_modules, tenant_id)
 
-    new_state = %{
-      state
-      | active_modules: new_active_modules,
-        loaded_modules: new_loaded_modules
-    }
+    new_state =
+      put_modules(state, %{
+        state
+        | active_modules: new_active_modules,
+          loaded_modules: new_loaded_modules
+      })
 
     {:reply, :ok, new_state}
   end
@@ -452,11 +512,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         Map.put(state.loaded_modules, tenant_id, new_tenant_loaded)
       end
 
-    new_state = %{
-      state
-      | active_modules: new_active_modules,
-        loaded_modules: new_loaded_modules
-    }
+    new_state =
+      put_modules(state, %{
+        state
+        | active_modules: new_active_modules,
+          loaded_modules: new_loaded_modules
+      })
 
     {:reply, :ok, new_state}
   end
@@ -532,7 +593,46 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     {:reply, :ok, state}
   end
 
+  @impl GenServer
+  def handle_call(:reset_loaded_state, _from, state) do
+    :ets.delete_all_objects(@modules_table)
+
+    {:reply, :ok, %{state | loaded_modules: %{}, active_modules: %{}, failed_loads: MapSet.new()}}
+  end
+
   # Private helper functions
+
+  # The one way `active_modules` and `loaded_modules` change: take the new
+  # state, rewrite the ETS mirror for every tenant whose entry differs
+  # between `old` and `new`, return `new`.
+  defp put_modules(old, new) do
+    tenants =
+      [old.active_modules, new.active_modules, old.loaded_modules, new.loaded_modules]
+      |> Enum.flat_map(&Map.keys/1)
+      |> Enum.uniq()
+      |> Enum.reject(fn tenant_id ->
+        Map.get(old.active_modules, tenant_id) == Map.get(new.active_modules, tenant_id) and
+          Map.get(old.loaded_modules, tenant_id) == Map.get(new.loaded_modules, tenant_id)
+      end)
+
+    Enum.each(tenants, fn tenant_id ->
+      :ets.match_delete(@modules_table, {{:active, tenant_id, :_}, :_})
+      :ets.match_delete(@modules_table, {{:loaded, tenant_id, :_, :_}, :_})
+
+      new.active_modules
+      |> Map.get(tenant_id, %{})
+      |> Enum.each(fn {test_type, module_name} ->
+        :ets.insert(@modules_table, {{:active, tenant_id, test_type}, module_name})
+      end)
+
+      for {test_type, versions} <- Map.get(new.loaded_modules, tenant_id, %{}),
+          {version, module_name} <- versions do
+        :ets.insert(@modules_table, {{:loaded, tenant_id, test_type, version}, module_name})
+      end
+    end)
+
+    new
+  end
 
   defp do_sync_enabled_state(tenant_id) do
     alias ReactiveProxy.Testing.Test
@@ -580,7 +680,15 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     if Map.has_key?(type_loaded, version) and not force do
       Logger.debug("#{test_type} module #{module_name} already loaded for tenant #{tenant_id}")
 
-      {:ok, state}
+      # Switching back to a version still in memory makes it the active one
+      # again, as a fresh load would; otherwise the mirror keeps naming the
+      # other version and every request for this one falls through to a call.
+      tenant_active = Map.get(state.active_modules, tenant_id, %{})
+
+      new_active_modules =
+        Map.put(state.active_modules, tenant_id, Map.put(tenant_active, test_type, module_name))
+
+      {:ok, put_modules(state, %{state | active_modules: new_active_modules})}
     else
       case TestsStorage.get_bytecode_by_type(tenant_id, version, test_type) do
         {:ok, bytecode} ->
@@ -596,11 +704,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
               new_active_modules = Map.put(state.active_modules, tenant_id, new_tenant_active)
 
               new_state =
-                %{
+                state
+                |> put_modules(%{
                   state
                   | loaded_modules: new_loaded_modules,
                     active_modules: new_active_modules
-                }
+                })
                 |> forget_failed_loads_for(tenant_id, test_type)
 
               # Rebuild the tenant's runtime enable/disable overlay from the

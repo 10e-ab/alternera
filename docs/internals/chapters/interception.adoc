@@ -2329,7 +2329,14 @@ The pipeline around both compilers is the same shape:
   module name, so nothing is superseded and nothing is purged on load:
   previously loaded versions stay resident in the code server until the
   tenant's modules are explicitly unloaded, which is the only path that
-  purges.
+  purges. `TestsRuntime` keeps its active and loaded modules in its own
+  state and mirrors both into a `:protected` ETS table it owns
+  (`:tests_runtime_modules`), so the request path finds the module for a
+  tenant, type and version with an ETS read and calls the process only to
+  load one: on the first request after a boot or a restart (the table dies
+  with the process), after a version switch, or for a version it has not
+  loaded. A hit is also checked with `:erlang.module_loaded/1`, so a purged
+  module is never handed out.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
   disables pruning. The tenant's active version and any version pinned on
