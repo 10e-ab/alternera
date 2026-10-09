@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   use GenServer
   require Logger
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.TestMatcher
@@ -762,7 +763,12 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
     else
       case TestsStorage.get_bytecode_by_type(tenant_id, version, test_type) do
         {:ok, bytecode} ->
-          case load_module_safe(module_name, bytecode) do
+          loaded =
+            with :ok <- load_module_safe(module_name, bytecode) do
+              check_semantics(tenant_id, test_type, version, module_name)
+            end
+
+          case loaded do
             :ok ->
               # Update state
               new_type_loaded = Map.put(type_loaded, version, module_name)
@@ -799,6 +805,11 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
               {:ok, new_state}
 
+            {:error, :stale_semantics} ->
+              # Logged once per tenant and type by check_semantics/4; a pinned
+              # version is not memoised and would log on every request here.
+              {:error, :stale_semantics}
+
             {:error, reason} ->
               Logger.error(
                 "Failed to load #{test_type} module #{module_name} for tenant #{tenant_id}: #{inspect(reason)}"
@@ -814,6 +825,51 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
           {:error, reason}
       end
+    end
+  end
+
+  # A stored module outlives the code that generated it. One built under
+  # other matching semantics (or before the stamp existed) would keep serving
+  # the old answers, so it is a failed load: purged again, memoised in
+  # `failed_loads` by the active path, and matched interpreted until the
+  # tenant recompiles. Pinned versions come through here too.
+  defp check_semantics(tenant_id, test_type, version, module_name) do
+    current = Matching.semantics_version()
+
+    stored =
+      if function_exported?(module_name, :semantics_version, 0),
+        do: module_name.semantics_version(),
+        else: nil
+
+    flag = {tenant_id, {:stale_semantics_logged, test_type}}
+
+    if stored == current do
+      # A current module for this tenant and type: a later stale one is news.
+      :ets.delete(:tests_enabled_state, flag)
+      :ok
+    else
+      :code.purge(module_name)
+      :code.delete(module_name)
+      :code.purge(module_name)
+
+      # Once per tenant and type per node. The flag shares `:tests_enabled_state`
+      # (keys `{tenant_id, test_id}`, test ids are strings) because it is the
+      # public table this process owns.
+      if :ets.insert_new(:tests_enabled_state, {flag, true}) do
+        Logger.warning(
+          "Compiled #{test_type} module for tenant #{tenant_id} version #{version} was built " <>
+            "under matching semantics v#{inspect(stored)}; the proxy runs v#{current}. " <>
+            "Matching interpreted until recompiled."
+        )
+
+        :telemetry.execute(
+          [:reactive_proxy, :matching, :stale_module],
+          %{stored: stored, current: current},
+          %{tenant_id: tenant_id, kind: test_type, version: version}
+        )
+      end
+
+      {:error, :stale_semantics}
     end
   end
 

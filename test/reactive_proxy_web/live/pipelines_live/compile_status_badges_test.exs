@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Pipeline
 
   alias ReactiveProxy.Pipelines.Storage
@@ -175,6 +176,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
       refute html =~ "Pipelines changed"
 
       assert render_click(view, "delete", %{"id" => pipeline.id}) =~ "Pipelines changed"
+    end
+  end
+
+  # contracts/matching.md §5: an active version compiled under other matching
+  # semantics is refused by the evaluator and runs interpreted; the status
+  # bar says so beside "Pipelines changed".
+  describe "Recompile needed" do
+    test "an active version under other semantics is flagged", %{conn: conn, tenant: tenant} do
+      current = Matching.semantics_version()
+      compile_version(tenant, 1)
+      {:ok, _} = Storage.set_active_version(tenant.id, 1)
+      {:ok, _} = Storage.update_compilation_status(tenant.id, %{semantics_version: current - 1})
+
+      {:ok, view, _html} = live(conn, "/pipelines")
+
+      assert has_element?(view, "#pipelines-recompile-needed", "Recompile needed")
+
+      assert has_element?(
+               view,
+               ~s(#pipelines-recompile-needed[title="Compiled under matching semantics v#{current - 1}; the proxy now runs v#{current}. Interpreted until recompiled."])
+             )
+    end
+
+    test "a status from before the stamp is flagged", %{conn: conn, tenant: tenant} do
+      compile_version(tenant, 1)
+      {:ok, _} = Storage.set_active_version(tenant.id, 1)
+      {:ok, _} = Storage.update_compilation_status(tenant.id, %{semantics_version: nil})
+
+      {:ok, view, _html} = live(conn, "/pipelines")
+      assert has_element?(view, "#pipelines-recompile-needed")
+    end
+
+    test "a current stamp, or an interpreted tenant, is not", %{conn: conn, tenant: tenant} do
+      compile_version(tenant, 1)
+
+      {:ok, _} =
+        Storage.update_compilation_status(tenant.id, %{
+          semantics_version: Matching.semantics_version() - 1
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines")
+      refute has_element?(view, "#pipelines-recompile-needed")
+
+      # A compile records the current stamp.
+      compile_version(tenant, 2)
+      {:ok, _} = Storage.set_active_version(tenant.id, 2)
+
+      {:ok, view, _html} = live(conn, "/pipelines")
+      refute has_element?(view, "#pipelines-recompile-needed")
     end
   end
 end

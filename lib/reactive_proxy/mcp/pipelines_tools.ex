@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.CompilationSupervisor
   alias ReactiveProxy.Pipelines.Pipeline
@@ -682,7 +683,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Get the current pipeline compilation status for the current tenant.
 
       Returns: status (idle/compiling/compiled/failed), compiled_at, compilation_time_us,
-      active_version, available_versions, error_message.
+      active_version, available_versions, error_message, semantics_version (the matching
+      semantics the last compile was built under) and needs_recompile (true when the active
+      version was built under other semantics: it is evaluated interpreted until recompiled).
       """
 
       run fn _input, context ->
@@ -1116,6 +1119,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       active_version: status.active_version,
       available_versions: status.available_versions || [],
       error_message: status.error_message,
+      semantics_version: status.semantics_version,
+      needs_recompile:
+        NeedsRecompile.needs_recompile?(status.active_version, status.semantics_version),
       updated_at: status.updated_at
     }
   end

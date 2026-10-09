@@ -8,6 +8,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   AND the transformed request) is asserted equal to interpreted evaluation
   (`Pipelines.Evaluator.evaluate/4` with `compiled_version_override: 0`) — in both the
   matching and the non-matching direction.
+
+  Since 044 both engines evaluate conditions through `ReactiveProxy.Matching`
+  (contracts/matching.md §2). Before that the pipelines matcher had rules of
+  its own: an unknown condition type matched, a `host` condition was an
+  unknown type and so matched every host, and a query condition never read
+  its name from `"field"`. The blocks marked with a contract row pin the
+  answer that replaced each of those.
   """
 
   use ExUnit.Case, async: true
@@ -346,7 +353,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       )
     end
 
-    test "contains operator falls back to equals (pipelines do not support value contains)" do
+    # 044 Matching: the operator applies, OR the old equality reading (the
+    # DIVERGENCE in Matching.Conditions' header clause: tests applied
+    # `contains`, pipelines compared for equality; the union is kept).
+    test "contains operator matches a substring, and the full value still matches" do
       pipelines = [
         pipeline(%{
           "conditions" => [
@@ -360,8 +370,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         })
       ]
 
-      # substring must NOT match; the full value must
-      assert_parity(pipelines, [{base_request(), :no_match}])
+      # the substring matches, and so does the full value
+      assert_parity(pipelines, [
+        {base_request(), :match},
+        {base_request(%{headers: %{"host" => "example.com", "x-token" => "other"}}), :no_match}
+      ])
 
       pipelines_exact = [
         pipeline(%{
@@ -426,15 +439,19 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         base_request(%{query_string: "a=1"})
       )
 
-      # pipelines read the param name from pattern/name — a "field" key is ignored
-      # and the condition can then never find a param
+      # contracts/matching.md §1: the query name is read from pattern, name and
+      # field. Pipelines ignored "field" before 044, so this condition could
+      # never find its parameter.
       pipelines = [
         pipeline(%{
           "conditions" => [%{"type" => "query", "field" => "a", "operator" => "exists"}]
         })
       ]
 
-      assert_parity(pipelines, [{base_request(), :no_match}])
+      assert_parity(pipelines, [
+        {base_request(), :match},
+        {base_request(%{query_string: "b=2"}), :no_match}
+      ])
     end
   end
 
@@ -558,7 +575,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       )
     end
 
-    test "wildcard is unsupported for pipelines and falls back to equals" do
+    # 044 Matching: the glob, OR equality (the DIVERGENCE in
+    # Matching.Conditions' client_ip clause: tests globbed, pipelines compared
+    # for equality; the union is kept).
+    test "wildcard globs, as on the tests side" do
       pipelines = [
         pipeline(%{
           "conditions" => [
@@ -567,7 +587,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         })
       ]
 
-      assert_parity(pipelines, [{base_request(), :no_match}])
+      assert_parity(pipelines, [
+        {base_request(), :match},
+        {base_request(%{client_ip: "192.168.0.1"}), :no_match}
+      ])
     end
   end
 
@@ -741,15 +764,121 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
-  describe "unknown condition parity" do
-    test "unknown condition type does not block pipeline matching (pipelines-specific)" do
+  # contracts/matching.md §2 "unknown type": false. Pipelines answered true
+  # before 044, so a typo'd or future type silently applied a pipeline to
+  # every request on its host.
+  describe "unknown type never matches" do
+    test "an unknown condition type blocks the pipeline" do
       pipelines = [pipeline(%{"conditions" => [%{"type" => "quantum", "value" => "?"}]})]
-      assert_parity(pipelines, [{base_request(), :match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
     end
 
-    test "condition without a type does not block matching" do
+    # §1: "type" is required; a condition without one is unknown.
+    test "a condition without a type blocks the pipeline" do
       pipelines = [pipeline(%{"conditions" => [%{"value" => "?"}]})]
-      assert_parity(pipelines, [{base_request(), :match}])
+      assert_parity(pipelines, [{base_request(), :no_match}])
+    end
+
+    # §2: an unknown condition beside a matching, bakeable one still fails
+    # the pipeline — the head proves the path, the residual check refuses.
+    test "an unknown condition beside a head-proven one blocks the pipeline" do
+      pipelines = [
+        pipeline(%{
+          "conditions" => [
+            %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"},
+            %{"type" => "quantum", "value" => "?"}
+          ]
+        })
+      ]
+
+      assert_parity(pipelines, [{base_request(), :no_match}])
+    end
+
+    # §2: the next pipeline in the cascade is still reached.
+    test "a later pipeline still matches" do
+      pipelines = [
+        pipeline(%{"id" => "unknown", "priority" => 1, "conditions" => [%{"type" => "quantum"}]}),
+        pipeline(%{"id" => "plain", "priority" => 2})
+      ]
+
+      assert_parity(pipelines, [{base_request(), ["plain"]}])
+    end
+  end
+
+  # contracts/matching.md §2 "header / headers": both read.
+  describe "headers and header both match" do
+    test "both type spellings and every name key agree" do
+      for type <- ["header", "headers"], key <- ["pattern", "name", "key", "field"] do
+        condition_parity(
+          %{"type" => type, key => "X-Token", "operator" => "equals", "value" => "secret"},
+          base_request(),
+          base_request(%{headers: %{"host" => "example.com", "x-token" => "wrong"}})
+        )
+      end
+    end
+
+    test "both spellings check presence with an empty value" do
+      for type <- ["header", "headers"] do
+        condition_parity(
+          %{"type" => type, "field" => "x-token", "operator" => "equals", "value" => ""},
+          base_request(),
+          base_request(%{headers: %{"host" => "example.com"}})
+        )
+      end
+    end
+
+    test "a header and a headers condition in one pipeline must both hold" do
+      pipelines = [
+        pipeline(%{
+          "conditions" => [
+            %{"type" => "header", "field" => "x-token", "value" => "secret"},
+            %{"type" => "headers", "pattern" => "x-extra", "value" => "1"}
+          ]
+        })
+      ]
+
+      assert_parity(pipelines, [
+        {base_request(%{
+           headers: %{"host" => "example.com", "x-token" => "secret", "x-extra" => "1"}
+         }), :match},
+        {base_request(), :no_match}
+      ])
+    end
+  end
+
+  # contracts/matching.md §1 lists `host` as a condition type and §2 "host
+  # equals" makes it case-insensitive. Pipelines had no `host` clause before
+  # 044: the type was unknown and matched every host.
+  describe "host case-insensitive" do
+    test "an upper-case value matches a lower-case host" do
+      condition_parity(
+        %{"type" => "host", "operator" => "equals", "value" => "EXAMPLE.com"},
+        base_request(),
+        base_request(%{host: "other.org", headers: %{"host" => "other.org"}})
+      )
+    end
+
+    test "a lower-case value matches an upper-case host" do
+      condition_parity(
+        %{"type" => "host", "operator" => "equals", "value" => "example.com"},
+        base_request(%{host: "EXAMPLE.COM", headers: %{"host" => "EXAMPLE.COM"}}),
+        base_request(%{host: "other.org", headers: %{"host" => "other.org"}})
+      )
+    end
+
+    test "a host condition behind a catch-all host_pattern" do
+      pipelines = [
+        pipeline(%{
+          "host_pattern" => "*",
+          "conditions" => [%{"type" => "host", "operator" => "equals", "value" => "Example.Com"}]
+        })
+      ]
+
+      assert_parity(pipelines, [
+        {base_request(), :match},
+        {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
+         :no_match}
+      ])
     end
   end
 

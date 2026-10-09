@@ -157,6 +157,12 @@ an active version the matcher evaluates conditions one by one; the
 shows which path answered.
 Toggling a test while a static version is active warns that the toggle
 does not affect compiled matching until you recompile.
+**Recompile needed** on the status line under the rows means an active
+mock or spy version was compiled under an older version of the matching
+rules, which an upgrade can bring. The proxy does not run such a
+version: those tests are matched interpreted, under the current rules,
+until you compile and activate a new version. Hover the notice for the
+two rule versions.
 
 ## Who may create a test
 
@@ -431,9 +437,9 @@ may not.
 
 | Condition | How the value is matched |
 |-----------|--------------------------|
-| **URL Pattern** | **Equals (exact match)**, **Equals without query params**, **Starts with**, **Contains**, **Wildcard (use \*)** or **Regex**; both sides are normalised first (default ports dropped, a missing path becomes `/`) |
-| **Host Pattern**, **Path Pattern** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. The host is compared without its port |
-| **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively. Leave the value empty and the condition asks only that the header or parameter is there, whatever it holds |
+| **URL Pattern** | **Equals (exact match)**, **Equals without query params**, **Starts with**, **Contains**, **Wildcard (use \*)** or **Regex**; both sides are normalised first (default ports dropped, a missing path becomes `/`). A wildcard pattern starting with `^` is a regex, and the operator `matches` through the API is **Wildcard** |
+| **Host Pattern**, **Path Pattern** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. A path pattern starting with `^` is a regex instead. The host is compared without its port and, under every operator, without regard to case. Through the API a path condition also takes `equals` and `starts_with`, which ignore a missing or extra leading `/` |
+| **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively; the API also takes `starts_with` and `wildcard`. Leave the value empty, or use the operator `exists`, and the condition asks only that the header or parameter is there, whatever it holds |
 | **Method** | One of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS |
 | **Protocol** | **HTTP** or **HTTPS** |
 | **Port** | Exact |
@@ -442,6 +448,13 @@ may not.
 | **Request Body** | **Contains**, **Equals (exact match)** or **Regex** |
 | **Request Body JSON** | A JSONPath and an expected value; an empty value checks that the path exists, a list result passes when any element matches, strings compare case-insensitively. A new condition is prefilled with `$` and the whole recorded body |
 | **Request Body XML** | An XPath and an expected value, on the same terms; prefilled with `/*` |
+
+Through the API, an MCP tool or an import, a condition also accepts
+`negate: true`, which inverts it. A condition of a type the proxy does
+not know, or one missing the value it compares against (a method,
+protocol or port without a value), never matches, so its test never
+matches. Conditions mean the same on a mock, a spy and a
+[pipeline](pipelines.md#conditions).
 
 With a linked exchange every condition shows a live indicator: a green
 check, or **Mismatch** with the value the exchange actually has. Typing a header or parameter name fills in the exchange's

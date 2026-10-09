@@ -32,16 +32,24 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | What every codec sends for a pipeline's answer or for a failure that
   fails closed.
 
+| `Matching`, `Matching.Conditions`, `Matching.Operators`, `Matching.URL`, `Matching.Body`, `Matching.Heads`
+| The one condition evaluator for pipelines, mocks and spies, interpreted
+  and compiled, and the clause-head facts both compilers bake
+  (<<one-condition-evaluator>>).
+
 | `Pipelines.Engine`, `Pipelines.Evaluator`, `Pipelines.Matcher`
 | Evaluate pipelines: fast host pre-check, compiled or interpreted
-  matching, execution rows.
+  matching, execution rows. `Pipelines.Matcher` owns host-pattern matching
+  and the node conditions; its match-condition functions are shims over
+  `Matching`.
 
 | `Pipelines.Compiler`, `Pipelines.Runtime`, `Pipelines.Storage`, `Pipelines.CompilationSupervisor`
 | Compile pipelines to a module, store the bytecode, load it, pick a
   version.
 
 | `Testing.Test`, `Testing.TestMatcher`, `Testing.ConditionEvaluator`, `Testing.TestExecutor`
-| The test resource, matching, and execution.
+| The test resource, matching, and execution. `ConditionEvaluator` is a
+  shim over `Matching` that stored compiled test modules call by name.
 
 | `Testing.TestsCompiler`, `Testing.TestsRuntime`, `Testing.TestsStorage`
 | The same compile, load and version machinery for mocks and spies.
@@ -152,6 +160,74 @@ upstream's place and its answer goes through the same response steps
 (<<mock-response-steps>>): request steps, matching, the upstream or the
 mock, the response steps, the spy if one matched, the client.
 
+[[one-condition-evaluator]]
+=== One condition evaluator
+
+A pipeline's match conditions and a mock's or spy's conditions have one
+meaning, `ReactiveProxy.Matching`, which the interpreted engines and the
+compiled modules both call. `Matching.Conditions` holds one clause per
+condition type, `Matching.Operators` the string comparisons they share
+(`compare/3`, `wildcard?/2`, `glob?/2`, `paths_equal?/2`,
+`path_starts_with?/2`), `Matching.URL` the request URL a `url` condition
+reads, and `Matching.Body` the three body types. An evaluation answers
+`{:match, details}` or `:no_match`; the details are what the tests
+editor's match badges and `Testing.TestMatcher` show. A user regex runs
+through `RegexCache` under its backtracking limit, and a pattern that does
+not compile or runs past the limit does not match.
+
+`Testing.ConditionEvaluator` keeps every public function, and
+`Pipelines.Matcher` keeps `conditions_match?/2`,
+`compiled_pipeline_matches?/3`, `compiled_host_matches?/2` and
+`compiled_conditions_match?/2`, as shims over `Matching`. Compiled modules
+are stored as bytecode and loaded by later releases, and their generated
+code calls `ConditionEvaluator.conditions_match?/3`,
+`normalized_request_url/1`, `strip_query_params/1` and the
+`Pipelines.Matcher.compiled_*` functions by name, so those names and
+arities cannot go. What the shims answer is `Matching`'s, versioned by
+`Matching.semantics_version/0` (<<compiling-pipelines-and-tests>>).
+`Pipelines.Matcher` still owns what is not a match condition: the host
+pattern (`compile_pattern/1`, `host_matches?/2`, `host_pattern_matches?/2`)
+and the node conditions of `choice` branches and `try` catches (`var`,
+`response_status`, `error`).
+
+Both compilers call `Matching.heads/3` for each pipeline or test and render
+its clause head from the map it returns; a condition not listed in its
+`covered` set stays in the clause body, which calls `Matching` through the
+shims. `Matching.Heads` derives a head fact from the same reading
+`Matching.Conditions` applies, against a runtime slot derived the same
+way: the method upcased, the path with its leading `/` run trimmed, the
+host downcased, header names downcased, the URL normalised by
+`Matching.URL`. A head fact is therefore necessary for its condition to
+hold, and a covered condition's fact is also sufficient, so compiled and
+interpreted evaluation agree by construction instead of through two
+implementations kept in step. A condition that is negated, disabled or
+carries `{{` in `value`, `pattern` or `expected_value` is never baked.
+
+`Matching` is the union of the evaluator pipelines had and the one tests
+had. Where both accepted a condition and answered differently,
+`Matching.Conditions` gives the more tolerant answer, the OR of the two,
+and a `# DIVERGENCE:` comment at the clause says what each side answered
+and with which example; a few rows were decided instead. For pipelines and
+tests alike:
+
+* An unknown type, and a known type without the key its clause needs (a
+  `method`, `protocol` or `port` without `value`, a `boolean` without
+  `field` and `value`), does not match. A `host` condition on a pipeline
+  is evaluated like one on a test.
+* `negate` (`true` or `"true"`) inverts the answer.
+* Path `equals` and `starts_with` compare raw, then with the leading `/`
+  trimmed from both. Path `matches` is the glob (anchored, `*` any run,
+  case-insensitive), or a regex when the pattern starts with `^`; path
+  `wildcard` is the glob or `equals`.
+* Host `equals` ignores case.
+* The `url` operator goes through `canonical_operator/2`, so `matches` is
+  `wildcard`: the glob, or a `^` regex.
+* A header or query condition applies `starts_with`, `contains`, `regex`
+  (`matches`) and `wildcard` to the field's value, or the `equals` reading;
+  a blank value asks whether the field is present, and `exists` asks only
+  that, whatever the value.
+* `client_ip` `wildcard` is the glob, or equality.
+
 [[body-matching]]
 === Matching on the request body
 
@@ -162,13 +238,14 @@ first costs memory and holds the request back from the upstream until the
 client has finished sending, so it happens only for a tenant whose
 `body_matching_enabled` setting is on (default `false`) and only for a
 request whose body can change the outcome. Pipelines and tests decide that
-separately, pipelines first, because pipelines run first.
+separately, pipelines first, because pipelines run first; the condition
+itself means the same on both (<<one-condition-evaluator>>).
 
 ==== Pipelines
 
 `Pipelines.BodyMatch.decide/4` applies the pipelines once, through
 `Pipelines.Engine.apply_with_decision/3`, with `body_match: :assumed` on
-the request. `Pipelines.Matcher` answers a body condition under a marker
+the request. `Matching.Conditions` answers a body condition under a marker
 before negation is applied: `:assumed` holds it, `:unavailable` fails it,
 negated or not, so a pipeline with a plain and a negated body condition can
 still be found to need its body. If no pipeline that fired carries a body
@@ -208,8 +285,9 @@ below.
 are body conditions only unless its host pattern names one host (no `*`,
 no `^` regex): such a pipeline could match every request, and every
 request with a body would be read. Body conditions are always residual in
-a compiled pipeline module and delegated to `Pipelines.Matcher`, which
-answers them through `ConditionEvaluator`, the tests' implementation.
+a compiled pipeline module and delegated to
+`Pipelines.Matcher.compiled_conditions_match?/2`, which answers them
+through `Matching`, the evaluator tests use too.
 
 ==== Tests
 
@@ -217,7 +295,7 @@ For a request whose body the pipelines did not read,
 `Testing.BodyMatch.decide/3` answers the question from the head. It
 matches the request through the ordinary matcher, so compiled modules,
 version pinning and the runtime enabled state apply as they do for the
-real match, under a marker `ConditionEvaluator.evaluate_condition/2` reads
+real match, under a marker `Matching.Conditions.evaluate/2` reads
 off the request:
 
 * `body_match: :assumed` makes every body condition match. A miss here
@@ -256,8 +334,8 @@ share, does not need the body either. Both codecs put what the head
 declares under `:has_body` in the request they match on: `body_mode` other
 than `:none` on H1, which is a `Content-Length` above zero or a chunked
 transfer coding, and on H2 a HEADERS frame without END_STREAM whose
-`content-length` is not `0`. `Pipelines.Matcher` and `ConditionEvaluator`
-read that key, and fall back to the bytes under `:body` for a request that
+`content-length` is not `0`. `Matching.Conditions` reads that key for
+pipelines and tests alike, and falls back to the bytes under `:body` for a request that
 carries none, such as one built from a recorded exchange.
 
 A `request_body_xml` condition needs xmerl's record tree for
@@ -1179,7 +1257,7 @@ request is pinned to, or through the interpreter, and
 `apply_with_decision/3` returns one of two decisions: unchanged, or
 transformed, each with the list of pipelines that fired. The interpreter
 sorts by priority, tests each pipeline with `Pipelines.Matcher.matches?/2`
-and runs a matched one's request phase through `Runner.cascade_step/2`
+(its host pattern, then its conditions through `Matching.all?/3`) and runs a matched one's request phase through `Runner.cascade_step/2`
 before testing the next against the changed request; a pipeline that
 answered or failed ends the cascade whatever its `continue`, and
 `Runner.finish_cascade/2` runs On error for a failure and puts the stop on
@@ -2139,19 +2217,21 @@ change behaviour.
 
 `Pipelines.Compiler` generates one module per tenant with a multi-clause
 `do_match` function whose clauses follow priority order. The BEAM's
-pattern-match compiler turns those heads into a decision tree. A clause
-head only encodes facts that are provably equivalent to what the
-interpreted matcher computes: an exact ASCII host against a downcased host
-slot, an explicit port, path equality or prefix against a trimmed path,
-single-value methods, and header or query equality against a stated value.
-Everything else, wildcard and regex hosts, `contains` and `regex`
-operators, client IP, proxy user, protocol and body conditions, any condition carrying
-`negate: true` (a head can prove that a slot has a value, not that it
-lacks one), and a header or query condition whose expected value is blank
-— which the editor writes for a name-only condition and the interpreted
-matcher reads as "the field is present at all", not "the field equals the
-empty string" — stays in the clause body and is delegated to the same
-`Pipelines.Matcher` the interpreter uses. Fallthrough and the
+pattern-match compiler turns those heads into a decision tree. The heads
+come from `Matching.heads/3` (<<one-condition-evaluator>>), which encodes
+only facts that are provably equivalent to what `Matching` computes: an
+exact ASCII host pattern, or else a host `equals` condition, against a
+downcased host slot, an explicit port, path equality or prefix against a
+trimmed path, single-value methods, and header or query equality against a
+stated value. Everything else, wildcard and regex hosts, `contains` and
+`regex` operators, client IP, proxy user, protocol and body conditions, any
+condition carrying `negate: true` (a head can prove that a slot has a
+value, not that it lacks one), and a header or query condition whose
+expected value is blank — which the editor writes for a name-only
+condition and `Matching` reads as "the field is present at all", not "the
+field equals the empty string" — stays in the clause body and is delegated
+to `Pipelines.Matcher.compiled_conditions_match?/2`, which answers through
+`Matching` as the interpreter does. Fallthrough and the
 `continue` cascade, which a single Elixir clause head cannot express, are
 generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining
@@ -2200,11 +2280,11 @@ dashes removed, and exports `pipelines_metadata/0`, `record_execution?/0`,
 `has_pipelines_for_host?/1` and `evaluate_cascade/1`.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
-type, and delegates every unproven condition to `ConditionEvaluator`, the
-single implementation of test conditions shared with `TestMatcher`. That
-module's public functions are an API frozen across releases, because
-compiled test modules are stored as bytecode and loaded by later versions
-of the proxy. Two differences from pipelines follow from the split. Enabling
+type, takes its heads from the same `Matching.heads/3`, and delegates
+every unproven condition to `ConditionEvaluator.conditions_match?/3`, the
+shim over `Matching` that `TestMatcher` also goes through. The shim's
+public functions are an API frozen across releases, because compiled test
+modules are stored as bytecode and loaded by later versions of the proxy. Two differences from pipelines follow from the split. Enabling
 or disabling a test does not need a recompile: the generated module checks
 `TestsRuntime.test_enabled?/3` against an ETS overlay and reports a
 disabled match as a miss, where a disabled *pipeline* is filtered at compile
@@ -2263,10 +2343,11 @@ What a test clause head proves, and so removes from the body:
 | The upcased method literal. A list of methods stays in the body.
 
 | `host` `equals`
-| The host literal.
+| The downcased host literal, against the downcased request host.
 
 | `path` `equals` or `starts_with`
-| The path literal, or a binary prefix.
+| The path literal, or a binary prefix, with the leading `/` trimmed on
+  both sides.
 
 | `header` or `query` `equals` with a non-empty value
 | A map pattern, the header name downcased. When one field is named by
@@ -2281,9 +2362,10 @@ What a test clause head proves, and so removes from the body:
 
 A condition whose value contains `{{` is never baked, since a variable is
 resolved per request. A `url` pattern is normalised at compile time with
-`ConditionEvaluator.normalize_url/1` and `strip_query_params/1`, the
+`Matching.URL.normalize_url/1` and `strip_query_params/1`, the
 functions the evaluator applies at match time, and the head compares it
-with `normalized_request_url/1`, so stripping a default port and turning a
+with `ConditionEvaluator.normalized_request_url/1`, a shim over
+`Matching.URL`, so stripping a default port and turning a
 missing path into `/` happen identically on both sides and head equality
 is the evaluator's own check. A promoted `url` condition also leaves its
 host and path in the head as prefilters, necessary but not sufficient,
@@ -2352,14 +2434,16 @@ The pipeline around both compilers is the same shape:
   module name, so nothing is superseded and nothing is purged on load:
   previously loaded versions stay resident in the code server until the
   tenant's modules are explicitly unloaded, which is the only path that
-  purges. `TestsRuntime` keeps its active and loaded modules in its own
-  state and mirrors both into a `:protected` ETS table it owns
-  (`:tests_runtime_modules`), so the request path finds the module for a
-  tenant, type and version with an ETS read and calls the process only to
-  load one: on the first request after a boot or a restart (the table dies
-  with the process), after a version switch, or for a version it has not
-  loaded. A hit is also checked with `:erlang.module_loaded/1`, so a purged
-  module is never handed out.
+  purges a current module. A module refused by the semantics check below is
+  purged by `TestsRuntime` straight after the load; `Pipelines.Evaluator`
+  leaves it resident and checks it again on each resolve. `TestsRuntime`
+  keeps its active and loaded modules in its own state and mirrors both into
+  a `:protected` ETS table it owns (`:tests_runtime_modules`), so the
+  request path finds the module for a tenant, type and version with an ETS
+  read and calls the process only to load one: on the first request after a
+  boot or a restart (the table dies with the process), after a version
+  switch, or for a version it has not loaded. A hit is also checked with
+  `:erlang.module_loaded/1`, so a purged module is never handed out.
 . `CompiledVersionPruner`, run by the data cleanup worker, keeps
   `compiled_versions_to_keep` versions per tenant *per kind*; `0`
   disables pruning. The tenant's active version and any version pinned on
@@ -2369,6 +2453,31 @@ The pipeline around both compilers is the same shape:
   available-version lists are re-derived so the pickers stop offering dead
   versions. It had no caller for a long time, and the accumulated versions
   eventually froze the page that listed them.
+
+Stored bytecode outlives the code that generated it, so a module built
+before a matching rule changed would keep serving the old answers. Every
+generated module therefore exports `semantics_version/0`, the
+`ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
+status rows record that number in `semantics_version` on each successful
+compile. After a module is loaded (or found loaded), `Pipelines.Evaluator`
+`resolve_compiled_mode/2` and `TestsRuntime` `do_load_module/6` compare the
+module's stamp with the running one; a missing function or a different
+number refuses it. For pipelines the refusal is the unusable-module reason
+`:stale_semantics`, which resolves to interpreted and is cached like the
+other unusable reasons. For tests it is a failed load, memoised in
+`failed_loads` until a load or an activation clears it, so mocks and spies
+fall back to interpreted matching. Version pins go through the same check.
+Each refusal logs one warning and emits
+`[:reactive_proxy, :matching, :stale_module]` (`stored`, `current`;
+`tenant_id`, `kind`, `version`) once per tenant (per type for tests) per
+node; the flag is an ETS entry (`{tenant_id, :stale_semantics_logged}` in
+`:pipelines_cache`, `{tenant_id, {:stale_semantics_logged, type}}` in
+`:tests_enabled_state`) that is dropped when a current module loads for
+that tenant. The status rows' `needs_recompile?` calculation (an active
+version and a stamp that is nil or different) drives the "Recompile
+needed" badge on both pages and the `needs_recompile` field of
+`get_pipelines_compilation_status`. A deploy that bumps the version
+therefore runs every compiled tenant interpreted until it recompiles.
 
 A proxy user can be pinned to a pipeline, mock and spy version, and those
 versions travel in the authentication result of every request
@@ -2947,5 +3056,5 @@ is unaffected. Until 2026-10 the gate told a minted id from an adopted one
 the `source_exchange_snapshot` request headers as the fallback) and
 enforced an adopted id as written, which left tests created with
 `REACTIVE-PROXY-TEST-CREATE` without live samples; conditions stored or
-exported before then may still carry the key, and `ConditionEvaluator`,
+exported before then may still carry the key, and `Matching`,
 the compiler and the gate all ignore it.

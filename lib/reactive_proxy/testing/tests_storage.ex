@@ -748,7 +748,10 @@ defmodule ReactiveProxy.Testing.TestsStorage do
             module_version: version,
             tests_hash: tests_hash,
             available_versions_by_type: new_versions_by_type,
-            error_message: nil
+            error_message: nil,
+            # The compiler stamps the module with the same value; the status
+            # keeps it so `needs_recompile?` can tell after an upgrade.
+            semantics_version: ReactiveProxy.Matching.semantics_version()
           }
 
           status

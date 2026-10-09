@@ -112,7 +112,8 @@
         :if={
           @compiling or
             (@compilation_status &&
-               (@compilation_status.status == "failed" or @compilation_status.compiled_at))
+               (@compilation_status.status == "failed" || @compilation_status.compiled_at ||
+                  tests_need_recompile?(@compilation_status)))
         }
         class="flex flex-wrap items-center gap-2"
       >
@@ -134,6 +135,20 @@
               <circle cx="4" cy="4" r="3" />
             </svg>
             Last compile failed
+          </span>
+        <% end %>
+        <%!-- An active mock or spy version compiled under other matching
+              semantics: TestsRuntime refuses it and matches interpreted. --%>
+        <%= if !@compiling && tests_need_recompile?(@compilation_status) do %>
+          <span
+            id="tests-recompile-needed"
+            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+            title={
+              "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
+                "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
+            }
+          >
+            <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> Recompile needed
           </span>
         <% end %>
         <%= if @compilation_status && @compilation_status.compiled_at do %>

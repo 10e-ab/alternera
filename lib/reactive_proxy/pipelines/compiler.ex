@@ -7,26 +7,30 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   The generated module dispatches through a multi-clause `do_match` function
   whose clauses follow pipeline priority order — the BEAM's pattern-match
   compiler turns the clause heads into a decision tree instead of testing
-  every pipeline in a loop. A head only encodes facts that are provably
-  equivalent to what `ReactiveProxy.Pipelines.Matcher` computes:
+  every pipeline in a loop. The heads come from `ReactiveProxy.Matching.heads/3`
+  (shared with the tests compiler) and only encode facts that are provably
+  equivalent to what `ReactiveProxy.Matching` answers:
 
     * exact host patterns (no `*`, not a `^`-anchored regex, ASCII) match a
       downcased host slot — the interpreted matcher compiles them to an
       anchored case-INSENSITIVE regex
     * an explicit port in the pattern matches the port slot
     * `path` equals/starts_with match a leading-slash-trimmed path slot,
-      which is exactly the interpreted comparison (see `paths_equal?` and
-      the `starts_with` clause — both reduce to the trimmed form)
+      which is exactly the interpreted comparison (`paths_equal?` and
+      `path_starts_with?` both reduce to the trimmed form)
     * single-value `method` conditions match the upcased method slot
+    * a `host` equals condition matches the downcased host slot when the
+      host pattern does not pin it
     * `headers`/`query` equals conditions with a concrete value match a map
       pattern
 
   Everything else — regex/wildcard hosts, `matches`/`contains`/`regex`
   operators, client_ip, protocol, boolean, url and body conditions, any
-  condition with `negate: true`, and unknown condition types (which the
-  interpreted matcher treats as matching) — stays
-  in the clause body and is delegated back to `Pipelines.Matcher`, so
-  compiled and interpreted evaluation agree by construction.
+  condition that is negated, disabled or carries `{{`, and unknown condition
+  types — stays in the clause body and is delegated back to
+  `Pipelines.Matcher`, so compiled and interpreted evaluation agree by
+  construction. The generated module records the matching rules it was built
+  under in `semantics_version/0`.
 
   ## Fallthrough and cascade
 
@@ -44,9 +48,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   require Logger
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Proxy.HttpUtils
 
   def compile_pipelines(tenant_id, pipelines, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
@@ -92,7 +96,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
           pipelines_count: length(pipelines),
           compilation_time_us: compilation_time,
           compiled_at: DateTime.utc_now(),
-          optimized: true
+          optimized: true,
+          semantics_version: Matching.semantics_version()
         }
 
         result = %{
@@ -184,6 +189,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       @doc "Returns whether pipeline execution should be recorded for this compiled version"
       def record_execution?, do: #{code_literal(record_execution)}
 
+      @doc "The `ReactiveProxy.Matching.semantics_version/0` this module was compiled under"
+      def semantics_version, do: #{Matching.semantics_version()}
+
       #{generate_host_check_function(sorted_pipelines)}
 
       #{generate_evaluate_function(entries)}
@@ -271,181 +279,43 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp body_conditions?(_conditions), do: false
 
-  defp build_entry(pipeline) do
-    host_pattern = pipeline["host_pattern"]
+  # The slots a pipelines clause head renders (no url slot: url conditions
+  # stay residual).
+  @head_slots [:method, :path, :host, :port, :header, :query]
 
-    case host_head(host_pattern) do
-      :never_matches ->
-        # compile_pattern(nil) returns nil and host_matches? is then false, so
-        # a pipeline without a usable host pattern can never match.
-        :never_matches
+  defp build_entry(%{"host_pattern" => host_pattern} = pipeline) when is_binary(host_pattern) do
+    conditions = pipeline["conditions"] || []
+    conditions = if is_list(conditions), do: conditions, else: []
 
-      {host_head, port_head, host_proven?} ->
-        conditions = pipeline["conditions"] || []
+    head = Matching.heads(conditions, host_pattern, slots: @head_slots)
 
-        {condition_head, covered} =
-          if is_list(conditions),
-            do: conditions_head(conditions),
-            else: {empty_condition_head(), []}
-
-        residual =
-          if is_list(conditions) do
-            conditions
-            |> Enum.with_index()
-            |> Enum.reject(fn {_c, i} -> i in covered end)
-            |> Enum.map(fn {c, _i} -> c end)
-          else
-            []
-          end
-
-        %{
-          pipeline: pipeline,
-          head: Map.merge(condition_head, %{dhost: host_head, port: port_head}),
-          host_pattern: host_pattern,
-          host_proven?: host_proven?,
-          residual_conditions: residual,
-          continue?: pipeline["continue"] == true,
-          data: matched_pipeline_data(pipeline)
-        }
-    end
-  end
-
-  # An exact host pattern compiles to an anchored, case-INSENSITIVE regex in
-  # the interpreted matcher, so a downcased literal is exactly equivalent —
-  # but only for ASCII hosts, where Regex "i" and String.downcase/1 agree.
-  # Regex (^...) and wildcard (*) patterns are left to the interpreted
-  # matcher entirely.
-  defp host_head(pattern) when is_binary(pattern) do
-    if String.starts_with?(pattern, "^") or String.contains?(pattern, "*") do
-      {:any, :any, false}
-    else
-      case HttpUtils.parse_host_port(pattern) do
-        {host, port} when is_binary(host) ->
-          if ascii_host?(host) do
-            {{:exact, String.downcase(host)}, port_head(port), true}
-          else
-            {:any, :any, false}
-          end
-
-        _ ->
-          :never_matches
-      end
-    end
-  end
-
-  defp host_head(_), do: :never_matches
-
-  defp port_head(nil), do: :any
-  defp port_head(port) when is_integer(port), do: {:exact, port}
-
-  defp ascii_host?(host), do: Regex.match?(~r/^[A-Za-z0-9._\-]+$/, host)
-
-  defp empty_condition_head do
-    %{method: :any, tpath: :any, headers: [], query: []}
-  end
-
-  # A negated condition is never baked: the clause head can only prove that a
-  # slot HAS a value, so `negate: true` stays in the residual list where the
-  # interpreted matcher inverts it.
-  defp conditions_head(conditions) do
-    indexed =
+    residual =
       conditions
       |> Enum.with_index()
-      |> Enum.reject(fn {condition, _index} -> Pipelines.Matcher.negated?(condition) end)
+      |> Enum.reject(fn {_condition, index} -> MapSet.member?(head.covered, index) end)
+      |> Enum.map(fn {condition, _index} -> condition end)
 
-    {method, method_covered} = method_head(indexed)
-    {tpath, path_covered} = path_head(indexed)
-    {headers, headers_covered} = map_equals_head(indexed, :headers)
-    {query, query_covered} = map_equals_head(indexed, :query)
-
-    {%{method: method, tpath: tpath, headers: headers, query: query},
-     method_covered ++ path_covered ++ headers_covered ++ query_covered}
+    %{
+      pipeline: pipeline,
+      head: %{
+        method: head.method,
+        tpath: head.path,
+        dhost: head.host,
+        port: head.port,
+        headers: head.header,
+        query: head.query
+      },
+      host_pattern: host_pattern,
+      host_proven?: head.host_proven?,
+      residual_conditions: residual,
+      continue?: pipeline["continue"] == true,
+      data: matched_pipeline_data(pipeline)
+    }
   end
 
-  # A single-value method condition compares the upcased request method
-  # against the upcased pattern; lists stay delegated.
-  defp method_head(indexed) do
-    result =
-      Enum.find_value(indexed, fn {condition, index} ->
-        with "method" <- condition["type"],
-             value when is_binary(value) <- condition["value"],
-             true <- (condition["operator"] || condition["comparison"] || "equals") == "equals" do
-          {String.upcase(value), index}
-        else
-          _ -> nil
-        end
-      end)
-
-    case result do
-      {method, index} -> {{:exact, method}, [index]}
-      nil -> {:any, []}
-    end
-  end
-
-  # Both interpreted path comparisons reduce to the leading-slash-trimmed
-  # form: `paths_equal?` ORs raw equality with trimmed equality (raw equality
-  # implies trimmed equality), and `starts_with` ORs raw prefix with trimmed
-  # prefix (raw prefix implies trimmed prefix, because the pattern's leading
-  # slash run must be matched exactly). So a head on the trimmed path slot is
-  # equivalent, not merely necessary.
-  defp path_head(indexed) do
-    result =
-      Enum.find_value(indexed, fn {condition, index} ->
-        pattern = condition["pattern"] || condition["value"]
-        operator = condition["operator"] || "equals"
-
-        if condition["type"] == "path" and is_binary(pattern) and
-             operator in ["equals", "starts_with"] do
-          {String.to_atom(operator), String.trim_leading(pattern, "/"), index}
-        end
-      end)
-
-    case result do
-      {:equals, trimmed, index} -> {{:equals, trimmed}, [index]}
-      {:starts_with, trimmed, index} -> {{:starts_with, trimmed}, [index]}
-      nil -> {:any, []}
-    end
-  end
-
-  # headers/query equals conditions with a concrete value are proven by a map
-  # pattern on the normalized headers / parsed query params. A nil or empty
-  # expected value means "present" in the interpreted matcher (the editor's
-  # name-only condition), and a wildcard name needs prefix scanning — neither
-  # can be baked.
-  defp map_equals_head(indexed, kind) do
-    {pairs, covered} =
-      indexed
-      |> Enum.filter(fn {condition, _index} -> bakeable_map_condition?(condition, kind) end)
-      |> Enum.map(fn {condition, index} ->
-        name = map_condition_name(condition, kind)
-        key = if kind == :headers, do: String.downcase(name), else: name
-        {{key, condition["value"]}, index}
-      end)
-      # A duplicated key cannot appear twice in one map pattern; bake the
-      # first and leave the rest to the delegated evaluator.
-      |> Enum.uniq_by(fn {{key, _value}, _index} -> key end)
-      |> Enum.unzip()
-
-    {Enum.sort(pairs), covered}
-  end
-
-  defp bakeable_map_condition?(condition, kind) do
-    types = if kind == :headers, do: ["headers", "header"], else: ["query"]
-    name = map_condition_name(condition, kind)
-
-    condition["type"] in types and
-      (condition["operator"] || condition["comparison"] || "equals") == "equals" and
-      is_binary(name) and name != "" and not String.contains?(name, "*") and
-      is_binary(condition["value"]) and condition["value"] != ""
-  end
-
-  defp map_condition_name(condition, :headers) do
-    condition["pattern"] || condition["name"] || condition["key"] || condition["field"]
-  end
-
-  defp map_condition_name(condition, :query) do
-    condition["pattern"] || condition["name"]
-  end
+  # compile_pattern(nil) returns nil and host_matches? is then false, so a
+  # pipeline without a usable host pattern can never match.
+  defp build_entry(_pipeline), do: :never_matches
 
   defp extract_pipelines_metadata(pipelines) do
     # Use string keys to avoid keyword list syntax ambiguity in inspect output

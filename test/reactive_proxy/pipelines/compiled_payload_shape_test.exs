@@ -5,10 +5,15 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
   through. A module compiled before that, still active until the tenant
   recompiles, returns `pipeline_id`/`pipeline_name`; the evaluator rebuilds
   that payload into the same shape.
+
+  Since 044 the compiler derives its clause heads from
+  `ReactiveProxy.Matching.heads/3` instead of its own `*_head` functions;
+  the last block pins that it still bakes every fact it baked before.
   """
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
 
@@ -114,6 +119,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     Module.create(
       module,
       quote do
+        # contracts/matching.md §5: a module without the current stamp is
+        # refused, a version pin included. This test is about the payload
+        # rebuild, so the old module carries the stamp.
+        def semantics_version, do: unquote(Matching.semantics_version())
+
         def record_execution?, do: true
 
         def evaluate_cascade(request) do
@@ -143,5 +153,81 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
              %{path: "on_receive/0", outcome: :applied},
              %{path: "on_receive/1", outcome: :applied}
            ] = applied.step_outcomes
+  end
+
+  # contracts/matching.md §3 + §6: the compiler bakes at least what it baked
+  # before switching to heads/3 — method exact, path equals, host exact,
+  # header equals and query equals — so a pipeline made only of those leaves
+  # nothing for the interpreted matcher.
+  describe "heads/3 bakes today's facts" do
+    defp baked_request(overrides \\ %{}) do
+      Map.merge(
+        %{
+          method: "GET",
+          path: "/api/items",
+          host: "shape.example.com",
+          headers: %{"host" => "shape.example.com", "x-token" => "secret"},
+          query_string: "q=1",
+          scheme: "https",
+          port: 443
+        },
+        overrides
+      )
+    end
+
+    test "a fully bakeable pipeline has no residual check" do
+      pipeline =
+        Map.merge(stored_pipeline(), %{
+          "host_pattern" => "Shape.Example.com",
+          "conditions" => [
+            %{"type" => "method", "value" => "get"},
+            %{"type" => "path", "operator" => "equals", "pattern" => "/api/items"},
+            %{"type" => "headers", "pattern" => "X-Token", "value" => "secret"},
+            %{"type" => "query", "name" => "q", "operator" => "equals", "value" => "1"}
+          ]
+        })
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [pipeline], version: 1)
+
+      # Every condition and the host are proven by the clause head.
+      refute result.source =~ "Pipelines.Matcher.compiled_conditions_match?"
+      refute result.source =~ "Pipelines.Matcher.compiled_pipeline_matches?"
+      refute result.source =~ "Pipelines.Matcher.compiled_host_matches?"
+
+      mod = result.module_name
+
+      assert {_request, [%{id: id}]} = mod.evaluate_cascade(baked_request())
+      assert id == pipeline["id"]
+
+      # Each baked fact still rejects on its own.
+      for miss <- [
+            %{method: "POST"},
+            %{path: "/api/other"},
+            %{
+              host: "other.example.com",
+              headers: %{"host" => "other.example.com", "x-token" => "secret"}
+            },
+            %{headers: %{"host" => "shape.example.com", "x-token" => "wrong"}},
+            %{query_string: "q=2"}
+          ] do
+        assert mod.evaluate_cascade(baked_request(miss)) == nil,
+               "expected no match for #{inspect(miss)}"
+      end
+    end
+
+    test "a leading-slash-free path pattern is baked the same way" do
+      pipeline =
+        Map.merge(stored_pipeline(), %{
+          "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "api"}]
+        })
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [pipeline], version: 1)
+
+      refute result.source =~ "Pipelines.Matcher.compiled_conditions_match?"
+      assert {_request, [_]} = result.module_name.evaluate_cascade(baked_request())
+      assert result.module_name.evaluate_cascade(baked_request(%{path: "/other"})) == nil
+    end
   end
 end

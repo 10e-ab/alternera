@@ -411,7 +411,10 @@ defmodule ReactiveProxy.Pipelines.Storage do
       compilation_time_us: compilation_time_us,
       module_version: version,
       available_versions: new_versions,
-      error_message: nil
+      error_message: nil,
+      # The compiler stamps the module with the same value; the status keeps
+      # it so `needs_recompile?` can tell after an upgrade.
+      semantics_version: ReactiveProxy.Matching.semantics_version()
     }
 
     update_compilation_status(tenant_id, attrs)

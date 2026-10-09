@@ -54,7 +54,8 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
         :compiled_at,
         :compilation_time_us,
         :active_version,
-        :available_versions
+        :available_versions,
+        :semantics_version
       ]
 
       change fn changeset, context ->
@@ -92,7 +93,8 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
         :pipelines_hash,
         :module_version,
         :active_version,
-        :available_versions
+        :available_versions,
+        :semantics_version
       ]
 
       require_atomic? false
@@ -236,6 +238,12 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
       description "List of available compiled versions"
     end
 
+    attribute :semantics_version, :integer do
+      public? true
+
+      description "Matching semantics version (ReactiveProxy.Matching.semantics_version/0) of the last successful compilation; null before the stamp existed"
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
   end
@@ -249,6 +257,15 @@ defmodule ReactiveProxy.Pipelines.CompilationStatus do
   calculations do
     calculate :is_compiling, :boolean, expr(status == "compiling")
     calculate :has_compiled_version, :boolean, expr(not is_nil(active_version))
+
+    # An active version compiled under other matching semantics is refused by
+    # Pipelines.Evaluator and evaluates interpreted until a recompile.
+    calculate :needs_recompile?,
+              :boolean,
+              {ReactiveProxy.Pipelines.Calculations.NeedsRecompile, active: :active_version} do
+      public? true
+      description "An active version exists but was compiled under other matching semantics"
+    end
 
     calculate :compilation_age_hours,
               :integer,

@@ -69,6 +69,9 @@ and Request Body XML; every
 enabled condition must hold. Condition values may contain
 [variables](variables-and-auth-profiles.md#variables) written as
 `{{NAME}}`.
+What each condition compares and how its operators read is in
+[The test editor](tests.md#the-test-editor); a condition means the same
+on a mock, a spy and a [pipeline](pipelines.md#conditions).
 
 The three Request Body conditions are evaluated only when **Allow body
 matching** is on in the tenant's

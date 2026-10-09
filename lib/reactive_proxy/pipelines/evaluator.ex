@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   require Logger
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runtime
@@ -445,28 +446,81 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp resolve_compiled_mode(tenant_id, version) do
     module_name = Pipelines.Compiler.module_name_for_tenant(tenant_id, version)
 
-    case Code.ensure_loaded(module_name) do
-      {:module, ^module_name} ->
+    loaded =
+      case Code.ensure_loaded(module_name) do
+        {:module, ^module_name} -> :ok
+        {:error, _} -> Runtime.load_module(tenant_id, version)
+      end
+
+    case check_semantics(loaded, tenant_id, module_name, version) do
+      :ok ->
         {:ok, {:compiled, module_name, version}}
 
-      {:error, _} ->
-        case Runtime.load_module(tenant_id, version) do
-          :ok ->
-            {:ok, {:compiled, module_name, version}}
+      {:error, reason} ->
+        if unusable_module_reason?(reason) do
+          # :stale_semantics is logged once per tenant by check_semantics/4; a
+          # version pin is never cached, so warning here would log on every
+          # pinned request.
+          if reason != :stale_semantics do
+            Logger.warning(
+              "Compiled module for tenant #{tenant_id} version #{version} is unusable " <>
+                "(#{inspect(reason)}); evaluating interpreted"
+            )
+          end
 
-          {:error, reason} ->
-            if unusable_module_reason?(reason) do
-              Logger.warning(
-                "Compiled module for tenant #{tenant_id} version #{version} is unusable " <>
-                  "(#{inspect(reason)}); evaluating interpreted"
-              )
-
-              {:ok, :interpreted}
-            else
-              :error
-            end
+          {:ok, :interpreted}
+        else
+          :error
         end
     end
+  end
+
+  # A stored module outlives the code that generated it. One built under
+  # other matching semantics (or before the stamp existed) would keep serving
+  # the old answers, so it is refused: `:stale_semantics` is an unusable
+  # reason, interpreted until the tenant recompiles. Version pins come
+  # through here too.
+  defp check_semantics(:ok, tenant_id, module_name, version) do
+    current = Matching.semantics_version()
+
+    stored =
+      if function_exported?(module_name, :semantics_version, 0),
+        do: module_name.semantics_version(),
+        else: nil
+
+    if stored == current do
+      # A current module for this tenant: a later stale one is news again.
+      :ets.delete(:pipelines_cache, {tenant_id, :stale_semantics_logged})
+      :ok
+    else
+      report_stale_semantics(tenant_id, version, stored, current)
+      {:error, :stale_semantics}
+    end
+  end
+
+  defp check_semantics(error, _tenant_id, _module_name, _version), do: error
+
+  # Once per tenant per node: the flag lives in `:pipelines_cache` and is
+  # dropped when a current module resolves for the tenant. Not on
+  # `invalidate_eval_mode_cache/1`: one status write refreshes the mode twice
+  # (the action's after_transaction and `Storage.update_compilation_status/2`),
+  # which would report the same stale module twice.
+  defp report_stale_semantics(tenant_id, version, stored, current) do
+    if :ets.insert_new(:pipelines_cache, {{tenant_id, :stale_semantics_logged}, true}) do
+      Logger.warning(
+        "Compiled pipelines for tenant #{tenant_id} version #{version} were built under " <>
+          "matching semantics v#{inspect(stored)}; the proxy runs v#{current}. " <>
+          "Evaluating interpreted until recompiled."
+      )
+
+      :telemetry.execute(
+        [:reactive_proxy, :matching, :stale_module],
+        %{stored: stored, current: current},
+        %{tenant_id: tenant_id, kind: :pipelines, version: version}
+      )
+    end
+
+    :ok
   end
 
   # `:not_found` is Storage.get_bytecode's "no such row"; the rest are what
@@ -478,6 +532,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp unusable_module_reason?(:not_purged), do: true
   defp unusable_module_reason?(:on_load_failure), do: true
   defp unusable_module_reason?(:sticky_directory), do: true
+  defp unusable_module_reason?(:stale_semantics), do: true
   defp unusable_module_reason?(_), do: false
 
   # Evaluate using compiled module
