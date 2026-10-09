@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Pipelines.EngineFastPathTelemetryTest do
   had candidate pipelines.
   """
 
+  # async: false — attaches a global :telemetry handler and clears node-wide
+  # :pipelines_cache entries.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers
