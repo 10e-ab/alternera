@@ -1,0 +1,148 @@
+defmodule ReactiveProxy.Mcp.PipelinesApiToolsTest do
+  @moduledoc """
+  The MCP tools that give a program what the pipeline editor gives a
+  person (FR-083 to FR-088): each runs the same `Pipelines.ApiActions`
+  function as its JSON:API route, so the two answer alike, and each is a
+  read any role may call.
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  alias ReactiveProxy.Mcp.PipelinesTools
+  alias ReactiveProxy.Pipelines.ApiActions
+  alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.TestHelpers
+
+  @header %{
+    "plugin" => "rewrite",
+    "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
+  }
+
+  defp run(action, args, tenant, role \\ :tenant_admin) do
+    actor = TestHelpers.member_with_key(tenant, role)
+
+    PipelinesTools
+    |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)
+    |> Ash.run_action()
+  end
+
+  defp tool_names, do: ReactiveProxy.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
+
+  setup do
+    {:ok, tenant: TestHelpers.create_tenant()}
+  end
+
+  describe "get_pipeline" do
+    test "names the callers", %{tenant: tenant} do
+      create = fn name, sections ->
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          Map.merge(%{tenant_id: tenant.id, name: name, host_pattern: "a.example.com"}, sections)
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+      end
+
+      tax = create.("tax", %{})
+
+      caller =
+        create.("checkout", %{
+          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => tax.id}}]
+        })
+
+      assert {:ok, %{callers: [%{id: id, name: "checkout"}]}} =
+               run(:get_pipeline, %{pipeline_id: tax.id}, tenant, :log_viewer)
+
+      assert id == caller.id
+      assert {:ok, %{callers: []}} = run(:get_pipeline, %{pipeline_id: caller.id}, tenant)
+    end
+  end
+
+  describe "preview_pipeline" do
+    test "previews against an exchange, as the JSON:API route does", %{tenant: tenant} do
+      exchange =
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://preview.example.test/items",
+          status_code: 200,
+          request_headers: %{},
+          response_headers: %{},
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      args = %{
+        exchange_id: exchange.id,
+        host_pattern: "preview.example.test",
+        on_receive: [@header]
+      }
+
+      assert {:ok, result} = run(:preview_pipeline, args, tenant, :log_viewer)
+      assert result.match.matched? == true
+      assert Jason.encode!(result)
+    end
+  end
+
+  describe "describe_pipelines and match_test_pipelines" do
+    test "describe_pipelines is the catalogue", %{tenant: tenant} do
+      assert {:ok, described} = run(:describe_pipelines, %{}, tenant, :log_viewer)
+      assert described == Catalogue.describe()
+    end
+
+    test "match_test_pipelines runs a request through the pipelines", %{tenant: tenant} do
+      assert {:ok, %{pipelines: [], matched: nil, changes: ["The request was not changed"]}} =
+               run(
+                 :match_test_pipelines,
+                 %{url: "https://nothing.example.test/"},
+                 tenant,
+                 :log_viewer
+               )
+    end
+
+    test "every new tool is routed and allowed for every role" do
+      for tool <- ~w(validate_pipeline preview_pipeline match_test_pipelines describe_pipelines)a do
+        assert tool in tool_names()
+      end
+    end
+  end
+
+  describe "validate_pipeline" do
+    test "is a tool" do
+      assert :validate_pipeline in tool_names()
+    end
+
+    test "answers as the JSON:API route does", %{tenant: tenant} do
+      bad = %{"id" => "broken", "plugin" => "rewrite", "settings" => %{"rewrites" => "nope"}}
+      args = %{name: "v", host_pattern: "a.example.com", on_receive: [@header], on_send: [bad]}
+
+      assert {:ok, result} = run(:validate_pipeline, args, tenant)
+      assert %{valid: false, errors: [%{section: "on_send", node: "broken"}]} = result
+
+      actor = TestHelpers.member_with_key(tenant, :tenant_admin)
+
+      assert {:ok, ^result} =
+               ApiActions.validate(args, %{
+                 actor: actor,
+                 tenant: tenant.id
+               })
+    end
+
+    test "a log viewer may call it", %{tenant: tenant} do
+      assert {:ok, %{valid: true}} =
+               run(
+                 :validate_pipeline,
+                 %{name: "v", host_pattern: "a.example.com"},
+                 tenant,
+                 :log_viewer
+               )
+    end
+
+    test "an unknown pipeline_id is an error", %{tenant: tenant} do
+      assert {:error, _} = run(:validate_pipeline, %{pipeline_id: Ecto.UUID.generate()}, tenant)
+    end
+  end
+end

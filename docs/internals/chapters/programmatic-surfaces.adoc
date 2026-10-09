@@ -104,6 +104,34 @@ option under the key `:derive_sort`, so it has no effect; each of their
 index routes sets `derive_sort?: false` as well, and
 `derive_sort_routes_test.exs` holds them to it.
 
+A generic action (`action :x, :map`) is exposed with
+`route :post, "/x", :x` (or `:get`). Its arguments come flat under
+`data`, an unknown key is ignored, and the answer is the action's return
+value as plain JSON, `201` for a `POST`, not a JSON:API document. A
+string error tuple from such an action is rendered as a 500, so the
+pipeline actions return Ash errors instead (`Ash.Error.Query.NotFound`
+for a missing pipeline or exchange, 404; `Ash.Error.Action.InvalidArgument`
+for a bad argument, 400). Routes match in the order they are declared:
+`GET …/pipelines/describe` sits before `get :read`, whose `/:id` would
+otherwise take "describe" for an id. A generic action has no record and
+no changeset, so `Pipeline`'s `action_type(:action)` policy asks
+`Checks.ActorTenantMembership`, which takes the tenant from the action
+input for this case.
+
+The four pipeline capabilities a program needs besides CRUD are such
+actions on `Pipeline`, `describe`, `validate`, `preview` and
+`match_test`, and the MCP tools of the same purpose run the same bodies
+(`Pipelines.ApiActions`). `validate` builds the changeset the create or
+update action would build and never submits it, so every change that
+checks a write runs as on save; `preview` runs `Pipelines.Preview` and
+`Preview.external/1` turns the result into JSON (structs to maps, a
+binary body to `%{base64: …}`); `match_test` runs `Pipelines.MatchTest`,
+which the editor's Test tab uses too; `describe` is
+`Pipelines.Catalogue.describe/0`. A pipeline's callers are the
+`callers` calculation (`Pipelines.Callers`), sent only when a client
+names it in `fields[pipeline]`, since it reads the tenant's pipelines
+once per record.
+
 Version history for resources that record it is exposed as sibling
 version routes only when the `version_history` feature is on. Only the
 multitenant version resources are wired this way; the global
@@ -123,7 +151,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ProxyTools` | Searching HTTP exchanges and fetching bodies.
 | `ObservabilityTools` | WebSocket sessions and messages, pipeline executions, certificate errors, passthrough statistics, connections, notifications.
 | `TestingTools` | Mocks, spies, probes and scenarios, including creating a test from an exchange.
-| `PipelinesTools` | Pipelines, their executions, compilation and active versions.
+| `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines.
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
 | `AdminTools` | Proxy users, memberships, users, variables and authorization profiles.
@@ -141,7 +169,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 135 tools and routes
+and listed as unrouted. Today the domain declares 140 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
@@ -150,6 +178,22 @@ are written once, on the tool and its action:
 `AshAi.Info.tools/1` at compile time, leaving out the scenario tools and
 the `ObservatoryTools` module listed in `UserDocs.Omitted`, so there is no
 hand-written tool list to keep in step.
+
+A client sees the tool's description, not the action's:
+`AshAi.Tools.description/1` takes `tool.description || action.description`.
+`create_pipeline` therefore carries the whole pipeline format on the tool
+itself, `"Create a new pipeline." <> Mcp.PipelineGuide.format()`, built at
+compile time. Every fact a save enforces in that text comes from the code
+that enforces it: the error types (`Runner.Error.types/0`), the limits,
+the condition operators (`Matcher.match_vocabulary/0`, the
+`SectionsCheck` lists) and each shipped plugin's sections, timeout
+behaviour and settings keys (`Pipelines.Catalogue`); only the
+explanations are written by hand. `PipelineGuideTest` compares the text
+the server sends with the guide and checks that it names every plugin,
+location kind and error type. The guide's headings are level four,
+because the generated tool reference nests each tool's description under
+a level-three heading. `describe_pipelines` returns the same facts as
+data.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while

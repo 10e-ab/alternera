@@ -25,7 +25,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
   @notify_timeout 5_000
 
   setup do
-    for module <- [ReactiveProxyWeb.PipelinesLive.PreviewPanel] do
+    for module <- [ReactiveProxyWeb.PipelinesLive.PreviewPanel, ReactiveProxy.Pipelines.Preview] do
       Logger.put_module_level(module, :info)
       on_exit(fn -> Logger.delete_module_level(module) end)
     end

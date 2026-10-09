@@ -190,6 +190,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
         assert Generated.Plugins.phases(plugin) != [], "#{meta.id} implements no phase"
         assert row =~ Enum.join(Generated.Plugins.phases(plugin), ", ")
+        assert row =~ Generated.Plugins.sections_label(plugin)
 
         if meta.feature,
           do: assert(row =~ code(meta.feature)),

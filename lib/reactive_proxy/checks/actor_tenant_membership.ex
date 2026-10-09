@@ -17,7 +17,8 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
 
   ## Scope
 
-  Only valid for **create** actions, where the changeset carries `tenant_id`.
+  Valid for **create** actions, where the changeset carries `tenant_id`,
+  and for **generic** actions, whose action input carries the tenant.
   For `:read`/`:update`/`:destroy`, use the relationship-based
   `expr(exists(tenant.memberships, ...))` pattern instead — the record
   exists, so Ash can traverse `tenant.memberships`. Reusing this check on
@@ -47,6 +48,20 @@ defmodule ReactiveProxy.Checks.ActorTenantMembership do
   # request, well before any malformed config can cause harm.
   @impl Ash.Policy.SimpleCheck
   def match?(nil, _context, _opts), do: false
+
+  # A generic action (`action :x, :map`) has no record and no changeset:
+  # its tenant is the action input's.
+  def match?(
+        %ReactiveProxy.Accounts.User{id: user_id},
+        %{action_input: %Ash.ActionInput{tenant: tenant_id}},
+        opts
+      ) do
+    roles = validate_roles(Keyword.get(opts, :roles))
+
+    if is_nil(tenant_id) or is_nil(user_id),
+      do: false,
+      else: membership_exists?(user_id, to_string(tenant_id), roles)
+  end
 
   def match?(%ReactiveProxy.Accounts.User{id: user_id} = _actor, context, opts) do
     case Map.get(context, :changeset) do

@@ -274,6 +274,10 @@ defmodule ReactiveProxyWeb.Router do
         :update_pipeline,
         :delete_pipeline,
         :list_pipeline_executions,
+        :validate_pipeline,
+        :preview_pipeline,
+        :match_test_pipelines,
+        :describe_pipelines,
         # Pipeline compilation tools
         :compile_pipelines,
         :get_pipelines_compilation_status,

@@ -28,6 +28,10 @@ defmodule ReactiveProxy.Plugins.Configuration do
 
   alias ReactiveProxy.Plugins.Configuration.Overrides
 
+  # Its overrides apply to the upstream call, decided before it starts.
+  @impl true
+  def sections, do: [:on_receive]
+
   @impl true
   def init(settings) when is_map(settings) do
     unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(Overrides.keys())

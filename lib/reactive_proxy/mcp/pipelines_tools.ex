@@ -14,7 +14,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   require Logger
 
   alias ReactiveProxy.Mcp.ErrorLog
+  alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Pipelines.ApiActions
+  alias ReactiveProxy.Pipelines.Callers
+  alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Proxy.TrafficQuery
 
   actions do
@@ -72,7 +76,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and steps.
+      Returns the full pipeline details including conditions and steps, and
+      callers: the tenant's other pipelines that call it (id and name), which
+      keep it from being deleted; null when they could not be read.
       """
 
       argument :pipeline_id, :string do
@@ -97,7 +103,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               {:error, "Pipeline not found"}
 
             {:ok, rule} ->
-              {:ok, format_pipeline_full(rule)}
+              # Who calls it: a pipeline with callers cannot be deleted.
+              callers =
+                case Callers.callers_of(rule) do
+                  {:ok, callers} -> callers
+                  {:error, _logged} -> nil
+                end
+
+              {:ok, rule |> format_pipeline_full() |> Map.put(:callers, callers)}
 
             {:error, error} ->
               ErrorLog.log("get pipeline", error)
@@ -112,207 +125,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     end
 
     action :create_pipeline, :map do
-      description """
-      Create a new pipeline.
-
-      A pipeline matches requests by host pattern and conditions, then runs
-      its steps. Pipelines are evaluated by priority (lower first); the first
-      match ends evaluation unless continue is true.
-
-      ## Sections
-      The steps sit in three sections, each a list of nodes:
-      "on_receive" (run on the request, before the upstream), "on_send"
-      (run on the response, also on an answer a pipeline gave) and
-      "on_error" (run when an error no try caught reaches the pipeline, in
-      the phase it happened in). The section is a step's phase: settings
-      carry no "direction". A node is a step:
-      {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
-      "description": "<text>", "enabled": false, "on_error": "continue",
-      "timeout_ms": 2000}, or a container:
-      {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
-       "otherwise": [<node>...]} runs the first branch whose conditions hold;
-      {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
-       "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
-      runs the first catch that matches a failure in its steps. Branch and
-      catch conditions use the conditions below (no body conditions) plus
-      {"type": "var", "name": "kind", "operator": "equals|not_equals|exists|contains|regex", "value": "x"},
-      {"type": "response_status", "operator": "equals|in_list|class|range", "value": "5xx"}
-      (On send and On error only) and
-      {"type": "error", "name": "type|message|status|step_id|attempt", "operator": ..., "value": ...}.
-
-      ## Errors
-      "on_error" on a step is its error policy: absent means fail (the
-      failure goes to the nearest try, else the On error section of this
-      pipeline or of an earlier matched one, else the client gets 502
-      {"error": "pipeline_failed"}); "continue" records the failure and goes
-      on with the message as it was. Error types: timeout, deadline,
-      script_error, crashed, invalid_result, write_refused, not_found,
-      depth_exceeded, failed, and for upstream failures (which reach On
-      error too) connection, tls, timeout, unavailable; a Fail step may name
-      its own. In a catch and On error, ${error.type}, ${error.message},
-      ${error.status} resolve in templates.
-
-      ## Time
-      "timeout_ms" (1..600000, default 10000) bounds one step; the
-      pipeline's "deadline_ms" (default 10000) is a budget of step time per
-      exchange (the upstream wait is not counted). Overrunning fails with
-      timeout or deadline.
-
-      ## Step ids and descriptions
-      "id" identifies the node in its pipeline ("plugin" is the plugin id).
-      It is optional: a slug of lowercase letters, digits and "-", starting
-      with a letter or digit, at most 64 characters, unique across all
-      sections. A node without one gets "<plugin>-<n>" (or "choice-<n>",
-      "try-<n>"), n the smallest number not already used ("rewrite-1",
-      "transform-1", "transform-2"); a step without an id identical to a
-      stored step keeps that step's id. A step id is kept when steps move
-      and is recorded on every execution of the step. "description" is
-      optional free text about the node, at most 500 characters, no control
-      characters but the line break; it is not recorded on executions.
-
-      ## Disabling a step
-      "enabled" is optional, true or false (default true). A step with
-      "enabled": false is kept but never runs: it changes nothing, holds no
-      body, and its executions list it with outcome "disabled". Its settings
-      are still checked, so it can be enabled again as it is. A disabled
-      step is stored as "enabled": false; an enabled one without the key.
-
-      ## Locations and variables
-      A Transform or Script step reads and writes places of the exchange,
-      each an object {"in": <kind>, "name" | "path": ...}: "query" (a
-      query parameter, by name; without a name all of them as one JSON
-      object, as a source only), "request_headers" / "response_headers" (a
-      header, by name, any case; without a name all of them, likewise), "request_body" / "response_body" (the
-      whole body, or with "path" the JSON value at a dot path like
-      "user.id"), "vars" (a variable of the exchange, by name: letters,
-      digits and _, at most 64). A variable lives for one exchange: set on
-      the request, it is read on the response; at most 64 per exchange,
-      each as large as the tenant's body_inspect_max_bytes as JSON (at
-      least 64 KiB), so a variable can hold a body; an execution records at
-      most 64 KiB of each value. A request step reads and writes the request and
-      the variables; a response step reads everything and writes the
-      response and the variables. A header or query parameter sent twice
-      reads as its values joined with ", ". Content-Length and
-      Transfer-Encoding cannot be written.
-
-      ## Plugins
-      - rewrite: changes the head of the request or of the response.
-        settings: {"rewrites": [<rewrite>...]}
-        In On receive: headers, query, path, rewrite_host, protocol. In On
-        response: headers only. A value may name a variable: "${var.user}"
-        (a JSON value as JSON text, nothing when unset).
-      - transform: reads one value, runs its actions on it, writes the result.
-        settings: {"source": <location>, "target": <location>,
-                   "actions": [<body action>...]}
-        source and target default to the section's whole body;
-        no actions copies the value; an action has no "type". A value that
-        is not a string goes through the actions as JSON. A source with
-        nothing there skips the step.
-      - script: runs a Lua 5.3 script that reads the exchange and writes one
-        target.
-        settings: {"language": "lua", "source": "<Lua>", "target": <location>}
-        target defaults to the section's whole body. The script reads
-        req (the request) and, on a response step, res (the response), each
-        with headers (lower-case names), body (a string, nil when not held)
-        and content_type, req.query (parameters by name), and vars. It
-        returns a string for a body, a header or a query parameter, any
-        JSON value for a variable; a body target is the whole body, never a
-        path in it; nil leaves the target
-        unchanged; anything else fails the step. JSON is the script's own
-        job: local input = json.decode(req.body) ... return
-        json.encode(value). For a body target (the whole body or a path in
-        it), a second return value, a string, replaces the message's
-        Content-Type (return json.encode(v), "application/json"); without
-        one it is unchanged; for any other target it is ignored. An invalid value
-        (control characters, empty, over 256 bytes) fails the step. The
-        bodies a step holds follow from what its text reads: a request
-        script that never names req.body holds no request body.
-        Helpers: obj(k1, v1, ...) (ordered
-        object, nil is null), arr(...), map(list, fn) (nil drops the element),
-        json.null, json.decode, json.encode. XML: xml.decode(s) gives an
-        element {name, attrs, children} (attrs ordered, children elements and
-        strings; a DOCTYPE is refused), xml.encode(node[, {declaration = true}]),
-        xml.element(name, attrs, children), xml.find(node, "a/b") and
-        xml.findall(node, "a/*") (child-name paths), xml.text(node),
-        xml.attr(node, name), xml.totable(node[, {arrays = {"item"}}]) (for
-        JSON: "@attr", "#text", repeated names as arrays).
-        Limits: the step's timeout_ms (default 10 s) and a memory cap per
-        call; a script stopped by either, or that errors, fails the step
-        (script_error or timeout). pipeline.call("<name>") runs another
-        pipeline on the exchange and returns true; its failure raises.
-      - configuration: replaces tenant settings for matched requests.
-        settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
-                   "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
-        Licence-gated (configuration_plugin): on an installation without that
-        feature a new or changed configuration step is refused, and stored ones
-        are not applied. On receive only.
-      - respond: answers the exchange from the pipeline.
-        settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
-                   "body": "<template>" | "body_from": <location>, "content_type": "..."}
-        In On receive the upstream is not contacted (every matched
-        pipeline's On send runs on the answer); in On send it
-        replaces the upstream's response; in a catch or On error it answers
-        the error.
-      - fail: fails on purpose.
-        settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
-      - call: runs another pipeline's On receive or On send (the
-        current phase's) on the exchange; its failures are this step's.
-        settings: {"pipeline_id": "<id>"}. Calls nest at most 8 deep; a
-        pipeline another calls cannot be deleted.
-      This list is the same on every installation.
-
-      ## Host Pattern
-      Use regex format starting with ^: "^.*example\\.com.*$"
-      Or simple glob: "*example.com*"
-
-      ## Conditions (array of objects)
-      - path: {"type": "path", "operator": "equals", "pattern": "/api/test"}
-      - method: {"type": "method", "operator": "equals", "value": "GET"}
-      - header: {"type": "headers", "operator": "exists", "pattern": "X-Custom"}
-      - query: {"type": "query", "operator": "equals", "pattern": "page", "value": "1"}
-      - proxy user: {"type": "proxy_user", "value": "<proxy user id>"} — the proxy user
-        the request authenticated as; a request with none never matches
-      - request body: {"type": "request_body", "operator": "contains", "value": "needle"}
-        (operators equals, contains, regex)
-      - request body JSON: {"type": "request_body_json", "json_path": "$.kind",
-        "expected_value": "order"} (omit expected_value to test that the path exists)
-      - request body XML: {"type": "request_body_xml", "xpath": "//kind",
-        "expected_value": "order"}
-
-      Body conditions hold only while the tenant has body_matching_enabled on, and
-      then cost something: the proxy reads the request body, up to
-      body_match_max_bytes, before applying pipelines, for the requests the pipeline's other
-      conditions match, and holds them until the client has sent all of it. A pipeline
-      with body conditions only is refused unless its host pattern names one host.
-
-      Operators: equals, contains, starts_with, exists, regex, matches
-      Add "negate": true to a condition to require that it does NOT hold.
-
-      ## Rewrites (a rewrite step's "rewrites")
-      - Add headers: {"type": "headers", "add": {"X-New": "value", "X-Other": "val2"}}
-      - Remove headers: {"type": "headers", "remove": ["X-Old", "X-Remove"]}
-      - Add query params: {"type": "query", "add": {"key": "value"}}
-      - Rewrite path: {"type": "path", "action": "rewrite", "value": "/new/path"}
-      - Path prefix: {"type": "path", "action": "prefix", "value": "/api/v2"}
-      - Rewrite host: {"type": "rewrite_host", "target_host": "new.example.com:8080"}
-
-      ## Body actions (a transform step's "actions", either direction)
-        {"action": "replace" | "append" | "prepend", "value": "text"}
-        {"action": "regex_replace", "pattern": "a+", "replacement": "b"}
-        {"action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
-        (value is JSON; text that is not JSON is set as a string)
-        {"action": "json_remove", "field": "user.password"}
-        {"action": "json_merge", "value": "{\\"debug\\": true}"}
-        field is a dot path of object keys; a number addresses an array element.
-
-      Body transformations (transform and script steps) apply only while the
-      tenant has body_transformations_enabled on, and then cost something: the request or response is held in memory, up to
-      body_inspect_max_bytes, decoded, rewritten, re-compressed with its own coding and
-      sent with a new Content-Length. A body over that cap, a coding the proxy cannot
-      decode, a 206, a HEAD/204/304 or text/event-stream response, or a request
-      without a body is forwarded untouched. Tests and the recording see the body as
-      the client or upstream sent it.
-      """
+      description "Create a new pipeline.\n\n" <> PipelineGuide.format()
 
       argument :name, :string do
         description "Name for the pipeline (required)"
@@ -638,6 +451,187 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
     end
 
+    action :validate_pipeline, :map do
+      description """
+      Check a pipeline as create_pipeline would save it, without saving.
+      With pipeline_id, check it as update_pipeline would change that
+      pipeline: only the given fields change, and a stored step left as it
+      was is exempt as on save. Returns valid, errors (each with field,
+      section, node and message: node is the node's id, or its path like
+      on_receive/2 when it has none) and sections (as save would store
+      them, every node with its id). The same as the JSON:API route
+      POST /tenants/:tenant_id/pipelines/validate.
+      """
+
+      argument :pipeline_id, :uuid do
+        description "A stored pipeline to check the input against as an update"
+      end
+
+      argument :name, :string do
+        description "The pipeline's name"
+      end
+
+      argument :description, :string do
+        description "The pipeline's description"
+      end
+
+      argument :host_pattern, :string do
+        description "The host pattern (glob or regex)"
+      end
+
+      argument :priority, :integer do
+        description "Priority, 1..1000 (lower runs first)"
+      end
+
+      argument :enabled, :boolean do
+        description "Whether the pipeline is enabled"
+      end
+
+      argument :continue, :boolean do
+        description "Whether lower-priority pipelines run after it"
+      end
+
+      argument :conditions, {:array, :map} do
+        description "Match conditions (see create_pipeline)"
+      end
+
+      argument :on_receive, {:array, :map} do
+        description "On receive nodes (see create_pipeline)"
+      end
+
+      argument :on_send, {:array, :map} do
+        description "On send nodes"
+      end
+
+      argument :on_error, {:array, :map} do
+        description "On error nodes"
+      end
+
+      argument :deadline_ms, :integer do
+        description "Budget of step time per exchange, 1..600000 ms"
+      end
+
+      argument :labels, :map do
+        description "Labels (a map of strings)"
+      end
+
+      argument :source_exchange_id, :uuid do
+        description "The linked exchange"
+      end
+
+      run fn input, context ->
+        ApiActions.validate(input.arguments, context)
+      end
+    end
+
+    action :preview_pipeline, :map do
+      description """
+      Run a pipeline against a recorded HTTP exchange without sending
+      anything: what the pipeline editor's preview shows. Returns match
+      (whether the host pattern and each condition hold), request and
+      response (before and after the steps), request_outcomes and each
+      phase's stop (an answer or a failure), bodies (before and after, or
+      skipped with the reason; a binary body as base64) and exchange (the
+      id run against, with copy_at when the pipeline's copy of a deleted
+      exchange was used). Values are masked as the monitor masks them for
+      you. Give pipeline_id to preview a stored pipeline, with any field
+      given replacing its own; without it, the fields given are the
+      pipeline. exchange_id defaults to the pipeline's linked exchange.
+      The same as POST /tenants/:tenant_id/pipelines/preview.
+      """
+
+      argument :pipeline_id, :uuid do
+        description "A stored pipeline to preview"
+      end
+
+      argument :exchange_id, :uuid do
+        description "The recorded exchange to run against (default: the pipeline's linked exchange)"
+      end
+
+      argument :name, :string do
+        description "The pipeline's name"
+      end
+
+      argument :host_pattern, :string do
+        description "The host pattern"
+      end
+
+      argument :conditions, {:array, :map} do
+        description "Match conditions"
+      end
+
+      argument :on_receive, {:array, :map} do
+        description "On receive nodes"
+      end
+
+      argument :on_send, {:array, :map} do
+        description "On send nodes"
+      end
+
+      argument :on_error, {:array, :map} do
+        description "On error nodes"
+      end
+
+      argument :deadline_ms, :integer do
+        description "Budget of step time, 1..600000 ms"
+      end
+
+      run fn input, context ->
+        ApiActions.preview(input.arguments, context)
+      end
+    end
+
+    action :describe_pipelines, :map do
+      description """
+      What you need to build a pipeline, read from the code that enforces it:
+      plugins (id, name, description, licence feature, whether this
+      installation may use it, the sections it may sit in, whether a timeout
+      stops it, its phases and its settings with types, ranges and allowed
+      values) and vocabulary (location kinds with the sections a step may
+      read and write them in, the condition types and operators for
+      matches, branches and catches, the error types, the limits). Call it
+      before create_pipeline; validate_pipeline then checks the result. The
+      same as GET /tenants/:tenant_id/pipelines/describe.
+      """
+
+      run fn _input, _context -> {:ok, Catalogue.describe()} end
+    end
+
+    action :match_test_pipelines, :map do
+      description """
+      Run a request built from method, url and headers through the
+      tenant's enabled, saved pipelines as live traffic runs them (request
+      head only; nothing is sent, the request comes from 127.0.0.1 with no
+      proxy user). Returns original and transformed (method, url, headers),
+      changes (in words), and pipelines: every pipeline that matched, in
+      evaluation order, with its steps' outcomes. With pipeline_id, matched
+      says whether that pipeline matched. The same as
+      POST /tenants/:tenant_id/pipelines/match-test.
+      """
+
+      argument :method, :string do
+        description "The request method (default GET)"
+        default "GET"
+      end
+
+      argument :url, :string do
+        description "An absolute http or https URL"
+        allow_nil? false
+      end
+
+      argument :headers, :map do
+        description "Request headers by name; a Host header wins over the URL's host"
+      end
+
+      argument :pipeline_id, :uuid do
+        description "A pipeline whose match the result reports as matched"
+      end
+
+      run fn input, context ->
+        ApiActions.match_test(input.arguments, context)
+      end
+    end
+
     action :compile_pipelines, :map do
       description """
       Trigger compilation of pipelines for the current tenant.
@@ -925,7 +919,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
              :list_pipelines,
              :get_pipeline,
              :list_pipeline_executions,
-             :get_pipelines_compilation_status
+             :get_pipelines_compilation_status,
+             :validate_pipeline,
+             :preview_pipeline,
+             :match_test_pipelines,
+             :describe_pipelines
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}

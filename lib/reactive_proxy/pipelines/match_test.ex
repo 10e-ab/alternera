@@ -1,0 +1,129 @@
+defmodule ReactiveProxy.Pipelines.MatchTest do
+  @moduledoc """
+  The match tester: a request built from a method, a URL and headers, run
+  through the tenant's enabled, saved pipelines as live traffic runs them
+  (`Pipelines.Engine.apply_pipelines/2`, request head only, nothing sent),
+  reporting which pipelines matched and what their steps did. The pipeline
+  editor's Test tab (`PipelinesLive.Test`), the MCP tool
+  `match_test_pipelines` and the JSON:API route
+  `POST /tenants/:tenant_id/pipelines/match-test` share it.
+
+  The request comes from `127.0.0.1` with no proxy user, so a condition on
+  either reads that.
+  """
+
+  require Logger
+
+  alias Ash.Error.Action.InvalidArgument
+  alias ReactiveProxy.Pipelines.Engine
+
+  @type view :: %{method: String.t(), url: String.t(), headers: map()}
+
+  @type result :: %{
+          original: view(),
+          transformed: view(),
+          changes: [String.t()],
+          matched: boolean() | nil,
+          pipelines: [%{id: String.t(), name: String.t(), steps: [map()]}]
+        }
+
+  @doc """
+  Runs `request` (`:method`, an absolute `:url`, optional `:headers` as a
+  map; a `Host` header wins over the URL's host) through `tenant_id`'s
+  pipelines. With `pipeline_id:` the result's `matched` says whether that
+  pipeline matched (nil without one).
+  """
+  @spec run(String.t(), map(), keyword()) :: {:ok, result()} | {:error, Exception.t()}
+  def run(tenant_id, request, opts \\ []) do
+    with {:ok, built} <- build(request) do
+      {:ok, transformed, applied} = Engine.apply_pipelines(built, tenant_id)
+      pipelines = Enum.map(applied, &applied_pipeline/1)
+      pipeline_id = Keyword.get(opts, :pipeline_id)
+
+      {:ok,
+       %{
+         original: view(built),
+         transformed: view(transformed),
+         changes: changes(built, transformed),
+         matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
+         pipelines: pipelines
+       }}
+    end
+  end
+
+  defp build(request) do
+    method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()
+    url = Map.get(request, :url)
+
+    headers =
+      Map.new(Map.get(request, :headers) || %{}, fn {k, v} -> {to_string(k), to_string(v)} end)
+
+    case is_binary(url) && URI.new(url) do
+      {:ok, %URI{scheme: scheme, host: host} = uri}
+      when scheme in ["http", "https"] and host not in [nil, ""] ->
+        {:ok,
+         %{
+           method: method,
+           url: url,
+           headers: headers,
+           path: uri.path || "/",
+           host: headers["Host"] || uri.host,
+           scheme: scheme,
+           query_string: uri.query || "",
+           client_ip: Map.get(request, :client_ip) || "127.0.0.1",
+           request_id: "test-#{System.unique_integer([:positive])}"
+         }}
+
+      _not_absolute ->
+        Logger.info("Pipeline match test refused URL #{inspect(url)}")
+
+        {:error,
+         InvalidArgument.exception(
+           field: :url,
+           message: "must be an absolute http or https URL with a host"
+         )}
+    end
+  end
+
+  defp view(request), do: Map.take(request, [:method, :url, :headers])
+
+  # The URL and header diff between the request as built and the request
+  # after every matching pipeline, in words.
+  defp changes(original, transformed) do
+    url =
+      if original.url != transformed.url,
+        do: ["URL changed from #{original.url} to #{transformed.url}"],
+        else: []
+
+    added = Map.keys(transformed.headers) -- Map.keys(original.headers)
+    removed = Map.keys(original.headers) -- Map.keys(transformed.headers)
+
+    changed =
+      for {name, value} <- transformed.headers,
+          Map.has_key?(original.headers, name),
+          Map.fetch!(original.headers, name) != value,
+          do: name
+
+    lines =
+      url ++
+        if(added != [], do: ["Headers added: #{Enum.join(added, ", ")}"], else: []) ++
+        if(changed != [], do: ["Headers changed: #{Enum.join(changed, ", ")}"], else: []) ++
+        if(removed != [], do: ["Headers removed: #{Enum.join(removed, ", ")}"], else: [])
+
+    if lines == [], do: ["The request was not changed"], else: lines
+  end
+
+  # One matching pipeline: its id and name, and one outcome per step
+  # (`Pipelines.Runner`). Applied pipelines carry `:id` on both evaluation
+  # paths; the name is absent only on a compiled module that did not record
+  # it.
+  defp applied_pipeline(applied) do
+    id = applied |> Map.get(:id) |> to_string()
+
+    %{
+      id: id,
+      name: Map.get(applied, :name) || "Pipeline #{String.slice(id, 0, 8)}",
+      steps: Map.get(applied, :step_outcomes) || []
+    }
+  end
+end

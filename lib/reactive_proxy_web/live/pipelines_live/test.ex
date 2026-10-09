@@ -4,7 +4,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
 
   @moduledoc """
   The match tester: runs a request built from the form through the
-  tenant's pipelines (`Pipelines.Engine.apply_pipelines/2`) and reports
+  tenant's pipelines (`Pipelines.MatchTest`, which the MCP tool and the
+  JSON:API route share) and reports
   whether the pipeline under test matched, the request before and after,
   and every pipeline that matched with each of its steps' outcomes
   (`step_outcomes` on the applied pipelines), in evaluation order.
@@ -149,56 +150,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
     {:noreply, assign(socket, :test_result, result)}
   end
 
+  # The tenant's enabled, saved pipelines run on the request
+  # (`Pipelines.MatchTest`, which the APIs share); only the pipeline under
+  # test decides `matched`.
   defp run_pipeline_test(pipeline, url, method, headers_text, tenant_id) do
-    # Parse headers
-    headers = parse_headers(headers_text)
+    request = %{method: method, url: url, headers: parse_headers(headers_text)}
 
-    # Build request
-    uri = URI.parse(url)
+    case Pipelines.MatchTest.run(tenant_id, request, pipeline_id: pipeline.id) do
+      {:ok, result} ->
+        Logger.info(
+          "Pipeline match test: pipeline=#{pipeline.id} matched=#{result.matched}, " <>
+            "pipelines_applied=#{inspect(Enum.map(result.pipelines, & &1.id))}"
+        )
 
-    request = %{
-      method: method,
-      url: url,
-      headers: headers,
-      path: uri.path || "/",
-      host: headers["Host"] || uri.host,
-      scheme: uri.scheme || "https",
-      query_string: uri.query || "",
-      client_ip: "127.0.0.1",
-      request_id: "test-#{System.unique_integer([:positive])}"
-    }
+        %{
+          success: true,
+          original: result.original,
+          transformed: result.transformed,
+          matched: result.matched,
+          summary: result.changes,
+          pipelines: result.pipelines
+        }
 
-    # Debug logging
-    require Logger
-    Logger.info("Test request: #{inspect(request)}")
-
-    # Apply pipelines through the engine. It evaluates every enabled pipeline of the
-    # tenant, so `pipelines` can hold other pipelines' ids; only the pipeline under test
-    # counts. `transformed != request` is not a match signal: the evaluator
-    # merges its tracking keys (`pipeline_evaluation_mode`, `directives`,
-    # ...) into the request whether or not any pipeline matched.
-    {:ok, transformed, pipelines} = Pipelines.Engine.apply_pipelines(request, tenant_id)
-
-    matched = pipeline_applied?(pipelines, pipeline.id)
-
-    Logger.info(
-      "Pipeline match result: pipeline=#{pipeline.id} matched=#{matched}, " <>
-        "pipelines_applied=#{inspect(Enum.map(pipelines, & &1.id))}"
-    )
-
-    Logger.info("Original URL: #{request.url}")
-    Logger.info("Transformed URL: #{transformed.url}")
-    Logger.info("Original headers: #{inspect(request.headers)}")
-    Logger.info("Transformed headers: #{inspect(transformed.headers)}")
-
-    %{
-      success: true,
-      original: request,
-      transformed: transformed,
-      matched: matched,
-      summary: request_changes(request, transformed),
-      pipelines: Enum.map(pipelines, &applied_pipeline/1)
-    }
+      {:error, error} ->
+        Logger.warning("Pipeline match test refused: #{Exception.message(error)}")
+        %{success: false, error: Exception.message(error)}
+    end
   rescue
     error ->
       Logger.error("Pipeline test exception: #{inspect(error)}")
@@ -207,12 +184,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
         success: false,
         error: inspect(error)
       }
-  end
-
-  # Applied pipelines carry `:id` on both evaluation paths (the struct's id when
-  # interpreted, `pipeline_id` normalised to `:id` when compiled).
-  defp pipeline_applied?(applied_pipelines, pipeline_id) do
-    Enum.any?(applied_pipelines, &(&1.id == pipeline_id))
   end
 
   defp parse_headers(headers_text) do
@@ -228,46 +199,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
           acc
       end
     end)
-  end
-
-  # The lines under "Request Changes": the URL and header diff between the
-  # request as built and the request after every matching pipeline.
-  defp request_changes(original, transformed) do
-    url =
-      if original.url != transformed.url,
-        do: ["URL changed from #{original.url} to #{transformed.url}"],
-        else: []
-
-    added = Map.keys(transformed.headers) -- Map.keys(original.headers)
-    removed = Map.keys(original.headers) -- Map.keys(transformed.headers)
-
-    changed =
-      for {name, value} <- transformed.headers,
-          Map.has_key?(original.headers, name),
-          Map.fetch!(original.headers, name) != value,
-          do: name
-
-    lines =
-      url ++
-        if(added != [], do: ["Headers added: #{Enum.join(added, ", ")}"], else: []) ++
-        if(changed != [], do: ["Headers changed: #{Enum.join(changed, ", ")}"], else: []) ++
-        if(removed != [], do: ["Headers removed: #{Enum.join(removed, ", ")}"], else: [])
-
-    if lines == [], do: ["The request was not changed"], else: lines
-  end
-
-  # One matching pipeline as the results list it: its id and name, and one
-  # outcome per step (`Pipelines.Runner`). Applied pipelines carry `:id` on
-  # both evaluation paths; the name is absent only on a compiled module that
-  # did not record it.
-  defp applied_pipeline(applied) do
-    %{
-      id: Map.get(applied, :id),
-      name:
-        Map.get(applied, :name) ||
-          "Pipeline #{applied |> Map.get(:id) |> to_string() |> String.slice(0, 8)}",
-      steps: Map.get(applied, :step_outcomes) || []
-    }
   end
 
   @impl true

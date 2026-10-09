@@ -236,6 +236,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @spec default_timeout_ms() :: pos_integer()
   def default_timeout_ms, do: @default_timeout_ms
 
+  @doc "A pipeline's deadline when it sets none."
+  @spec default_deadline_ms() :: pos_integer()
+  def default_deadline_ms, do: @default_deadline_ms
+
   @doc "The longest timeout or deadline a write accepts."
   @spec max_timeout_ms() :: pos_integer()
   def max_timeout_ms, do: @max_timeout_ms

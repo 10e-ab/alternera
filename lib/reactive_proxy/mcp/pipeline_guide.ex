@@ -1,0 +1,298 @@
+defmodule ReactiveProxy.Mcp.PipelineGuide do
+  @moduledoc """
+  The pipeline format as the MCP `create_pipeline` and `update_pipeline`
+  tools describe it to a client: the text a model reads before it writes a
+  pipeline. It is built at compile time, and every fact a save enforces
+  comes from the code that enforces it (FR-084): the error types
+  (`Runner.Error.types/0`), the limits (`Runner`, `Step`,
+  `Plugins.Location`), the condition operators (`Pipelines.Matcher`,
+  `Pipelines.SectionsCheck`), and the plugin list with each plugin's
+  sections, timeout behaviour and settings keys (`Pipelines.Catalogue`).
+  What the code cannot say, how the pieces fit and what a setting means,
+  is written here; a plugin's own notes are in `@plugin_notes`, and a
+  shipped plugin without notes is listed from its catalogue entry alone.
+
+  The tool `describe_pipelines` returns the same facts as data.
+  """
+
+  alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.SectionsCheck
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Location
+
+  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
+
+  # What each shipped plugin's settings mean, beyond the catalogue's keys.
+  @plugin_notes %{
+    "rewrite" => """
+    settings: {"rewrites": [<rewrite>...]}
+    In On receive: headers, query, path, rewrite_host, protocol. In On
+    send: headers only. A value may name a variable: "${var.user}"
+    (a JSON value as JSON text, nothing when unset).
+    """,
+    "transform" => """
+    settings: {"source": <location>, "target": <location>,
+               "actions": [<body action>...]}
+    source and target default to the section's whole body;
+    no actions copies the value; an action has no "type". A value that
+    is not a string goes through the actions as JSON. A source with
+    nothing there skips the step.
+    """,
+    "script" => """
+    settings: {"language": "lua", "source": "<Lua>", "target": <location>}
+    target defaults to the section's whole body. The script reads
+    req (the request) and, on a response step, res (the response), each
+    with headers (lower-case names), body (a string, nil when not held)
+    and content_type, req.query (parameters by name), and vars. It
+    returns a string for a body, a header or a query parameter, any
+    JSON value for a variable; a body target is the whole body, never a
+    path in it; nil leaves the target unchanged; anything else fails the
+    step. JSON is the script's own job: local input = json.decode(req.body)
+    ... return json.encode(value). For a body target, a second return
+    value, a string, replaces the message's Content-Type
+    (return json.encode(v), "application/json"); without one it is
+    unchanged; for any other target it is ignored. An invalid value
+    (control characters, empty, over 256 bytes) fails the step. The
+    bodies a step holds follow from what its text reads: a request
+    script that never names req.body holds no request body.
+    Helpers: obj(k1, v1, ...) (ordered object, nil is null), arr(...),
+    map(list, fn) (nil drops the element), json.null, json.decode,
+    json.encode. XML: xml.decode(s) gives an element {name, attrs,
+    children} (attrs ordered, children elements and strings; a DOCTYPE is
+    refused), xml.encode(node[, {declaration = true}]),
+    xml.element(name, attrs, children), xml.find(node, "a/b") and
+    xml.findall(node, "a/*") (child-name paths), xml.text(node),
+    xml.attr(node, name), xml.totable(node[, {arrays = {"item"}}]) (for
+    JSON: "@attr", "#text", repeated names as arrays).
+    Limits: the step's timeout_ms and a memory cap per call; a script
+    stopped by either, or that errors, fails the step (script_error or
+    timeout). pipeline.call("<name>") runs another pipeline on the
+    exchange and returns true; its failure raises; in Lua the handled
+    error is err (error is Lua's function).
+    """,
+    "configuration" => """
+    settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
+               "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
+    On an installation without its licence feature a new or changed
+    configuration step is refused, and stored ones are not applied.
+    """,
+    "respond" => """
+    settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
+               "body": "<template>" | "body_from": <location>, "content_type": "..."}
+    In On receive the upstream is not contacted (every matched
+    pipeline's On send runs on the answer); in On send it replaces the
+    upstream's response; in a catch or On error it answers the error.
+    """,
+    "fail" => """
+    settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
+    """,
+    "call" => """
+    settings: {"pipeline_id": "<id>"}. Runs the called pipeline's section
+    for the current phase on the exchange; its failures are this step's.
+    A pipeline another calls cannot be deleted.
+    """
+  }
+
+  @doc "The plugins with notes of their own (the rest are listed from the catalogue)."
+  @spec noted_plugins() :: [String.t()]
+  def noted_plugins, do: Map.keys(@plugin_notes)
+
+  @doc "The text `create_pipeline` describes the pipeline format with."
+  @spec format() :: String.t()
+  def format do
+    """
+    A pipeline matches requests by host pattern and conditions, then runs
+    its steps. Pipelines are evaluated by priority (lower first); the first
+    match ends evaluation unless continue is true. Call describe_pipelines
+    for the plugins and the vocabulary as data, and validate_pipeline to
+    check a pipeline before saving it.
+
+    #### Sections
+    The steps sit in three sections, each a list of nodes:
+    "on_receive" (run on the request, before the upstream), "on_send"
+    (run on the response, also on an answer a pipeline gave) and
+    "on_error" (run when an error no try caught reaches the pipeline, in
+    the phase it happened in). The section is a step's phase: settings
+    carry no "direction". A node is a step:
+    {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
+    "description": "<text>", "enabled": false, "on_error": "continue",
+    "timeout_ms": 2000}, or a container:
+    {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
+     "otherwise": [<node>...]} runs the first branch whose conditions hold;
+    {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
+     "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
+    runs the first catch that matches a failure in its steps. Branch and
+    catch conditions use the conditions below (no body conditions) plus
+    {"type": "var", "name": "kind", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "x"},
+    {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"}
+    (On send and On error only) and
+    {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}.
+
+    #### Errors
+    "on_error" on a step is its error policy: absent means fail (the
+    failure goes to the nearest try, else the On error section of this
+    pipeline or of an earlier matched one, else the client gets 502
+    {"error": "pipeline_failed"}); "continue" records the failure and goes
+    on with the message as it was. The proxy's own error types:
+    #{error_types()}.
+    A Fail step may name its own type (a slug). In a catch and On error,
+    ${error.type}, ${error.message}, ${error.status} resolve in templates.
+
+    #### Time
+    "timeout_ms" (1..#{Runner.max_timeout_ms()}, default #{Runner.default_timeout_ms()}) bounds
+    one step; the pipeline's "deadline_ms" (default #{Runner.default_deadline_ms()}) is a budget
+    of step time per exchange (the upstream wait is not counted). Overrunning
+    fails with timeout or deadline. Pipeline calls nest at most
+    #{Runner.max_call_depth()} deep.
+
+    #### Step ids and descriptions
+    "id" identifies the node in its pipeline ("plugin" is the plugin id).
+    It is optional: a slug of lowercase letters, digits and "-", starting
+    with a letter or digit, at most #{Step.max_id_length()} characters, unique across all
+    sections. A node without one gets "<plugin>-<n>" (or "choice-<n>",
+    "try-<n>"), n the smallest number not already used ("rewrite-1",
+    "transform-1", "transform-2"); a step without an id identical to a
+    stored step keeps that step's id. A step id is kept when steps move
+    and is recorded on every execution of the step. "description" is
+    optional free text about the node, at most #{Step.max_description_length()} characters, no
+    control characters but the line break; it is not recorded on executions.
+
+    #### Disabling a step
+    "enabled" is optional, true or false (default true). A step with
+    "enabled": false is kept but never runs: it changes nothing, holds no
+    body, and its executions list it with outcome "disabled". Its settings
+    are still checked, so it can be enabled again as it is. A disabled
+    step is stored as "enabled": false; an enabled one without the key.
+
+    #### Locations and variables
+    A Transform, Script or Respond step reads and writes places of the
+    exchange, each an object {"in": <kind>, "name" | "path": ...}; the kinds
+    are #{ops(Location.kinds(), ", ")}. "query" (a query parameter, by name;
+    without a name all of them as one JSON object, as a source only),
+    "request_headers" / "response_headers" (a header, by name, any case;
+    without a name all of them, likewise), "request_body" / "response_body"
+    (the whole body, or with "path" the JSON value at a dot path like
+    "user.id"), "vars" (a variable of the exchange, by name: letters,
+    digits and _, at most 64), "response_status", and "error" (read only:
+    the error a catch or On error handles). A variable lives for one
+    exchange: set on the request, it is read on the response; at most
+    #{Location.max_vars()} per exchange, each as large as the tenant's
+    body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable
+    can hold a body; an execution records at most
+    #{StepVars.recorded_bytes()} bytes of each value. A
+    request step reads and writes the request and the variables; a
+    response step reads everything and writes the response and the
+    variables. A header or query parameter sent twice reads as its values
+    joined with ", ". Content-Length and Transfer-Encoding cannot be
+    written.
+
+    #### Plugins
+    #{plugins()}
+    This list is the same on every installation.
+
+    #### Host Pattern
+    Use regex format starting with ^: "^.*example\\.com.*$"
+    Or simple glob: "*example.com*"
+
+    #### Conditions (array of objects)
+    #{match_conditions()}
+    - request body: {"type": "request_body", "operator": "contains", "value": "needle"}
+      (operators equals, contains, regex)
+    - request body JSON: {"type": "request_body_json", "json_path": "$.kind",
+      "expected_value": "order"} (omit expected_value to test that the path exists)
+    - request body XML: {"type": "request_body_xml", "xpath": "//kind",
+      "expected_value": "order"}
+
+    Any other operator is read as equals. Add "negate": true to a condition
+    to require that it does NOT hold. Body conditions serve the pipeline
+    match only, never a branch or a catch. They hold only while the tenant
+    has body_matching_enabled on, and then cost something: the proxy reads
+    the request body, up to body_match_max_bytes, before applying
+    pipelines, for the requests the pipeline's other conditions match, and
+    holds them until the client has sent all of it. A pipeline with body
+    conditions only is refused unless its host pattern names one host.
+
+    #### Rewrites (a rewrite step's "rewrites")
+    - Add headers: {"type": "headers", "add": {"X-New": "value", "X-Other": "val2"}}
+    - Remove headers: {"type": "headers", "remove": ["X-Old", "X-Remove"]}
+    - Add query params: {"type": "query", "add": {"key": "value"}}
+    - Rewrite path: {"type": "path", "action": "rewrite", "value": "/new/path"}
+    - Path prefix: {"type": "path", "action": "prefix", "value": "/api/v2"}
+    - Rewrite host: {"type": "rewrite_host", "target_host": "new.example.com:8080"}
+
+    #### Body actions (a transform step's "actions", either section)
+      {"action": "replace" | "append" | "prepend", "value": "text"}
+      {"action": "regex_replace", "pattern": "a+", "replacement": "b"}
+      {"action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
+      (value is JSON; text that is not JSON is set as a string)
+      {"action": "json_remove", "field": "user.password"}
+      {"action": "json_merge", "value": "{\\"debug\\": true}"}
+      field is a dot path of object keys; a number addresses an array element.
+
+    Body transformations (transform and script steps) apply only while the
+    tenant has body_transformations_enabled on, and then cost something:
+    the request or response is held in memory, up to
+    body_inspect_max_bytes, decoded, rewritten, re-compressed with its own
+    coding and sent with a new Content-Length. A body over that cap, a
+    coding the proxy cannot decode, a 206, a HEAD/204/304 or
+    text/event-stream response, or a request without a body is forwarded
+    untouched. Tests and the recording see the body as the client or
+    upstream sent it.
+    """
+  end
+
+  defp ops(values, separator \\ "|"), do: Enum.join(values, separator)
+
+  defp error_types do
+    Enum.map_join(Error.types(), "; ", fn %{type: type, description: description} ->
+      "#{type} (#{String.trim_trailing(description, ".")})"
+    end)
+  end
+
+  defp plugins, do: Enum.map_join(Plugins.shipped(), "\n", &plugin/1)
+
+  defp plugin(plugin) do
+    meta = plugin.__plugin__()
+    sections = Enum.map_join(plugin.sections(), ", ", &Map.fetch!(@section_labels, &1))
+    stop = if Catalogue.stoppable?(plugin), do: " A timeout stops it.", else: ""
+    gate = if meta.feature, do: " Licence-gated (#{meta.feature}).", else: ""
+
+    keys =
+      plugin
+      |> Catalogue.settings_fields(meta)
+      |> Enum.map_join(", ", fn field ->
+        if field.required, do: "#{field.key} (required)", else: field.key
+      end)
+
+    keys = if keys == "", do: "none", else: keys
+    notes = @plugin_notes |> Map.get(meta.id, "") |> indent()
+
+    "- #{meta.id}: #{meta.description} Sections: #{sections}.#{stop}#{gate}\n" <>
+      "  settings keys: #{keys}\n" <> notes
+  end
+
+  defp indent(""), do: ""
+
+  defp indent(text) do
+    text
+    |> String.trim_trailing()
+    |> String.split("\n")
+    |> Enum.map_join("\n", &("  " <> &1))
+    |> Kernel.<>("\n")
+  end
+
+  defp match_conditions do
+    vocabulary = Matcher.match_vocabulary()
+
+    Enum.map_join(SectionsCheck.match_types() -- ["header"], "\n", fn type ->
+      %{operators: operators, keys: keys} = Map.fetch!(vocabulary, type)
+      keys = Enum.map_join(keys, "; ", fn {key, text} -> "#{key}: #{text}" end)
+      "- #{type}: operators #{ops(operators, ", ")}; #{keys}"
+    end) <> "\n  (\"header\" is the same as \"headers\")"
+  end
+end
