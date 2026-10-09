@@ -466,8 +466,7 @@ defmodule ReactiveProxy.Plugins.Request do
   # text around the templates is sent as written.
   defp resolve_path(path, view) do
     parts =
-      ~r/\$\{[^}]*\}/
-      |> Regex.split(path, include_captures: true)
+      Regex.split(~r/\$\{[^}]*\}/, path, include_captures: true)
       |> Enum.map(fn
         "${" <> _ = template -> {:value, Template.resolve(template, view)}
         text -> {:text, text}
