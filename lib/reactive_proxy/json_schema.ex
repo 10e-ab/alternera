@@ -5,9 +5,9 @@ defmodule ReactiveProxy.JsonSchema do
 
   `check/1` refuses a schema `JsonXema` cannot build, with its reason.
   `validate/2` checks a decoded JSON value against a schema, compiling it
-  once per distinct schema (`:persistent_term`, keyed by the schema's
-  hash: a schema is written when a pipeline version first runs it, then
-  only read). A `$schema` naming 2019-09 or 2020-12, which `JsonXema` does
+  once per distinct schema (in the `:pipelines_cache` ETS table, keyed by
+  a SHA-256 of the schema and checked against it, at most 512 entries).
+  A `$schema` naming 2019-09 or 2020-12, which `JsonXema` does
   not read, is dropped first, as the test assertions do.
 
   The errors name where in the value a constraint failed and what the
@@ -40,18 +40,44 @@ defmodule ReactiveProxy.JsonSchema do
     end
   end
 
+  # Compiled schemas live in the `:pipelines_cache` ETS table, as
+  # `RegexCache`'s regexes do. The key is a SHA-256 of the schema, and the
+  # schema is stored with its build and compared on every hit, so two
+  # schemas never share a build. At most `@max_cached` entries are kept:
+  # past that they are all dropped and rebuilt as they are used, since a
+  # tenant writes the schemas.
+  @table :pipelines_cache
+  @max_cached 512
+
   defp compiled(schema) do
-    key = {__MODULE__, :erlang.phash2(schema)}
+    key = {:json_schema, :crypto.hash(:sha256, :erlang.term_to_binary(schema, [:deterministic]))}
 
-    case :persistent_term.get(key, nil) do
-      nil ->
-        built = build(schema)
-        :persistent_term.put(key, built)
-        built
-
-      built ->
-        built
+    case lookup(key) do
+      {:ok, ^schema, built} -> built
+      _miss -> schema |> build() |> remember(key, schema)
     end
+  end
+
+  defp lookup(key) do
+    case :ets.lookup(@table, key) do
+      [{^key, schema, built}] -> {:ok, schema, built}
+      [] -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  defp remember(built, key, schema) do
+    if :ets.update_counter(@table, :json_schema_count, 1, {:json_schema_count, 0}) > @max_cached do
+      :ets.match_delete(@table, {{:json_schema, :_}, :_, :_})
+      :ets.insert(@table, {:json_schema_count, 1})
+    end
+
+    :ets.insert(@table, {key, schema, built})
+    built
+  rescue
+    # No table (a test without the application's cache): built, not kept.
+    ArgumentError -> built
   end
 
   defp build(schema), do: schema |> clean() |> JsonXema.new()
