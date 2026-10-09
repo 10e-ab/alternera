@@ -223,4 +223,20 @@ defmodule ReactiveProxy.HostPattern.ParseTest do
     assert {:ok, {:pattern, _, nil}} = HostPattern.parse("^" <> String.duplicate("a", 500) <> "$")
     assert {:error, :syntax} = HostPattern.parse("^" <> String.duplicate("a", 520) <> "$")
   end
+
+  describe "a glob-shaped regex written back by to_string/1" do
+    # `^.*\\.ms\\.com$` is the source a glob compiles to, so to_string/1
+    # writes it back as glob text, and `*.ms.com` parses as a suffix. The two
+    # take different paths through the matcher; they must still agree.
+    test "matches every host the original regex matches, and no other" do
+      {:ok, regex} = HostPattern.parse("^.*\\.ms\\.com$")
+      written = HostPattern.to_string(regex)
+      {:ok, reparsed} = HostPattern.parse(written)
+
+      for host <- ~w(a.ms.com a.b.ms.com API.MS.COM ms.com forms.com ms.com.evil.org) do
+        assert HostPattern.match?(reparsed, host, nil) == HostPattern.match?(regex, host, nil),
+               "#{written} and the regex disagree on #{host}"
+      end
+    end
+  end
 end
