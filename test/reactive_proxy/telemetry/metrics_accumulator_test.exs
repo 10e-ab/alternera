@@ -134,7 +134,9 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
                system: %{db_traffic_queue: queue_samples}
              } = PerformanceMetrics.get_metrics()
 
-      assert length(queue_samples) == 50
+      # At least this test's 50: the query event is global, and a query
+      # another process ran meanwhile (a recorder flush) adds its sample.
+      assert length(queue_samples) >= 50
     end
 
     # A window is read many times a minute (every read, every 5 s pool tick),
