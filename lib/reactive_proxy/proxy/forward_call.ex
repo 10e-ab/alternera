@@ -83,6 +83,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # its failure report to arrive.
   @handler_exit_grace_ms 1_000
 
+  # The least it is given, even when the call's deadline has passed.
+  @handler_min_grace_ms 100
+
   @doc "The request header that carries a call's depth."
   @spec depth_header() :: String.t()
   def depth_header, do: @depth_header
@@ -329,21 +332,19 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # bytes it wrote are the proxy's own answer for a client. It reports
   # before it answers, so once it has exited the report is in the mailbox.
   defp finish(result, handler, monitor, ref, {exchange_id, method}, deadline) do
+    # Even past the deadline the handler gets a moment, so a failure report
+    # it is about to send still arrives.
+    wait = min(max(remaining(deadline), @handler_min_grace_ms), @handler_exit_grace_ms)
+
     exited? =
       receive do
         {:DOWN, ^monitor, :process, ^handler, _reason} -> true
       after
-        min(remaining(deadline), @handler_exit_grace_ms) -> false
+        wait -> false
       end
 
     unless exited? do
-      # The response is read; a handler still running may be mid-recording,
-      # and killing it can leave the call's exchange row incomplete.
-      Logger.warning(
-        "[ForwardCall] the call's handler had not exited #{@handler_exit_grace_ms} ms " <>
-          "after the response; killed (exchange #{exchange_id})"
-      )
-
+      log_handler_kill(result, wait, exchange_id)
       Process.demonitor(monitor, [:flush])
       Process.exit(handler, :kill)
     end
@@ -362,6 +363,23 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       {nil, {:read, bytes}} -> parse_response(bytes, exchange_id, method)
       {nil, error} -> error
     end
+  end
+
+  # With the response read, the handler should have closed: still running,
+  # it may be mid-recording, and killing it can leave the call's exchange
+  # row incomplete. After a timeout or a failed read it is expected to be
+  # still waiting on its upstream.
+  defp log_handler_kill({:read, _bytes}, wait, exchange_id) do
+    Logger.warning(
+      "[ForwardCall] the call's handler had not exited #{wait} ms after the response; " <>
+        "killed (exchange #{exchange_id})"
+    )
+  end
+
+  defp log_handler_kill(_result, _wait, exchange_id) do
+    Logger.debug(
+      "[ForwardCall] stopped the handler of a call that did not complete (exchange #{exchange_id})"
+    )
   end
 
   defp flush_reports(ref) do

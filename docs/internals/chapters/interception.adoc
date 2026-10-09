@@ -998,7 +998,9 @@ connection:
   pipeline that failed closed (`forward_pipeline_failed`, in
   `pipeline_answer_after_steps/3` and `answer_response/7`). The bytes the
   handler writes then are the proxy's answer for a client;
-  `ForwardCall` waits up to 1,000 ms for the handler to exit, takes the
+  `ForwardCall` waits for the handler to exit (the call's time left,
+  at least 100 ms and at most 1,000 ms; a handler still running then is
+  killed, with a warning when a response had been read), takes the
   report and returns `{:error, type, message}`. Without one, the
   response read to the close is the result, whatever its status.
 * `retry_permitted?/2` answers false: the step's retry policy wraps the
