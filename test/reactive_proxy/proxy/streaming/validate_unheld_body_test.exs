@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
   the answer replaces the upstream's response. Both doors: the HTTP/1.1
   forwarder and the HTTP/2 holder codec.
   """
+  # async: false — the forwarder reads tenant settings from the global cache
+  # and the recorder needs the shared sandbox (`checkout_proxy_repos!/0`).
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient, only: [connect: 2, send_request: 4, read_response: 2]
