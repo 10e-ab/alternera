@@ -55,7 +55,11 @@ defmodule ReactiveProxy.Plugins.RequestTest do
   setup do
     previous = Application.get_env(:reactive_proxy, :forward_call)
     Application.put_env(:reactive_proxy, :forward_call, StubCall)
-    {:ok, _} = Agent.start_link(fn -> [] end, name: StubCall)
+    # Supervised, so the next test's start finds the name free.
+    start_supervised!(%{
+      id: StubCall,
+      start: {Agent, :start_link, [fn -> [] end, [name: StubCall]]}
+    })
 
     on_exit(fn ->
       if previous,
