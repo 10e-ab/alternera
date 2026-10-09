@@ -25,12 +25,12 @@ defmodule ReactiveProxy.HostPattern do
       is not a suffix (it is a glob, below).
     * `{:pattern, regex, port}` — a regular expression when the text starts
       with `^` (at most 512 bytes, compiled case-insensitively, not
-      downcased, so `\\D` keeps its meaning), or a glob for any other `*`: escaped, `*` becomes `.*`,
-      anchored and case-insensitive, as `Pipelines.Matcher` compiled it.
-      Every label of a glob must still be a valid label with its `*`s read
-      as letters, `**` is refused, and a glob holds at most four `*`.
-      Both compile through `RegexCache`
-      and match under its ReDoS limit.
+      downcased, so `\\D` keeps its meaning), or a glob for any other `*`:
+      escaped, `*` becomes `.*`, anchored and case-insensitive, as
+      `Pipelines.Matcher` compiled it. Every label of a glob must still be a
+      valid label with its `*`s read as letters, `**` is refused, and a glob
+      holds at most four `*`. Both compile through `RegexCache` and match
+      under its ReDoS limit.
 
   `"*:8443"` (any host, one port) is the pattern tier with `^.*$`, since
   `:any` carries no port.
