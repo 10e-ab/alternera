@@ -146,6 +146,7 @@ defmodule ReactiveProxy.Plugins.Request do
          [_, scheme, authority, rest] <-
            Regex.run(~r{\A(https?)://([^/?#]+)(.*)\z}s, url) || :not_http,
          false <- String.contains?(authority, "${"),
+         false <- String.contains?(authority, "@") && :userinfo,
          {:ok, %URI{host: host}} when is_binary(host) and host != "" <-
            URI.new("#{scheme}://#{authority}/") do
       {:ok, "#{scheme}://#{authority}", if(rest == "", do: "/", else: rest)}
@@ -158,6 +159,10 @@ defmodule ReactiveProxy.Plugins.Request do
 
       true ->
         {:error, "the url's scheme, host and port are fixed: only the path and query take ${…}"}
+
+      :userinfo ->
+        {:error,
+         "the url carries user:password@: a forward-side pipeline adds the service's credentials"}
 
       _ ->
         {:error, "url must be an http:// or https:// URL with a host"}

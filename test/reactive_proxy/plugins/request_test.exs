@@ -127,6 +127,9 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert {:error, ["Request: url must be an http:// or https:// URL" <> _]} =
                Request.init(settings(%{"url" => "ftp://h/x"}))
 
+      assert {:error, ["Request: the url carries user:password@" <> _]} =
+               Request.init(settings(%{"url" => "https://u:p@api.example.com/x"}))
+
       assert Request.origin("http://h:8080/a?b=${var.c}") == "http://h:8080"
       assert Request.origin("http://h${var.p}/a") == nil
     end

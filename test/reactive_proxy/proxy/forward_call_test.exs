@@ -381,6 +381,22 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     refute_received {:upstream_request, _}
   end
 
+  test "a fragment is never sent; userinfo and a name that is not a token are refused", ctx do
+    assert {{:ok, %{status: 200}}, _} =
+             via_call(ctx, "/", %{url: "http://127.0.0.1:#{ctx.upstream.port}/frag#secret"})
+
+    assert next_upstream_request() =~ "get /frag http/1.1"
+
+    assert {{:error, "invalid_request", _}, _} =
+             via_call(ctx, "/", %{url: "http://user:pass@127.0.0.1:#{ctx.upstream.port}/x"})
+
+    for name <- ["X-A: b", "X A", ""] do
+      assert {{:error, "invalid_request", _}, _} = via_call(ctx, "/x", %{headers: [{name, "v"}]})
+    end
+
+    refute_received {:upstream_request, _}
+  end
+
   test "a call at the depth cap fails depth_exceeded before it is sent", ctx do
     max = Pipelines.Runner.max_call_depth()
     assert {{:error, "depth_exceeded", _}, _} = via_call(ctx, "/deep", %{depth: max})

@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1PoolForwarder}
+  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
 
   @typedoc "One call, as the Request step builds it."
   @type call :: %{
@@ -131,11 +131,18 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     end
   end
 
+  # A fragment is never sent (RFC 9110 §7.1), so it is dropped. Userinfo
+  # is refused: a call carries no credentials of its own (the forward-side
+  # pipelines add them), and they would be recorded with the URL.
   defp parse_url(url) do
     case URI.new(url) do
+      {:ok, %URI{userinfo: userinfo}} when is_binary(userinfo) ->
+        Logger.warning("[ForwardCall] refused a URL with userinfo")
+        {:error, "invalid_request", "the URL carries user:password@; a call holds no credentials"}
+
       {:ok, %URI{scheme: scheme, host: host} = uri}
       when scheme in ["http", "https"] and is_binary(host) and host != "" ->
-        {:ok, uri}
+        {:ok, %URI{uri | fragment: nil}}
 
       _ ->
         {:error, "connection", "not an http or https URL: #{url}"}
@@ -157,14 +164,22 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # it may carry what a client sent. A CR, LF or NUL in it would end the
   # field line and start another the call never meant to send (a second
   # depth header among them), so the call is refused, not cleaned.
+  # A name must be a token too (RFC 9110 §5.1): a `:` or a space in it
+  # would split the field differently at the door.
   defp check_headers(headers) do
-    case Enum.find(headers, fn {name, value} -> unsafe?(name) or unsafe?(value) end) do
+    case Enum.find(headers, fn {name, value} ->
+           not H1Grammar.token?(name) or unsafe?(value)
+         end) do
       nil ->
         :ok
 
       {name, _value} ->
-        Logger.warning("[ForwardCall] refused header #{inspect(name)}: CR, LF or NUL in it")
-        {:error, "invalid_request", "the header #{name} holds a line break or NUL"}
+        Logger.warning(
+          "[ForwardCall] refused header #{inspect(name)}: not a token, or a value with CR, LF or NUL"
+        )
+
+        {:error, "invalid_request",
+         "the header #{inspect(name)} is not a field name, or holds a line break or NUL"}
     end
   end
 
