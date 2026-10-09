@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
   per test.
   """
 
+  # async: false — compiles, stores and activates mock and spy modules in the shared
+  # TestsRuntime process and reads the node-wide :test_no_match_cache.
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers
