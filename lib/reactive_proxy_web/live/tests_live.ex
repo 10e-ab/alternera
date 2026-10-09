@@ -2786,6 +2786,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           "type" => to_string(test.type),
           "enabled" => test.enabled,
           "priority" => test.priority,
+          "host_pattern" => test.host_pattern,
           "conditions" => test.conditions || %{},
           "assertions" => test.assertions || %{},
           "status_code" => test.status_code,

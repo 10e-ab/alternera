@@ -12,23 +12,48 @@ defmodule ReactiveProxy.Testing.HostNoMatchCacheInvalidationTest do
   activated module until an unrelated Test CRUD write happened to flush the
   tenant's cache. Activation and the compiled-matching toggle now invalidate it
   directly.
+
+  The cache is written only for a tenant whose enabled tests have a
+  pattern-tier host (`TestMatcher`'s moduledoc), so these tests give the
+  tenant one; a tenant with exact hosts only never writes a row.
   """
 
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Testing.{TestMatcher, TestsCompiler, TestsStorage}
+  alias ReactiveProxy.Testing.{Test, TestMatcher, TestsCompiler, TestsStorage}
 
   @host "cache-invalidation.example.com"
   @empty_host "no-tests-here.example.com"
 
-  setup do
+  setup context do
     tenant = create_tenant(%{name: "NoMatchCache #{System.unique_integer([:positive])}"})
 
     on_exit(fn -> TestMatcher.invalidate_host_no_match_cache(tenant.id) end)
 
+    unless context[:exact_only], do: pattern_tier_test!(tenant)
+
     {:ok, tenant: tenant}
+  end
+
+  # An enabled test whose host is a regex: what makes host misses worth
+  # caching. It matches none of the hosts below.
+  defp pattern_tier_test!(tenant) do
+    Test
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "pattern-tier host",
+        type: :mock,
+        status_code: 200,
+        host_pattern: "^never-\\d+\\.example\\.invalid$",
+        conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   # The matcher rebuilds the URL from these parts rather than reading a :url
@@ -130,6 +155,15 @@ defmodule ReactiveProxy.Testing.HostNoMatchCacheInvalidationTest do
 
     {:ok, _} = TestsStorage.set_compiled_enabled(tenant.id, false)
 
+    assert cached_entries(tenant.id) == []
+  end
+
+  @tag :exact_only
+  test "a compiled tenant with exact hosts only caches nothing", %{tenant: tenant} do
+    compile_and_activate!(tenant.id, [mock_for(@host)], 1)
+
+    assert {:error, _} = TestMatcher.find_matching_test(request(@empty_host, "/x"), tenant.id)
+    assert {:ok, _, _} = TestMatcher.find_matching_test(request(@host, "/x"), tenant.id)
     assert cached_entries(tenant.id) == []
   end
 end

@@ -23,12 +23,15 @@ ignored hosts, recorded hosts and large-payload domains gets its
 bare entry now matches only that host. Single names such as `localhost`
 are twinned too; IP addresses and entries with a port
 (`localhost:9999`, which never matched a request before) get none. The TLS skip list is imported as written.
+A test exported before tests had a [**Host**](tests.md#the-test-editor)
+carries no `host_pattern` and imports as any host; its host and URL
+conditions still apply as written.
 
 What travels:
 
 | Resource         | Included                                                                                              | Not included                                  |
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
-| Tests            | Id, name, type, description, priority, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies | Executions, staleness candidates, version history |
+| Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, continue flag, labels, conditions, steps (each step's plugin and settings) | Compiled versions, executions                 |
 | Tenant settings  | Every settings group: recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, connection quota, testing, reverse proxy | The tenant's name and disabled flag           |
 

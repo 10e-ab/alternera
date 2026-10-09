@@ -24,6 +24,12 @@ defmodule ReactiveProxy.Mcp.TestingTools do
   # from — so a coding added there is offered here without a second edit.
   @serve_time_codings Enum.join(Compression.serve_time_encodings(), ", ")
 
+  # The three shapes of a test's host_pattern (ReactiveProxy.HostPattern).
+  @host_pattern_shapes "an exact host (api.example.com), *.example.com for every host " <>
+                         "below example.com, or a pattern (a glob such as " <>
+                         "api-*.example.com, or a regular expression starting with ^), " <>
+                         "each optionally followed by :port"
+
   alias ReactiveProxy.Mcp.ErrorLog
 
   actions do
@@ -159,6 +165,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         default 100
       end
 
+      argument :host_pattern, :string do
+        description "The host the test answers for, checked before the conditions: " <>
+                      @host_pattern_shapes <> ". Omit for any host."
+      end
+
       argument :conditions, :map do
         description "Matching conditions (method, url patterns, headers, etc.)"
         default %{}
@@ -217,6 +228,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
             type: type_atom,
             enabled: input.arguments[:enabled],
             priority: input.arguments[:priority],
+            host_pattern: input.arguments[:host_pattern],
             conditions: input.arguments[:conditions],
             assertions: input.arguments[:assertions],
             status_code: input.arguments[:status_code],
@@ -280,6 +292,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
       argument :priority, :integer do
         description "Updated priority"
+      end
+
+      argument :host_pattern, :string do
+        description "Updated host the test answers for: " <>
+                      @host_pattern_shapes <> "; pass \"*\" for any host. Omit to keep it."
       end
 
       argument :conditions, :map do
@@ -1149,6 +1166,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       type: to_string(test.type),
       enabled: test.enabled,
       priority: test.priority,
+      host_pattern: test.host_pattern,
       conditions: test.conditions,
       assertions: test.assertions,
       status_code: test.status_code,

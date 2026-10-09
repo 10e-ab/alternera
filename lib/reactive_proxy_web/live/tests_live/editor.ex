@@ -21,6 +21,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
+  alias ReactiveProxyWeb.Components.ConditionEditor
+  alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
@@ -176,6 +178,37 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           Map.get(socket.assigns.test, :environment_id)
         )
     end
+  end
+
+  # One field of one condition, from any of the condition editor's inputs:
+  # the value is stored as typed, a header or query name fills the value
+  # from the linked exchange, a JSON path or XPath fills the expected value
+  # from its body, and the condition's match badge is recomputed.
+  defp put_condition_field(socket, key, field, value) do
+    test = socket.assigns.test
+    conditions = test.conditions || %{}
+    exchange_data = socket.assigns.exchange_data
+
+    updated_condition =
+      conditions
+      |> Map.get(key, %{})
+      |> Map.put(field, value)
+      |> auto_populate_field_value(field, value, exchange_data)
+
+    {updated_condition, validation_error} =
+      process_path_extraction(updated_condition, field, value, exchange_data)
+
+    updated_test = Map.put(test, :conditions, Map.put(conditions, key, updated_condition))
+
+    # Send the updated test to the parent immediately, and keep the working
+    # copy across parent-triggered update/2 calls.
+    send(self(), {:update_test_conditions, updated_test})
+
+    socket
+    |> assign(:local_test, updated_test)
+    |> assign(:test, updated_test)
+    |> update_condition_status(key, updated_condition, validation_error)
+    |> keep_typed_value_open(field == "value", "condition:#{key}")
   end
 
   # Helper functions for update_condition event handler
@@ -780,6 +813,90 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     )
   end
 
+  # Per condition key, the state of a header or query condition's value
+  # for `ConditionEditor.rows/1`; other types have no masked value.
+  defp condition_value_states(masking, conditions) when is_map(conditions) do
+    Map.new(conditions, fn {key, condition} ->
+      state =
+        if is_map(condition) and TestMasking.keyed_kind(Map.get(condition, "type")),
+          do: condition_state(masking, key, condition),
+          else: :plain
+
+      {key, state}
+    end)
+  end
+
+  defp condition_value_states(_masking, _conditions), do: %{}
+
+  # The names a header or query condition's name field suggests: the linked
+  # exchange's.
+  defp condition_name_suggestions(exchange_data) do
+    headers = Map.get(exchange_data, :request_header_names, [])
+
+    %{
+      "header" => headers,
+      "headers" => headers,
+      "query" => Map.get(exchange_data, :query_param_names, [])
+    }
+  end
+
+  defp condition_mismatch_actual(masking, key, condition, statuses) do
+    case Map.get(statuses, key) do
+      {:no_match, details} -> mismatch_actual(masking, key, condition, details)
+      _other -> nil
+    end
+  end
+
+  # Whether a condition matches the linked exchange, beside its type: a
+  # mismatch shows what the exchange has (`mismatch_actual/4`, masked as the
+  # viewer would see it). `true`/`false` are the status's legacy form.
+  attr :status, :any, required: true
+  attr :actual, :string, default: nil
+
+  defp condition_match_badge(assigns) do
+    ~H"""
+    <%= case @status do %>
+      <% match when match == true or (is_tuple(match) and elem(match, 0) == :match) -> %>
+        <span
+          class="inline-flex items-center text-green-600 dark:text-green-400"
+          title="Condition matches source request"
+        >
+          <.icon name="hero-check-circle" class="h-3.5 w-3.5" />
+        </span>
+      <% {:no_match, _details} -> %>
+        <div class="flex flex-col gap-1 min-w-0">
+          <span
+            class="inline-flex items-center gap-1 text-red-600 dark:text-red-300"
+            title={"Full value: #{@actual}"}
+          >
+            <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+            <span class="text-xs font-medium">Mismatch</span>
+          </span>
+          <div class="text-xs text-gray-600 dark:text-gray-300 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+            <span class="font-semibold">Linked exchange has:</span>
+            <span class="font-mono">
+              {String.slice(@actual, 0, 150)}{if String.length(@actual) > 150, do: "..."}
+            </span>
+          </div>
+        </div>
+      <% false -> %>
+        <span
+          class="inline-flex items-center text-red-600 dark:text-red-400"
+          title="Condition does not match source request"
+        >
+          <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
+        </span>
+      <% _ -> %>
+        <span
+          class="inline-flex items-center text-gray-600 dark:text-gray-300"
+          title="Evaluating..."
+        >
+          <.icon name="hero-question-mark-circle" class="h-3.5 w-3.5" />
+        </span>
+    <% end %>
+    """
+  end
+
   # What a mismatch says the linked exchange has. For a condition on a masked
   # header or param that is the recorded value, so it is the token unless
   # the viewer has the condition's own value revealed.
@@ -1372,6 +1489,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign(:local_test, nil)
     |> assign(:form_error, nil)
     |> assign(:condition_types, condition_types())
+    |> assign(:host_mode, nil)
+    |> assign(:host_pattern_draft, nil)
     |> assign(:add_request_assertion_select, "")
     |> assign_body_matching(assigns.tenant_id)
   end
@@ -1434,6 +1553,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> maybe_update_field(:response_content_encoding, test_params["response_content_encoding"])
       |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
       |> maybe_update_int_field(:priority, test_params["priority"])
+      |> maybe_update_field(:host_pattern, test_params["host_pattern"])
       |> maybe_update_bool_field(:enabled, test_params["enabled"])
 
     socket = assign(socket, :test, updated_test)
@@ -1865,23 +1985,30 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   def handle_event("add_condition", params, socket) do
     type = params["condition_type"] || ""
-    Logger.debug("[TestEditor.add_condition] Received params: #{inspect(params)}")
 
-    if type == "" do
-      {:noreply, socket}
-    else
-      test = socket.assigns.test
-      conditions = test.conditions || %{}
-      next_key = generate_next_condition_key(conditions)
-      defaults = build_condition_defaults(test, socket.assigns.exchange_data)
-      new_condition = build_condition_for_type(type, defaults, socket.assigns.exchange_data)
+    cond do
+      type == "" ->
+        {:noreply, socket}
 
-      updated_conditions = Map.put(conditions, next_key, new_condition)
-      Logger.info("[TestEditor] Updated conditions: #{inspect(updated_conditions)}")
+      not Enum.any?(condition_types(), &(elem(&1, 1) == type)) ->
+        Logger.warning("[TestEditor] refused a #{inspect(type)} condition: not offered")
+        {:noreply, socket}
 
-      updated_test = Map.put(test, :conditions, updated_conditions)
+      true ->
+        test = socket.assigns.test
+        conditions = test.conditions || %{}
+        next_key = generate_next_condition_key(conditions)
+        exchange_data = socket.assigns.exchange_data
+        defaults = build_condition_defaults(test, exchange_data)
 
-      {:noreply, assign(socket, :test, updated_test)}
+        new_condition =
+          type
+          |> ConditionEditor.default_condition("field")
+          |> prefill_condition(defaults, exchange_data)
+
+        updated_test = Map.put(test, :conditions, Map.put(conditions, next_key, new_condition))
+
+        {:noreply, assign(socket, :test, updated_test)}
     end
   end
 
@@ -2018,163 +2145,72 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("update_url_operator", params, socket) do
-    Logger.info("[TestEditor] update_url_operator params: #{inspect(params)}")
-
-    # Extract key from the _target field: ["condition-1-operator"] -> "1"
-    {key, value} =
-      case params["_target"] do
-        [target_name] ->
-          # Parse "condition-KEY-operator" to extract KEY
-          case Regex.run(~r/^condition-(.+)-operator$/, target_name) do
-            [_, key] -> {key, params[target_name]}
-            _ -> {nil, nil}
-          end
-
-        _ ->
-          {nil, nil}
-      end
-
-    Logger.info("[TestEditor] URL operator - key: #{inspect(key)}, value: #{inspect(value)}")
-
-    if key && value do
-      test = socket.assigns.test
-
-      Logger.info(
-        "[TestEditor] Test before update - ID: #{inspect(Map.get(test, :id))}, struct?: #{is_struct(test)}"
-      )
-
-      conditions = test.conditions || %{}
-
-      updated_condition =
-        conditions
-        |> Map.get(key, %{})
-        |> Map.put("operator", value)
-
-      updated_conditions = Map.put(conditions, key, updated_condition)
-      # Use struct update syntax to preserve all fields including :id
-      updated_test = %{test | conditions: updated_conditions}
-
-      Logger.info("[TestEditor] Test after update - ID: #{inspect(Map.get(updated_test, :id))}")
-      Logger.info("[TestEditor] Updated URL operator for condition #{key}: #{value}")
-
-      # Keep the working copy across parent-triggered update/2 calls
-      socket = assign(socket, :local_test, updated_test)
-
-      # Send the updated test to the parent immediately to prevent it from being overwritten
-      send(self(), {:update_test_conditions, updated_test})
-
-      {:noreply, assign(socket, :test, updated_test)}
+  # An operator select of `ConditionEditor`, named `operator_<key>`.
+  def handle_event("update_condition_operator", params, socket) do
+    with ["operator_" <> key = name] <- params["_target"],
+         value when is_binary(value) <- params[name] do
+      {:noreply, put_condition_field(socket, key, "operator", value)}
     else
-      Logger.warning("[TestEditor] update_url_operator called with incomplete params")
-      {:noreply, socket}
+      _ ->
+        Logger.warning(
+          "[TestEditor] update_condition_operator called with incomplete params: #{inspect(params)}"
+        )
+
+        {:noreply, socket}
     end
   end
 
   def handle_event("update_condition", params, socket) do
-    Logger.info("[TestEditor] update_condition params: #{inspect(params)}")
+    case extract_condition_params(params) do
+      {key, field, value} when is_binary(key) and is_binary(field) and not is_nil(value) ->
+        {:noreply, put_condition_field(socket, key, field, value)}
 
-    {key, field, value} = extract_condition_params(params)
+      _ ->
+        Logger.warning(
+          "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
+        )
 
-    Logger.info(
-      "[TestEditor] Extracted - key: #{inspect(key)}, field: #{inspect(field)}, value: #{inspect(value)}"
-    )
-
-    if key && field && value do
-      test = socket.assigns.test
-      conditions = test.conditions || %{}
-      exchange_data = socket.assigns.exchange_data
-
-      # Build the updated condition step by step
-      current_condition = Map.get(conditions, key, %{})
-      updated_condition = Map.put(current_condition, field, value)
-
-      # Auto-populate from exchange data and process path extractions
-      updated_condition =
-        auto_populate_field_value(updated_condition, field, value, exchange_data)
-
-      {updated_condition, validation_error} =
-        process_path_extraction(updated_condition, field, value, exchange_data)
-
-      # Update the test with new conditions
-      updated_conditions = Map.put(conditions, key, updated_condition)
-      updated_test = Map.put(test, :conditions, updated_conditions)
-
-      Logger.info("[TestEditor] Updated condition: #{inspect(updated_condition)}")
-
-      # Keep the working copy across parent-triggered update/2 calls
-      socket = assign(socket, :local_test, updated_test)
-
-      # Send the updated test to the parent immediately
-      send(self(), {:update_test_conditions, updated_test})
-
-      {:noreply,
-       socket
-       |> assign(:test, updated_test)
-       |> update_condition_status(key, updated_condition, validation_error)
-       |> keep_typed_value_open(field == "value", "condition:#{key}")}
-    else
-      Logger.warning(
-        "[TestEditor] update_condition called with incomplete params: #{inspect(params)}"
-      )
-
-      {:noreply, socket}
+        {:noreply, socket}
     end
   end
 
-  def handle_event("update_condition_field_name", params, socket) do
-    # Extract field name from the input value
-    key = params["key"]
-    field_name = params["value"]
+  # The host field's "Any host" / "Specific hosts" choice
+  # (`Components.HostPatternField`). "Any host" saves as nil; what was typed
+  # is kept so "Specific hosts" can put it back.
+  def handle_event("set_host_mode", %{"mode" => "any"}, socket) do
+    test = socket.assigns.test
+    current = Map.get(test, :host_pattern)
 
-    if key && field_name do
-      test = socket.assigns.test
-      conditions = test.conditions || %{}
-      condition = Map.get(conditions, key, %{})
-      condition_type = Map.get(condition, "type")
+    draft =
+      if blank_host?(current) or HostPatternField.any_host_pattern?(current),
+        do: socket.assigns[:host_pattern_draft],
+        else: current
 
-      # Update the field name
-      updated_condition = Map.put(condition, "field", field_name)
+    {:noreply,
+     socket
+     |> assign(:test, Map.put(test, :host_pattern, nil))
+     |> assign(:host_mode, :any)
+     |> assign(:host_pattern_draft, draft)}
+  end
 
-      # Auto-populate value from exchange data
-      exchange_data = socket.assigns.exchange_data
+  def handle_event("set_host_mode", %{"mode" => "pattern"}, socket) do
+    test = socket.assigns.test
+    current = Map.get(test, :host_pattern)
 
-      auto_value =
-        case condition_type do
-          "header" ->
-            # Look up request header (case-insensitive)
-            Enum.find_value(Map.get(exchange_data, :request_headers, %{}), "", fn {k, v} ->
-              if String.downcase(k) == String.downcase(field_name), do: v
-            end)
+    value =
+      if blank_host?(current) or HostPatternField.any_host_pattern?(current),
+        do: socket.assigns[:host_pattern_draft],
+        else: current
 
-          "query" ->
-            # Look up query parameter (case-sensitive)
-            Map.get(Map.get(exchange_data, :query_params, %{}), field_name, "")
+    {:noreply,
+     socket
+     |> assign(:test, Map.put(test, :host_pattern, value))
+     |> assign(:host_mode, :pattern)}
+  end
 
-          _ ->
-            nil
-        end
-
-      auto_value = populated(auto_value)
-
-      updated_condition =
-        if auto_value && auto_value != "" do
-          Map.put(updated_condition, "value", auto_value)
-        else
-          updated_condition
-        end
-
-      updated_conditions = Map.put(conditions, key, updated_condition)
-      updated_test = Map.put(test, :conditions, updated_conditions)
-
-      Logger.debug(
-        "[TestEditor] Auto-populated condition value for #{condition_type}: #{inspect(auto_value)}"
-      )
-
-      {:noreply, assign(socket, :test, updated_test)}
-    else
-      {:noreply, socket}
-    end
+  def handle_event("set_host_mode", params, socket) do
+    Logger.warning("[TestEditor] set_host_mode called with unknown params: #{inspect(params)}")
+    {:noreply, socket}
   end
 
   def handle_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
@@ -3328,17 +3364,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     max_num =
       conditions
       |> Map.keys()
-      |> Enum.map(&parse_condition_key_number/1)
+      |> Enum.map(&ConditionEditor.key_number/1)
       |> Enum.max(fn -> -1 end)
 
     next_num = max_num + 1
     if next_num == 0, do: "0", else: "item_#{next_num}"
   end
-
-  defp parse_condition_key_number("0"), do: 0
-  defp parse_condition_key_number("item_" <> num), do: String.to_integer(num)
-  defp parse_condition_key_number(num) when is_binary(num), do: String.to_integer(num)
-  defp parse_condition_key_number(_), do: 0
 
   defp build_condition_defaults(test, exchange_data) do
     host = get_host_from_test(test)
@@ -3358,62 +3389,36 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     }
   end
 
-  defp build_condition_for_type("url", defaults, _),
-    do: %{"type" => "url", "operator" => "equals_without_query", "pattern" => defaults.url}
+  # A new condition's values from the test and its linked exchange, on top
+  # of the shape `ConditionEditor.default_condition/2` gives it.
+  defp prefill_condition(%{"type" => "url"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "pattern", defaults.url)
 
-  defp build_condition_for_type("host", defaults, _),
-    do: %{"type" => "host", "operator" => "matches", "pattern" => defaults.host}
+  defp prefill_condition(%{"type" => "path"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "pattern", defaults.path)
 
-  defp build_condition_for_type("path", defaults, _),
-    do: %{"type" => "path", "operator" => "matches", "pattern" => defaults.path}
+  defp prefill_condition(%{"type" => "method"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "value", defaults.method)
 
-  defp build_condition_for_type("method", defaults, _),
-    do: %{"type" => "method", "value" => defaults.method}
+  defp prefill_condition(%{"type" => "protocol"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "value", defaults.protocol)
 
-  defp build_condition_for_type("protocol", defaults, _),
-    do: %{"type" => "protocol", "value" => defaults.protocol}
+  defp prefill_condition(%{"type" => "port"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "value", defaults.port)
 
-  defp build_condition_for_type("header", _, _),
-    do: %{"type" => "header", "field" => "", "operator" => "equals", "value" => ""}
+  defp prefill_condition(%{"type" => "client_ip"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "pattern", defaults.client_ip)
 
-  defp build_condition_for_type("query", _, _),
-    do: %{"type" => "query", "field" => "", "operator" => "equals", "value" => ""}
+  defp prefill_condition(%{"type" => "proxy_user"} = condition, defaults, _exchange_data),
+    do: Map.put(condition, "value", defaults.proxy_user_id)
 
-  defp build_condition_for_type("port", defaults, _),
-    do: %{"type" => "port", "operator" => "equals", "value" => defaults.port}
+  defp prefill_condition(%{"type" => "request_body_json"} = condition, _defaults, exchange_data),
+    do: condition |> Map.put("json_path", "$") |> auto_populate_json_condition(exchange_data)
 
-  defp build_condition_for_type("client_ip", defaults, _),
-    do: %{"type" => "client_ip", "operator" => "equals", "pattern" => defaults.client_ip}
+  defp prefill_condition(%{"type" => "request_body_xml"} = condition, _defaults, exchange_data),
+    do: condition |> Map.put("xpath", "/*") |> auto_populate_xml_condition(exchange_data)
 
-  defp build_condition_for_type("proxy_user", defaults, _),
-    do: %{"type" => "proxy_user", "value" => defaults.proxy_user_id}
-
-  defp build_condition_for_type("request_body", _, _),
-    do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
-
-  defp build_condition_for_type("request_body_json", _, exchange_data) do
-    base = %{
-      "type" => "request_body_json",
-      "operator" => "json_path",
-      "json_path" => "$",
-      "expected_value" => ""
-    }
-
-    auto_populate_json_condition(base, exchange_data)
-  end
-
-  defp build_condition_for_type("request_body_xml", _, exchange_data) do
-    base = %{
-      "type" => "request_body_xml",
-      "operator" => "xpath",
-      "xpath" => "/*",
-      "expected_value" => ""
-    }
-
-    auto_populate_xml_condition(base, exchange_data)
-  end
-
-  defp build_condition_for_type(type, _, _), do: %{"type" => type}
+  defp prefill_condition(condition, _defaults, _exchange_data), do: condition
 
   defp auto_populate_json_condition(base, exchange_data) do
     request_body = Map.get(exchange_data, :request_body, "")
@@ -3769,6 +3774,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "user_agent",
       "created_from_request_id",
       "labels",
+      # The host field; nil is any host.
+      "host_pattern",
       # Probe-only fields. The editor renders an input for each of these, and
       # the allow-list named none of them — so the operator's target, method
       # and timeout were dropped on every save. On a NEW probe that is fatal
@@ -4317,37 +4324,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     body_count + header_count + status_count
   end
 
-  # The vocabulary of condition types, and the one place a type is turned into
-  # words. It used to live in four: here, the <option> list, the inline `case`
-  # in the condition label, and the aria-labels — which had already drifted
-  # ("HTTP Method" here against "Method" in both templates) and announced the
-  # raw slug ("request_body_json") next to a visible "Request Body JSON".
-  defp condition_types do
-    [
-      {"URL Pattern", "url"},
-      {"Host Pattern", "host"},
-      {"Path Pattern", "path"},
-      {"Method", "method"},
-      {"Protocol", "protocol"},
-      {"Header", "header"},
-      {"Query Parameter", "query"},
-      {"Port", "port"},
-      {"Client IP", "client_ip"},
-      {"Proxy User", "proxy_user"},
-      {"Request Body", "request_body"},
-      {"Request Body JSON", "request_body_json"},
-      {"Request Body XML", "request_body_xml"}
-    ]
-  end
-
-  # The label in the "Add condition..." picker: the three body types say what
-  # choosing them costs before they are chosen. The condition rows and the
-  # aria-labels keep the plain label.
-  defp condition_picker_label(label, type) do
-    if type in ConditionEvaluator.body_condition_types(),
-      do: label <> " (holds the body in memory)",
-      else: label
-  end
+  # The types the "Add condition..." picker offers: `ConditionEditor`'s,
+  # with headers stored as "header", the spelling `TestMasking` reads.
+  defp condition_types, do: ConditionEditor.match_types(header_type: "header")
 
   # What the match conditions say about the request body: `:none` without an
   # enabled body condition, `:body_only` when the enabled conditions are all
@@ -4442,12 +4421,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
     </div>
     """
-  end
-
-  defp condition_type_label(type) do
-    Enum.find_value(condition_types(), to_string(type || "Condition"), fn {label, value} ->
-      value == type && label
-    end)
   end
 
   # Removed unused function map_to_list/1
@@ -4556,9 +4529,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # key is left missing and defaulted only for a brand-new test.
     |> update_present("status_code", &to_integer(&1, 200))
     |> update_present("response_delay_ms", &to_integer(&1, 0))
+    |> update_present("host_pattern", &blank_to_nil/1)
     |> normalize_content_encoding()
     |> decode_json_fields()
   end
+
+  defp blank_to_nil(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: String.trim(value))
+
+  defp blank_to_nil(value), do: value
+
+  defp blank_host?(value), do: is_nil(value) or String.trim(to_string(value)) == ""
 
   defp update_present(params, key, fun) do
     if Map.has_key?(params, key), do: Map.update!(params, key, fun), else: params
@@ -5538,30 +5519,58 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   @doc """
-  Renders the priority and method fields section - not shown for probe tests.
+  Renders the priority field and the host field
+  (`Components.HostPatternField`) - not shown for probe tests. "Any host"
+  posts an empty `test[host_pattern]`, which saves as nil.
   """
   attr :test, :map, required: true
+  attr :host_mode, :atom, default: nil, doc: "`:any` or `:pattern` once chosen, else nil"
+  attr :myself, :any, required: true
 
   def priority_method_section(assigns) do
+    value = Map.get(assigns.test, :host_pattern)
+
+    any_host =
+      case assigns.host_mode do
+        :any -> true
+        :pattern -> false
+        nil -> blank_host?(value) or HostPatternField.any_host_pattern?(value)
+      end
+
+    assigns = assign(assigns, host_value: value, any_host: any_host)
+
     ~H"""
-    <div :if={to_string(Map.get(@test, :type)) != "probe"}>
-      <label
-        for="test_priority"
-        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-      >
-        Priority
-      </label>
-      <input
-        type="number"
-        id="test_priority"
-        name="test[priority]"
-        value={Map.get(@test, :priority, 100)}
-        min="1"
-        max="1000"
-        required
-        class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-        placeholder="100"
+    <div :if={to_string(Map.get(@test, :type)) != "probe"} class="space-y-4">
+      <HostPatternField.field
+        id_prefix="test-host"
+        input_id="test_host_pattern"
+        name="test[host_pattern]"
+        value={@host_value}
+        any_host={@any_host}
+        any_value=""
+        target={@myself}
+        group_label="Hosts this test matches"
+        any_note="Checked on every request to this tenant: the conditions are evaluated for every request."
       />
+      <div>
+        <label
+          for="test_priority"
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+        >
+          Priority
+        </label>
+        <input
+          type="number"
+          id="test_priority"
+          name="test[priority]"
+          value={Map.get(@test, :priority, 100)}
+          min="1"
+          max="1000"
+          required
+          class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          placeholder="100"
+        />
+      </div>
     </div>
     """
   end

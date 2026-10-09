@@ -2326,25 +2326,29 @@ A generated test module is named per tenant, type and version:
 `ReactiveProxy.CompiledMocks.Tenant<id>_v<n>`, the tenant id with its
 dashes removed, or `CompiledSpies` for spies. It exports `match_mock/8`
 (`match_spy/8` for spies), `tests_metadata/0`, `test_type/0`,
-`runtime_toggling?/0` and `has_tests_for_host?/1`. The last answers `true`
-for every host as soon as one test is not pinned to an exact host; it is
-what separates "this host has no tests", which is safe to cache, from a
-request that merely did not match. `execute_match/3` folds the two
-modules' answers into one, and only that one reaches `TestMatcher`, which
-caches a `:no_host_tests` answer in `:test_no_match_cache`, keyed by
-tenant, host and the request's mock version override, and answers later
-requests for that host "no match" without asking either module. The fold
-therefore answers `:no_host_tests` only when both modules do. A
-`:no_match` from either side means that side has tests for the host, so
-it outranks the other side's `:no_host_tests`: passing the spy module's
-`:no_host_tests` on after a mock `:no_match` would cache a host whose
-mocks only missed this one request, and they would stop matching until a
-test write invalidated the tenant. A side that falls back, or has no
-active module, makes the fold fall back to the interpreted scan, which
-evaluates mocks and spies together and makes its own caching decision,
-unless the other side matched outright. A matching mock module is served
-as described above. A matching spy module, with the mock side falling
-back, is ranked against the interpreted scan over the enabled mocks alone,
+`runtime_toggling?/0` and `has_tests_for_host?/1`. The last files each test
+by the tier of its `host_pattern`, or, for a test without one, of the host
+its conditions pin it to (`TestHost.index_pattern/1`, below) or the exact
+host its head bakes: an exact host is a function clause, a `*.suffix` or
+pattern-tier host is checked with `HostPattern.match?/3`, ports are
+ignored, and one test that could match any host makes the answer `true`
+for every host. It is what separates "this host has no tests", which is
+safe to cache, from a request that merely did not match.
+`execute_match/3` folds the two modules' answers into one, and only that
+one reaches `TestMatcher`, which may cache a `:no_host_tests` answer in
+`:test_no_match_cache` (below) and answer later requests for that host "no
+match" without asking either module. The fold therefore answers
+`:no_host_tests` only when both modules do. A `:no_match` from either side
+means that side has tests for the host, so it outranks the other side's
+`:no_host_tests`: passing the spy module's `:no_host_tests` on after a
+mock `:no_match` would cache a host whose mocks only missed this one
+request, and they would stop matching until a test write invalidated the
+tenant. A side that falls back, or has no active module, makes the fold
+fall back to the interpreted scan, which evaluates mocks and spies
+together and makes its own caching decision, unless the other side
+matched outright. A matching mock module is served as described above. A
+matching spy module, with the mock side falling back, is ranked against
+the interpreted scan over the enabled mocks alone,
 `TestMatcher.find_first_interpreted_mock/2`: the first mock it matches is
 served when its `TestsCompiler.sort_key/1` is not after the spy's
 `:sort_key`, so a tie or a spy module without sort keys serves the mock,
@@ -2367,7 +2371,13 @@ What a test clause head proves, and so removes from the body:
 | `method` with a single value
 | The upcased method literal. A list of methods stays in the body.
 
-| `host` `equals`
+| The test's `host_pattern`, an exact host without a port
+| The host literal, against the normalised request host. Any other
+  `host_pattern` (a port, `*.suffix`, the pattern tier, one that does not
+  parse) is checked in the clause body with
+  `TestMatcher.host_pattern_matches?/2`, the interpreted matcher's check.
+
+| `host` `equals`, for a test without an exact `host_pattern`
 | The downcased host literal, against the downcased request host.
 
 | `path` `equals` or `starts_with`
@@ -2538,20 +2548,57 @@ request already carried the header, under any casing, its value is
 adopted. `TestMatcher` uses the compiled modules when the tenant has
 them, and their verdict is final: a compiled no-match is a no-match.
 Interpretation runs when a type has no compiled module and the other type
-did not match outright (<<compiling-pipelines-and-tests>>). Before
-evaluating, the interpreted matcher asks whether any test could apply to
-the request's host, and caches a "no" per tenant, host and version. A
-test's host comes from its `host` condition, evaluated as the full match
-would, or from a `url` condition, but only one whose operator is `equals`,
-`equals_without_query`, or `starts_with` with a pattern that continues past
-the host: the rule `TestsCompiler.url_prefilters/2` applies to compiled
-tests. A wildcard or regex URL pins no host, since its parsed "host"
-(`*.example.com`) equals no real one, and reading it dropped the test and
-cached its host as empty. The comparison ignores case, which can only widen
-a check that must never be narrower than the match. The matcher
-substitutes `{{VARIABLE}}` references from the test's environment and the
-global variables before comparing; a pattern still carrying one pins no
-host.
+did not match outright (<<compiling-pipelines-and-tests>>). It substitutes
+`{{VARIABLE}}` references from the test's environment and the global
+variables before comparing.
+
+A test's `host_pattern` (`HostPattern` grammar: an exact host, `*.suffix`
+or a glob or `^` regex, each with an optional `:port`; `nil` is any host,
+and `"*"` is stored as `nil`) is checked before its conditions, by
+`TestMatcher.host_pattern_matches?/2` against the request host and port.
+The column came with a backfill
+(`priv/repo/migrations/20261009150000_backfill_test_host_pattern.exs`)
+that lifted each test's host out of its conditions by the rule
+`TestHost.derived_pattern/1` states: the first enabled, non-negated,
+variable-free `host` condition that names a host (`equals` an exact host,
+`wildcard` any tier but any host, `regex` a `^` expression), else the host
+of the first such `url` condition with operator `equals`,
+`equals_without_query`, or `starts_with` with a path after the host, else
+any host. A `url` condition pins a host only when its pattern is a
+literal URL, the rule `Matching.Heads` applies when it bakes a url host
+into a compiled clause head: a wildcard or regex URL parses to a "host"
+such as `*.example.com` or `api\.example\.com` that no request host
+equals, and reading one used to drop the test before evaluation and cache
+its host as empty. A bare
+`https://api.ex` prefix pins nothing either, since it is also a prefix of
+`https://api.example.com`, and neither does a pattern still carrying a
+`{{VARIABLE}}`, which is substituted only during the full match. A pinned
+url host is downcased, so the host check is never narrower than the match
+it guards. The conditions stay; a lifted host condition is a duplicate the
+editor's next save drops.
+
+The cache of the enabled tests, `:test_list_cache`, holds one row per
+tenant, `{tenant_id, tests, host_index}`: the list in priority order and a
+`HostPattern.Index` of the test ids by host. A test is filed under its
+`host_pattern`, or, when it has none (written before the column, or by an
+API client that still sends a `host` or `url` condition), under
+`TestHost.index_pattern/1`, the backfill's rule, so an un-migrated test is
+bounded exactly as a migrated one; else under any host. The index is its
+own tuple element so the interpreted path reads it with
+`:ets.lookup_element/4` and asks `Index.any_for?/2` before copying the
+list: a host no test can match answers `:no_host_tests` without reading a
+test. The generation counter and the loading slot guard the row as before.
+
+The per-host no-match cache, `:test_no_match_cache`, keyed
+`{tenant_id, host, version_override}`, is checked first on every request
+but written only for a tenant whose index has pattern-tier or any-host
+entries, the only case where the host question scans regexes; exact and
+`*.suffix` hosts are map lookups, and a row per distinct host would only
+grow. A compiled module's `:no_host_tests` is cached by the same test,
+read off the enabled tests' index. Every write, activation and the
+compiled-matching toggle drop the tenant's rows
+(`TestMatcher.invalidate_for_tenant/1`, generation first, then the list,
+then the derived cache).
 
 A matched mock is executed by `TestExecutor`, which builds the response.
 An ordinary mock hit is recorded through `TestExecutionBuffer`, a batched
