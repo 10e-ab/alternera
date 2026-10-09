@@ -187,7 +187,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       "user.id"), "vars" (a variable of the exchange, by name: letters,
       digits and _, at most 64). A variable lives for one exchange: set on
       the request, it is read on the response; at most 64 per exchange,
-      64 KiB each as JSON. A request step reads and writes the request and
+      each as large as the tenant's body_inspect_max_bytes as JSON (at
+      least 64 KiB), so a variable can hold a body; an execution records at
+      most 64 KiB of each value. A request step reads and writes the request and
       the variables; a response step reads everything and writes the
       response and the variables. A header or query parameter sent twice
       reads as its values joined with ", ". Content-Length and

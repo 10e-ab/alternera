@@ -69,6 +69,50 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     |> DataMasker.shown_headers(tenant_id, scope)
   end
 
+  # The variable floor (`Location.max_var_bytes/0`): a value any tenant may
+  # hold is recorded whole; only a body-sized one is cut. Decided 2026-10-09.
+  @recorded_bytes 65_536
+
+  @doc "The most bytes of a variable's text an execution record keeps."
+  @spec recorded_bytes() :: pos_integer()
+  def recorded_bytes, do: @recorded_bytes
+
+  @doc """
+  The variables as an execution record keeps them: a value whose text (a
+  string as it is, any other value as JSON) is over `recorded_bytes/0` is
+  replaced by `%{"$cut" => true, "bytes" => size, "head" => first bytes}`,
+  the head cut on a character boundary. A variable may hold a body
+  (as large as the tenant's `body_inspect_max_bytes`), and the summary
+  copies the variables after every step that wrote, so the record would
+  otherwise hold the body once per step. String keys, so the stored and
+  the in-memory copy read alike.
+  """
+  @spec cut(map()) :: map()
+  def cut(vars) when is_map(vars),
+    do: Map.new(vars, fn {name, value} -> {name, cut_value(value)} end)
+
+  defp cut_value(%{"$cut" => true} = cut), do: cut
+
+  defp cut_value(value) do
+    text = text(value)
+
+    if byte_size(text) > @recorded_bytes,
+      do: %{"$cut" => true, "bytes" => byte_size(text), "head" => head(text, @recorded_bytes)},
+      else: value
+  end
+
+  # The longest prefix of at most `bytes` bytes that is valid UTF-8.
+  defp head(text, bytes) do
+    prefix = binary_part(text, 0, bytes)
+
+    if String.valid?(prefix) or bytes == 0,
+      do: prefix,
+      else: head(text, bytes - 1)
+  end
+
+  defp text(%{"$cut" => true, "bytes" => bytes, "head" => head}),
+    do: head <> "… (cut, #{bytes} bytes)"
+
   defp text(value) when is_binary(value), do: value
 
   defp text(value) do

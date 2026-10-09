@@ -650,6 +650,15 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     end
 
     test "the heap limit scales with the body and has a floor" do
+      # The limit is sized from the bodies and the variables a call gets.
+      assert Sandbox.input_bytes(%{req: %{body: "abc"}, res: nil, vars: %{}}) == 3
+
+      assert Sandbox.input_bytes(%{
+               req: %{body: "abc"},
+               res: %{body: "de"},
+               vars: %{"big" => String.duplicate("x", 1_000), "n" => 1}
+             }) == 3 + 2 + 1_000 + :erlang.external_size(1)
+
       assert Sandbox.max_heap_words(0) == 16 * 1024 * 1024
       assert Sandbox.max_heap_words(2_000_000) == 32_000_000
       assert Sandbox.min_heap_words(10, 1_000_000) == 4_096
