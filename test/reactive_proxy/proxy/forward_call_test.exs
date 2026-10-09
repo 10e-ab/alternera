@@ -128,6 +128,12 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       line =~ " /head-only " ->
         :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
 
+      line =~ " /two-lengths " ->
+        :gen_tcp.send(
+          sock,
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 5\r\n\r\nhello"
+        )
+
       line =~ " /chunked " ->
         :gen_tcp.send(
           sock,
@@ -327,6 +333,34 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   test "a chunked response is read whole", ctx do
     assert {{:ok, %{status: 200, body: "hello"}}, _} = via_call(ctx, "/chunked")
+  end
+
+  test "a caller killed mid-call takes the call's handler with it", ctx do
+    parent = self()
+
+    caller =
+      spawn(fn ->
+        send(parent, {:caller, self()})
+        via_call(ctx, "/slow", %{timeout_ms: 30_000})
+      end)
+
+    assert_receive {:caller, ^caller}
+    assert_receive {:upstream_request, _}, 5_000
+
+    handlers =
+      Task.Supervisor.children(ReactiveProxy.TaskSupervisor)
+      |> Enum.filter(&(caller in (Process.info(&1, :links) |> elem(1))))
+
+    assert [handler] = handlers
+    ref = Process.monitor(handler)
+    Process.exit(caller, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^handler, :killed}, 2_000
+  end
+
+  # The forward side refuses such an upstream response itself (a 502 the
+  # handler reports); ForwardCall's own check guards the bytes it reads.
+  test "content-length headers that disagree fail the call connection", ctx do
+    assert {{:error, "connection", _message}, _} = via_call(ctx, "/two-lengths")
   end
 
   test "a refused dial fails connection", ctx do

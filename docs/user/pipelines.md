@@ -1451,7 +1451,10 @@ followed, each a call of its own. A `303`, and a `301` or `302` after a
 (`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
 (`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
 attempt and every delay counts against the step's **Timeout**; the
-forward side does not retry the call again.
+forward side does not retry the call again. A retry sends the call again
+as it was, body and method included, whatever the method: retry a `POST`
+only when the service tolerates receiving it twice (a `timeout` may mean
+the first one arrived).
 
 ### When the step runs
 

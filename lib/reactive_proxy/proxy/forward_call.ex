@@ -236,9 +236,39 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   end
 
   defp serve_on(listen, call, uri, user, depth, exchange_id, deadline) do
-    {:ok, port} = :inet.port(listen)
-    ref = make_ref()
+    with {:ok, port} <- listen_port(listen),
+         ref = make_ref(),
+         {:ok, handler} <- start_handler(listen, call, uri, user, exchange_id, ref, deadline) do
+      monitor = Process.monitor(handler)
 
+      result =
+        with {:ok, socket} <- connect(port, deadline) do
+          try do
+            exchange(socket, request_bytes(call, uri, depth), deadline)
+          after
+            :gen_tcp.close(socket)
+          end
+        end
+
+      finish(result, handler, monitor, ref, {exchange_id, call.method}, deadline)
+    end
+  end
+
+  defp listen_port(listen) do
+    case :inet.port(listen) do
+      {:ok, port} ->
+        {:ok, port}
+
+      {:error, reason} ->
+        Logger.error("[ForwardCall] the call's socket has no port: #{inspect(reason)}")
+        {:error, "unavailable", "the call's socket has no port: #{inspect(reason)}"}
+    end
+  end
+
+  # The handler is linked to the caller: a step stopped at its timeout (the
+  # runner kills its task) takes the handler and its upstream exchange with
+  # it. `finish/6` unlinks before it kills a handler itself.
+  defp start_handler(listen, call, uri, user, exchange_id, ref, deadline) do
     handler_opts = [
       tenant_id: call.tenant_id,
       client_ip: @client_ip,
@@ -251,23 +281,21 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       }
     ]
 
-    {:ok, handler} =
-      Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
-        handle(listen, handler_opts, remaining(deadline))
-      end)
+    caller = self()
 
-    monitor = Process.monitor(handler)
+    # The handler links itself first: if the caller is already gone, only
+    # the handler goes down.
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+           Process.link(caller)
+           handle(listen, handler_opts, remaining(deadline))
+         end) do
+      {:ok, handler} ->
+        {:ok, handler}
 
-    result =
-      with {:ok, socket} <- connect(port, deadline) do
-        try do
-          exchange(socket, request_bytes(call, uri, depth), deadline)
-        after
-          :gen_tcp.close(socket)
-        end
-      end
-
-    finish(result, handler, monitor, ref, {exchange_id, call.method}, deadline)
+      {:error, reason} ->
+        Logger.error("[ForwardCall] could not start the call's handler: #{inspect(reason)}")
+        {:error, "unavailable", "could not start the call's handler: #{inspect(reason)}"}
+    end
   end
 
   defp handle(listen, opts, timeout) do
@@ -346,6 +374,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     unless exited? do
       log_handler_kill(result, wait, exchange_id)
       Process.demonitor(monitor, [:flush])
+      Process.unlink(handler)
       Process.exit(handler, :kill)
     end
 
@@ -524,6 +553,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
           {:error, reason} -> {:error, reason}
         end
 
+      content_length_of(headers) == :invalid ->
+        {:error, :invalid_content_length}
+
       length = content_length_of(headers) ->
         if byte_size(rest) >= length,
           do: {:ok, binary_part(rest, 0, length)},
@@ -552,14 +584,28 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     |> Kernel.==("chunked")
   end
 
+  # Every `content-length` must agree (RFC 9110 §8.6): lengths that differ
+  # are no length the body can be read by.
   defp content_length_of(headers) do
-    Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(name) == "content-length" do
-        case Integer.parse(String.trim(value)) do
-          {n, ""} when n >= 0 -> n
-          _ -> nil
-        end
+    lengths =
+      for {name, value} <- headers, String.downcase(name) == "content-length" do
+        value |> String.split(",") |> Enum.map(&String.trim/1)
       end
-    end)
+      |> List.flatten()
+      |> Enum.uniq()
+
+    case lengths do
+      [] ->
+        nil
+
+      [one] ->
+        case Integer.parse(one) do
+          {n, ""} when n >= 0 -> n
+          _ -> :invalid
+        end
+
+      _differ ->
+        :invalid
+    end
   end
 end
