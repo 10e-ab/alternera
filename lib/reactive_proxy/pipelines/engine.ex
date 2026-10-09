@@ -105,6 +105,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
       :no_pipelines ->
         # Fast path: no pipeline's host_pattern matches - skip evaluation entirely
         evaluation_time = System.monotonic_time(:microsecond) - start_time
+        emit_fast_path_telemetry(request, tenant_id, evaluation_time)
 
         tracked_request =
           Map.merge(request, %{
@@ -186,6 +187,32 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   defp transformed_equivalent?(transformed, request) do
     Map.drop(transformed, @pipeline_meta_fields) == Map.drop(request, @pipeline_meta_fields)
+  end
+
+  # The `:apply` pair is what the stage-overhead series (`overhead_routing`,
+  # PerformanceMetrics) and `Telemetry.PipelinesHandler` read. Emitting it only
+  # past the host check left every request to a host with no pipelines out
+  # of the series, so its average described only the requests that had
+  # candidates. Same keys as `do_apply_pipelines_direct/4`, plus the mode.
+  defp emit_fast_path_telemetry(request, tenant_id, duration_us) do
+    metadata = %{
+      tenant_id: tenant_id,
+      request_method: request[:method],
+      request_host: request[:host],
+      evaluation_mode: :no_host_pipelines
+    }
+
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :apply, :start],
+      %{system_time: System.system_time()},
+      metadata
+    )
+
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :apply, :stop],
+      %{duration: duration_us, pipelines_matched: 0, transformed: false},
+      Map.put(metadata, :pipeline_ids, [])
+    )
   end
 
   # Direct pipeline evaluation without GenServer serialization
@@ -413,13 +440,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
     :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
     :ets.delete(:pipelines_cache, tenant_id)
 
-    # Clear compiled pattern cache for this tenant using select_delete for better performance
-    # Match spec: delete all entries where key is {:pattern, tenant_id, _}
-    match_spec = [
-      {{{:pattern, :"$1", :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
-    ]
-
-    :ets.select_delete(:pipelines_cache, match_spec)
+    # The compiled host-pattern regexes (`Matcher.compile_pattern/1`) are
+    # keyed `{:pattern, pattern}` by the pattern text alone: the same text
+    # always compiles to the same regex, so they never go stale and are not
+    # cleared here.
 
     # Invalidate host pipelines cache for this tenant
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
@@ -440,7 +464,6 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
     # Clear everything for this tenant
     :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
-    :ets.match_delete(:pipelines_cache, {{:pattern, tenant_id, :_}, :_})
 
     # Invalidate host pipelines cache for this tenant
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
