@@ -73,6 +73,8 @@ defmodule ReactiveProxy.Plugins.Request do
       "Calls an HTTP or HTTPS service as a proxy user and writes its response into the exchange.",
     feature: nil
 
+  require Logger
+
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
@@ -86,10 +88,8 @@ defmodule ReactiveProxy.Plugins.Request do
   @max_redirects 5
   @redirect_statuses [301, 302, 303, 307, 308]
 
-  # Headers the call is framed with (`Proxy.ForwardCall`); a step may not
-  # set them.
-  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
-                      proxy-authorization te upgrade) ++ [ForwardCall.depth_header()]
+  # Headers the call is framed with; a step may not set them.
+  @framing_headers ForwardCall.framing_headers()
 
   @impl true
   def init(settings) when is_map(settings) do
@@ -446,10 +446,24 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
+  # Each `${…}` in the path and query is resolved on its own and
+  # percent-encoded, so a `#`, `?`, a space, `&` or `=` in a value stays
+  # data and cannot end the path or start a query parameter. `/` is kept,
+  # so `${path}` reads as a path. The text around the templates is sent
+  # as written.
   defp resolve_path(path, view) do
-    resolved = Template.resolve(path, view)
+    resolved =
+      ~r/\$\{[^}]*\}/
+      |> Regex.split(path, include_captures: true)
+      |> Enum.map_join(fn
+        "${" <> _ = template -> template |> Template.resolve(view) |> encode_value()
+        text -> text
+      end)
+
     if String.starts_with?(resolved, ["/", "?"]), do: resolved, else: "/" <> resolved
   end
+
+  defp encode_value(value), do: URI.encode(value, &(URI.char_unreserved?(&1) or &1 == ?/))
 
   defp outgoing_body(nil, _view), do: {:ok, <<>>, nil}
 
@@ -563,16 +577,38 @@ defmodule ReactiveProxy.Plugins.Request do
           response.status}, calls}
 
       :error ->
-        {{:error, "http_status", "the call answered #{response.status} without a Location",
+        {{:error, "http_status", "the call answered #{response.status} without a usable Location",
           response.status}, calls}
     end
   end
 
+  # The service writes `Location`: one that does not parse is no redirect.
   defp redirect_url(base, headers) do
     case Enum.find(headers, fn {name, _} -> String.downcase(name) == "location" end) do
-      {_name, location} -> {:ok, base |> URI.merge(location) |> URI.to_string()}
+      {_name, location} -> merge_location(base, location)
       nil -> :error
     end
+  end
+
+  defp merge_location(base, location) do
+    case URI.new(location) do
+      {:ok, _uri} ->
+        {:ok, base |> URI.merge(location) |> URI.to_string()}
+
+      {:error, part} ->
+        Logger.warning(
+          "[Request] unusable redirect Location #{inspect(location)} at #{inspect(part)}"
+        )
+
+        :error
+    end
+  rescue
+    error in ArgumentError ->
+      Logger.warning(
+        "[Request] unusable redirect Location #{inspect(location)}: #{Exception.message(error)}"
+      )
+
+      :error
   end
 
   defp same_origin?(a, b) do
@@ -583,8 +619,21 @@ defmodule ReactiveProxy.Plugins.Request do
   # 303, and 301/302 after a POST, are re-sent as a GET without a body.
   defp redirected(request, url, status) do
     if status == 303 or (status in [301, 302] and request.method == "POST"),
-      do: %{request | url: url, method: "GET", body: <<>>},
+      do: %{
+        request
+        | url: url,
+          method: "GET",
+          body: <<>>,
+          headers: without_body_headers(request.headers)
+      },
       else: %{request | url: url}
+  end
+
+  # A redirect re-sent without a body no longer describes one.
+  defp without_body_headers(headers) do
+    Enum.reject(headers, fn {name, _} ->
+      String.downcase(name) in ["content-type", "content-encoding", "content-language"]
+    end)
   end
 
   defp success?(status, ranges), do: Enum.any?(ranges, &(status in &1))

@@ -271,6 +271,37 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert System.monotonic_time(:millisecond) - started < 1_000
     end
 
+    @tag :capture_log
+    test "a Location that does not parse is no redirect, not a crash" do
+      script([{:ok, 302, "", [{"Location", "http://["}]}])
+
+      assert %Result{error: %Error{type: "http_status", status: 302}} =
+               run(settings(%{"follow_redirects" => true}))
+    end
+
+    test "a POST redirected as a GET drops what described its body" do
+      script([{:ok, 303, "", [{"Location", "/v2/done"}]}, {:ok, 200, ~s("ok")}])
+
+      run(
+        settings(%{
+          "follow_redirects" => true,
+          "headers" => [%{"name" => "Content-Type", "value" => "text/plain"}]
+        })
+      )
+
+      assert_received {:called, %{method: "POST", headers: [{"Content-Type", "text/plain"}]}}
+      assert_received {:called, %{method: "GET", headers: []}}
+    end
+
+    test "a template value is one encoded part of the path or query" do
+      script([{:ok, 200, "ok"}])
+      request = put_in(@request, [:pipeline_vars, "lang"], "sv&x=1#frag /")
+      run(settings(), request)
+
+      assert_received {:called, %{url: url}}
+      assert url == "https://api.example.com/v2/translate?lang=sv%26x%3D1%23frag%20/"
+    end
+
     test "a redirect is a status unless follow_redirects, which follows the same origin" do
       location = [{"Location", "/v2/moved"}]
       script([{:ok, 302, "", location}])

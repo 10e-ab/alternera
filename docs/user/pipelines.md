@@ -1383,7 +1383,9 @@ response into the exchange:
 
 The URL's scheme, host and port are fixed in the step; its path and
 query may hold templates (`${var.lang}`, `${path}`), and so may header
-values. **From** (`source`) is the body sent, chosen like a Transform
+values. A template's value in the path or query is percent-encoded, all
+but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
+cannot end the path or add a query parameter. **From** (`source`) is the body sent, chosen like a Transform
 step's [From](#from-and-to); a value that is not text, a JSON object in
 a variable say, is sent as JSON. Without one the call has no body.
 **To** (`target`) is where the response body goes: a whole body as it
@@ -1431,8 +1433,10 @@ not allow), `connection`, `tls`, `timeout`, `unavailable`,
 from the exchange cannot add header lines to the call). Each reaches the
 step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
-`blocked`, `504` for `timeout`, `503` for `unavailable`, `502`
-otherwise).
+`blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
+`connection`, `tls` and `forward_pipeline_failed`). `not_found`,
+`depth_exceeded` and `invalid_request` have no status: `${error.status}`
+is empty for them, so an On error that answers them names its own.
 
 A redirect is a status like any other, unless **Follow redirects** is on:
 then at most five redirects to the same scheme, host and port are

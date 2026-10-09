@@ -384,8 +384,16 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   end
 
   # The step's headers, without the ones this module frames the call with.
-  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection proxy-authorization) ++
-                     [@depth_header]
+  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
+                      proxy-authorization te upgrade) ++ [@depth_header]
+
+  @doc """
+  The headers the call is framed with, which a caller's headers never
+  set: dropped here whatever the caller sends, and refused by the Request
+  plugin at save.
+  """
+  @spec framing_headers() :: [String.t()]
+  def framing_headers, do: @framing_headers
 
   defp own_headers(headers) do
     Enum.reject(headers, fn {name, _value} -> String.downcase(name) in @framing_headers end)
