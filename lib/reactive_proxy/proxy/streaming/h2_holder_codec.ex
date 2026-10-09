@@ -1270,21 +1270,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp add_test_matching(state, sid, lookup_us, mode) do
     add = &add_test_matching_to_meta(&1, lookup_us, mode)
 
-    state =
+    {state, pending?} =
       case Map.fetch(state.pending_pipeline_meta, sid) do
         {:ok, %{pipeline_meta: %{} = meta} = entry} ->
           entry = %{entry | pipeline_meta: add.(meta)}
-          %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
+
+          {%{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)},
+           true}
 
         _ ->
-          state
+          {state, false}
       end
 
     case Map.fetch(state.streams, sid) do
       {:ok, %{pipeline_meta: %{} = meta} = entry} ->
         %{state | streams: Map.put(state.streams, sid, %{entry | pipeline_meta: add.(meta)})}
 
+      _ when pending? ->
+        state
+
+      # Neither the pending entry nor the stream carries pipeline_meta, so
+      # the exchange will record no test-matching time. Say so rather than
+      # drop it quietly (the H1 forwarder does the same).
       _ ->
+        Logger.debug(
+          "[H2HolderCodec] test-matching time (#{lookup_us} µs, #{inspect(mode)}) for " <>
+            "stream #{sid} not recorded: no pipeline_meta on the pending entry or the stream"
+        )
+
         state
     end
   end
