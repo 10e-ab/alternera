@@ -67,18 +67,26 @@ defmodule ReactiveProxy.Plugins.Validate do
 
   defp schema(nil), do: {:error, "a Validate step needs a schema"}
 
+  # A schema that cannot be written as JSON (a term no encoder takes, text
+  # that is not UTF-8) is refused, not raised.
   defp schema(schema) when is_map(schema) do
-    bytes = schema |> Jason.encode!() |> byte_size()
-
-    with :ok <- size(bytes),
+    with {:ok, json} <- encode(schema),
+         :ok <- size(byte_size(json)),
          :ok <- JsonSchema.check(schema) |> describe_schema_error() do
       {:ok, schema}
+    end
+  end
+
+  defp schema(_other), do: {:error, "the schema must be a JSON object"}
+
+  defp encode(schema) do
+    case Jason.encode(schema) do
+      {:ok, json} -> {:ok, json}
+      {:error, _reason} -> {:error, "the schema is not JSON"}
     end
   rescue
     Protocol.UndefinedError -> {:error, "the schema is not JSON"}
   end
-
-  defp schema(_other), do: {:error, "the schema must be a JSON object"}
 
   defp size(bytes) when bytes > @max_schema_bytes,
     do: {:error, "the schema is #{bytes} bytes as JSON, over #{@max_schema_bytes}"}

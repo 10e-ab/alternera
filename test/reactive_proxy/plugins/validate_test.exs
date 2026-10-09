@@ -53,6 +53,15 @@ defmodule ReactiveProxy.Plugins.ValidateTest do
       assert message =~ "unknown Validate setting"
     end
 
+    test "a schema that is not JSON is refused, not raised" do
+      for schema <- [%{"title" => <<0xFF, 0xFE>>}, %{"x" => {:tuple}}] do
+        assert {:error, [message]} =
+                 Validate.init(%{"direction" => "request", "schema" => schema})
+
+        assert message =~ "the schema is not JSON"
+      end
+    end
+
     test "the body phase of its direction, and the body is required" do
       assert Validate.requirements(init!()) == [:request_body]
       assert Validate.requirements(init!("response")) == [:response_body]
