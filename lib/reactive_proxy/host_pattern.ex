@@ -439,10 +439,12 @@ defmodule ReactiveProxy.HostPattern do
   end
 
   def split_host(host) when is_binary(host) do
+    trimmed = String.trim(host)
+
     {bare, port} =
-      case HttpUtils.parse_host_port(String.trim(host)) do
+      case HttpUtils.parse_host_port(trimmed) do
         {bare, port} when is_binary(bare) -> {bare, port}
-        _ -> {host, nil}
+        _ -> {trimmed, nil}
       end
 
     case bare |> String.downcase() |> String.trim_trailing(".") do
@@ -478,27 +480,69 @@ defmodule ReactiveProxy.HostPattern do
     end
   end
 
+  @report_cap 1_000
+
   @doc """
   Log, once per node, that a stored entry cannot be used: `subject` names
   where it lives ("Tenant host-list entry"), `detail` says why.
 
   Stored entries are checked on every request or dial, and one written
-  before validation existed would otherwise log on each of them. The
-  first report per subject and entry is kept in `:persistent_term`;
-  entries are operator-written, so the set stays small.
+  before validation existed would otherwise log on each of them. The first
+  report per subject and entry is remembered in `:persistent_term`, whose
+  every new key costs a global GC scan, so at most #{@report_cap} entries are
+  remembered per node; past that, one warning says so and further unusable
+  entries are no longer logged individually until restart.
   """
   @spec report_unusable(String.t(), term(), String.t()) :: :ok
   def report_unusable(subject, entry, detail) do
     key = {__MODULE__, :reported, subject, entry}
 
-    if :persistent_term.get(key, false) do
-      :ok
-    else
+    cond do
+      :persistent_term.get(key, false) ->
+        :ok
+
+      reports_remembered() >= @report_cap ->
+        report_cap_reached()
+
+      true ->
+        :counters.add(report_counter(), 1, 1)
+        :persistent_term.put(key, true)
+
+        Logger.warning(
+          "#{subject} #{inspect(entry)} #{detail} (reported once per node until restart)"
+        )
+    end
+  end
+
+  defp reports_remembered, do: :counters.get(report_counter(), 1)
+
+  # One counter per node, created on first use. Two processes racing here
+  # may each create one; the loser's count is lost, which only lets a few
+  # extra entries in under the cap.
+  defp report_counter do
+    case :persistent_term.get({__MODULE__, :report_counter}, nil) do
+      nil ->
+        counter = :counters.new(1, [:atomics])
+        :persistent_term.put({__MODULE__, :report_counter}, counter)
+        counter
+
+      counter ->
+        counter
+    end
+  end
+
+  defp report_cap_reached do
+    key = {__MODULE__, :report_cap_reached}
+
+    unless :persistent_term.get(key, false) do
       :persistent_term.put(key, true)
 
       Logger.warning(
-        "#{subject} #{inspect(entry)} #{detail} (reported once per node until restart)"
+        "#{@report_cap} unusable host entries reported on this node; " <>
+          "further ones match nothing without being logged individually until restart"
       )
     end
+
+    :ok
   end
 end

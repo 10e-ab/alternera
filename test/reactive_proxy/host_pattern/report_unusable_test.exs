@@ -38,4 +38,9 @@ defmodule ReactiveProxy.HostPattern.ReportUnusableTest do
     assert first =~ pattern
     assert second == ""
   end
+
+  test "split_host/1 trims a host the port parser does not take apart" do
+    assert HostPattern.split_host("  API.example.com.  ") == {"api.example.com", nil}
+    assert HostPattern.split_host(" [::1]:8443 ") == {"::1", 8443}
+  end
 end
