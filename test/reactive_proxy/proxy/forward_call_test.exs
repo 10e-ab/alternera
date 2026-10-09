@@ -347,6 +347,23 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
              via_call(ctx, "/stranger", %{proxy_user_id: stranger.id})
   end
 
+  test "a line break in a resolved header or path is refused, never sent", ctx do
+    injected = [{"X-Lang", "sv\r\nx-reactive-proxy-depth: 0"}]
+
+    assert {{:error, "invalid_request", _}, _} =
+             via_call(ctx, "/inject", %{headers: injected, depth: 7})
+
+    assert {{:error, "invalid_request", _}, _} =
+             via_call(ctx, "/inject", %{headers: [{"X-Nul", "a" <> <<0>> <> "b"}]})
+
+    assert {{:error, "connection", _}, _} =
+             via_call(ctx, "/", %{
+               url: "http://127.0.0.1:#{ctx.upstream.port}/a\r\nX-Evil: 1"
+             })
+
+    refute_received {:upstream_request, _}
+  end
+
   test "a call at the depth cap fails depth_exceeded before it is sent", ctx do
     max = Pipelines.Runner.max_call_depth()
     assert {{:error, "depth_exceeded", _}, _} = via_call(ctx, "/deep", %{depth: max})

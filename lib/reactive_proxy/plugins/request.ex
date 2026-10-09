@@ -41,7 +41,8 @@ defmodule ReactiveProxy.Plugins.Request do
   `http_status`, the status in `error.status` (FR-048). A failed call
   keeps its type: `blocked`, `connection`, `tls`, `timeout`,
   `unavailable`, `forward_pipeline_failed`, `not_found`,
-  `depth_exceeded` (FR-055). A redirect is a status like any other unless
+  `depth_exceeded`, `invalid_request` (a resolved header holds a line
+  break or NUL) (FR-055). A redirect is a status like any other unless
   `follow_redirects` is on, which follows at most five redirects to the
   same origin, each a call of its own (FR-044).
 

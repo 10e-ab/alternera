@@ -957,7 +957,12 @@ phase. It is `stoppable?/1` and `run_in_task?/1`.
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
 application env key `:forward_call` (the plugin's tests stub it). It
 checks the depth (`depth >= Runner.max_call_depth/0` is
-`depth_exceeded`), the URL, and the grant
+`depth_exceeded`), the URL (`URI.new/1`, which refuses a line break),
+the header names and values (a CR, LF or NUL is `invalid_request`: a
+value resolved from the exchange must not add field lines, a second
+depth header among them; the proxy's framing headers are also written
+first, so `call_depth/1`, which takes the first, reads the proxy's), and
+the grant
 (`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
 `pipelines_may_act_as`; otherwise `not_found`). It then opens a listening
 socket on `127.0.0.1:0`, starts a task under `ReactiveProxy.TaskSupervisor`

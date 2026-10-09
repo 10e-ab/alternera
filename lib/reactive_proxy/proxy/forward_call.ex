@@ -115,6 +115,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
     with :ok <- check_depth(depth),
          {:ok, uri} <- parse_url(call.url),
+         :ok <- check_headers(Map.get(call, :headers) || []),
          {:ok, user} <- granted_user(call) do
       exchange_id = Keyword.get_lazy(opts, :exchange_id, &Uniq.UUID.uuid7/0)
       serve(call, uri, user, depth, exchange_id, deadline)
@@ -139,6 +140,24 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         {:error, "connection", "not an http or https URL: #{url}"}
     end
   end
+
+  # A header value comes from a template resolved against the exchange, so
+  # it may carry what a client sent. A CR, LF or NUL in it would end the
+  # field line and start another the call never meant to send (a second
+  # depth header among them), so the call is refused, not cleaned.
+  defp check_headers(headers) do
+    case Enum.find(headers, fn {name, value} -> unsafe?(name) or unsafe?(value) end) do
+      nil ->
+        :ok
+
+      {name, _value} ->
+        Logger.warning("[ForwardCall] refused header #{inspect(name)}: CR, LF or NUL in it")
+        {:error, "invalid_request", "the header #{name} holds a line break or NUL"}
+    end
+  end
+
+  defp unsafe?(text) when is_binary(text), do: String.contains?(text, ["\r", "\n", <<0>>])
+  defp unsafe?(_text), do: true
 
   # A grant removed after the step was saved fails the call (FR-045a).
   defp granted_user(call) do
@@ -334,8 +353,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         {"connection", "close"}
       ] ++ content_length(call.method, body)
 
+    # The proxy's framing first: a reader that takes the first field of a
+    # name (`call_depth/1`) reads the proxy's.
     lines =
-      Enum.map(own_headers(headers) ++ framing, fn {name, value} ->
+      Enum.map(framing ++ own_headers(headers), fn {name, value} ->
         [name, ": ", value, "\r\n"]
       end)
 

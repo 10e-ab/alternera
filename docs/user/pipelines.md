@@ -1426,7 +1426,9 @@ the step with `http_status`, the status in `${error.status}`. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),
-`not_found` (the grant is gone) and `depth_exceeded`. Each reaches the
+`not_found` (the grant is gone), `depth_exceeded` and `invalid_request`
+(a header value resolved to text with a line break, so a value read
+from the exchange cannot add header lines to the call). Each reaches the
 step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
 `blocked`, `504` for `timeout`, `503` for `unavailable`, `502`
