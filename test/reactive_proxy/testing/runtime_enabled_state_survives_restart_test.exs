@@ -92,9 +92,7 @@ defmodule ReactiveProxy.Testing.RuntimeEnabledStateSurvivesRestartTest do
   # What a fresh boot looks like: no loaded modules, and an empty enabled-state
   # table — the ETS entry the UI toggle wrote is gone.
   defp simulate_restart(tenant_id, test_id) do
-    :sys.replace_state(TestsRuntime, fn state ->
-      %{state | loaded_modules: %{}, active_modules: %{}, failed_loads: MapSet.new()}
-    end)
+    :ok = TestsRuntime.reset_loaded_state()
 
     :ets.delete(:tests_enabled_state, {tenant_id, test_id})
     :ok

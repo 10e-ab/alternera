@@ -61,9 +61,7 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
 
   # What a fresh boot looks like: the GenServer has no loaded/active modules.
   defp simulate_restart do
-    :sys.replace_state(TestsRuntime, fn state ->
-      %{state | loaded_modules: %{}, active_modules: %{}, failed_loads: MapSet.new()}
-    end)
+    :ok = TestsRuntime.reset_loaded_state()
 
     :ok
   end
@@ -240,5 +238,122 @@ defmodule ReactiveProxy.Testing.CompiledTestsSurviveRestartTest do
     refute Enum.any?(state.failed_loads, fn {t, type, _v} ->
              t == tenant.id and type == :mock
            end)
+  end
+
+  describe "the warm request path never calls the runtime process" do
+    # `:sys.suspend/1` stops the runtime handling messages, so any
+    # `GenServer.call/2` on the request path would block (and, after its
+    # timeout, fall back to interpreted). An answer while suspended proves the
+    # module was found without a message to the process — which is what keeps
+    # every tenant's matching out of one mailbox.
+    defp with_runtime_suspended(fun) do
+      :ok = :sys.suspend(TestsRuntime)
+
+      try do
+        fun
+        |> Task.async()
+        |> Task.await(1_000)
+      after
+        :ok = :sys.resume(TestsRuntime)
+      end
+    end
+
+    test "the active module is answered from ETS once loaded", %{
+      tenant: tenant,
+      module_name: module_name
+    } do
+      # Cold: the first request loads through the process.
+      assert {:ok, _data, %{match_type: :compiled}} =
+               TestsRuntime.execute_mock_match(tenant.id, request())
+
+      assert {:ok, _data, %{match_type: :compiled}} =
+               with_runtime_suspended(fn ->
+                 TestsRuntime.execute_mock_match(tenant.id, request())
+               end)
+
+      assert with_runtime_suspended(fn ->
+               TestsRuntime.ensure_active_module(tenant.id, :mock, 1)
+             end) == module_name
+    end
+
+    test "a pinned version is answered from ETS once loaded", %{
+      tenant: tenant,
+      module_name: module_name
+    } do
+      assert TestsRuntime.get_module_for_version(tenant.id, :mock, 1) == module_name
+
+      assert with_runtime_suspended(fn ->
+               TestsRuntime.get_module_for_version(tenant.id, :mock, 1)
+             end) == module_name
+    end
+
+    test "switching back to a version still in memory is warm again", %{
+      tenant: tenant,
+      module_name: v1_module
+    } do
+      v2 = %{
+        "id" => Ecto.UUID.generate(),
+        "name" => "v2 mock",
+        "type" => "mock",
+        "enabled" => true,
+        "priority" => 100,
+        "conditions" => [%{"type" => "path", "operator" => "equals", "pattern" => "/v2-only"}],
+        "status_code" => 201,
+        "response_text_body" => "v2"
+      }
+
+      {:ok, result} = TestsCompiler.compile_tests(tenant.id, [v2], version: 2, test_type: :mock)
+
+      :ok =
+        TestsStorage.store_bytecode(
+          tenant.id,
+          2,
+          result.module_name,
+          result.bytecode,
+          nil,
+          result.metadata
+        )
+
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == v1_module
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 2) == result.module_name
+      # Back to v1, which never left memory: one call marks it active again…
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == v1_module
+
+      # …and from then on it is answered without one.
+      assert with_runtime_suspended(fn ->
+               TestsRuntime.ensure_active_module(tenant.id, :mock, 1)
+             end) == v1_module
+    end
+
+    test "after a restart the first request loads again, re-syncing enabled state", %{
+      tenant: tenant,
+      module_name: module_name
+    } do
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == module_name
+
+      simulate_restart()
+
+      # The mirror was emptied with the state, so the next request goes
+      # through the process and its load re-runs the enabled-state sync.
+      assert :ets.lookup(:tests_runtime_modules, {:active, tenant.id, :mock}) == []
+      assert :ets.lookup(:tests_runtime_modules, {:loaded, tenant.id, :mock, 1}) == []
+
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == module_name
+    end
+
+    test "an unloaded module is never handed out from ETS", %{
+      tenant: tenant,
+      module_name: module_name
+    } do
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == module_name
+      :ok = TestsRuntime.unload_module(tenant.id, :mock)
+
+      assert :ets.lookup(:tests_runtime_modules, {:active, tenant.id, :mock}) == []
+      assert :ets.lookup(:tests_runtime_modules, {:loaded, tenant.id, :mock, 1}) == []
+      refute :erlang.module_loaded(module_name)
+
+      # and the next request loads it again through the process
+      assert TestsRuntime.ensure_active_module(tenant.id, :mock, 1) == module_name
+    end
   end
 end
