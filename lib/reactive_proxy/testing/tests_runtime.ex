@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Testing.ConditionEvaluator
+  alias ReactiveProxy.Testing.TestMatcher
   alias ReactiveProxy.Testing.TestsCompiler
   alias ReactiveProxy.Testing.TestsStorage
 
@@ -275,11 +276,16 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   | `{:ok, ..}`       | mock (spy if it ranks higher) | mock | mock | mock | mock |
   | `:no_match`       | spy         | `:no_match` | `:no_match`      | `:fallback` | `:fallback` |
   | `:no_host_tests`  | spy         | `:no_match` | `:no_host_tests` | `:fallback` | `:fallback` |
-  | `:fallback`       | spy         | `:fallback` | `:fallback`      | `:fallback` | `:fallback` |
-  | no module         | spy         | `:fallback` | `:fallback`      | `:fallback` | `:fallback` |
+  | `:fallback`       | spy or interpreted mock | `:fallback` | `:fallback` | `:fallback` | `:fallback` |
+  | no module         | spy or interpreted mock | `:fallback` | `:fallback` | `:fallback` | `:fallback` |
 
-  A mock-side fallback with a matching compiled spy serves the spy without
-  running the interpreted mocks.
+  A mock-side fallback with a matching compiled spy runs the interpreted scan
+  over the enabled mocks only (`TestMatcher.find_first_interpreted_mock/2`)
+  and serves whichever of that mock and the spy ranks first by `:sort_key`,
+  the order the interpreted scan over mocks and spies would reach them in. A
+  tie, or a spy module compiled without sort keys, serves the mock, as
+  between two compiled hits. A failed mock lookup is logged and serves the
+  spy. The mock lookup writes no host no-match entry.
 
   ## Parameters
   - `tenant_id` - Tenant UUID
@@ -315,6 +321,38 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         try_spy_match_or_fallback(tenant_id, request, spy_override)
     end
   end
+
+  # The mock side had no compiled module to ask and the compiled spy matched.
+  # The interpreted scan would have weighed the enabled mocks against that spy
+  # in one priority-ordered list, so ask it for the first matching mock and
+  # keep whichever of the two it reaches first.
+  defp prefer_interpreted_mock({:ok, spy_data, _spy_info} = spy_result, tenant_id, request) do
+    case TestMatcher.find_first_interpreted_mock(request, tenant_id) do
+      {:ok, mock, match_info} ->
+        if mock_reached_first?(TestsCompiler.sort_key(mock), spy_data) do
+          {:ok, mock, Map.put(match_info, :test_type, :mock)}
+        else
+          spy_result
+        end
+
+      {:error, reason} when reason in [:no_match, :no_host_tests, :no_tests] ->
+        spy_result
+
+      {:error, reason} ->
+        Logger.error(
+          "[TestsRuntime] Interpreted mock lookup failed for tenant #{tenant_id}: " <>
+            "#{inspect(reason)} — serving the compiled spy #{inspect(spy_data[:id])}"
+        )
+
+        spy_result
+    end
+  end
+
+  # Ties go to the mock, as in `maybe_prefer_spy/4`, which takes the spy only
+  # when it ranks strictly better; a spy module compiled before sort keys
+  # existed keeps the historical mock-first answer.
+  defp mock_reached_first?(mock_key, %{sort_key: spy_key}), do: mock_key <= spy_key
+  defp mock_reached_first?(_mock_key, _spy_data), do: true
 
   # A compiled mock matched. If the compiled spy module also matches this
   # request with a strictly better interpreted-order rank, the spy wins —
@@ -360,8 +398,15 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   defp try_spy_match_or_fallback(tenant_id, request, spy_override) do
     case execute_spy_match(tenant_id, request, spy_override) do
-      {:ok, spy_data, match_info} -> {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
-      _ -> {:fallback, :interpreted}
+      {:ok, spy_data, match_info} ->
+        prefer_interpreted_mock(
+          {:ok, spy_data, Map.put(match_info, :test_type, :spy)},
+          tenant_id,
+          request
+        )
+
+      _ ->
+        {:fallback, :interpreted}
     end
   end
 

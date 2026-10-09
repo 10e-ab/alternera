@@ -22,7 +22,7 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
 
   import ReactiveProxy.TestHelpers
 
-  alias ReactiveProxy.Testing.{TestMatcher, TestsCompiler, TestsRuntime, TestsStorage}
+  alias ReactiveProxy.Testing.{Test, TestMatcher, TestsCompiler, TestsRuntime, TestsStorage}
 
   @host "api.example.com"
 
@@ -136,7 +136,10 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
   defp assert_side(answer, :no_module), do: assert(answer == {:fallback, :interpreted})
 
   # mock outcome, spy outcome, expected combined answer. Mirrors the table in
-  # `TestsRuntime.execute_match/3`'s doc.
+  # `TestsRuntime.execute_match/3`'s doc. These fixtures store no interpreted
+  # test rows, so a mock-side fallback with a matching spy finds no
+  # interpreted mock to rank against the spy and serves it; the
+  # "mock-side fallback" describe below covers the ranking.
   @rows [
     {:ok, :ok, :mock},
     {:ok, :no_match, :mock},
@@ -164,6 +167,18 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
     {:no_module, :fallback, :fallback},
     {:no_module, :no_module, :fallback}
   ]
+
+  defp cached_hosts(tenant_id) do
+    case :ets.info(:test_no_match_cache) do
+      :undefined ->
+        []
+
+      _ ->
+        :ets.select(:test_no_match_cache, [
+          {{{:"$1", :"$2", :_}, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        ])
+    end
+  end
 
   describe "execute_match/3 combinations" do
     for {mock_outcome, spy_outcome, expected} <- @rows do
@@ -205,19 +220,95 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
     end
   end
 
-  describe "no-match cache through TestMatcher" do
-    defp cached_hosts(tenant_id) do
-      case :ets.info(:test_no_match_cache) do
-        :undefined ->
-          []
+  describe "mock-side fallback with a matching compiled spy" do
+    # An enabled interpreted mock row, the kind the interpreted scan reads.
+    defp create_interpreted_mock!(tenant_id, url_prefix, priority) do
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant_id,
+          name: "interpreted mock #{System.unique_integer([:positive])}",
+          type: :mock,
+          enabled: true,
+          priority: priority,
+          status_code: 200,
+          conditions: %{
+            "0" => %{"type" => "url", "operator" => "starts_with", "pattern" => url_prefix}
+          }
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant_id)
+    end
 
-        _ ->
-          :ets.select(:test_no_match_cache, [
-            {{{:"$1", :"$2", :_}, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
-          ])
+    defp compiled_spy!(tenant_id, priority) do
+      spy = Map.put(test_for(:spy, "https://#{@host}/a"), "priority", priority)
+      compile_and_activate!(tenant_id, :spy, [spy], @spy_version)
+      spy["id"]
+    end
+
+    # The two ways the mock side falls back: no active mock module, and a
+    # proxy user pinned to mock version 0 while a mock module is active.
+    defp mock_side_fallback(tenant_id, :no_module), do: {tenant_id, nil}
+
+    defp mock_side_fallback(tenant_id, :pinned_to_zero) do
+      compile_and_activate!(
+        tenant_id,
+        :mock,
+        [test_for(:mock, "https://#{@host}/zzz")],
+        @mock_version
+      )
+
+      {tenant_id, %{mock: 0, spy: nil}}
+    end
+
+    for how <- [:no_module, :pinned_to_zero] do
+      @how how
+
+      test "#{how}: an interpreted mock that outranks the spy is served", %{tenant: tenant} do
+        {tenant_id, overrides} = mock_side_fallback(tenant.id, @how)
+        _spy_id = compiled_spy!(tenant_id, 100)
+        mock = create_interpreted_mock!(tenant_id, "https://#{@host}/a", 10)
+        mock_id = mock.id
+
+        assert {:ok, %{id: ^mock_id}, %{test_type: :mock, match_type: :conditions}} =
+                 TestsRuntime.execute_match(tenant_id, request("/a"), overrides)
+      end
+
+      test "#{how}: a spy that outranks the interpreted mock is served", %{tenant: tenant} do
+        {tenant_id, overrides} = mock_side_fallback(tenant.id, @how)
+        spy_id = compiled_spy!(tenant_id, 10)
+        _mock = create_interpreted_mock!(tenant_id, "https://#{@host}/a", 100)
+
+        assert {:ok, %{id: ^spy_id}, %{test_type: :spy}} =
+                 TestsRuntime.execute_match(tenant_id, request("/a"), overrides)
+      end
+
+      test "#{how}: the spy is served when no interpreted mock matches", %{tenant: tenant} do
+        {tenant_id, overrides} = mock_side_fallback(tenant.id, @how)
+        spy_id = compiled_spy!(tenant_id, 100)
+        _mock = create_interpreted_mock!(tenant_id, "https://#{@host}/zzz", 10)
+
+        assert {:ok, %{id: ^spy_id}, %{test_type: :spy}} =
+                 TestsRuntime.execute_match(tenant_id, request("/a"), overrides)
       end
     end
 
+    test "through TestMatcher the outranking mock is served and nothing is cached",
+         %{tenant: tenant} do
+      _spy_id = compiled_spy!(tenant.id, 100)
+      mock = create_interpreted_mock!(tenant.id, "https://#{@host}/a", 10)
+      mock_id = mock.id
+
+      assert {:ok, %{id: ^mock_id}, %{test_type: :mock}} =
+               TestMatcher.find_matching_test(request("/a"), tenant.id)
+
+      assert cached_hosts(tenant.id) == []
+    end
+  end
+
+  describe "no-match cache through TestMatcher" do
     test "a missed mock path does not cache the host as empty when the spies are elsewhere",
          %{tenant: tenant} do
       mock = test_for(:mock, "https://#{@host}/a")

@@ -1456,10 +1456,15 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # Sort tests exactly like the interpreted matcher's :list_enabled read:
   # priority ascending, inserted_at ascending.
   defp sort_tests_for_matching(tests) do
-    Enum.sort_by(tests, fn test ->
-      {get_priority(test), get_inserted_at_us(test)}
-    end)
+    Enum.sort_by(tests, &sort_key/1)
   end
+
+  @doc false
+  # A test's interpreted-order rank, `{priority, inserted_at in Unix µs}`: the
+  # key baked into compiled modules as `:sort_key`, and the key
+  # `TestsRuntime.execute_match/3` ranks an interpreted mock by against a
+  # compiled spy. Takes a test map or a `Test` record.
+  def sort_key(test), do: {get_priority(test), get_inserted_at_us(test)}
 
   # Both datetime branches must yield the same scale (Unix microseconds):
   # these values feed one sort (and the cross-module sort_key comparison), so
@@ -1495,7 +1500,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       priority: get_priority(test),
       # Interpreted-order rank, comparable across the mock and spy modules of
       # the same compile generation — used to pick the globally best match.
-      sort_key: {get_priority(test), get_inserted_at_us(test)}
+      sort_key: sort_key(test)
     }
 
     type_specific_data = build_type_specific_data(test, test_type, global_ignore_paths)

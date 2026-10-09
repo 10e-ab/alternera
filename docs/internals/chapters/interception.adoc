@@ -2237,7 +2237,15 @@ mocks only missed this one request, and they would stop matching until a
 test write invalidated the tenant. A side that falls back, or has no
 active module, makes the fold fall back to the interpreted scan, which
 evaluates mocks and spies together and makes its own caching decision,
-unless the other side matched outright. The entry point computes the
+unless the other side matched outright. A matching mock module is served
+as described above. A matching spy module, with the mock side falling
+back, is ranked against the interpreted scan over the enabled mocks alone,
+`TestMatcher.find_first_interpreted_mock/2`: the first mock it matches is
+served when its `TestsCompiler.sort_key/1` is not after the spy's
+`:sort_key`, so a tie or a spy module without sort keys serves the mock,
+and otherwise the spy is; serving the spy outright would skip an enabled
+mock that the single interpreted scan reaches first. That mock lookup writes nothing to `:test_no_match_cache`, and
+a failed one is logged and serves the spy. The entry point computes the
 request's normalised URL once, and only when some clause matches on it,
 then calls the private `do_match/8`, whose clauses follow the
 interpreted order: priority ascending, then `inserted_at` ascending. Each

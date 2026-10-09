@@ -15,7 +15,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   try through the interpreter. Interpreted matching runs only when there is no
   compiled module to ask — compiled tests disabled, no active version, a proxy
   user pinned to version 0 or to a version that no longer exists — or when the
-  compiled module raised, exited or threw.
+  compiled module raised, exited or threw. When only the mock side lacks a
+  module and the compiled spy matches, `execute_match/3` asks
+  `find_first_interpreted_mock/2` and serves whichever of the two the
+  interpreted scan would have reached first.
   """
 
   require Logger
@@ -617,6 +620,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
     # Try compiled tests first if enabled
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
+      {:ok, test, %{match_type: :conditions} = match_info} ->
+        # An interpreted mock that outranked the compiled spy: already the
+        # full record, exactly what the interpreted scan returns.
+        {:ok, test, match_info}
+
       {:ok, test_data, match_info} when is_map(test_data) ->
         # Serve straight from the compiled module when it baked everything
         # the downstream path needs; otherwise fall back to a DB read.
@@ -1075,13 +1083,30 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp serialize_for_display(value), do: value
 
+  @doc false
+  # The first enabled mock the interpreted scan matches, in the scan's own
+  # order (priority asc, inserted_at asc), with the scan's list cache, host
+  # pre-check and variable handling. `TestsRuntime.execute_match/3` asks
+  # this when the mock side has no compiled module to ask but the compiled
+  # spy matched, so it can rank the two the way the interpreted scan would.
+  #
+  # Writes nothing to the host no-match cache: the answer covers mocks only,
+  # and only `do_find_matching_test/5` may turn a verdict into a cache entry.
+  @spec find_first_interpreted_mock(map(), binary()) ::
+          {:ok, map(), map()}
+          | {:error, :no_match | :no_host_tests | :no_tests | :list_failed}
+  def find_first_interpreted_mock(request, tenant_id) do
+    find_test_by_conditions(request, tenant_id, :mock)
+  end
+
   # Private functions
 
-  defp find_test_by_conditions(request, tenant_id) do
+  # `only_type` narrows the scan to one test type; nil scans the whole list.
+  defp find_test_by_conditions(request, tenant_id, only_type \\ nil) do
     # Get all enabled tests for the tenant, ordered by priority
     # Exclude :probe type tests - they are executed manually, not by matching traffic
     # Uses ETS cache with thundering herd protection to avoid DB pool exhaustion
-    tests = load_test_list(tenant_id)
+    tests = tenant_id |> load_test_list() |> only_type(only_type)
     host = request[:host] || ""
 
     case tests do
@@ -1106,6 +1131,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       Logger.error("Failed to list tests: #{inspect(error)}")
       {:error, :list_failed}
   end
+
+  defp only_type(tests, nil), do: tests
+  defp only_type(tests, type), do: Enum.filter(tests, &(&1.type == type))
 
   defp find_first_match([], _request), do: :no_match
 
