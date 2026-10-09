@@ -884,7 +884,9 @@ returns its handler state as `:calls_state` in the result's extras, and
 the runner continues from that frame, the step's own write applied on
 top; the time the calls charged is not charged again for the step. A
 script that stops on an uncaught call failure fails with the callee's
-error type.
+error type, except that a callee that spent a budget capped at the step's
+time left reports `timeout`, the step's, not `deadline`
+(`call_failure_type/2`), whichever of the two clocks fires first.
 
 `Pipelines.Changes.RefuseDeleteWhileCalled` refuses to destroy a pipeline
 a `call` step of another pipeline of the tenant names, at any depth of

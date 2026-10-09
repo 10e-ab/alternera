@@ -2094,9 +2094,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:failed, error, sub} ->
         outs = Enum.reverse(sub.outcomes) ++ state.outs
         sub = %{sub | outcomes: frame.outcomes}
-        {{:error, error.type, error.message}, %{state | frame: sub, outs: outs}}
+        type = call_failure_type(error.type, cap < budget)
+        {{:error, type, error.message}, %{state | frame: sub, outs: outs}}
     end
   end
+
+  # The callee runs on a budget capped at the step's time left: spending
+  # it is the step's `timeout`, not the pipeline's `deadline`, unless the
+  # pipeline's budget was the smaller. Without this the type depended on
+  # which clock fired first, the step's or the callee's.
+  defp call_failure_type("deadline", true = _step_bound?), do: "timeout"
+  defp call_failure_type(type, _step_bound?), do: type
 
   defp put_budget(frame, us),
     do: %{frame | ex: %{frame.ex | budgets: Map.put(frame.ex.budgets, frame.budget_key, us)}}
