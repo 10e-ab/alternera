@@ -24,8 +24,8 @@ defmodule ReactiveProxy.HostPattern do
       digits is the tail of an IPv4 address, not a DNS suffix, so `*.0.0.1`
       is not a suffix (it is a glob, below).
     * `{:pattern, regex, port}` — a regular expression when the text starts
-      with `^` (compiled case-insensitively, not downcased, so `\\D` keeps
-      its meaning), or a glob for any other `*`: escaped, `*` becomes `.*`,
+      with `^` (at most 512 bytes, compiled case-insensitively, not
+      downcased, so `\\D` keeps its meaning), or a glob for any other `*`: escaped, `*` becomes `.*`,
       anchored and case-insensitive, as `Pipelines.Matcher` compiled it.
       Every label of a glob must still be a valid label with its `*`s read
       as letters, `**` is refused, and a glob holds at most four `*`.
@@ -68,6 +68,7 @@ defmodule ReactiveProxy.HostPattern do
   @all_tiers [:any, :exact, :suffix, :pattern]
   @max_hostname_bytes 253
   @max_glob_stars 4
+  @max_regex_bytes 512
   @max_label_bytes 63
   @any_texts ["", "*", ".*", "^.*$"]
 
@@ -98,10 +99,14 @@ defmodule ReactiveProxy.HostPattern do
 
   def parse(_other), do: {:error, :syntax}
 
+  # A host is at most 253 bytes; a regex matching one needs nothing near
+  # twice that. The cap bounds what an operator-written pattern can make the
+  # regex engine do before RegexCache's step limit is even reached.
   defp parse_regex(text) do
     {source, port} = split_regex_port(text)
 
-    with :ok <- check_port(port),
+    with true <- byte_size(source) <= @max_regex_bytes,
+         :ok <- check_port(port),
          {:ok, regex} <- RegexCache.compile(source, "i") do
       {:ok, {:pattern, regex, port}}
     else
@@ -491,12 +496,14 @@ defmodule ReactiveProxy.HostPattern do
   @report_cap 1_000
 
   @doc """
-  Log, once per node, that a stored entry cannot be used: `subject` names
+  Log, about once per node, that a stored entry cannot be used: `subject` names
   where it lives ("Tenant host-list entry"), `detail` says why.
 
   Stored entries are checked on every request or dial, and one written
   before validation existed would otherwise log on each of them. The first
-  report per subject and entry is remembered in `:persistent_term`, whose
+  report per subject and entry is remembered in `:persistent_term` (the
+  check and the write are not atomic, so two processes reporting the same
+  entry at once may both log, and the cap is soft by as much), whose
   every new key costs a global GC scan, so at most #{@report_cap} entries are
   remembered per node; past that, one warning says so and further unusable
   entries are no longer logged individually until restart.

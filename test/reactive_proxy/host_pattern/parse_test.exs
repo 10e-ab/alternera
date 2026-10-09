@@ -218,4 +218,9 @@ defmodule ReactiveProxy.HostPattern.ParseTest do
       assert {:error, :syntax} = HostPattern.parse("*a*b*c*d*.example.com")
     end
   end
+
+  test "a ^ regex longer than 512 bytes is refused" do
+    assert {:ok, {:pattern, _, nil}} = HostPattern.parse("^" <> String.duplicate("a", 500) <> "$")
+    assert {:error, :syntax} = HostPattern.parse("^" <> String.duplicate("a", 520) <> "$")
+  end
 end
