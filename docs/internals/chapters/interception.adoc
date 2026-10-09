@@ -1168,7 +1168,12 @@ process. Its fast path asks an ETS cache whether *any* pipeline's host
 pattern matches this host; most requests to most hosts end here without
 evaluating a single condition, and carry the evaluation mode
 `:no_host_pipelines` (exchange rows recorded earlier hold
-`:no_host_rules`, which the monitor reads as the same). Otherwise `Pipelines.Evaluator` evaluates the tenant's pipelines
+`:no_host_rules`, which the monitor reads as the same). The fast path
+emits the same `[:reactive_proxy, :pipelines, :apply, :start]` and `:stop`
+pair as a full evaluation, with `evaluation_mode: :no_host_pipelines` in
+the metadata, so the pipelines stage-overhead series that `PerformanceMetrics`
+builds from `:stop` describes every request, not only those with candidate
+pipelines. Otherwise `Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and
 `apply_with_decision/3` returns one of two decisions: unchanged, or
