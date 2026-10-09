@@ -72,7 +72,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `pipelines`,
-  `pipeline_id`, `calls_back` and `notify` (this editor's `@myself`). Under
+  `pipeline_id`, `calls_back`, `granted_proxy_users` (the tenant's proxy
+  users granted to pipelines, `ProxyUser.granted_proxy_users/1`, read once
+  when the editor mounts; the Request editor's picker) and `notify` (this
+  editor's `@myself`). Under
   it, the first enabled step whose plugin asks for a body phase carries the
   note that body transformations are off for the tenant, when they are. The
   section is the step's phase: a step's settings carry no `direction`, so
@@ -137,6 +140,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.JsonPaths
@@ -154,6 +158,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
   alias ReactiveProxyWeb.PipelinesLive.NameHints
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias ReactiveProxyWeb.PipelinesLive.PreviewPanel
   alias ReactiveProxyWeb.PipelineWriteAccess
 
@@ -341,6 +346,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:condition_types, ConditionEditor.match_types())
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
+      end)
+      |> assign_new(:granted_proxy_users, fn ->
+        ProxyUser.granted_proxy_users(socket_tenant_id)
       end)
       |> assign_new(:show_history, fn -> false end)
       |> assign_new(:collapsed_sections, fn assigns -> empty_section_names(assigns.sections) end)
@@ -668,6 +676,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The settings a step added from a picker starts with. A Script starts
   # with a script that returns its side's body as it is; the starter of its
   # input replaces it when there is one.
+  defp initial_settings("request", _section, granted),
+    do: RequestEditor.initial_settings(granted)
+
+  defp initial_settings(id, section, _granted), do: initial_settings(id, section)
+
   defp initial_settings("rewrite", _section), do: %{"rewrites" => []}
   defp initial_settings("transform", _section), do: %{"actions" => []}
   defp initial_settings("map", _section), do: %{"fields" => []}
@@ -1696,7 +1709,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       step =
         EditorTree.new_step(
           id,
-          initial_settings(id, section),
+          initial_settings(id, section, socket.assigns.granted_proxy_users),
           Pipelines.Step.default_id(id, taken)
         )
 
@@ -2209,6 +2222,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :step_input?, :boolean, required: true
   attr :proxy_user_options, :list, default: []
   attr :call_targets, :list, default: []
+  attr :granted_proxy_users, :list, default: []
   attr :pipeline_id, :string, default: nil
   attr :collapsed_sections, :any, required: true
   attr :myself, :any, required: true
@@ -2231,6 +2245,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       proxy_user_options: assigns.proxy_user_options,
       call_targets: Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name])),
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
+      granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,
       myself: assigns.myself
     }
@@ -2713,6 +2728,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           pipelines={@ctx.call_targets}
           pipeline_id={@ctx.pipeline_id}
           calls_back={@ctx.calls_back}
+          granted_proxy_users={@ctx.granted_proxy_users}
           notify={@ctx.myself}
         />
         <.body_transformations_off_note
@@ -4393,6 +4409,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     step_input?={not is_nil(@preview_exchange_id)}
                     proxy_user_options={@proxy_user_options}
                     call_targets={@call_targets}
+                    granted_proxy_users={@granted_proxy_users}
                     pipeline_id={@pipeline.id}
                     collapsed_sections={@collapsed_sections}
                     myself={@myself}
@@ -4445,6 +4462,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               copy_at={@preview_copy_at}
               current_user={@current_user}
               descriptions={step_descriptions(@sections, @previous)}
+              proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
             />
           </div>

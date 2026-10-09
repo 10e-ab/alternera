@@ -179,6 +179,17 @@ so the result stands, and the request goes on to the tests with
 condition in its matched payload (`body_conditions`); an interpreted one
 carries its conditions.
 
+The first pass is provisional: its result may be thrown away and the
+phase run again on the body. The runner tells the steps
+(`provisional?: true` in the context of a request-phase step whose
+message carries `body_match: :assumed`). A step with effects outside the
+exchange, the Request step, does not act then: it returns `needs_body:
+true` in its summary, and `BodyMatch.body_needed?/1` counts a fired
+pipeline with such an outcome as one that needs its body, so the body is
+read and the step runs once, in the pass that decides. A tenant with
+`body_matching_enabled` off has no provisional pass: the head pass is
+the only one.
+
 If a pipeline that fired carries a body condition, `decide/4` answers
 `:read_body`. H1 reads the body there, before dialling, up to
 `body_match_max_bytes`; H2 holds the stream (`body_match: :pipelines` on the
@@ -862,13 +873,20 @@ the plugin call, is subtracted from the pipeline's entry in the
 exchange's `budgets` (microseconds, keyed by pipeline id), and the wait
 for the upstream between phases is not. A step gets `time_left_ms`,
 `min(timeout, budget left)`, in its context; a step that would start
-with no budget left fails with `deadline` without running. Only Script
-uses `time_left_ms` to stop itself (its sandbox's wall clock); every
-other plugin runs in the codec process and is not interrupted, so a step
-whose call took longer than its time fails afterwards with `timeout` (or
+with no budget left fails with `deadline` without running. Script uses
+`time_left_ms` to stop itself (its sandbox's wall clock). A plugin whose
+`run_in_task?/1` answers true (Request) is called in a task of its own
+(`invoke/4`: `Task.Supervisor.async_nolink/4` under
+`ReactiveProxy.TaskSupervisor`, awaited with `Task.yield/2` for
+`time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
+running then fails the step with `timeout`, one that exits with
+`crashed`, and what the task held, a Request step's socket, closes with
+it. The task's `$callers` names the codec process. Every other plugin
+runs in the codec process and is not interrupted, so a step whose call
+took longer than its time fails afterwards with `timeout` (or
 `deadline` when the budget was the smaller), its result discarded
 (`overrun/6`). `stoppable?/1` marks the plugins whose timeout the editor
-shows (Script, Call). The budgets ride from the request phase to the
+shows (Script, Call, Request). The budgets ride from the request phase to the
 later ones in the request's `:pipeline_state` and the codec's exchange.
 
 ==== Pipeline calls
@@ -923,6 +941,109 @@ exported id and fails with `not_found` when it runs. A later import that
 lands the pipeline with that exported id under an id of its own remaps
 those calls in the tenant's other pipelines too, so importing a caller
 before its callee, one file at a time, ends with the call working.
+
+[[request-steps]]
+==== Request steps and the forward side
+
+A `request` step (`Plugins.Request`) calls a service as a proxy user of
+the tenant. The URL's scheme, host and port are fixed at `init/1`; the
+path and query and the header values are resolved against the view
+(`Plugins.Template.resolve/2`) when it runs. `source` is the body sent,
+`target` the location the response body is written to, through the
+step's `writes` as for Transform. `requirements/1` puts the step in its
+direction's body phase when either names that body, else in the head
+phase. It is `stoppable?/1` and `run_in_task?/1`.
+
+The call goes through `Proxy.ForwardCall.request/2`, reached through the
+application env key `:forward_call` (the plugin's tests stub it). It
+checks the depth (`depth >= Runner.max_call_depth/0` is
+`depth_exceeded`), the URL (`URI.new/1`, which refuses a line break;
+userinfo is `invalid_request`, a fragment is dropped), the header names
+(a token, RFC 9110 §5.1) and values (a CR, LF or NUL is `invalid_request`: a
+value resolved from the exchange must not add field lines, a second
+depth header among them; the proxy's framing headers are also written
+first, so `call_depth/1`, which takes the first, reads the proxy's), and
+the grant
+(`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
+`pipelines_may_act_as`; otherwise `not_found`). It then opens a listening
+socket on `127.0.0.1:0`, starts a task under `ReactiveProxy.TaskSupervisor`
+that accepts the one connection and runs
+`H1PoolForwarder.handle_connection/2` on it, and writes the request to
+the other end in absolute form with `connection: close`. The forward
+port, its acceptor, the Authenticator and the tenant's connection slot
+are not involved: the handler is started pre-authenticated, as the
+CONNECT tunnel starts it, with `auth_info` built from the user as the
+Authenticator builds it for a proxy user (`method: "pipeline"`, `ip:
+"127.0.0.1"`, the user's id, display name and version pins), and
+`upstream_scheme` the URL's. Everything the forward side does to a
+client's request therefore happens to the call: forward-side pipelines
+matched on host and proxy user (they add the service's credentials),
+mocks and spies, body steps, outbound protocols, the SSRF guard at the
+dial, the pool, the recording.
+
+The handler's `:forward_call` option is `%{exchange_id,
+parent_exchange_id, report: {pid, ref}}`, nil on every client
+connection:
+
+* `exchange_id` is the id the call's exchange is recorded under, minted
+  by `ForwardCall` and used by the first request of the connection
+  (`exchange_id_for/1`), so the step's summary links to the row.
+* `parent_exchange_id` is stamped on every recording ctx the handler
+  emits (`put_reverse_recording_ctx/2`) and written to the row.
+* `report_failure/3` sends `{ref, :forward_failure, type, message}` where
+  the handler fails the request with nothing to answer:
+  `on_error_answer/6` when no On error answered (`connection`, `tls`,
+  `timeout`, `unavailable`, `blocked`), a refused dial at pool acquire,
+  an outbound-protocol or bridge refusal (`blocked`) and a forward-side
+  pipeline that failed closed (`forward_pipeline_failed`, in
+  `pipeline_answer_after_steps/3` and `answer_response/7`). The bytes the
+  handler writes then are the proxy's answer for a client;
+  `ForwardCall` waits for the handler to exit (the call's time left,
+  at least 100 ms and at most 1,000 ms; a handler still running then is
+  killed, with a warning when a response had been read), takes the
+  report and returns `{:error, type, message}`. Without one, the
+  response read to the close is the result, whatever its status.
+* `retry_permitted?/2` answers false: the step's retry policy wraps the
+  call, and the forward side does not retry it again.
+
+`failure_type/1` reads an SSRF refusal (`{:ssrf_blocked, _}` other than
+`:dns_resolution_failed`) and a self-loop refusal as `blocked`, so On
+error at the forward door sees that type too.
+
+The response is read whole, at most `ForwardCall.max_response_bytes/0`
+(16 MiB), framed by `content-length`, chunked
+(`H1ChunkedDecoder`) or the close; a response over it, or one that
+cannot be read, is `connection`. The step's time left bounds the whole
+call; the runner's task kill is the backstop.
+
+The plugin turns a status outside `success_statuses` into `http_status`
+with the status as the error's, follows at most five same-origin
+redirects when `follow_redirects` is on, and retries per `retry`
+(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`), each
+attempt and delay within the step's time. Its summary carries `calls`
+(`exchange_id`, `method`, `url`, `status`, `time_ms`, `attempt`) and
+`attempts`.
+
+The depth crosses the hop in the request header `x-reactive-proxy-depth`
+(`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
+doors read it with `ForwardCall.call_depth/1` (a small non-negative
+integer, else 0): the H1 head parser before the scrub that drops it with
+`proxy-authorization` (`@upstream_strip_request_headers`) into
+`parsed.call_depth` and the pipeline request's `call_depth`;
+`H2HolderCodec.build_pipeline_request/2` from the decoded headers,
+leaving it out of the headers the pipelines see; `HeaderTranslator`
+scrubs it from H2 requests and as hop-by-hop on the bridges.
+`run_request/2` fails a pipeline whose exchange starts at the cap with
+`depth_exceeded` before any step (`walk_request/2`), so a call that comes
+back to the proxy, through a reverse site, runs one level deeper and
+stops at 8.
+
+`ValidateSections` refuses a `request` step whose `proxy_user_id` is not
+among `ProxyUser.granted_proxy_users/1` of the tenant, except on import.
+`Pipelines.Preview` prepares with `dry_run?: true` in the identity: every
+step context then carries `dry_run?: true`, the runner hands it on to a
+callee through the exchange, and a Request step returns `would_call`,
+`as_proxy_user_id` and `target` in its summary and sends nothing.
 
 [[the-exchange]]
 ==== The exchange
@@ -995,8 +1116,10 @@ The exchange is carried as follows:
   variable is `:unchanged`.
 * `Runner.exchange/1` turns the request after the request phase into
   `%{vars, request, request_body: nil, response: nil, decisions, budgets,
-  call_depth: 0, error: nil, stop: nil}`, the decisions and budgets taken
-  from the request's `:pipeline_state`; a stop of the request phase is
+  call_depth, error: nil, stop: nil}`, the decisions and budgets taken
+  from the request's `:pipeline_state` and `call_depth` from the
+  request's `:call_depth` (0 unless the door read a depth off the
+  request, <<request-steps>>); a stop of the request phase is
   not carried (the codec reads it from `:pipeline_result`), and each later
   phase starts with none. Each codec puts it in its per-exchange
   `pipeline_meta` under `:exchange` whenever a pipeline applied: `H1PoolForwarder` on `parsed`,

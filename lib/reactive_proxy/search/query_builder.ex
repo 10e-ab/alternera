@@ -1038,6 +1038,14 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
+  Filter exchanges to the calls one exchange's pipeline made through Request
+  steps (`parent_exchange_id`). One full UUID, as `apply_uuid_filter/3`
+  reads it; a value that is not one matches no rows. Blank is a no-op.
+  """
+  def apply_parent_exchange_filter(query, value),
+    do: apply_uuid_filter(query, :parent_exchange_id, value)
+
+  @doc """
   Filter by request ID: one full UUID. See `apply_uuid_filter/3`.
 
   ## Examples

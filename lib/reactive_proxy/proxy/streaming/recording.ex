@@ -1242,6 +1242,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put(:forwarded_host, forwarded_host)
       # A pipeline answered the exchange itself (`Streaming.LocalAnswer`).
       |> maybe_put(:answered_by, Map.get(pipeline_meta, :answered_by))
+      # The exchange whose pipeline's Request step made this call; only
+      # `Proxy.ForwardCall` sets the ctx key.
+      |> maybe_put(:parent_exchange_id, Map.get(ctx, :parent_exchange_id))
       # The head as the client sent it, when a pipeline changed it
       # (`Proxy.OriginalRequest`); its headers redacted as the forwarded
       # ones are above.

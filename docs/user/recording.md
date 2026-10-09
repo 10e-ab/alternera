@@ -415,6 +415,27 @@ pipeline changed still shows as changed: the mask token is struck through
 and shown again as the new value, and a body whose change lies only in
 masked text says so instead of showing a diff.
 
+### Calls a pipeline made
+
+A pipeline's Request step sends its call through the proxy's forward
+side, so the call is recorded as an exchange of its own, linked to the
+exchange whose pipeline made it. The **Transport** group of an expanded
+exchange shows the link under **Pipeline calls**:
+
+- on a call, **Called by** and the first eight characters of the
+  exchange that made it. It opens that exchange on its own, expanded,
+  through the **Exchange ID** filter; the other filters are cleared.
+- on an exchange whose pipeline made calls, **N calls**, counted when the
+  row is expanded. It lists those calls under a **Calls of** chip above
+  the table; the other filters are cleared, and the chip's **×** removes
+  it again (**Clear Filters** does too).
+
+The chip's filter is the `parent_exchange_id` parameter of the monitor's
+address, so `/monitor?monitor_tab=http&parent_exchange_id=` followed by
+an exchange's full id opens its calls directly. It applies to the live
+stream like the other filters. In [search](search.md) the same link is
+the **Called By (Exchange ID)** field, which takes a full id.
+
 ### Ignoring a host or domain
 
 In **Record All** mode **Ignore Host** and **Ignore Domain** (the

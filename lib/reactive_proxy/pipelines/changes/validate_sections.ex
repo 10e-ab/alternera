@@ -16,6 +16,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   pipeline's own id is allowed: recursion is bounded at run time
   (`Pipelines.Runner.max_call_depth/0`).
 
+  A Request step must name a proxy user of the tenant that is active and
+  granted to pipelines (FR-045a); a grant removed later fails the step
+  with `not_found` when it runs.
+
   Only a write that changes a section is checked, so a pipeline holding a
   step its plugin no longer accepts stays editable and can be disabled.
   """
@@ -24,6 +28,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.SectionsCheck
@@ -63,7 +68,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
             Ash.Changeset.force_change_attribute(acc, String.to_existing_atom(name), nodes)
           end)
 
-        check_calls(changeset, normalized, import?)
+        changeset
+        |> check_calls(normalized, import?)
+        |> check_request_users(normalized, import?)
 
       {:error, errors} ->
         Logger.warning("Pipeline sections refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
@@ -122,6 +129,45 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
           Ash.Changeset.add_error(acc,
             field: String.to_existing_atom(name),
             message: "#{name} step #{step["id"]}: the called pipeline #{target} does not exist"
+          )
+        end
+      end)
+    end
+  end
+
+  # Every Request step names a granted proxy user of the tenant. An import
+  # comes from another installation or tenant, whose users are not these:
+  # its steps are kept, and fail `not_found` until edited.
+  defp check_request_users(changeset, _normalized, true), do: changeset
+
+  defp check_request_users(changeset, normalized, _import?) do
+    steps =
+      for {name, nodes} <- normalized,
+          step <- Node.steps_in(nodes),
+          step["plugin"] == "request",
+          do: {name, step}
+
+    if steps == [] do
+      changeset
+    else
+      tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+      granted = MapSet.new(ProxyUser.granted_proxy_users(tenant_id), &to_string(&1.id))
+
+      Enum.reduce(steps, changeset, fn {name, step}, acc ->
+        user =
+          case get_in(step, ["settings", "proxy_user_id"]) do
+            id when is_binary(id) -> String.trim(id)
+            other -> other
+          end
+
+        if MapSet.member?(granted, user) do
+          acc
+        else
+          Ash.Changeset.add_error(acc,
+            field: String.to_existing_atom(name),
+            message:
+              "#{name} step #{step["id"]}: the proxy user #{user} is not one of this tenant's " <>
+                "active users that pipelines may act as"
           )
         end
       end)

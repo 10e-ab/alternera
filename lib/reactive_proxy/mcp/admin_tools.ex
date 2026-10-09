@@ -385,6 +385,15 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         default false
       end
 
+      argument :pipelines_may_act_as, :boolean do
+        description """
+        Whether pipelines' Request steps may call the forward side as this
+        user. Default false. Only a tenant admin may set it.
+        """
+
+        default false
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -396,7 +405,8 @@ defmodule ReactiveProxy.Mcp.AdminTools do
             auth_match: input.arguments[:auth_match] || :any,
             active: input.arguments[:active],
             test_control_headers: input.arguments[:test_control_headers] || false,
-            relay_client_address: input.arguments[:relay_client_address] || false
+            relay_client_address: input.arguments[:relay_client_address] || false,
+            pipelines_may_act_as: input.arguments[:pipelines_may_act_as] || false
           }
 
           case Ash.create(ProxyUser, attrs, opts) do
@@ -477,6 +487,14 @@ defmodule ReactiveProxy.Mcp.AdminTools do
         connects as a relay (rpsr/1). Without it the address the proxy
         observes is recorded (true = allow, false = refuse, omitted = leave
         unchanged).
+        """
+      end
+
+      argument :pipelines_may_act_as, :boolean do
+        description """
+        Whether pipelines' Request steps may call the forward side as this
+        user (true = allow, false = revoke, omitted = leave unchanged).
+        Only a tenant admin may change it.
         """
       end
 
@@ -1713,6 +1731,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
       auth_match: to_string(user.auth_match),
       test_control_headers: user.test_control_headers,
       relay_client_address: user.relay_client_address,
+      pipelines_may_act_as: user.pipelines_may_act_as,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version,

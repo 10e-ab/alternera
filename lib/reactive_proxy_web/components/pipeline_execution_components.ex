@@ -1230,7 +1230,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   marked so, a container shows as Choice or Try with what it did (`branched`
   and the branch it took, or none; `caught` and the catch with the error's
   type), a Respond step as `responded`, and a Call step as `called` with the
-  called pipeline's steps nested under it (`calls`).
+  called pipeline's steps nested under it (`calls`). A Request step's dry
+  run (the editor's preview, which sends nothing) shows as "would call
+  <method> <url> as <proxy user>", the name from `proxy_user_names`.
 
   `steps` are the `summary.steps` entries of a pipeline execution, or a
   tester's step outcomes. Keys and the outcome are atoms on a live record and
@@ -1248,6 +1250,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :vars_scope, :any,
     default: nil,
     doc: "the masking scope for the variables, or nil when they come masked"
+
+  attr :proxy_user_names, :map,
+    default: %{},
+    doc:
+      "proxy user id => display name: a Request step's dry run (the editor's preview) says what it would call as whom"
 
   def step_outcomes(assigns) do
     assigns =
@@ -1267,9 +1274,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 recorded = ExchangeChanges.step_body_outcome(step, side),
                 body = phase_outcome(recorded),
                 body != nil,
-                do: body |> Map.merge(body_details(recorded)) |> Map.put(:side, side)
+                do:
+                  body
+                  |> Map.merge(body_details(recorded))
+                  |> Map.put(:side, side)
+                  |> Map.put(
+                    :would_call,
+                    would_call(detail(recorded, :summary), assigns.proxy_user_names)
+                  )
 
           type = detail(step, :type)
+          summary = detail(step, :summary)
 
           %{
             position: position,
@@ -1282,7 +1297,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             step_id: step_id(detail(step, :id)),
             description: step_description(assigns.descriptions, detail(step, :id)),
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
-            summary: shown_summary(detail(step, :summary)),
+            summary: shown_summary(without_would_call(summary)),
+            would_call: would_call(summary, assigns.proxy_user_names),
             error: detail(step, :error),
             skipped: List.wrap(detail(step, :skipped_entries)),
             response: response,
@@ -1350,6 +1366,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             steps={row.calls}
             descriptions={%{}}
             vars_scope={@vars_scope}
+            proxy_user_names={@proxy_user_names}
           />
         </div>
         <div
@@ -1366,6 +1383,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             <li :for={entry <- row.skipped} class="break-all">{entry}</li>
           </ul>
         </div>
+        <p
+          :if={row.would_call}
+          id={"#{@id}-#{row.position}-would-call"}
+          data-would-call
+          class="mt-1 ml-4 text-xs font-mono text-gray-700 dark:text-gray-300 break-all"
+        >
+          {row.would_call}
+        </p>
         <div :if={is_map(row.summary) and map_size(row.summary) > 0} class="mt-1 ml-4 space-y-1">
           <div :for={{key, value} <- Enum.sort_by(row.summary, &to_string(elem(&1, 0)))}>
             {render_step_summary(to_string(key), value)}
@@ -1419,6 +1444,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             {key}: {value}
           </span>
+          <p
+            :if={body.would_call}
+            id={"#{@id}-#{row.position}-#{body.side}-body-would-call"}
+            data-would-call
+            class="mt-1 font-mono text-gray-700 dark:text-gray-300 break-all"
+          >
+            {body.would_call}
+          </p>
           <p :if={body.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
             {body.error}
           </p>
@@ -1495,6 +1528,33 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp shown_summary(_summary), do: %{}
 
+  # A Request step's dry run (`Plugins.Request`, the editor's preview)
+  # records what it would call and as which proxy user instead of calling:
+  # one line, "would call GET https://… as <display name>" (the id when the
+  # name is not known).
+  defp would_call(%{} = summary, names) do
+    case detail(summary, :would_call) do
+      call when is_binary(call) ->
+        case detail(summary, :as_proxy_user_id) do
+          id when is_binary(id) -> "would call #{call} as #{Map.get(names, id) || id}"
+          _ -> "would call #{call}"
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp would_call(_summary, _names), do: nil
+
+  defp without_would_call(%{} = summary) do
+    if is_nil(detail(summary, :would_call)),
+      do: summary,
+      else: Map.drop(summary, [:would_call, :as_proxy_user_id, "would_call", "as_proxy_user_id"])
+  end
+
+  defp without_would_call(summary), do: summary
+
   # A phase's outcome: a step's response head (`outcome`) or a body phase
   # (`outcome`, or `status` as `summary.body` words it).
   defp phase_outcome(%{} = outcome),
@@ -1520,7 +1580,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     entries =
       summary
       |> Enum.map(fn {key, value} -> {to_string(key), value} end)
-      |> Enum.reject(fn {key, value} -> key == "reason" or value in [[], %{}, nil] end)
+      |> Enum.reject(fn {key, value} ->
+        key in ["reason", "would_call", "as_proxy_user_id"] or value in [[], %{}, nil]
+      end)
       |> Enum.sort()
       |> Enum.map(fn {key, value} -> {key, body_summary_value(key, value)} end)
 

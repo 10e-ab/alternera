@@ -481,7 +481,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
       Runner.prepare(sections, %{
         tenant_id: tenant_id,
         pipeline_id: Map.get(pipeline, :id),
-        pipeline_name: Map.get(pipeline, :name)
+        pipeline_name: Map.get(pipeline, :name),
+        # Nothing leaves the proxy from a preview: a Request step says what
+        # it would call.
+        dry_run?: true
       })
     )
   end

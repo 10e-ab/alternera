@@ -2075,9 +2075,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert health_html(view, tenant, %{cpu: %{available: false}}, "unavailable") =~
                "unavailable"
 
-      # And no provisional point: 0 % would claim an idle node for a minute
-      # that was never measured.
-      refute_push_event(view, "timeline:append", %{graph_type: "cpu"})
+      # And no provisional point drawn from it: 0 % would claim an idle node
+      # for a minute that was never measured. The node's own health sampler
+      # may push a real reading meanwhile (CI saw 98.4 %), so only a point
+      # made of the unavailable reading counts.
+      for normal <- [nil, 0, +0.0] do
+        refute_push_event(view, "timeline:append", %{
+          graph_type: "cpu",
+          bucket: %{normal: ^normal}
+        })
+      end
     end
 
     test "each instance-health graph appends a provisional current-minute point", %{

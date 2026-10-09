@@ -17,9 +17,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # RFC 7230 §6.1 hop-by-hop headers. Additionally, anything listed in the
   # `Connection` header's value list is also hop-by-hop and dropped at the
   # boundary.
+  #
+  # `x-reactive-proxy-depth` is the proxy's own (`Proxy.ForwardCall`), read at
+  # the door and never forwarded.
   @standard_hop_by_hop ~w(connection keep-alive transfer-encoding te trailer
                           upgrade proxy-connection proxy-authenticate
-                          proxy-authorization)
+                          proxy-authorization x-reactive-proxy-depth)
 
   # Headers scrubbed from H2 requests forwarded H2→H2 (the holder path):
   # proxy-internal credentials plus the RFC 9113 §8.2.2 connection-specific
@@ -33,7 +36,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # h2c request that fell through to bridging still carried HTTP2-Settings to
   # the H2 upstream.
   @h2_request_scrub ~w(proxy-authorization proxy-connection connection
-                       keep-alive transfer-encoding upgrade http2-settings)
+                       keep-alive transfer-encoding upgrade http2-settings
+                       x-reactive-proxy-depth)
 
   # RFC 7230 §3.2.6 token: the set of characters allowed in an HTTP method.
   # Notably excludes SP, CR, LF and other separators — the chars that would

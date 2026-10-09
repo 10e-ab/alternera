@@ -10,9 +10,10 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
   require Logger
   require Ash.Query
 
-  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser}
+  alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, TenantRole}
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
+  alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SSL.ProxyClientCertificate
   alias ReactiveProxy.Testing.{TestsRuntime, TestsStorage}
@@ -49,6 +50,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
+      |> assign(:can_grant_pipelines?, false)
 
     {:ok, socket}
   end
@@ -93,6 +95,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
+        |> assign_can_grant_pipelines()
         |> assign(:loading, true)
         |> load_version_data(tenant.id)
         |> load_proxy_users_async()
@@ -108,6 +111,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign_secure_relay_licensed()
+      |> assign_can_grant_pipelines()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
@@ -161,6 +165,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                  active: true
                },
                relay_client_address_change(form_params)
+               |> Map.merge(pipelines_grant_change(form_params, socket))
              ),
              actor: current_user,
              tenant: tenant.id
@@ -226,6 +231,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
           "method_client_cert" => to_string(:client_cert in proxy_user.auth_methods),
           "auth_match" => Atom.to_string(proxy_user.auth_match),
           "test_control_headers" => to_string(proxy_user.test_control_headers == true),
+          "pipelines_may_act_as" => to_string(proxy_user.pipelines_may_act_as == true),
           "relay_client_address" => to_string(proxy_user.relay_client_address == true)
         }
 
@@ -234,6 +240,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         socket =
           socket
           |> assign_secure_relay_licensed()
+          |> assign_can_grant_pipelines()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -322,6 +329,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
                    test_control_headers: parse_test_control_headers(form_params)
                  },
                  relay_client_address_change(form_params)
+                 |> Map.merge(pipelines_grant_change(form_params, socket))
                ),
                actor: current_user,
                tenant: tenant.id
@@ -781,6 +789,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       "method_client_cert" => "false",
       "auth_match" => "any",
       "test_control_headers" => "false",
+      "pipelines_may_act_as" => "false",
       "relay_client_address" => "false"
     }
   end
@@ -825,6 +834,35 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       _ ->
         %{}
     end
+  end
+
+  # What a submit changes about `pipelines_may_act_as`. Only a tenant admin
+  # (or a super admin, whom the resource policy lets through as well) is shown
+  # the box, and the box carries the hidden "false" partner, so a submit
+  # without the key comes from a modal that never offered it and leaves the
+  # grant alone. The resource policy refuses anyone else regardless.
+  defp pipelines_grant_change(form_params, socket) do
+    case {socket.assigns.can_grant_pipelines?, form_params["pipelines_may_act_as"]} do
+      {true, "true"} -> %{pipelines_may_act_as: true}
+      {true, "false"} -> %{pipelines_may_act_as: false}
+      _ -> %{}
+    end
+  end
+
+  # Whether the current user may change `pipelines_may_act_as`: the same rule
+  # as the ProxyUser policy (a tenant admin of this tenant, or a super admin
+  # while licensing covers the bypass). Read when the tenant is first set and
+  # again each time a modal opens, so a role changed mid-session takes
+  # the box away before the policy would refuse the save.
+  defp assign_can_grant_pipelines(socket) do
+    current_user = socket.assigns.current_user
+    tenant = socket.assigns.tenant
+
+    can_grant? =
+      SuperAdminCheck.match?(current_user, %{}, []) or
+        TenantRole.tenant_admin?(current_user, tenant.id)
+
+    assign(socket, :can_grant_pipelines?, can_grant?)
   end
 
   defp parse_auth_match("all"), do: :all
@@ -1045,6 +1083,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         :auth_match,
         :test_control_headers,
         :relay_client_address,
+        :pipelines_may_act_as,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version
@@ -1184,6 +1223,7 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
         # it to land, for the same reason as the pins below.
         :test_control_headers,
         :relay_client_address,
+        :pipelines_may_act_as,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.
@@ -1443,6 +1483,48 @@ defmodule ReactiveProxyWeb.TenantShow.ProxyUsersTab do
       </p>
     </div>
     """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+
+  # The pipelines grant of the create and edit modals, in the same form as the
+  # test-control box above. The call sites render it for tenant admins only
+  # (`@can_grant_pipelines?`).
+  defp pipelines_may_act_as_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_pipelines_may_act_as_field"}>
+      <div class="flex items-center gap-2">
+        <input type="hidden" name={"#{@name}[pipelines_may_act_as]"} value="false" />
+        <input
+          type="checkbox"
+          id={"#{@id_prefix}_pipelines_may_act_as"}
+          name={"#{@name}[pipelines_may_act_as]"}
+          value="true"
+          checked={@form["pipelines_may_act_as"] == "true"}
+          class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+        />
+        <label
+          for={"#{@id_prefix}_pipelines_may_act_as"}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          Pipelines may act as this user
+        </label>
+      </div>
+      <p
+        id={"#{@id_prefix}_pipelines_may_act_as_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        {pipelines_may_act_as_hint()}
+      </p>
+    </div>
+    """
+  end
+
+  defp pipelines_may_act_as_hint do
+    "Lets a pipeline's Request step call the forward side as this user. " <>
+      "Forward-side pipelines matched on this user add the called service's credentials."
   end
 
   defp test_control_headers_hint do

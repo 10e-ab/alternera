@@ -43,6 +43,15 @@ defmodule ReactiveProxy.SecureIngressTestHelpers do
         {HttpProxyServer, [port: 0, accept_workers: accept_workers]}
       )
 
+    # The listener's `terminate/2` sets the node-wide `:shutting_down` flag,
+    # which only its next `init/1` clears: left set, every later test reads
+    # the node as shutting down (the health endpoints answer 503). ExUnit
+    # stops supervised children before it runs `on_exit`, so this runs
+    # after that `terminate/2`.
+    ExUnit.Callbacks.on_exit(fn ->
+      :persistent_term.put({HttpProxyServer, :shutting_down}, false)
+    end)
+
     %{port: HttpProxyServer.bound_port()}
   end
 

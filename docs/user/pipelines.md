@@ -16,7 +16,8 @@ request path, query, host and protocol), **Transform** changes the body
 of the request or of the response, **Script** runs a Lua script on the
 body, **Configuration** replaces three tenant settings for the matched
 requests, **Respond** answers the request itself, **Fail** stops with an
-error of your naming, and **Call pipeline** runs another pipeline. Steps
+error of your naming, **Call pipeline** runs another pipeline, and
+**Request** calls a service through the forward side. Steps
 can be grouped: a **choice** runs one of several branches, a **try**
 catches the failures of the steps it holds ([choice and try](#choice-and-try)).
 For a canned answer matched on the request, a
@@ -249,9 +250,11 @@ its time. Each failure has a **type**:
 | `invalid_result` | a step whose result its target cannot take (a Script returning a table for a header) |
 | `write_refused` | a step that wrote where its section may not |
 | `crashed` | a plugin that raised |
-| `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step |
+| `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
 | `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
-| `connection`, `tls`, `timeout`, `unavailable` | an [upstream failure](#on-error) |
+| `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
+| `http_status` | a Request step whose call answered a status it does not count as success |
+| `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
 | any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
 
 What follows is the step's **On failure** (`on_error` in the stored step):
@@ -292,9 +295,11 @@ record something in a header of the answer).
 An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering
 (`connection`), its TLS handshake failed (`tls`), it gave no response
-head in time (`timeout`) or the proxy had no connection to give the
-request (`unavailable`, the pool or the handshake limit was full). On
-error runs from the last matched pipeline, in the response phase, with
+head in time (`timeout`), the proxy had no connection to give the
+request (`unavailable`, the pool or the handshake limit was full) or,
+on HTTP/1.1, the proxy refused the address (`blocked`: a private,
+loopback, link-local or metadata address the SSRF guard does not
+allow). On error runs from the last matched pipeline, in the response phase, with
 `${error.status}` the status the proxy would answer with (502, 503 or
 504). When it answers, the client gets its answer instead of the proxy's
 error, on HTTP/1.1 and on HTTP/2 alike; when it does not, the proxy
@@ -1361,6 +1366,119 @@ not, so deleting the pipeline is not refused for it. The MCP tool
 `get_pipeline` and the API's `callers` field list a pipeline's callers
 before a delete is tried ([Using MCP](mcp.md#building-a-pipeline-from-a-program)).
 
+## The Request plugin
+
+A **Request** step calls an HTTP or HTTPS service and writes its
+response into the exchange:
+
+```json
+{"plugin": "request", "settings": {
+  "method": "POST",
+  "url": "https://api.example.com/v2/translate?lang=${var.lang}",
+  "headers": [{"name": "Accept", "value": "application/json"}],
+  "source": {"in": "request_body"},
+  "target": {"in": "vars", "name": "translation"},
+  "proxy_user_id": "0192f0c4-…"}}
+```
+
+The URL's scheme, host and port are fixed in the step; its path and
+query may hold templates (`${var.lang}`, `${path}`), and so may header
+values. A template's value in the path or query is percent-encoded, all
+but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
+cannot end the path or add a query parameter. A value with a `.` or
+`..` segment (`../admin`) fails the step with `invalid_request`, so it
+cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
+step's [From](#from-and-to); a value that is not text, a JSON object in
+a variable say, is sent as JSON. Without one the call has no body.
+**To** (`target`) is where the response body goes: a whole body as it
+came, a JSON path or a variable as JSON when the body is JSON. The
+step's section bounds both, as for Transform. A step whose From or To is
+its side's body runs in the body phase, so it runs only while the tenant
+has [body transformations](#body-transformations) on and the body is
+within the cap; otherwise it is skipped, as a Transform step is.
+
+### The call goes through the forward side
+
+The call is made as a **proxy user** of the tenant, and goes through the
+forward side as that user's own traffic would: the forward-side
+pipelines matched on the service's host and that user run on it, mocks
+and spies apply, the tenant's outbound protocols and the SSRF guard
+apply, and the call is recorded as an exchange of its own, with
+**Auth method** `pipeline`. So the step needs no credentials for the
+service: a forward-side pipeline matched on the service's host and the
+proxy user adds them, with a Rewrite step that sets the header the
+service reads. The call does not leave the proxy to reach the forward
+side, so it takes no client connection of the tenant.
+
+The proxy user must be one a tenant admin has granted to pipelines with
+**Pipelines may act as this user** ([proxy users](members-and-proxy-users.md));
+saving a step that names another one, or a user of another tenant or an
+inactive one, is refused. A grant removed later fails the step with
+`not_found`.
+
+A call's exchange links to the exchange whose pipeline made it, and back:
+in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
+by**, and the exchange that made calls shows **N calls**
+([recording](recording.md)). The step's execution lists each call with
+its exchange, method, URL, status, time and attempt.
+
+### Statuses, errors and retries
+
+A status in **Success statuses** (`success_statuses`, default `2xx`;
+entries are `2xx`, `201` or `200-204`) writes To. Any other status fails
+the step with `http_status`, the status in `${error.status}`. A failed
+call keeps its type: `blocked` (an address or protocol the tenant does
+not allow), `connection`, `tls`, `timeout`, `unavailable`,
+`forward_pipeline_failed` (a forward-side pipeline failed the call),
+`not_found` (the grant is gone), `depth_exceeded` and `invalid_request`
+(a header value resolved to text with a line break, or a URL value with a
+`.` or `..` segment, so a value read from the exchange can neither add
+header lines to the call nor move it to another path). Each reaches the
+step's On failure, a catch and On error like any step's error, with
+`${error.status}` the status the proxy would have answered (`403` for
+`blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
+`connection`, `tls` and `forward_pipeline_failed`). `not_found`,
+`depth_exceeded` and `invalid_request` have no status: `${error.status}`
+is empty for them, so an On error that answers them names its own.
+
+A redirect is a status like any other, unless **Follow redirects** is on:
+then at most five redirects to the same scheme, host and port are
+followed, each a call of its own. A `303`, and a `301` or `302` after a
+`POST`, is followed with a `GET` without a body.
+
+**Retry** re-sends the call: at most **Max attempts** (1 to 5), with
+**Delay** (0 to 10,000 ms) between attempts, growing by **Backoff**
+(`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
+(`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
+attempt and every delay counts against the step's **Timeout**; the
+forward side does not retry the call again. A retry sends the call again
+as it was, body and method included, whatever the method: retry a `POST`
+only when the service tolerates receiving it twice (a `timeout` may mean
+the first one arrived).
+
+### When the step runs
+
+The step waits on the network, so the proxy stops it when its timeout
+runs out instead of waiting for it, and the call is abandoned. While it
+waits, an HTTP/2 client's other streams on the same connection wait too.
+
+In **On receive**, when the tenant matches pipelines on request bodies
+([body conditions](#body-conditions)), the proxy first runs the
+request's pipelines on its head to decide whether to read the body. A
+Request step sends nothing in that first pass: the body is read, and
+the step runs once, in the pass that decides. A Request step in On
+receive therefore always costs reading the body on such a tenant.
+
+A call carries its depth to the forward side: a Request step whose call
+comes back to the proxy (a reverse site of the proxy, say) runs that
+exchange's pipelines one level deeper, and calls nest at most 8 deep, as
+pipeline calls do; the exchange that would go deeper fails with
+`depth_exceeded` before any of its steps.
+
+The [preview](#previewing-against-the-recorded-exchange) never sends a
+call: it shows the step as **would call** the method and URL **as** the
+proxy user.
+
 ## Order and continue
 
 Pipelines are sorted by **Priority**, lowest number first; pipelines with
@@ -1752,7 +1870,9 @@ it holds. A section with
 no steps starts folded; adding a step to a folded section unfolds it. A new Script step starts with a
 script that returns the body as it is ([generated from its
 input](#the-script-plugin) when it has one), a Respond step with status
-200. An empty list says "No steps."
+200, a [Request](#the-request-plugin) step with a `GET` to `https://`
+whose response goes to the variable `response`. An empty list says "No
+steps."
 
 Each node is a card headed with its position in its list, its [step
 id](#step-ids) and its plugin name, or **Choice** or **Try**

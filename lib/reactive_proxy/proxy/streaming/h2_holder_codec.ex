@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.ProxyHelpers
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
@@ -3456,7 +3457,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     authority = pseudo_value(pseudo, ":authority") || ""
     raw_path = pseudo_value(pseudo, ":path") || "/"
     {clean_path, query_params} = split_path_and_query(raw_path)
-    headers_map = headers_list_to_map(regular)
+    # The call depth is the proxy's (`ForwardCall.call_depth/1`): read here,
+    # never shown to the pipelines, scrubbed before the upstream.
+    depth_header = ForwardCall.depth_header()
+    headers_map = regular |> Enum.reject(&match?({^depth_header, _}, &1)) |> headers_list_to_map()
     {host, port} = parse_host_port(authority, scheme)
 
     %{
@@ -3473,7 +3477,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       tenant_id: Map.get(state, :tenant_id),
       # Per-proxy-user mock/spy version pinning (TestMatcher reads this).
       auth_info: Map.get(state, :auth_info),
-      body: <<>>
+      body: <<>>,
+      call_depth: ForwardCall.call_depth(regular)
     }
   end
 

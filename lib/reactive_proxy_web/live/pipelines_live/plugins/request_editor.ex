@@ -1,0 +1,635 @@
+defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
+  @moduledoc """
+  Editor for a Request step's settings (`ReactiveProxy.Plugins.Request`),
+  mounted by the pipeline editor once per step:
+
+    * **Method** (a select) and **URL** (text). The URL's scheme, host and
+      port are fixed (`Plugins.Request.origin/1`), checked as typed: a URL
+      without a fixed origin is flagged under the field
+      (`<prefix>-url-error`) and refused on save.
+    * **Headers**, name and value rows (values are templates), added with
+      `add_header` and removed with `remove_header`. A row without a name
+      is kept as typed and refused by name on save, as in the Respond
+      editor.
+    * **Send a body** and **From** (`source`, optional: without it the call
+      has no body) and **To** (`target`, where the response body is
+      written), the `LocationPicker` the Transform editor uses, bounded by
+      the side of the step's section. Both are always stored explicitly:
+      the picker's default (the side's whole body) is a real choice here,
+      not the absence of one.
+    * **Proxy user**, a select of the tenant's proxy users granted to
+      pipelines (`ProxyUser.granted_proxy_users/1`, `granted_proxy_users`
+      from the pipeline editor); without any, a note says a tenant admin
+      must grant "Pipelines may act as this user" first
+      (`<prefix>-no-proxy-users`). A stored user that is no longer granted
+      is shown by its id and refused on save.
+    * **Success statuses** (comma-separated: `2xx`, `201`, `200-204`;
+      blank is the default, `2xx`) and **Follow redirects**.
+    * **Retry**, behind its own toggle (`Editor.disclosure/1`): max
+      attempts, delay, backoff and the outcomes retried.
+
+  The step's Timeout (ms) is the pipeline editor's, under Advanced: Request
+  is stoppable.
+
+  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
+  which every DOM id and input name here starts with), `node_key`,
+  `settings` (with the section's side in `direction`), `errors`,
+  `read_only`, `json_paths`, `name_hints`, `granted_proxy_users` and
+  `notify`. Every field reports as it is typed (`change`, its own
+  `phx-change` inside the pipeline form, `_target` naming it); the pickers
+  report through `location`. The new settings go to the pipeline editor
+  with `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  """
+  use ReactiveProxyWeb, :live_component
+  require Logger
+
+  alias ReactiveProxy.Plugins.Request
+  alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+
+  @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
+  @backoffs [{"None", "none"}, {"Linear", "linear"}, {"Exponential", "exponential"}]
+  @retry_on [
+    {"5xx", "5xx"},
+    {"4xx", "4xx"},
+    {"connection", "Connection"},
+    {"timeout", "Timeout"},
+    {"unavailable", "Unavailable"},
+    {"tls", "TLS"}
+  ]
+  @retry_on_kinds Enum.map(@retry_on, &elem(&1, 0))
+
+  # The retry a step without one is shown with (`Plugins.Request.init/1`'s
+  # defaults): one attempt, so nothing is retried until Max attempts says so.
+  @default_retry %{
+    "max_attempts" => 1,
+    "delay_ms" => 0,
+    "backoff" => "none",
+    "on" => ["5xx", "connection", "timeout"]
+  }
+
+  @keys ~w(direction method url headers source target proxy_user_id success_statuses
+           follow_redirects retry)
+
+  @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
+
+  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+
+  @doc """
+  The settings a Request step added from a picker starts with: a GET to
+  `https://` (to be completed), the response written to the variable
+  `response`, success on `2xx`, and the proxy user preselected only when
+  exactly one is granted.
+  """
+  @spec initial_settings([map()]) :: map()
+  def initial_settings(granted_proxy_users) do
+    settings = %{
+      "method" => "GET",
+      "url" => "https://",
+      "target" => %{"in" => "vars", "name" => "response"},
+      "success_statuses" => ["2xx"]
+    }
+
+    case granted_proxy_users do
+      [%{id: id}] -> Map.put(settings, "proxy_user_id", id)
+      _none_or_several -> settings
+    end
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    {:ok,
+     socket
+     |> assign(assigns)
+     |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:read_only, fn -> false end)
+     |> assign_new(:json_paths, fn -> %{} end)
+     |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:granted_proxy_users, fn -> [] end)
+     |> assign_new(:statuses_text, fn -> nil end)
+     |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
+  end
+
+  @impl true
+  def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
+    Logger.warning(
+      "RequestEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
+    )
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change", %{"_target" => [name]} = params, socket)
+      when is_map_key(params, name) do
+    value = Map.fetch!(params, name)
+    settings = settings(socket.assigns.settings)
+
+    case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), value} do
+      {field, value} when is_binary(value) -> field_change(socket, settings, field, value)
+      {field, _value} -> ignore(socket, field)
+    end
+  end
+
+  # From or To: the kind select or the name/path field. Both roles stay
+  # stored explicitly (the picker drops a role set to its side's whole
+  # body, which for a Request is a choice like any other).
+  def handle_event("location", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    side = side(settings)
+
+    case LocationPicker.changed(params, prefix, settings, side) do
+      {:ok, changed} ->
+        changed =
+          changed
+          |> Map.put_new("target", %{"in" => "#{side}_body"})
+          |> then(fn changed ->
+            if Map.has_key?(settings, "source"),
+              do: Map.put_new(changed, "source", %{"in" => "#{side}_body"}),
+              else: changed
+          end)
+
+        put_settings(socket, changed)
+
+      :error ->
+        Logger.warning("RequestEditor ignored a location change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_header", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    headers = Map.get(settings, "headers", []) ++ [%{"name" => "", "value" => ""}]
+    put_settings(socket, Map.put(settings, "headers", headers))
+  end
+
+  def handle_event("remove_header", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+    headers = Map.get(settings, "headers", [])
+
+    case Integer.parse(to_string(row)) do
+      {at, ""} when at >= 0 and at < length(headers) ->
+        put_settings(socket, put_list(settings, "headers", List.delete_at(headers, at)))
+
+      _ ->
+        ignore(socket, "remove_header #{inspect(row)}")
+    end
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning("RequestEditor ignored #{event}: #{inspect(Map.keys(params))}")
+    {:noreply, socket}
+  end
+
+  defp field_change(socket, settings, "method", value) when value in @methods,
+    do: put_settings(socket, Map.put(settings, "method", value))
+
+  defp field_change(socket, settings, "url", value),
+    do: put_settings(socket, Map.put(settings, "url", String.trim(value)))
+
+  defp field_change(socket, settings, "proxy-user", value) do
+    case String.trim(value) do
+      "" -> put_settings(socket, Map.delete(settings, "proxy_user_id"))
+      id -> put_settings(socket, Map.put(settings, "proxy_user_id", id))
+    end
+  end
+
+  defp field_change(socket, settings, "success", value) do
+    socket = assign(socket, :statuses_text, value)
+    put_settings(socket, put_list(settings, "success_statuses", parse_statuses(value)))
+  end
+
+  defp field_change(socket, settings, "follow-redirects", value) do
+    if value == "true",
+      do: put_settings(socket, Map.put(settings, "follow_redirects", true)),
+      else: put_settings(socket, Map.delete(settings, "follow_redirects"))
+  end
+
+  defp field_change(socket, settings, "send-body", value) do
+    if value == "true",
+      do:
+        put_settings(socket, Map.put_new(settings, "source", %{"in" => "#{side(settings)}_body"})),
+      else: put_settings(socket, Map.delete(settings, "source"))
+  end
+
+  defp field_change(socket, settings, "retry-max", value),
+    do: put_retry(socket, settings, "max_attempts", number(value, 1))
+
+  defp field_change(socket, settings, "retry-delay", value),
+    do: put_retry(socket, settings, "delay_ms", number(value, 0))
+
+  defp field_change(socket, settings, "retry-backoff", value),
+    do: put_retry(socket, settings, "backoff", value)
+
+  defp field_change(socket, settings, "retry-on-" <> kind, value) when kind in @retry_on_kinds do
+    on = retry(settings)["on"]
+    on = if value == "true", do: Enum.uniq(on ++ [kind]), else: List.delete(on, kind)
+    # Kept in the order the checkboxes show.
+    put_retry(socket, settings, "on", Enum.filter(@retry_on_kinds, &(&1 in on)))
+  end
+
+  defp field_change(socket, settings, "header-" <> rest, value) do
+    headers = Map.get(settings, "headers", [])
+
+    with [row, part] when part in ["name", "value"] <- String.split(rest, "-", parts: 2),
+         {at, ""} when at >= 0 and at < length(headers) <- Integer.parse(row) do
+      headers = List.update_at(headers, at, &Map.put(&1, part, value))
+      put_settings(socket, Map.put(settings, "headers", headers))
+    else
+      _ -> ignore(socket, "header-" <> rest)
+    end
+  end
+
+  defp field_change(socket, _settings, field, _value), do: ignore(socket, field)
+
+  defp ignore(socket, what) do
+    Logger.warning("RequestEditor ignored a change of #{what}")
+    {:noreply, socket}
+  end
+
+  # A whole number is stored as one; anything else as typed, for save to
+  # refuse by name. Blank is the default.
+  defp number(value, default) do
+    trimmed = String.trim(value)
+
+    case Integer.parse(trimmed) do
+      {number, ""} -> number
+      _ when trimmed == "" -> default
+      _ -> trimmed
+    end
+  end
+
+  defp parse_statuses(text) do
+    text |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  defp put_retry(socket, settings, key, value),
+    do: put_settings(socket, Map.put(settings, "retry", Map.put(retry(settings), key, value)))
+
+  defp retry(settings) do
+    case Map.get(settings, "retry") do
+      %{} = retry -> Map.merge(@default_retry, retry)
+      _ -> @default_retry
+    end
+  end
+
+  defp put_list(settings, key, []), do: Map.delete(settings, key)
+  defp put_list(settings, key, list), do: Map.put(settings, key, list)
+
+  defp put_settings(socket, settings) do
+    if settings == settings(socket.assigns.settings) do
+      {:noreply, socket}
+    else
+      Editor.notify_step_settings_changed(socket.assigns, settings)
+      {:noreply, assign(socket, :settings, settings)}
+    end
+  end
+
+  # Only the keys the plugin reads, string keys.
+  defp settings(settings) when is_map(settings) do
+    settings
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Map.take(@keys)
+    |> Map.update("headers", [], fn
+      list when is_list(list) -> Enum.filter(list, &is_map/1)
+      _ -> []
+    end)
+    |> then(fn settings ->
+      if settings["headers"] == [], do: Map.delete(settings, "headers"), else: settings
+    end)
+  end
+
+  defp settings(_settings), do: %{}
+
+  defp side(%{"direction" => "response"}), do: "response"
+  defp side(_settings), do: "request"
+
+  # The URL as typed, checked as the plugin checks it: nil while it is
+  # still only a scheme.
+  defp url_error(url) when url in [nil, "", "http://", "https://"], do: nil
+
+  defp url_error(url) when is_binary(url) do
+    cond do
+      Request.origin(url) != nil -> nil
+      String.contains?(url, "${") -> @fixed_origin
+      true -> "An http:// or https:// URL with a host."
+    end
+  end
+
+  defp url_error(_url), do: "An http:// or https:// URL with a host."
+
+  # The statuses as typed while they still give the stored list; rebuilt
+  # from it otherwise (it was changed elsewhere, or never typed into).
+  defp statuses_text(typed, settings) do
+    stored = Map.get(settings, "success_statuses", [])
+
+    if is_binary(typed) and parse_statuses(typed) == Enum.map(List.wrap(stored), &text/1),
+      do: typed,
+      else: stored |> List.wrap() |> Enum.map_join(", ", &text/1)
+  end
+
+  defp proxy_user_options(granted, selected) do
+    options = Enum.map(granted, &{&1.display_name || &1.id, &1.id})
+
+    if is_binary(selected) and not Enum.any?(granted, &(&1.id == selected)),
+      do: options ++ [{"Not granted: #{selected}", selected}],
+      else: options
+  end
+
+  defp text(nil), do: ""
+  defp text(value) when is_binary(value), do: value
+  defp text(value), do: to_string(value)
+
+  @impl true
+  def render(assigns) do
+    settings = settings(assigns.settings)
+    retry = retry(settings)
+    url = Map.get(settings, "url")
+    selected = Map.get(settings, "proxy_user_id")
+
+    assigns =
+      assign(assigns,
+        values: settings,
+        side: side(settings),
+        headers: Map.get(settings, "headers", []),
+        url_error: url_error(url),
+        send_body?: Map.has_key?(settings, "source"),
+        proxy_users: proxy_user_options(assigns.granted_proxy_users, selected),
+        selected_user: selected,
+        statuses: statuses_text(assigns.statuses_text, settings),
+        retry: retry,
+        methods: @methods,
+        backoffs: @backoffs,
+        retry_on: @retry_on,
+        location_hints:
+          LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        input_class: @input_class,
+        select_class: @select_class
+      )
+
+    ~H"""
+    <div id={@id} data-step-editor="request" data-side={@side} class="space-y-3">
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview never sends the call.
+      </p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 items-start">
+        <.input
+          type="select"
+          id={"#{@prefix}-method"}
+          name={"#{@prefix}-method"}
+          label="Method"
+          options={@methods}
+          value={Map.get(@values, "method", "GET")}
+          phx-change="change"
+          phx-target={@myself}
+          class={@select_class}
+        />
+        <.input
+          type="text"
+          id={"#{@prefix}-url"}
+          name={"#{@prefix}-url"}
+          label="URL"
+          value={text(@values["url"])}
+          placeholder="https://api.example.com/v2/items/${var.id}"
+          autocomplete="off"
+          phx-change="change"
+          phx-debounce="300"
+          phx-target={@myself}
+          aria-invalid={@url_error && "true"}
+          aria-describedby={@url_error && "#{@prefix}-url-error"}
+          class={"#{@input_class} font-mono"}
+        />
+      </div>
+      <p
+        :if={@url_error}
+        id={"#{@prefix}-url-error"}
+        role="alert"
+        class="-mt-2 flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+      >
+        <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        {@url_error}
+      </p>
+
+      <div id={"#{@prefix}-headers"}>
+        <div class="flex items-center justify-between">
+          <span class={label_class()}>Headers</span>
+          <button
+            type="button"
+            id={"#{@prefix}-header-add"}
+            phx-click="add_header"
+            phx-target={@myself}
+            class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+          >
+            <.icon name="hero-plus" class="w-3 h-3" /> Add header
+          </button>
+        </div>
+        <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
+        <div
+          :for={{header, row} <- Enum.with_index(@headers)}
+          id={"#{@prefix}-header-#{row}"}
+          class="mt-1 flex items-center gap-2"
+        >
+          <div class="flex-1 min-w-0">
+            <.input
+              type="text"
+              id={"#{@prefix}-header-#{row}-name"}
+              name={"#{@prefix}-header-#{row}-name"}
+              value={text(header["name"])}
+              placeholder="Name"
+              aria-label={"Header #{row + 1} name"}
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={"#{@input_class} font-mono"}
+            />
+          </div>
+          <div class="flex-1 min-w-0">
+            <.input
+              type="text"
+              id={"#{@prefix}-header-#{row}-value"}
+              name={"#{@prefix}-header-#{row}-value"}
+              value={text(header["value"])}
+              placeholder="Value"
+              aria-label={"Header #{row + 1} value"}
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={"#{@input_class} font-mono"}
+            />
+          </div>
+          <button
+            type="button"
+            id={"#{@prefix}-header-#{row}-remove"}
+            phx-click="remove_header"
+            phx-value-row={row}
+            phx-target={@myself}
+            aria-label={"Remove header #{row + 1}"}
+            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+          >
+            <.icon name="hero-trash" class="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <.input
+          type="checkbox"
+          id={"#{@prefix}-send-body"}
+          name={"#{@prefix}-send-body"}
+          label="Send a body"
+          checked={@send_body?}
+          phx-change="change"
+          phx-target={@myself}
+          class="checkbox checkbox-xs mr-1"
+        />
+        <LocationPicker.grid id={"#{@prefix}-locations"}>
+          <LocationPicker.picker
+            :if={@send_body?}
+            prefix={@prefix}
+            role="source"
+            label="From"
+            error={LocationPicker.error_for(@errors, "source")}
+            side={@side}
+            settings={@values}
+            hints={@location_hints}
+            target={@myself}
+            input_class={@input_class}
+          />
+          <LocationPicker.picker
+            prefix={@prefix}
+            role="target"
+            label="To"
+            error={LocationPicker.error_for(@errors, "target")}
+            side={@side}
+            settings={@values}
+            hints={@location_hints}
+            target={@myself}
+            input_class={@input_class}
+          />
+        </LocationPicker.grid>
+      </div>
+
+      <div>
+        <.input
+          type="select"
+          id={"#{@prefix}-proxy-user"}
+          name={"#{@prefix}-proxy-user"}
+          label="Proxy user"
+          prompt="Choose a proxy user..."
+          options={@proxy_users}
+          value={@selected_user}
+          phx-change="change"
+          phx-target={@myself}
+          class={"#{@select_class} w-full"}
+        />
+        <p
+          :if={@granted_proxy_users == []}
+          id={"#{@prefix}-no-proxy-users"}
+          role="note"
+          class="-mt-1 text-xs text-amber-700 dark:text-amber-300"
+        >
+          No proxy user may be acted as yet: a tenant admin grants "Pipelines may act as this user" on a proxy user (Tenant → Proxy users).
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-x-3 items-end">
+        <.input
+          type="text"
+          id={"#{@prefix}-success"}
+          name={"#{@prefix}-success"}
+          label="Success statuses"
+          value={@statuses}
+          placeholder="2xx"
+          autocomplete="off"
+          phx-change="change"
+          phx-debounce="300"
+          phx-target={@myself}
+          class={"#{@input_class} font-mono"}
+        />
+        <.input
+          type="checkbox"
+          id={"#{@prefix}-follow-redirects"}
+          name={"#{@prefix}-follow-redirects"}
+          label="Follow redirects"
+          checked={@values["follow_redirects"] == true}
+          phx-change="change"
+          phx-target={@myself}
+          class="checkbox checkbox-xs mr-1"
+        />
+      </div>
+      <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+        Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
+      </p>
+
+      <Editor.disclosure id={"#{@prefix}-retry"} label="Retry">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-3">
+          <.input
+            type="number"
+            id={"#{@prefix}-retry-max"}
+            name={"#{@prefix}-retry-max"}
+            label="Max attempts"
+            value={text(@retry["max_attempts"])}
+            min="1"
+            max="5"
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class={@input_class}
+          />
+          <.input
+            type="number"
+            id={"#{@prefix}-retry-delay"}
+            name={"#{@prefix}-retry-delay"}
+            label="Delay (ms)"
+            value={text(@retry["delay_ms"])}
+            min="0"
+            max="10000"
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class={@input_class}
+          />
+          <.input
+            type="select"
+            id={"#{@prefix}-retry-backoff"}
+            name={"#{@prefix}-retry-backoff"}
+            label="Backoff"
+            options={@backoffs}
+            value={@retry["backoff"]}
+            phx-change="change"
+            phx-target={@myself}
+            class={"#{@select_class} w-full"}
+          />
+        </div>
+        <div id={"#{@prefix}-retry-on"}>
+          <span class={label_class()}>Retry on</span>
+          <div class="flex flex-wrap gap-x-3">
+            <.input
+              :for={{kind, label} <- @retry_on}
+              type="checkbox"
+              id={"#{@prefix}-retry-on-#{kind}"}
+              name={"#{@prefix}-retry-on-#{kind}"}
+              label={label}
+              checked={kind in List.wrap(@retry["on"])}
+              phx-change="change"
+              phx-target={@myself}
+              class="checkbox checkbox-xs mr-1"
+            />
+          </div>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Every attempt and delay counts against the step's timeout (Advanced).
+        </p>
+      </Editor.disclosure>
+    </div>
+    """
+  end
+
+  defp template_example, do: "${var.name}"
+
+  defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
+end

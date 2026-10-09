@@ -91,10 +91,20 @@ defmodule ReactiveProxy.Pipelines.BodyMatch do
 
   @doc """
   Whether the body decides which pipelines fire, given the pipelines that
-  fired with every body condition assumed to hold.
+  fired with every body condition assumed to hold, or a step of theirs
+  deferred to the deciding pass: a step that must not act on an assumed
+  body (a Request step, FR-057) sees `provisional?: true` in its context
+  and returns `needs_body: true` in its summary, and the body is read so
+  the pass that decides runs it.
   """
   @spec body_needed?([map()]) :: boolean()
-  def body_needed?(fired), do: Enum.any?(fired, &body_conditions?/1)
+  def body_needed?(fired), do: Enum.any?(fired, &(body_conditions?(&1) or deferred_step?(&1)))
+
+  defp deferred_step?(pipeline) do
+    pipeline
+    |> Map.get(:step_outcomes, [])
+    |> Enum.any?(&match?(%{summary: %{needs_body: true}}, &1))
+  end
 
   defp decide_with_body(request, tenant_id, opts) do
     assumed = Map.put(request, :body_match, :assumed)

@@ -582,6 +582,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
             any_phase?: any_phase?,
             stoppable?: optional_flag(module, :stoppable?, opts),
+            run_in_task?: optional_flag(module, :run_in_task?, opts),
             call?: id == "call"
           }
 
@@ -686,7 +687,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp context(identity, path, step_id, phase, section) do
-    %{
+    context = %{
       tenant_id: Map.get(identity, :tenant_id),
       pipeline_id: Map.get(identity, :pipeline_id),
       pipeline_name: Map.get(identity, :pipeline_name),
@@ -695,6 +696,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       section: section,
       phase: phase
     }
+
+    # A preview runs the steps on a recorded exchange (`Pipelines.Preview`):
+    # a step with effects outside the exchange describes them instead.
+    if Map.get(identity, :dry_run?) == true,
+      do: Map.put(context, :dry_run?, true),
+      else: context
   end
 
   # ── reading prepared pipelines ─────────────────────────────────────────
@@ -770,7 +777,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
       response: nil,
       decisions: Map.get(state, :decisions, %{}),
       budgets: Map.get(state, :budgets, %{}),
-      call_depth: 0,
+      # A Request step's call arrives one level deeper than the exchange
+      # that made it: the door reads the depth off the request
+      # (`Proxy.ForwardCall.depth_header/0`).
+      call_depth: Map.get(request, :call_depth, 0),
       error: nil,
       stop: nil
     }
@@ -852,7 +862,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       new_frame(pipeline, :request, :on_receive, exchange)
       |> Map.put(:msg, request)
 
-    {status, value, frame} = walk(List.wrap(Map.get(pipeline, :on_receive)), frame)
+    {status, value, frame} = walk_request(pipeline, frame)
     request = with_state(frame.msg, frame)
 
     result = %Result{
@@ -869,6 +879,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     finish(result, status, value)
   end
+
+  # A call that arrived at the depth cap runs no step (FR-056): its
+  # pipelines fail it at once, and On error may answer.
+  defp walk_request(pipeline, %{ex: %{call_depth: depth}} = frame)
+       when depth >= @max_call_depth do
+    error =
+      Error.new("depth_exceeded", "pipeline calls nest deeper than #{@max_call_depth}",
+        pipeline_id: pipeline_id(pipeline)
+      )
+
+    {:error, error, frame}
+  end
+
+  defp walk_request(pipeline, frame), do: walk(List.wrap(Map.get(pipeline, :on_receive)), frame)
 
   defp finish(result, :cont, _value), do: result
   defp finish(result, :respond, answer), do: %{result | answer: answer}
@@ -1539,13 +1563,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
     else
       time_left_ms = min(timeout_ms, max(div(budget_us, 1000), 1))
 
+      # A dry run reaches the pipelines a step calls through the exchange.
+      dry_run? = Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true
+      frame = if dry_run?, do: %{frame | ex: Map.put(frame.ex, :dry_run?, true)}, else: frame
+
       context =
         context
         |> Map.merge(%{
           time_left_ms: time_left_ms,
           call_depth: Map.get(frame.ex, :call_depth, 0),
           error: frame.ex.error,
-          call_pipeline: call_handler(step, frame)
+          call_pipeline: call_handler(step, frame),
+          provisional?: provisional?(frame),
+          dry_run?: dry_run?
         })
 
       started = System.monotonic_time(:microsecond)
@@ -1563,6 +1593,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> settle(step, frame, time_left_ms < timeout_ms)
     end
   end
+
+  # The request phase runs provisionally while `Pipelines.BodyMatch` decides
+  # from the head whether the body must be read: its result may be thrown
+  # away and the phase run again on the body (FR-057).
+  defp provisional?(%{phase: :request, msg: %{body_match: :assumed}}), do: true
+  defp provisional?(_frame), do: false
 
   defp pop_called_us({:applied, frame, %{called_us: us} = out}),
     do: {{:applied, frame, Map.delete(out, :called_us)}, us}
@@ -1652,11 +1688,41 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # ── head phases ────────────────────────────────────────────────────────
 
+  # A step that waits on I/O (`run_in_task?/1`, the Request step) runs in a
+  # task of its own, so its timeout stops it instead of discarding a late
+  # result: at the step's time left the task is killed, and what it held
+  # (the call's socket) closes with it. The task is linked to nothing, so a
+  # crash fails the step and nothing else; `$callers` names this process,
+  # so the task sees what the exchange's process sees (the test sandbox
+  # included).
+  defp invoke(%{run_in_task?: true} = step, phase, args, context) do
+    wait = Map.get(context, :time_left_ms, @default_timeout_ms)
+    task = Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, step.module, phase, args)
+
+    case Task.yield(task, wait) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      {:exit, reason} ->
+        Logger.error(
+          "Pipeline step #{inspect(Map.get(step, :id))} (#{step.plugin}) exited: " <>
+            inspect(reason, limit: 10)
+        )
+
+        {:error, "crashed", "the step's process exited: #{inspect(reason, limit: 5)}"}
+
+      nil ->
+        {:error, "timeout", "the step was stopped after #{wait} ms"}
+    end
+  end
+
+  defp invoke(step, phase, args, _context), do: apply(step.module, phase, args)
+
   defp call_head(step, context, frame) do
     message = frame.msg
     context = with_view(context, step, fn -> head_view(frame, message) end)
 
-    case apply(step.module, frame.phase, [message, step.opts, context]) do
+    case invoke(step, frame.phase, [message, step.opts, context], context) do
       {:cont, %{} = new_message} ->
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, %{}, nil)}
 
@@ -1839,7 +1905,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.put(:content_type, frame.content_type)
       |> with_view(step, fn -> body_view(frame, body) end)
 
-    case apply(step.module, frame.phase, [body, step.opts, context]) do
+    case invoke(step, frame.phase, [body, step.opts, context], context) do
       {:ok, new_body, %{} = summary} when is_binary(new_body) ->
         {:applied, %{frame | body: new_body}, outcome(step, frame, :applied, summary, nil)}
 

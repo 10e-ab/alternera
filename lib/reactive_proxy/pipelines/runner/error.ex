@@ -73,12 +73,13 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       type: "not_found",
       source: "step",
       description:
-        "A Call step or pipeline.call named a pipeline that does not exist or is disabled."
+        "A Call step or pipeline.call named a pipeline that does not exist or is disabled, or a Request step's proxy user is no longer granted to pipelines."
     },
     %{
       type: "depth_exceeded",
       source: "step",
-      description: "Pipeline calls nested deeper than the cap."
+      description:
+        "Pipeline calls, or Request steps' calls back into the proxy, nested deeper than the cap."
     },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
@@ -103,6 +104,29 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       source: "upstream",
       description:
         "No upstream connection was available (the pool was full or the connect gate shed the request)."
+    },
+    %{
+      type: "blocked",
+      source: "step or upstream",
+      description:
+        "The proxy refused the call's address or protocol (the SSRF guard, the tenant's outbound protocols)."
+    },
+    %{
+      type: "http_status",
+      source: "step",
+      description:
+        "A Request step's call answered a status outside its success_statuses; error.status is that status."
+    },
+    %{
+      type: "forward_pipeline_failed",
+      source: "step",
+      description: "A forward-side pipeline failed a Request step's call with nothing to answer."
+    },
+    %{
+      type: "invalid_request",
+      source: "step",
+      description:
+        "A Request step's call was refused before sending: a header with a line break or NUL, a field name that is not a token, a URL value with a . or .. segment, or userinfo in the URL."
     }
   ]
 
