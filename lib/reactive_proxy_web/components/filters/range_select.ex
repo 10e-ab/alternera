@@ -25,8 +25,10 @@ defmodule ReactiveProxyWeb.Filters.RangeSelect do
       />
 
   `compact` renders the small select a collapsed filter panel shows, without
-  a label. The arrows send `step_event` with `dir` "-1" or "1" to
-  `step_target`, the page's LiveView when that is `nil`.
+  a label. It is wide enough for an earlier window's timestamps ("28 Sep
+  16:33 – 29 Sep 16:33"); sized to its options alone, it fit only the dates.
+  The arrows send `step_event` with `dir` "-1" or "1" to `step_target`, the
+  page's LiveView when that is `nil`.
   """
   use Phoenix.Component
 
@@ -84,7 +86,7 @@ defmodule ReactiveProxyWeb.Filters.RangeSelect do
           class={
             if @compact,
               do:
-                "min-w-0 text-xs border border-gray-300 dark:border-gray-600 rounded pl-2 pr-1 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer",
+                "w-52 min-w-0 text-xs border border-gray-300 dark:border-gray-600 rounded pl-2 pr-1 py-1 bg-white dark:bg-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer",
               else:
                 "flex-1 min-w-0 h-[38px] pl-3 pr-1 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           }
