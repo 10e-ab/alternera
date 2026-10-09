@@ -91,15 +91,30 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   def cut(vars) when is_map(vars),
     do: Map.new(vars, fn {name, value} -> {name, cut_value(value)} end)
 
-  defp cut_value(%{"$cut" => true} = cut), do: cut
-
+  # A value cut by an earlier step's record passes as it is. Only the exact
+  # shape counts: a script or a body can hold a map that says `"$cut"`, and
+  # anything else is measured like any value.
   defp cut_value(value) do
-    text = text(value)
+    cond do
+      cut?(value) -> value
+      is_binary(value) -> cut_text(value, value)
+      is_map(value) or is_list(value) -> cut_text(text(value), value)
+      # A number, a boolean or nil is never near the limit.
+      true -> value
+    end
+  end
 
+  defp cut_text(text, value) do
     if byte_size(text) > @recorded_bytes,
       do: %{"$cut" => true, "bytes" => byte_size(text), "head" => head(text, @recorded_bytes)},
       else: value
   end
+
+  defp cut?(%{"$cut" => true, "bytes" => bytes, "head" => head} = marker)
+       when map_size(marker) == 3 and is_integer(bytes) and is_binary(head),
+       do: byte_size(head) <= @recorded_bytes
+
+  defp cut?(_value), do: false
 
   # The longest prefix of at most `bytes` bytes that is valid UTF-8.
   defp head(text, bytes) do
@@ -110,12 +125,15 @@ defmodule ReactiveProxy.Pipelines.StepVars do
       else: head(text, bytes - 1)
   end
 
-  defp text(%{"$cut" => true, "bytes" => bytes, "head" => head}),
-    do: head <> "… (cut, #{bytes} bytes)"
-
   defp text(value) when is_binary(value), do: value
 
-  defp text(value) do
+  defp text(%{"bytes" => bytes, "head" => head} = value) do
+    if cut?(value), do: head <> "… (cut, #{bytes} bytes)", else: json(value)
+  end
+
+  defp text(value), do: json(value)
+
+  defp json(value) do
     case Jason.encode(value) do
       {:ok, json} -> json
       {:error, _reason} -> inspect(value)

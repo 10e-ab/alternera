@@ -61,6 +61,27 @@ defmodule ReactiveProxy.Pipelines.StepVarsCutTest do
     assert String.starts_with?(text, "yyy")
   end
 
+  test "a value that only looks cut is measured like any value" do
+    forged = %{"$cut" => true, "bytes" => 1, "head" => String.duplicate("f", @limit * 2)}
+    assert %{"forged" => %{"$cut" => true, "head" => head}} = StepVars.cut(%{"forged" => forged})
+    assert byte_size(head) == @limit
+
+    extra = %{
+      "$cut" => true,
+      "bytes" => 1,
+      "head" => "h",
+      "body" => String.duplicate("e", @limit)
+    }
+
+    assert %{"x" => %{"$cut" => true, "bytes" => bytes}} = StepVars.cut(%{"x" => extra})
+    assert bytes > @limit
+  end
+
+  test "a value an earlier record cut passes as it is" do
+    %{"v" => cut} = StepVars.cut(%{"v" => String.duplicate("c", @limit * 3)})
+    assert StepVars.cut(%{"v" => cut}) == %{"v" => cut}
+  end
+
   test "the execution summary records the cut copy" do
     outcome = %{
       plugin: "transform",
