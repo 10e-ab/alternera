@@ -109,13 +109,14 @@ defmodule ReactiveProxy.ExportImport.Format do
   def twin_host_list(entries) when is_list(entries) do
     entries
     |> Enum.flat_map(fn
-      # A `^` entry is a regular expression the lists never accepted: kept
-      # as written, no twin (the migration does the same).
-      "^" <> _ = entry ->
-        [entry]
-
       entry when is_binary(entry) ->
-        entry |> normalize_entry() |> with_twin()
+        case String.trim(entry) do
+          # A `^` entry is a regular expression the lists never accepted:
+          # kept as written apart from surrounding blanks, no twin (the
+          # migration does the same).
+          "^" <> _ = regex -> [regex]
+          _ -> entry |> normalize_entry() |> with_twin()
+        end
 
       other ->
         [other]

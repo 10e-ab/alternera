@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Repo.Migrations.TwinBareHostEntries do
         -- accepted: it is kept exactly as written (lowercasing would turn
         -- \\D into \\d) and gets no twin.
         SELECT e.ord,
-               CASE WHEN btrim(e.entry) LIKE '^%' THEN e.entry
+               CASE WHEN btrim(e.entry) LIKE '^%' THEN btrim(e.entry)
                     ELSE regexp_replace(lower(btrim(e.entry)), '\\.$', '') END AS entry
           FROM unnest(#{column}) WITH ORDINALITY AS e(entry, ord)
       ),

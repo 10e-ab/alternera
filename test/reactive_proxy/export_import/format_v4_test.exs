@@ -112,4 +112,9 @@ defmodule ReactiveProxy.ExportImport.FormatV4Test do
     assert Format.twin_host_list(["^Api\\D+\\.example\\.com\\.$", "ms.com"]) ==
              ["^Api\\D+\\.example\\.com\\.$", "ms.com", "*.ms.com"]
   end
+
+  test "a ^ entry with surrounding blanks is trimmed, kept and not twinned" do
+    assert Format.twin_host_list(["  ^Foo\\.com$ ", "ms.com"]) ==
+             ["^Foo\\.com$", "ms.com", "*.ms.com"]
+  end
 end

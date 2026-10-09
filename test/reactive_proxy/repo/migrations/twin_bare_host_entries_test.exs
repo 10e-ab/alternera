@@ -135,11 +135,12 @@ defmodule ReactiveProxy.Repo.Migrations.TwinBareHostEntriesTest do
   test "up keeps a ^ entry exactly as written and gives it no twin" do
     tenant = create_tenant()
     regex = "^Api\\D+\\.example\\.com\\.$"
-    store(tenant.id, %{ignored: [regex, "MS.com"], recorded: [], large: [], skip: []})
+    store(tenant.id, %{ignored: [regex, "  ^Foo$ ", "MS.com"], recorded: [], large: [], skip: []})
 
     run(:up)
 
-    assert lists(tenant.id).ignored == [regex, "ms.com", "*.ms.com"]
+    # Surrounding blanks are trimmed off a regex entry; it still gets no twin.
+    assert lists(tenant.id).ignored == [regex, "^Foo$", "ms.com", "*.ms.com"]
   end
 
   test "up applies the rule Format v4 applies to an imported document" do
