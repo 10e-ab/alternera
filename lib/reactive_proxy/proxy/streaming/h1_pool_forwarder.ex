@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
@@ -101,7 +102,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # list is already lowercased; the raw block is downcased per-line).
   # This list is scrubbed EARLY, before the parsed head is built, so nothing
   # downstream can read a credential the proxy hop owns.
-  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
+  #
+  # `x-reactive-proxy-depth` is the proxy's own too: a pipeline's Request
+  # step sets it on its call (`Proxy.ForwardCall`), and the door reads it
+  # into the exchange's starting call depth (`ForwardCall.call_depth/1`) before
+  # the scrub drops it.
+  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection x-reactive-proxy-depth)
 
   # Upgrade-offer headers, stripped LATE — at the wire send, not at parse.
   #
@@ -345,6 +351,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
+      # A pipeline's Request step served on a connection of its own
+      # (`Proxy.ForwardCall`): `%{exchange_id:, parent_exchange_id:, report:
+      # {pid, ref}}`, nil for every client connection. See
+      # `report_failure/3`.
+      forward_call: Keyword.get(opts, :forward_call),
       # How long a request head may take from its first byte to its last
       # (see `keep_reading_head/3`).
       head_deadline_ms: Keyword.get(opts, :head_deadline_ms, @head_deadline_ms),
@@ -1039,6 +1050,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # is unread (head phase) or its framing no longer matters.
   defp answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
+    report_fail_closed(state, stop)
 
     meta =
       case Map.get(parsed, :pipeline_meta) do
@@ -1131,9 +1143,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:answered, answer.status}
     else
-      _ -> :none
+      _ ->
+        report_failure(state, type, message)
+        :none
     end
   end
+
+  # A Request step's call (`Proxy.ForwardCall`) reads the response off its
+  # own connection, where a timeout, a refused dial and a failed forward-side
+  # pipeline all look like a status the proxy made up. Each place the forward
+  # side fails a request with nothing to answer tells the caller the error
+  # type, so the step keeps it (FR-055). A no-op on every client connection.
+  defp report_failure(%{forward_call: %{report: {pid, ref}}}, type, message) do
+    send(pid, {ref, :forward_failure, type, message})
+    :ok
+  end
+
+  defp report_failure(_state, _type, _message), do: :ok
 
   defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
 
@@ -1183,10 +1209,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {meta, stop, answer}
       end
 
+    report_fail_closed(state, stop)
     meta = LocalAnswer.put_recording(meta, stop)
     parsed = if meta, do: Map.put(parsed, :pipeline_meta, meta), else: parsed
     {parsed, answer.status, answer.headers, answer.body}
   end
+
+  # A forward-side pipeline failed a Request step's call with nothing to
+  # answer (`report_failure/3`).
+  defp report_fail_closed(state, %{status: :error} = stop),
+    do: report_failure(state, "forward_pipeline_failed", fail_closed_message(stop))
+
+  defp report_fail_closed(_state, _stop), do: :ok
+
+  defp fail_closed_message(%{error: %{type: type, message: message}}), do: "#{type}: #{message}"
+  defp fail_closed_message(_stop), do: "a forward-side pipeline failed"
 
   # The recording of an exchange a pipeline answered: without a test, and
   # no auto-mock capture (the answer is not an upstream's). With no `conn`
@@ -2051,6 +2088,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # fall back to the tenant-level active version.
       auth_info: Map.get(state, :auth_info),
       body: <<>>,
+      call_depth: Map.get(parsed, :call_depth, 0),
       # What the head declares, for the `has_request_body` condition: a
       # Content-Length above zero or a chunked transfer coding. The body
       # itself has not arrived, and a chunked one may still turn out empty.
@@ -3493,14 +3531,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # against a fresh worker; a per-call id would broadcast a second
           # pending row and strand the first one, since only the last
           # attempt ever emits a completed exchange.
-          |> Map.put(:exchange_record_id, Uniq.UUID.uuid7())
+          |> Map.put(:exchange_record_id, exchange_id_for(state))
 
-        {:ok, parsed, %{state | recv_buffer: rest}}
+        {:ok, parsed, %{forward_call_id_used(state) | recv_buffer: rest}}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
+
+  # A Request step's call names its exchange before it is sent, so the step
+  # can link to the row (`Proxy.ForwardCall`); the id is used once, by the
+  # first request on the connection.
+  defp exchange_id_for(%{forward_call: %{exchange_id: id}}) when is_binary(id), do: id
+  defp exchange_id_for(_state), do: Uniq.UUID.uuid7()
+
+  defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
+    do: %{state | forward_call: Map.delete(call, :exchange_id)}
+
+  defp forward_call_id_used(state), do: state
 
   # A head has one overall deadline from its first byte, the one the reverse
   # ingress gives a connection's first head. The read timeout alone restarts
@@ -3616,6 +3665,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # leak the credential to the origin server. Both the parsed list and
           # the raw `headers_block` are scrubbed so the rule-rebuild path
           # (`rebuild_headers_block/1`) and the verbatim send agree.
+          call_depth = ForwardCall.call_depth(headers)
           {headers, rest} = scrub_upstream_request_headers(headers, rest)
 
           # Single-pass extraction: walk the headers list once and pluck
@@ -3625,8 +3675,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
           case validate_request_head_framing(headers, extracted) do
             :ok ->
-              build_parsed_request(
-                raw,
+              raw
+              |> build_parsed_request(
                 request_line,
                 rest,
                 method,
@@ -3636,6 +3686,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 extracted,
                 inbound_transport
               )
+              |> put_call_depth(call_depth)
 
             {:error, _} = err ->
               err
@@ -3902,6 +3953,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       _ -> original_line <> "\r\n"
     end
   end
+
+  defp put_call_depth({:ok, parsed}, 0), do: {:ok, parsed}
+  defp put_call_depth({:ok, parsed}, depth), do: {:ok, Map.put(parsed, :call_depth, depth)}
 
   # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
   # list (names already lowercased) and the raw header block, keeping the two
@@ -4753,6 +4807,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # `bridge_not_allowed` body) so a policy refusal is distinguishable
     # from an auth 403 on the wire and in the monitor.
     failure_body = "bridge_not_allowed"
+    report_failure(state, "blocked", failure_body)
     emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
     send_error(state, 403, failure_body)
     {:ok, :close, state}
@@ -4773,6 +4828,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # Body names the policy refusal so it is distinguishable from an
         # auth 403 on the wire and in the monitor.
         failure_body = "Forbidden - outbound protocol refused by tenant policy (#{reason})"
+        report_failure(state, "blocked", failure_body)
         emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
         send_error(state, 403, failure_body)
         {:ok, :close, state}
@@ -5981,6 +6037,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # (connection refused / DNS / timeout) instead of a bare
         # "Bad Gateway" — parity with handle_tls_failure/4.
         failure_body = UpstreamFailure.dial_failure_body(parsed.host, parsed.port, reason)
+        report_failure(state, failure_type(reason), failure_body)
 
         emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
         send_error(state, 502, failure_body)
@@ -6478,6 +6535,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The error type an upstream failure has in On error.
   defp failure_type({:tls_connect_failed, _}), do: "tls"
   defp failure_type({:tls_alert, _}), do: "tls"
+  # The SSRF guard reports a name it could not resolve under the same tag
+  # as an address it refused; only the refusal is `blocked`.
+  defp failure_type({:ssrf_blocked, :dns_resolution_failed}), do: "connection"
+  defp failure_type({:ssrf_blocked, _}), do: "blocked"
+  defp failure_type({:self_loop, _host, _port}), do: "blocked"
   defp failure_type(:timeout), do: "timeout"
   defp failure_type({:timeout, _}), do: "timeout"
   defp failure_type(_reason), do: "connection"
@@ -7603,6 +7665,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # has no setting and keeps the idempotent-methods behaviour it always had.
   # The pre-send re-dial on a stale pooled socket is not governed here: the
   # upstream never saw that request.
+  # A Request step's call is retried by the step's own policy, so the
+  # forward side does not retry it again (FR-055: one level).
+  defp retry_permitted?(%{forward_call: %{}}, _parsed), do: false
+
   defp retry_permitted?(state, parsed) do
     policy =
       request_override(parsed, :retry_policy) ||
@@ -8056,7 +8122,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # bridge) so `Streaming.Recording` (T027) can write the exchange with
   # `direction: :reverse` + `reverse_site_id`. Identity on the forward
   # path (keys simply absent — Recording defaults direction to :forward).
+  #
+  # The same stamp carries the link of a Request step's call to the
+  # exchange whose pipeline made it (`Proxy.ForwardCall`).
   defp put_reverse_recording_ctx(ctx, state) do
+    ctx =
+      case Map.get(state, :forward_call) do
+        %{parent_exchange_id: parent} when is_binary(parent) ->
+          Map.put(ctx, :parent_exchange_id, parent)
+
+        _ ->
+          ctx
+      end
+
     case Map.get(state, :reverse) do
       %{site_id: site_id} ->
         ctx

@@ -363,6 +363,16 @@
                 Test control
               </.reactive_badge>
             <% end %>
+            <%= if user.pipelines_may_act_as do %>
+              <.reactive_badge
+                id={"proxy-user-pipelines-grant-#{user.id}"}
+                color="amber"
+                variant="small"
+                title="A pipeline's Request step may call the forward side as this user"
+              >
+                Pipelines may act as
+              </.reactive_badge>
+            <% end %>
             <%= if user.relay_client_address do %>
               <.reactive_badge
                 id={"proxy-user-relay-client-address-#{user.id}"}
@@ -548,6 +558,13 @@
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
           />
+
+          <.pipelines_may_act_as_field
+            :if={@can_grant_pipelines?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
         </div>
       </form>
     </:body>
@@ -637,6 +654,13 @@
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
               lapsed={not @secure_relay_licensed?}
+            />
+
+            <.pipelines_may_act_as_field
+              :if={@can_grant_pipelines?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
             />
           </div>
         </form>

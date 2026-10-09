@@ -82,7 +82,14 @@ timing fields, and the connection-level context, and
 exchange). Building includes redaction (below) and deciding where each
 body lives. The row's `url` and `Host` are the client's on every path;
 where a pipeline sent the request goes into `forwarded_url` and
-`forwarded_host`, nil unless a pipeline moved it (<<interception>>). The row's UUIDv7 primary key is not minted here: the codec
+`forwarded_host`, nil unless a pipeline moved it (<<interception>>). A
+Request step's call is recorded like any forward exchange, with
+`auth_method` `"pipeline"`, the proxy user it was made as and
+`parent_exchange_id`, the exchange whose pipeline made it (the ctx key
+of the same name, set only by the forwarder serving a `Proxy.ForwardCall`;
+nil on every other row; partial index on `(tenant_id,
+parent_exchange_id)`), and its id is the one `ForwardCall` minted
+(<<request-steps>>). The row's UUIDv7 primary key is not minted here: the codec
 generated it when it first saw the request head (the H1 forwarder when it
 reads the head, the holder codec when a stream's HEADERS arrive, before
 the pipelines run), which is what lets the pending broadcast and the

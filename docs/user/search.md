@@ -425,6 +425,7 @@ is ignored.
 | **Time To First Byte (ms)**, **Retry Count**, **Response Delivered Bytes**, **Response Advertised Bytes** | equals, not equals, greater/less than (or equal). Time to first byte is in milliseconds like **Response Time**; delivered is what reached the client, advertised is the declared `Content-Length` |
 | **Test Assertion Failed**, **Protocol Negotiated**, **HTTP/2 Multiplexed** | equals true or false                 |
 | **Reverse Site ID**                     | contains, does not contain, equals, not equals — the reverse-proxy site an exchange came through. The negative operators keep forward exchanges, which have no site |
+| **Called By (Exchange ID)**             | equals, not equals — one full exchange id: the calls that exchange's pipeline made ([calls a pipeline made](recording.md#calls-a-pipeline-made)). A value that is not a full id matches nothing; not equals keeps the exchanges no pipeline made |
 | **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |

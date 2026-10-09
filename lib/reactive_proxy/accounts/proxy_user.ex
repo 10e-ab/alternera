@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       :active,
       :auth_methods,
       :auth_match,
+      :pipelines_may_act_as,
       :mock_version,
       :spy_version,
       :compiled_pipelines_version,
@@ -151,6 +152,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :auth_match,
         :test_control_headers,
         :relay_client_address,
+        :pipelines_may_act_as,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version
@@ -214,6 +216,7 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
         :auth_match,
         :test_control_headers,
         :relay_client_address,
+        :pipelines_may_act_as,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version
@@ -337,6 +340,24 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
     ] do
       forbid_unless {ReactiveProxy.Policies.FeatureEnabled, feature: :secure_relay}
       authorize_if always()
+    end
+
+    # Letting pipelines call the forward side as this user lends the user's
+    # reach (its forward-side pipelines, its allowed hosts, its attribution)
+    # to whoever writes a pipeline, so only a tenant admin may change the
+    # grant. A test admin manages proxy users otherwise.
+    policy [
+      action_type([:create, :update]),
+      changing_attributes(:pipelines_may_act_as)
+    ] do
+      forbid_if {ReactiveProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
     end
 
     # Tenant admins can manage proxy users in their tenant
@@ -463,6 +484,13 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
       """
     end
 
+    attribute :pipelines_may_act_as, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Lets pipelines' Request steps call the forward side as this proxy user."
+    end
+
     attribute :mock_version, :integer do
       allow_nil? true
       public? true
@@ -532,6 +560,93 @@ defmodule ReactiveProxy.Accounts.ProxyUser do
   identities do
     identity :unique_username, [:username]
   end
+
+  @doc """
+  The active proxy users of `tenant_id` that carry the `pipelines_may_act_as`
+  grant, ordered by display name. A disabled tenant has none. These are the
+  identities a Request step may name.
+
+  Read with the system actor, as the authenticator reads its users, and
+  never cached: a revoked grant or a deactivated user is gone on the next
+  call. A failed read is logged and answers `[]`, so nothing is offered that
+  could not be confirmed.
+  """
+  @spec granted_proxy_users(binary() | nil) :: [t()]
+  def granted_proxy_users(tenant_id) when is_binary(tenant_id) do
+    __MODULE__
+    |> Ash.Query.filter(
+      tenant_id == ^tenant_id and active == true and pipelines_may_act_as == true and
+        tenant.disabled == false
+    )
+    |> Ash.Query.sort(display_name: :asc, id: :asc)
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new())
+    |> case do
+      {:ok, users} ->
+        users
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the granted proxy users of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Could not read the granted proxy users of tenant #{inspect(tenant_id)}: " <>
+          Exception.message(error)
+      )
+
+      []
+  end
+
+  def granted_proxy_users(_tenant_id), do: []
+
+  @doc """
+  The proxy user `proxy_user_id` when it belongs to `tenant_id`, is active and
+  carries the `pipelines_may_act_as` grant: `{:ok, user}`. A missing user,
+  another tenant's user, an inactive or ungranted user, a disabled tenant and
+  a failed read (logged) all answer `{:error, :not_found}`; the caller cannot
+  tell them apart and must not.
+  """
+  @spec fetch_granted_proxy_user(binary() | nil, binary() | nil) ::
+          {:ok, t()} | {:error, :not_found}
+  def fetch_granted_proxy_user(tenant_id, proxy_user_id)
+      when is_binary(tenant_id) and is_binary(proxy_user_id) do
+    __MODULE__
+    |> Ash.Query.filter(
+      id == ^proxy_user_id and tenant_id == ^tenant_id and active == true and
+        pipelines_may_act_as == true and tenant.disabled == false
+    )
+    |> Ash.Query.limit(1)
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new())
+    |> case do
+      {:ok, [user | _]} ->
+        {:ok, user}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read granted proxy user #{proxy_user_id} (tenant #{tenant_id}), " <>
+            "refusing: #{inspect(error)}"
+        )
+
+        {:error, :not_found}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Could not read granted proxy user #{inspect(proxy_user_id)} " <>
+          "(tenant #{inspect(tenant_id)}), refusing: #{Exception.message(error)}"
+      )
+
+      {:error, :not_found}
+  end
+
+  def fetch_granted_proxy_user(_tenant_id, _proxy_user_id), do: {:error, :not_found}
 
   @usage_window_hours 24
 

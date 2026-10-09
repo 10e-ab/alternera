@@ -12,7 +12,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   # HTTP filter fields with their default values (empty string unless specified)
   @http_filter_fields ~w(id status protocol client_protocol direction termination answered_by url query_params headers body
                          response_time_min response_time_max request_body_size response_body_size
-                         connection_id)
+                         connection_id parent_exchange_id)
 
   @doc """
   Cleans filter params by trimming strings and normalizing empty values.
@@ -138,6 +138,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "request_body_size" => "",
       "response_body_size" => "",
       "connection_id" => "",
+      "parent_exchange_id" => "",
       "row_limit" => "10"
     }
   end

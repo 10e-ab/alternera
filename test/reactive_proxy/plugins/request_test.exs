@@ -1,0 +1,341 @@
+defmodule ReactiveProxy.Plugins.RequestTest do
+  @moduledoc """
+  The Request plugin (FR-040 to FR-057) through the runner, with the
+  forward side stubbed (`:forward_call`): its settings, the call it
+  builds, the target it writes, the statuses and errors it keeps, its
+  retries and redirects, the provisional pass, the preview's dry run, and
+  the task the runner stops at the step's time.
+
+  async: false — the stub is installed through the application env.
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Pipelines.BodyMatch
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.Runner.Result
+  alias ReactiveProxy.Plugins.Request
+
+  defmodule StubCall do
+    @moduledoc false
+    @behaviour ReactiveProxy.Proxy.ForwardCall
+
+    # Answers each call with the next entry of the test's script, telling the
+    # test what it was asked.
+    @impl true
+    def request(call, _opts) do
+      [test | _] = Process.get(:"$callers")
+      send(test, {:called, call})
+
+      case Agent.get_and_update(__MODULE__, fn
+             [next | rest] -> {next, rest}
+             [] -> {{:ok, 200, "{}"}, []}
+           end) do
+        {:ok, status, body} ->
+          {:ok, %{status: status, headers: [], body: body, exchange_id: "call-#{status}"}}
+
+        {:ok, status, body, headers} ->
+          {:ok, %{status: status, headers: headers, body: body, exchange_id: "call-#{status}"}}
+
+        {:sleep, ms} ->
+          Process.sleep(ms)
+          {:ok, %{status: 200, headers: [], body: "late", exchange_id: "late"}}
+
+        :crash ->
+          raise "the stub crashed"
+
+        {:error, type, message} ->
+          {:error, type, message}
+      end
+    end
+  end
+
+  @user "0192f0c4-0000-7000-8000-000000000001"
+
+  setup do
+    previous = Application.get_env(:reactive_proxy, :forward_call)
+    Application.put_env(:reactive_proxy, :forward_call, StubCall)
+    {:ok, _} = Agent.start_link(fn -> [] end, name: StubCall)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:reactive_proxy, :forward_call, previous),
+        else: Application.delete_env(:reactive_proxy, :forward_call)
+    end)
+
+    :ok
+  end
+
+  defp script(entries), do: Agent.update(StubCall, fn _ -> entries end)
+
+  defp settings(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "method" => "POST",
+        "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
+        "headers" => [%{"name" => "Accept", "value" => "application/json"}],
+        "target" => %{"in" => "vars", "name" => "result"},
+        "proxy_user_id" => @user
+      },
+      overrides
+    )
+  end
+
+  defp pipeline(section, settings, identity \\ %{}) do
+    step = %{"plugin" => "request", "id" => "call-service", "settings" => settings}
+
+    Map.merge(
+      %{id: "p", name: "t", tenant_id: "tenant-1"},
+      Runner.prepare(%{section => [step]}, Map.merge(%{tenant_id: "tenant-1"}, identity))
+    )
+  end
+
+  @request %{
+    id: "exchange-1",
+    method: "GET",
+    url: "http://h/orders",
+    path: "/orders",
+    headers: %{},
+    pipeline_vars: %{"lang" => "sv"}
+  }
+
+  defp run(settings, request \\ @request, identity \\ %{}),
+    do: Runner.run_request(pipeline(:on_receive, settings, identity), request)
+
+  defp vars(%Result{exchange: exchange}), do: exchange.vars
+
+  defp summary(%Result{outcomes: outcomes}) do
+    %{summary: summary} = Enum.find(outcomes, &(&1.plugin == "request"))
+    summary
+  end
+
+  describe "init/1" do
+    test "the URL's origin is fixed; the path and query may hold templates" do
+      assert {:ok, opts} = Request.init(Map.put(settings(), "direction", "request"))
+      assert opts.origin == "https://api.example.com"
+      assert opts.path == "/v2/translate?lang=${var.lang}"
+      refute opts.follow_redirects
+      assert opts.success_statuses == [200..299]
+
+      assert {:error, ["Request: the url's scheme, host and port are fixed" <> _]} =
+               Request.init(settings(%{"url" => "https://${var.host}/x"}))
+
+      assert {:error, ["Request: url must be an http:// or https:// URL" <> _]} =
+               Request.init(settings(%{"url" => "ftp://h/x"}))
+
+      assert Request.origin("http://h:8080/a?b=${var.c}") == "http://h:8080"
+      assert Request.origin("http://h${var.p}/a") == nil
+    end
+
+    test "it refuses framing headers, a missing user and a missing target" do
+      assert {:error, ["Request: header Host is the proxy's to set"]} =
+               Request.init(settings(%{"headers" => [%{"name" => "Host", "value" => "x"}]}))
+
+      assert {:error, ["Request: proxy_user_id is required" <> _]} =
+               Request.init(Map.delete(settings(), "proxy_user_id"))
+
+      assert {:error, ["Request: target is required" <> _]} =
+               Request.init(Map.delete(settings(), "target"))
+    end
+
+    test "success statuses and the retry group are bounded" do
+      assert {:ok, %{success_statuses: [200..204, 304..304, 400..499]}} =
+               Request.init(settings(%{"success_statuses" => ["200-204", "304", "4xx"]}))
+
+      assert {:error, ["Request: success status \"2xxx\"" <> _]} =
+               Request.init(settings(%{"success_statuses" => ["2xxx"]}))
+
+      assert {:error, ["Request: retry max_attempts is 1 to 5"]} =
+               Request.init(settings(%{"retry" => %{"max_attempts" => 9}}))
+
+      assert {:error, ["Request: retry on lists outcomes of" <> _]} =
+               Request.init(settings(%{"retry" => %{"on" => ["sometimes"]}}))
+    end
+
+    test "it is stopped by its timeout and runs in a task of its own" do
+      {:ok, opts} = Request.init(settings())
+      assert Request.stoppable?(opts)
+      assert Request.run_in_task?(opts)
+      assert Request.calls(opts) == []
+      assert Request.requirements(opts) == [:request]
+
+      {:ok, opts} = Request.init(settings(%{"target" => %{"in" => "request_body"}}))
+      assert Request.requirements(opts) == [:request_body]
+    end
+  end
+
+  describe "the call" do
+    test "it calls the forward side as the user and writes the JSON response to the target" do
+      script([{:ok, 200, ~s({"text":"hej"})}])
+      result = run(settings())
+
+      assert result.status == :cont
+      assert Jason.encode!(vars(result)["result"]) == ~s({"text":"hej"})
+
+      assert_received {:called, call}
+      assert call.method == "POST"
+      assert call.url == "https://api.example.com/v2/translate?lang=sv"
+      assert call.headers == [{"Accept", "application/json"}]
+      assert call.proxy_user_id == @user
+      assert call.tenant_id == "tenant-1"
+      assert call.parent_exchange_id == "exchange-1"
+      assert call.depth == 1
+
+      assert %{calls: [%{exchange_id: "call-200", status: 200, attempt: 1}], attempts: 1} =
+               summary(result)
+    end
+
+    test "a source is the body sent; a value that is not text goes as JSON" do
+      script([{:ok, 200, "ok"}])
+      request = put_in(@request, [:pipeline_vars, "payload"], %{"texts" => ["a"]})
+      run(settings(%{"source" => %{"in" => "vars", "name" => "payload"}}), request)
+      assert_received {:called, %{body: ~s({"texts":["a"]}), headers: headers}}
+      assert {"content-type", "application/json"} in headers
+    end
+
+    test "the call is one level deeper than the exchange" do
+      script([{:ok, 200, "ok"}])
+      run(settings(), Map.put(@request, :call_depth, 3))
+      assert_received {:called, %{depth: 4}}
+    end
+
+    test "a status outside success_statuses fails http_status with the status" do
+      script([{:ok, 404, "nope"}])
+      result = run(settings())
+
+      assert %Result{status: :error, error: %Error{type: "http_status", status: 404}} = result
+      refute Map.has_key?(vars(result), "result")
+    end
+
+    test "a failed call keeps its type and the status On error reads" do
+      for {type, status} <- [
+            {"blocked", 403},
+            {"connection", 502},
+            {"tls", 502},
+            {"timeout", 504},
+            {"unavailable", 503},
+            {"forward_pipeline_failed", 502},
+            {"not_found", nil},
+            {"depth_exceeded", nil}
+          ] do
+        script([{:error, type, "it failed"}])
+
+        assert %Result{status: :error, error: %Error{type: ^type, status: ^status}} =
+                 run(settings())
+      end
+    end
+  end
+
+  describe "retries and redirects" do
+    test "two attempts on 500, then http_status; every attempt is recorded" do
+      script([{:ok, 500, "a"}, {:ok, 500, "b"}])
+
+      result =
+        run(settings(%{"retry" => %{"max_attempts" => 2, "delay_ms" => 10, "on" => ["5xx"]}}))
+
+      assert %Result{status: :error, error: %Error{type: "http_status", status: 500}} = result
+      assert_received {:called, _}
+      assert_received {:called, _}
+      refute_received {:called, _}
+    end
+
+    test "a listed error is retried; an unlisted one is not" do
+      script([{:error, "connection", "refused"}, {:ok, 200, ~s("ok")}])
+      retry = %{"max_attempts" => 3, "on" => ["connection"]}
+      result = run(settings(%{"retry" => retry}))
+      assert result.status == :cont
+      assert %{attempts: 2, calls: [%{attempt: 1}, %{attempt: 2}]} = summary(result)
+
+      script([{:error, "tls", "bad certificate"}, {:ok, 200, "ok"}])
+      assert %Result{error: %Error{type: "tls"}} = run(settings(%{"retry" => retry}))
+    end
+
+    test "the delays count against the step's timeout" do
+      script([{:ok, 503, ""}, {:ok, 503, ""}, {:ok, 503, ""}])
+
+      retry = %{"max_attempts" => 3, "delay_ms" => 400, "backoff" => "linear", "on" => ["5xx"]}
+      started = System.monotonic_time(:millisecond)
+
+      result =
+        Runner.run_request(
+          pipeline(:on_receive, settings(%{"retry" => retry}))
+          |> put_in([:on_receive, Access.at(0), :timeout_ms], 500),
+          @request
+        )
+
+      assert %Result{status: :error, error: %Error{type: "http_status"}} = result
+      assert System.monotonic_time(:millisecond) - started < 1_000
+    end
+
+    test "a redirect is a status unless follow_redirects, which follows the same origin" do
+      location = [{"Location", "/v2/moved"}]
+      script([{:ok, 302, "", location}])
+      assert %Result{error: %Error{type: "http_status", status: 302}} = run(settings())
+
+      script([{:ok, 302, "", location}, {:ok, 200, ~s("there")}])
+      result = run(settings(%{"follow_redirects" => true}))
+      assert vars(result)["result"] == "there"
+      assert_received {:called, %{method: "POST"}}
+      assert_received {:called, %{url: "https://api.example.com/v2/moved", method: "GET"}}
+
+      script([{:ok, 302, "", [{"Location", "https://elsewhere.example/x"}]}])
+
+      assert %Result{error: %Error{type: "http_status", status: 302}} =
+               run(settings(%{"follow_redirects" => true}))
+    end
+  end
+
+  describe "running" do
+    test "in a provisional pass it sends nothing and asks for the deciding pass" do
+      result = run(settings(), Map.put(@request, :body_match, :assumed))
+
+      assert result.status == :cont
+      refute_received {:called, _}
+      assert %{needs_body: true} = summary(result)
+
+      applied = Runner.applied(pipeline(:on_receive, settings()), result)
+      assert BodyMatch.body_needed?([applied])
+    end
+
+    test "a preview says what it would call and sends nothing" do
+      result = run(settings(), @request, %{dry_run?: true})
+
+      assert result.status == :cont
+      refute_received {:called, _}
+
+      assert %{
+               would_call: "POST https://api.example.com/v2/translate?lang=sv",
+               as_proxy_user_id: @user
+             } = summary(result)
+    end
+
+    test "a call past the step's timeout is stopped, not waited for" do
+      script([{:sleep, 5_000}])
+
+      prepared =
+        pipeline(:on_receive, settings())
+        |> put_in([:on_receive, Access.at(0), :timeout_ms], 200)
+
+      started = System.monotonic_time(:millisecond)
+
+      assert %Result{status: :error, error: %Error{type: "timeout"}} =
+               Runner.run_request(prepared, @request)
+
+      assert System.monotonic_time(:millisecond) - started < 1_500
+    end
+
+    @tag :capture_log
+    test "a crash in the call fails the step crashed" do
+      script([:crash])
+      assert %Result{status: :error, error: %Error{type: "crashed"}} = run(settings())
+    end
+
+    test "an exchange that arrives at the depth cap runs no step" do
+      depth = Runner.max_call_depth()
+      result = run(settings(), Map.put(@request, :call_depth, depth))
+
+      assert %Result{status: :error, error: %Error{type: "depth_exceeded"}} = result
+      refute_received {:called, _}
+    end
+  end
+end

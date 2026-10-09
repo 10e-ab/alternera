@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.ExchangeCalls
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -1131,6 +1132,73 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     {:noreply, open_pipeline_editor(socket, request_id)}
   end
 
+  # "Called by" in an expanded call: the exchange whose pipeline made it, as
+  # the only row of the table (the ID filter), opened. The rest of the filters
+  # go, as with "Show Traffic" on a connection: a filter the parent does not
+  # pass would hide it.
+  def handle_event("show_parent_exchange", %{"id" => parent_id}, socket) do
+    case Ecto.UUID.cast(parent_id) do
+      {:ok, parent_id} ->
+        expanded_rows = MapSet.new([parent_id])
+        RowExpansion.notify(@expanded_param, expanded_rows)
+
+        socket =
+          socket
+          |> assign(:expanded_rows, expanded_rows)
+          |> assign(:last_expanded_exchange_id, parent_id)
+          |> assign(:filter_ref, nil)
+          |> apply_filters_immediately(Map.put(default_filters(), "id", parent_id))
+
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning(
+          "[HTTP Tab] show_parent_exchange with a malformed id: #{inspect(parent_id)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # "N calls" in an expanded exchange: the table filtered to the calls its
+  # pipeline made, under the "Calls of" chip.
+  def handle_event("show_exchange_calls", %{"id" => exchange_id}, socket) do
+    case Ecto.UUID.cast(exchange_id) do
+      {:ok, exchange_id} ->
+        RowExpansion.notify(@expanded_param, MapSet.new())
+
+        socket =
+          socket
+          |> assign(:expanded_rows, MapSet.new())
+          |> assign(:last_expanded_exchange_id, nil)
+          |> assign(:filter_ref, nil)
+          |> apply_filters_immediately(
+            Map.put(default_filters(), "parent_exchange_id", exchange_id)
+          )
+
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning(
+          "[HTTP Tab] show_exchange_calls with a malformed id: #{inspect(exchange_id)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The "Calls of" chip's remove button: that filter goes, the others stay.
+  def handle_event("remove_parent_exchange_filter", _params, socket) do
+    filters = Map.put(socket.assigns.filters, "parent_exchange_id", "")
+
+    socket =
+      socket
+      |> assign(:filter_ref, nil)
+      |> apply_filters_immediately(filters)
+
+    {:noreply, socket}
+  end
+
   # Navigate to Connections tab filtered by a specific connection ID
   def handle_event("show_connection", %{"connection-id" => conn_id, "type" => type}, socket) do
     subtab = if type == "inbound", do: "inbound", else: "outbound"
@@ -1337,6 +1405,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "response_time_max" => "",
       "request_body_size" => "",
       "response_body_size" => "",
+      # The calls one exchange's pipeline made (T162): set by the "N calls"
+      # link and the URL, shown as a removable chip rather than a field.
+      "parent_exchange_id" => "",
       "row_limit" => "500"
     }
   end
@@ -1721,8 +1792,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   defp exchange_passes_basic_filters?(exchange, filters, filters_lc) do
     exchange_method_matches?(exchange, filters["methods"]) and
-      exchange_id_matches?(exchange, filters["id"]) and
-      exchange_connection_id_matches?(exchange, filters["connection_id"]) and
+      exchange_passes_id_filters?(exchange, filters) and
       exchange_url_matches?(exchange, filters_lc.url_terms) and
       exchange_status_matches?(exchange, filters["status"]) and
       exchange_protocol_matches?(exchange, filters["protocol"]) and
@@ -1731,6 +1801,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_termination_matches?(exchange, filters["termination"]) and
       exchange_answered_by_matches?(exchange, filters["answered_by"]) and
       exchange_response_time_matches?(exchange, filters)
+  end
+
+  defp exchange_passes_id_filters?(exchange, filters) do
+    exchange_id_matches?(exchange, filters["id"]) and
+      exchange_connection_id_matches?(exchange, filters["connection_id"]) and
+      exchange_parent_matches?(exchange, filters["parent_exchange_id"])
   end
 
   defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
@@ -1755,6 +1831,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       normalize_uuid(Map.get(exchange, :inbound_connection_id)) == wanted or
         normalize_uuid(Map.get(exchange, :outbound_connection_id)) == wanted
     end)
+  end
+
+  defp exchange_parent_matches?(exchange, parent_id) do
+    uuid_filter_matches?(
+      parent_id,
+      &(normalize_uuid(Map.get(exchange, :parent_exchange_id)) == &1)
+    )
   end
 
   defp uuid_filter_matches?(value, _match?) when value in [nil, ""], do: true
@@ -2063,6 +2146,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> FilterHelpers.validate_size_field(filters, "response_body_size", :response_body_size)
     |> FilterHelpers.validate_uuid_field(filters, "id", :id)
     |> FilterHelpers.validate_uuid_field(filters, "connection_id", :connection_id)
+    |> FilterHelpers.validate_uuid_field(filters, "parent_exchange_id", :parent_exchange_id)
   end
 
   defp apply_filters_immediately(socket, filters) do
@@ -2627,6 +2711,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
        loaded_exchange
        |> Map.put(:expanded, true)
        |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
+       |> put_call_count(tenant_id)
        |> ExchangePipelineChanges.put(current_user, tenant_id)}
     else
       {:error, error} ->
@@ -2637,6 +2722,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         :error
     end
   end
+
+  # How many calls the exchange's pipeline made, for the "N calls" link of the
+  # expanded row. Read here, when a row is expanded, and so once per expanded
+  # row rather than for every row a page or a live insert brings. Without a
+  # tenant there is nothing to count under.
+  defp put_call_count(exchange, tenant_id) when is_binary(tenant_id),
+    do: Map.put(exchange, :call_count, ExchangeCalls.count_calls_of(tenant_id, exchange.id))
+
+  defp put_call_count(exchange, _tenant_id), do: Map.put(exchange, :call_count, 0)
 
   defp put_time_range_params(params, socket) do
     time_range = socket.assigns.http_time_range
@@ -2865,7 +2959,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :termination_phase,
       :termination_reason,
       :response_delivered_bytes,
-      :response_advertised_bytes
+      :response_advertised_bytes,
+      # Feature 043: the exchange whose pipeline's Request step made this
+      # call — the live "Calls of" filter matches on it.
+      :parent_exchange_id
     ]
   end
 
@@ -2910,6 +3007,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_headers_filter(filters["headers"])
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
+    |> QueryBuilder.apply_parent_exchange_filter(filters["parent_exchange_id"])
   end
 
   defp apply_tenant_context(query, nil), do: query
@@ -3210,6 +3308,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         cached =
           loaded_exchange_with_user
           |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
+          |> put_call_count(tenant_id)
           |> ExchangePipelineChanges.put(current_user, tenant_id)
 
         socket

@@ -502,6 +502,15 @@
           error={Map.get(@filter_errors, :connection_id)}
         />
 
+        <%!-- The "Calls of" filter has no field of its own (its chip sits
+              above the table); this carries it through a change of the
+              form, which replaces the tab's filters with the form's. --%>
+        <input
+          type="hidden"
+          name="filters[parent_exchange_id]"
+          value={@filters["parent_exchange_id"] || ""}
+        />
+
         <%!-- Time Range --%>
         <.range_select
           id="time-range-filter"
@@ -644,6 +653,36 @@
     </span>
   </div>
 
+  <%!-- The "Calls of" filter: the calls one exchange's pipeline made, set
+        by an expanded exchange's "N calls" link or the URL. --%>
+  <div
+    :if={(@filters["parent_exchange_id"] || "") != ""}
+    id="parent-exchange-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["parent_exchange_id"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Calls of <code class="font-mono">{String.slice(@filters["parent_exchange_id"], 0, 8)}</code>
+    </span>
+    <span
+      :if={Map.get(@filter_errors, :parent_exchange_id)}
+      class="text-red-600 dark:text-red-400"
+    >
+      ({Map.get(@filter_errors, :parent_exchange_id)})
+    </span>
+    <button
+      type="button"
+      id="remove-parent-exchange-filter"
+      aria-label="Remove the Calls of filter"
+      phx-click="remove_parent_exchange_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
   <%!-- HTTP Exchange Table --%>
   <div data-palette-section="HTTP Exchanges">
     <%!-- data-collapsed-groups drives group visibility in expanded rows via CSS
@@ -674,6 +713,7 @@
         probes_enabled={@probes_enabled}
         can_create_test={@can_create_test}
         can_create_pipeline={@can_create_pipeline}
+        call_links={true}
         target={@myself}
         expanded_rows={@expanded_rows}
         group_toggle_event="toggle_details_group"

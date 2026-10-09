@@ -181,6 +181,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: %{},
     doc: "step id => the step's description, shown under the step in the step lists"
 
+  attr :proxy_user_names, :map,
+    default: %{},
+    doc: "proxy user id => display name, for a Request step's \"would call … as …\""
+
   attr :target, :any, required: true
 
   def panel(assigns) do
@@ -260,6 +264,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={match?({:ok, _}, @preview)}
         result={elem(@preview, 1)}
         descriptions={@descriptions}
+        proxy_user_names={@proxy_user_names}
       />
     </section>
     """
@@ -267,6 +272,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
+  attr :proxy_user_names, :map, default: %{}
 
   defp result(assigns) do
     ~H"""
@@ -327,6 +333,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           label="Request body"
           body={@result.bodies.request}
           descriptions={@descriptions}
+          proxy_user_names={@proxy_user_names}
         />
       </.section>
 
@@ -365,6 +372,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           id="pipeline-preview-request-steps"
           steps={@result.request_outcomes}
           descriptions={@descriptions}
+          proxy_user_names={@proxy_user_names}
         />
       </.section>
 
@@ -400,6 +408,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               id="pipeline-preview-response-steps"
               steps={@result.response.outcomes}
               descriptions={@descriptions}
+              proxy_user_names={@proxy_user_names}
             />
           <% else %>
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -413,6 +422,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           label="Response body"
           body={@result.bodies.response}
           descriptions={@descriptions}
+          proxy_user_names={@proxy_user_names}
         />
       </.section>
     </div>
@@ -617,6 +627,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :label, :string, required: true
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
+  attr :proxy_user_names, :map, default: %{}
 
   defp body_section(assigns) do
     ~H"""
@@ -635,7 +646,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           steps={body_outcomes(@body)}
         />
       </:summary>
-      <.body_preview id={@id} side={@side} label={@label} body={@body} descriptions={@descriptions} />
+      <.body_preview
+        id={@id}
+        side={@side}
+        label={@label}
+        body={@body}
+        descriptions={@descriptions}
+        proxy_user_names={@proxy_user_names}
+      />
     </.section>
     """
   end
@@ -645,6 +663,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :label, :string, required: true
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
+  attr :proxy_user_names, :map, default: %{}
 
   defp body_preview(%{body: {:skipped, _reason}} = assigns) do
     ~H"""
@@ -668,6 +687,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         id={"#{@id}-steps"}
         steps={@body.outcomes}
         descriptions={@descriptions}
+        proxy_user_names={@proxy_user_names}
       />
     </BeforeAfterComponents.body_change>
     """

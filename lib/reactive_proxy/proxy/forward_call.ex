@@ -1,0 +1,473 @@
+defmodule ReactiveProxy.Proxy.ForwardCall do
+  @moduledoc """
+  A pipeline's Request step calls the forward side as a proxy user,
+  in process (FR-045, FR-045a).
+
+  The call is served by the forward door's own handler,
+  `Streaming.H1PoolForwarder.handle_connection/2`, on a private loopback
+  socket pair: this module listens on `127.0.0.1:0`, the handler accepts the
+  one connection, and the request is written to the other end as a client
+  of the forward port would write it. Everything the forward side does to a
+  client's request therefore happens to the call too, in the same code:
+  forward-side pipelines matched on the host and the proxy user (they add
+  the called service's credentials, FR-047), mocks and spies, request and
+  response body steps, the tenant's outbound protocols and the SSRF guard
+  at the dial (FR-043), the H1 pool, and the recording.
+
+  The forward port is not involved: no listener, no Authenticator, no
+  tenant connection slot, no `SelfLoopGuard` exemption. The handler is
+  started pre-authenticated, as the CONNECT tunnel starts it, with an
+  `auth_info` built from the granted proxy user (`method: "pipeline"`).
+
+  What the handler is told through its `:forward_call` option:
+
+    * `exchange_id` — the id the call's exchange is recorded under, minted
+      here so the step can link to it (FR-050);
+    * `parent_exchange_id` — the exchange whose pipeline made the call,
+      written to the call's row;
+    * `report` — where the handler sends the error type when it fails the
+      request with nothing to answer, so a timeout or a refused dial reaches
+      the step as such and not as a 502 (FR-055). The forward retry policy is
+      off for a call: the step retries (one level).
+
+  The call is sent with `connection: close`, so the handler serves one
+  request and closes, and the response is read to the close.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1PoolForwarder}
+
+  @typedoc "One call, as the Request step builds it."
+  @type call :: %{
+          required(:method) => String.t(),
+          required(:url) => String.t(),
+          required(:tenant_id) => String.t(),
+          required(:proxy_user_id) => String.t(),
+          required(:timeout_ms) => pos_integer(),
+          optional(:headers) => [{String.t(), String.t()}],
+          optional(:body) => binary(),
+          optional(:parent_exchange_id) => String.t() | nil,
+          optional(:depth) => non_neg_integer()
+        }
+
+  @type response :: %{
+          status: 100..599,
+          headers: [{String.t(), String.t()}],
+          body: binary(),
+          exchange_id: String.t()
+        }
+
+  @type error_type :: String.t()
+
+  @doc "The call, or its error type and message (see the moduledoc)."
+  @callback request(call(), keyword()) ::
+              {:ok, response()} | {:error, error_type(), String.t()}
+
+  @behaviour __MODULE__
+
+  # The address the call's exchange is recorded from: the proxy itself.
+  @client_ip "127.0.0.1"
+
+  # The request header that carries a call's depth across a hop (FR-056).
+  # Both doors read it into the exchange's starting call depth and strip it
+  # before forwarding.
+  @depth_header "x-reactive-proxy-depth"
+
+  # A response read into a step is held whole; this bounds it.
+  @max_response_bytes 16 * 1024 * 1024
+
+  # How long the handler may take to close after the response is read, for
+  # its failure report to arrive.
+  @handler_exit_grace_ms 1_000
+
+  @doc "The request header that carries a call's depth."
+  @spec depth_header() :: String.t()
+  def depth_header, do: @depth_header
+
+  @doc """
+  The call depth a request arrives with (FR-056), from its lowercased
+  header list: 0 for a client, the caller's depth plus one for a Request
+  step's call. A value that is not a small non-negative integer counts as
+  0; a client that sends a large one only makes its own pipelines refuse
+  it. Both doors read it and strip the header before forwarding.
+  """
+  @spec call_depth([{String.t(), String.t()}]) :: non_neg_integer()
+  def call_depth(headers) do
+    with {_name, value} <- List.keyfind(headers, @depth_header, 0),
+         {depth, ""} when depth in 0..64 <- Integer.parse(String.trim(value)) do
+      depth
+    else
+      _ -> 0
+    end
+  end
+
+  @doc "The largest response body a call reads."
+  @spec max_response_bytes() :: pos_integer()
+  def max_response_bytes, do: @max_response_bytes
+
+  @impl true
+  def request(call, opts \\ []) do
+    deadline = System.monotonic_time(:millisecond) + call.timeout_ms
+    depth = Map.get(call, :depth, 1)
+
+    with :ok <- check_depth(depth),
+         {:ok, uri} <- parse_url(call.url),
+         {:ok, user} <- granted_user(call) do
+      exchange_id = Keyword.get_lazy(opts, :exchange_id, &Uniq.UUID.uuid7/0)
+      serve(call, uri, user, depth, exchange_id, deadline)
+    end
+  end
+
+  defp check_depth(depth) do
+    if depth >= Runner.max_call_depth() do
+      {:error, "depth_exceeded", "calls nest deeper than #{Runner.max_call_depth()}"}
+    else
+      :ok
+    end
+  end
+
+  defp parse_url(url) do
+    case URI.new(url) do
+      {:ok, %URI{scheme: scheme, host: host} = uri}
+      when scheme in ["http", "https"] and is_binary(host) and host != "" ->
+        {:ok, uri}
+
+      _ ->
+        {:error, "connection", "not an http or https URL: #{url}"}
+    end
+  end
+
+  # A grant removed after the step was saved fails the call (FR-045a).
+  defp granted_user(call) do
+    case ProxyUser.fetch_granted_proxy_user(call.tenant_id, call.proxy_user_id) do
+      {:ok, user} ->
+        {:ok, user}
+
+      {:error, :not_found} ->
+        Logger.warning(
+          "[ForwardCall] proxy user #{inspect(call.proxy_user_id)} of tenant " <>
+            "#{call.tenant_id} is not granted to pipelines"
+        )
+
+        {:error, "not_found", "the proxy user is not granted to pipelines"}
+    end
+  end
+
+  # The forward door's auth_info for a proxy user (`Authenticator`), with the
+  # method the call is recorded under.
+  defp auth_info(user, tenant_id) do
+    %{
+      method: "pipeline",
+      ip: @client_ip,
+      tenant_id: tenant_id,
+      display_name: user.display_name,
+      proxy_user_id: user.id,
+      mock_version: user.mock_version,
+      spy_version: user.spy_version,
+      compiled_pipelines_version: user.compiled_pipelines_version
+    }
+  end
+
+  defp serve(call, uri, user, depth, exchange_id, deadline) do
+    case :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 1]) do
+      {:ok, listen} ->
+        try do
+          serve_on(listen, call, uri, user, depth, exchange_id, deadline)
+        after
+          :gen_tcp.close(listen)
+        end
+
+      {:error, reason} ->
+        Logger.error("[ForwardCall] could not open the call's socket: #{inspect(reason)}")
+        {:error, "unavailable", "could not open a socket for the call: #{inspect(reason)}"}
+    end
+  end
+
+  defp serve_on(listen, call, uri, user, depth, exchange_id, deadline) do
+    {:ok, port} = :inet.port(listen)
+    ref = make_ref()
+
+    handler_opts = [
+      tenant_id: call.tenant_id,
+      client_ip: @client_ip,
+      auth_info: auth_info(user, call.tenant_id),
+      upstream_scheme: String.to_existing_atom(uri.scheme),
+      forward_call: %{
+        exchange_id: exchange_id,
+        parent_exchange_id: Map.get(call, :parent_exchange_id),
+        report: {self(), ref}
+      }
+    ]
+
+    {:ok, handler} =
+      Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, fn ->
+        handle(listen, handler_opts, remaining(deadline))
+      end)
+
+    monitor = Process.monitor(handler)
+
+    result =
+      with {:ok, socket} <- connect(port, deadline) do
+        try do
+          exchange(socket, request_bytes(call, uri, depth), deadline)
+        after
+          :gen_tcp.close(socket)
+        end
+      end
+
+    finish(result, handler, monitor, ref, exchange_id, deadline)
+  end
+
+  defp handle(listen, opts, timeout) do
+    case :gen_tcp.accept(listen, timeout) do
+      {:ok, socket} ->
+        H1PoolForwarder.handle_connection(socket, opts)
+
+      {:error, reason} ->
+        Logger.warning("[ForwardCall] the call's connection never arrived: #{inspect(reason)}")
+    end
+  end
+
+  defp connect(port, deadline) do
+    case :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], remaining(deadline)) do
+      {:ok, socket} ->
+        {:ok, socket}
+
+      {:error, reason} ->
+        Logger.error("[ForwardCall] could not connect the call's socket: #{inspect(reason)}")
+        {:error, "unavailable", "could not connect the call's socket: #{inspect(reason)}"}
+    end
+  end
+
+  defp exchange(socket, bytes, deadline) do
+    case :gen_tcp.send(socket, bytes) do
+      :ok ->
+        read_to_close(socket, [], 0, deadline)
+
+      {:error, reason} ->
+        Logger.warning("[ForwardCall] could not send the call: #{inspect(reason)}")
+        {:error, "connection", "the call could not be sent: #{inspect(reason)}"}
+    end
+  end
+
+  defp read_to_close(socket, acc, size, deadline) do
+    case remaining(deadline) do
+      0 ->
+        {:error, "timeout", "no complete response within the step's timeout"}
+
+      wait ->
+        case :gen_tcp.recv(socket, 0, wait) do
+          {:ok, data} when size + byte_size(data) > @max_response_bytes + 65_536 ->
+            {:error, "connection", "the response is larger than #{@max_response_bytes} bytes"}
+
+          {:ok, data} ->
+            read_to_close(socket, [acc | data], size + byte_size(data), deadline)
+
+          {:error, :closed} ->
+            {:read, IO.iodata_to_binary(acc)}
+
+          {:error, :timeout} ->
+            {:error, "timeout", "no complete response within the step's timeout"}
+
+          {:error, reason} ->
+            Logger.warning("[ForwardCall] reading the response failed: #{inspect(reason)}")
+            {:error, "connection", "reading the response failed: #{inspect(reason)}"}
+        end
+    end
+  end
+
+  # The handler's failure report, when it sent one, is the result: the
+  # bytes it wrote are the proxy's own answer for a client. It reports
+  # before it answers, so once it has exited the report is in the mailbox.
+  defp finish(result, handler, monitor, ref, exchange_id, deadline) do
+    exited? =
+      receive do
+        {:DOWN, ^monitor, :process, ^handler, _reason} -> true
+      after
+        min(remaining(deadline), @handler_exit_grace_ms) -> false
+      end
+
+    unless exited? do
+      Process.demonitor(monitor, [:flush])
+      Process.exit(handler, :kill)
+    end
+
+    report =
+      receive do
+        {^ref, :forward_failure, type, message} -> {:error, type, message}
+      after
+        0 -> nil
+      end
+
+    flush_reports(ref)
+
+    case {report, result} do
+      {{:error, _, _} = error, _} -> error
+      {nil, {:read, bytes}} -> parse_response(bytes, exchange_id)
+      {nil, error} -> error
+    end
+  end
+
+  defp flush_reports(ref) do
+    receive do
+      {^ref, :forward_failure, _type, _message} -> flush_reports(ref)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  ## The request
+
+  defp request_bytes(call, uri, depth) do
+    body = Map.get(call, :body) || <<>>
+    headers = Map.get(call, :headers) || []
+
+    framing =
+      [
+        {"host", authority(uri)},
+        {@depth_header, Integer.to_string(depth)},
+        {"connection", "close"}
+      ] ++ content_length(call.method, body)
+
+    lines =
+      Enum.map(own_headers(headers) ++ framing, fn {name, value} ->
+        [name, ": ", value, "\r\n"]
+      end)
+
+    IO.iodata_to_binary([
+      call.method,
+      " ",
+      URI.to_string(uri),
+      " HTTP/1.1\r\n",
+      lines,
+      "\r\n",
+      body
+    ])
+  end
+
+  # The step's headers, without the ones this module frames the call with.
+  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection proxy-authorization) ++
+                     [@depth_header]
+
+  defp own_headers(headers) do
+    Enum.reject(headers, fn {name, _value} -> String.downcase(name) in @framing_headers end)
+  end
+
+  defp content_length(method, <<>>) when method in ["GET", "HEAD", "DELETE", "OPTIONS"], do: []
+  defp content_length(_method, body), do: [{"content-length", Integer.to_string(byte_size(body))}]
+
+  defp authority(%URI{host: host, port: port, scheme: scheme}) do
+    host = if String.contains?(host, ":"), do: "[#{host}]", else: host
+
+    case {scheme, port} do
+      {"http", 80} -> host
+      {"https", 443} -> host
+      {_scheme, port} -> "#{host}:#{port}"
+    end
+  end
+
+  ## The response
+
+  defp parse_response(bytes, exchange_id) do
+    with {:ok, status, headers, rest} <- parse_head(bytes),
+         {:ok, body} <- parse_body(headers, rest) do
+      {:ok, %{status: status, headers: headers, body: body, exchange_id: exchange_id}}
+    else
+      {:error, reason} ->
+        Logger.warning("[ForwardCall] unreadable response: #{inspect(reason)}")
+        {:error, "connection", "the response could not be read: #{inspect(reason)}"}
+    end
+  end
+
+  # Interim (1xx) responses are skipped; the call never asks for one, but an
+  # upstream may send `103 Early Hints`.
+  defp parse_head(bytes) do
+    case :erlang.decode_packet(:http_bin, bytes, []) do
+      {:ok, {:http_response, _version, status, _reason}, rest} ->
+        case parse_headers(rest, []) do
+          {:ok, _headers, rest} when status in 100..199 -> parse_head(rest)
+          {:ok, headers, rest} -> {:ok, status, headers, rest}
+          error -> error
+        end
+
+      {:ok, other, _rest} ->
+        {:error, {:not_a_response, other}}
+
+      {:more, _} ->
+        {:error, :incomplete_head}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp parse_headers(bytes, acc) do
+    case :erlang.decode_packet(:httph_bin, bytes, []) do
+      {:ok, {:http_header, _, name, _, value}, rest} ->
+        parse_headers(rest, [{header_name(name), value} | acc])
+
+      {:ok, :http_eoh, rest} ->
+        {:ok, Enum.reverse(acc), rest}
+
+      {:ok, {:http_error, line}, _rest} ->
+        {:error, {:bad_header, line}}
+
+      {:more, _} ->
+        {:error, :incomplete_head}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp header_name(name) when is_atom(name), do: Atom.to_string(name)
+  defp header_name(name), do: name
+
+  defp parse_body(headers, rest) do
+    cond do
+      chunked?(headers) ->
+        case H1ChunkedDecoder.feed(H1ChunkedDecoder.new(unwrap: true), rest) do
+          {:done, decoded, _leftover, _trailers} -> {:ok, decoded}
+          {:more, _decoded, _decoder} -> {:error, :incomplete_chunked_body}
+          {:error, reason} -> {:error, reason}
+        end
+
+      length = content_length_of(headers) ->
+        if byte_size(rest) >= length,
+          do: {:ok, binary_part(rest, 0, length)},
+          else: {:error, :incomplete_body}
+
+      true ->
+        {:ok, rest}
+    end
+    |> within_cap()
+  end
+
+  defp within_cap({:ok, body}) when byte_size(body) > @max_response_bytes,
+    do: {:error, :response_too_large}
+
+  defp within_cap(result), do: result
+
+  defp chunked?(headers) do
+    Enum.any?(headers, fn {name, value} ->
+      String.downcase(name) == "transfer-encoding" and
+        value |> String.downcase() |> String.contains?("chunked")
+    end)
+  end
+
+  defp content_length_of(headers) do
+    Enum.find_value(headers, fn {name, value} ->
+      if String.downcase(name) == "content-length" do
+        case Integer.parse(String.trim(value)) do
+          {n, ""} when n >= 0 -> n
+          _ -> nil
+        end
+      end
+    end)
+  end
+end

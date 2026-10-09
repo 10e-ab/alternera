@@ -288,6 +288,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             |> Map.put(:forwarded_host, Map.get(prepared_request, :forwarded_host))
             # "pipeline" when a pipeline answered the exchange itself.
             |> Map.put(:answered_by, Map.get(prepared_request, :answered_by))
+            # The exchange whose pipeline's Request step made this call.
+            |> Map.put(:parent_exchange_id, Map.get(prepared_request, :parent_exchange_id))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -1977,6 +1979,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.put_new(:forwarded_url, nil)
     |> Map.put_new(:forwarded_host, nil)
     |> Map.put_new(:answered_by, nil)
+    # A uuid column in a schemaless insert_all: dumped like the other ids.
+    |> Map.update(:parent_exchange_id, nil, &dump_uuid/1)
   end
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,

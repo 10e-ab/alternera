@@ -43,7 +43,12 @@ settings that the rest of the system reads.
 
 | `Accounts.ProxyUser`, `Accounts.ProxyIpAddress`
 | Credentials for the *data plane*: what a client presents to port 8888.
-  Never used to sign in. See <<inbound-lifecycle>>.
+  Never used to sign in. See <<inbound-lifecycle>>. A proxy user with
+  `pipelines_may_act_as` (default false; only a tenant admin, or a key
+  with that role, may change it) is one a pipeline's Request step may
+  call the forward side as, in process and without its credential
+  (<<request-steps>>); `ProxyUser.granted_proxy_users/1` and
+  `fetch_granted_proxy_user/2` read the grant.
 
 | `SystemActor`
 | The actor for background jobs and internal calls. Bypasses

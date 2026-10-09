@@ -23,6 +23,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       index [:tenant_id, :direction],
         where: "direction = 'reverse'",
         name: "http_exchanges_reverse_direction_idx"
+
+      # The calls a pipeline's Request steps made are a small slice of the
+      # table; a partial index finds a parent's children (and the monitor's
+      # "N calls" count) without reading the rows that have no parent.
+      index [:tenant_id, :parent_exchange_id],
+        where: "parent_exchange_id IS NOT NULL",
+        name: "http_exchanges_parent_exchange_idx"
     end
   end
 
@@ -48,6 +55,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :forwarded_host,
       :status_code,
       :answered_by,
+      :parent_exchange_id,
       :request_headers,
       :response_headers,
       :query_params,
@@ -135,6 +143,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Response fields
         :status_code,
         :answered_by,
+        :parent_exchange_id,
         :response_headers,
         :response_text_body,
         :response_binary_body,
@@ -238,6 +247,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
       argument :client_protocol, :string do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :parent_exchange_id, :uuid do
+        description "Only the exchanges whose pipeline's Request step made them as calls of this exchange"
       end
 
       argument :termination, :string do
@@ -417,6 +430,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       |> apply_headers_filter(get_argument(query, :headers_contain), masked)
       |> apply_body_filter(get_argument(query, :body_contains), masked)
       |> apply_client_protocol_filter(get_argument(query, :client_protocol))
+      |> apply_parent_exchange_filter(get_argument(query, :parent_exchange_id))
       |> apply_termination_filter(get_argument(query, :termination))
       |> apply_termination_phase_filter(get_argument(query, :termination_phase))
       |> apply_date_range_filter(get_argument(query, :date_from), get_argument(query, :date_to))
@@ -427,6 +441,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       |> apply_request_body_size_filter(get_argument(query, :request_body_size))
       |> apply_response_body_size_filter(get_argument(query, :response_body_size))
     end
+
+    defp apply_parent_exchange_filter(query, nil), do: query
+
+    defp apply_parent_exchange_filter(query, parent_exchange_id),
+      do: QueryBuilder.apply_parent_exchange_filter(query, parent_exchange_id)
 
     defp apply_method_filter(query, nil), do: query
     defp apply_method_filter(query, []), do: query
@@ -854,6 +873,15 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       public? true
 
       description ~s{"pipeline" when a pipeline answered the exchange itself (a Respond step, or its On error answering a failure) instead of the upstream, or replaced the upstream's response; nil otherwise. The pipeline execution says which pipeline and step.}
+    end
+
+    # The call a Request step made to the forward side. Set only by the
+    # recording path, from the ctx the step's call carries.
+    attribute :parent_exchange_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The exchange whose pipeline's Request step made this call."
     end
 
     attribute :client_ip, :string do

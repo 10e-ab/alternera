@@ -330,6 +330,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+
+  attr :call_links, :boolean,
+    default: false,
+    doc:
+      "Show the linked-calls links in expanded rows (`exchange_call_links/1`); the target must handle `show_parent_exchange` and `show_exchange_calls`."
+
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
   attr :sort_event, :string, default: nil
@@ -531,6 +537,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           probes_enabled={@probes_enabled}
           can_create_test={@can_create_test}
           can_create_pipeline={@can_create_pipeline}
+          call_links={@call_links}
           target={@target}
           group_toggle_event={@group_toggle_event}
           group_toggle_target={@group_toggle_target}
@@ -566,6 +573,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+
+  attr :call_links, :boolean,
+    default: false,
+    doc: "Render `exchange_call_links/1`, as `http_exchange_table/1`'s `call_links`"
 
   attr :target, :any,
     default: nil,
@@ -857,6 +868,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               }
               inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
               outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
+              target={@target}
+            />
+
+            <.exchange_call_links
+              :if={@call_links}
+              exchange_id={@full_exchange.id}
+              parent_exchange_id={Map.get(@full_exchange, :parent_exchange_id)}
+              call_count={Map.get(@full_exchange, :call_count, 0)}
               target={@target}
             />
           </.details_subsection>
@@ -2790,6 +2809,66 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           class="inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           Show <.icon name="hero-arrow-right" class="w-3 h-3 ml-0.5" />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The links between an exchange and the calls its pipeline made: "Called by"
+  on a call a pipeline's Request step made (it carries `parent_exchange_id`),
+  opening that exchange; "N calls" on an exchange whose pipeline made calls,
+  filtering the table to them. `call_count` is read when the row is
+  expanded (`ReactiveProxy.Proxy.ExchangeCalls`), never per table row.
+  Renders nothing for an exchange that is neither.
+  """
+  attr :exchange_id, :string, required: true
+  attr :parent_exchange_id, :string, default: nil
+  attr :call_count, :integer, default: 0
+  attr :target, :any, default: nil
+
+  def exchange_call_links(assigns) do
+    ~H"""
+    <div
+      :if={@parent_exchange_id || @call_count > 0}
+      id={"exchange-call-links-#{@exchange_id}"}
+      class="mt-4"
+    >
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Pipeline calls
+      </h4>
+      <div :if={@parent_exchange_id} class="flex items-center gap-2">
+        <button
+          type="button"
+          id={"exchange-called-by-#{@exchange_id}"}
+          data-no-expand
+          title={"Open exchange #{@parent_exchange_id}"}
+          phx-click="show_parent_exchange"
+          phx-value-id={@parent_exchange_id}
+          phx-target={@target}
+          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+        >
+          <%!-- A literal span rather than <.icon>: this renders inside a
+                stream row, where a static class is shared across the diff. --%>
+          <span class="hero-arrow-uturn-left w-3 h-3" /> Called by
+          <code class="font-mono">{String.slice(@parent_exchange_id, 0, 8)}</code>
+        </button>
+      </div>
+      <div :if={@call_count > 0} class="flex items-center gap-2">
+        <button
+          type="button"
+          id={"exchange-calls-#{@exchange_id}"}
+          data-no-expand
+          title="Show the calls this exchange's pipeline made"
+          phx-click="show_exchange_calls"
+          phx-value-id={@exchange_id}
+          phx-target={@target}
+          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+        >
+          <%!-- A literal span rather than <.icon>, as above. --%>
+          <span class="hero-arrow-top-right-on-square w-3 h-3" />
+          {@call_count} {if @call_count == 1, do: "call", else: "calls"}
         </button>
       </div>
     </div>

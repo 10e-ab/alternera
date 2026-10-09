@@ -103,6 +103,28 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     it does not match or is not JSON; the message names where it failed,
     never a value. A body the proxy could not hold (body transformations
     off, over the body inspection cap, an undecodable coding) fails it too.
+    """,
+    "request" => """
+    settings: {"method": "GET", "url": "https://host/path?q=${var.q}",
+               "headers": [{"name": ..., "value": "<template>"}],
+               "source": <location> (the body sent; optional),
+               "target": <location> (required), "proxy_user_id": "<id>",
+               "success_statuses": ["2xx"], "follow_redirects": false,
+               "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
+                         "backoff": "none|linear|exponential",
+                         "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"]}}
+    Calls an HTTP(S) service through the forward side as the proxy user
+    and writes the response body to target. The URL's scheme, host and
+    port are fixed; only the path and query take templates (each value
+    percent-encoded, a . or .. segment refused). The proxy user must be
+    the tenant's, active, with pipelines_may_act_as granted
+    (update_proxy_user); forward-side pipelines matched on the service's
+    host and that user add its credentials. Errors: http_status (a status
+    not in success_statuses; error.status is it), blocked, connection,
+    tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
+    removed), depth_exceeded, invalid_request. The call is an exchange of
+    its own; search_http_proxy_logs takes parent_exchange_id to list a
+    call's.
     """
   }
 

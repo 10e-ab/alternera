@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Response time ranges (integers in milliseconds)
       - Body size filters (strings like ">100KB", "<1MB")
       - Client protocol (string like "HTTP/1.1" or "HTTP/2")
+      - Parent exchange (string - a UUID: only the calls that exchange's pipeline made
+        through Request steps; each such call carries `parent_exchange_id`)
       - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
         "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
         existed count as delivered)
@@ -104,6 +106,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       argument :client_protocol, :string do
         description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :parent_exchange_id, :string do
+        description "Only the calls made by this exchange's pipeline through Request steps (the exchange UUID)"
       end
 
       argument :termination, :string do
@@ -294,6 +300,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         :request_body_size,
         :response_body_size,
         :client_protocol,
+        :parent_exchange_id,
         :termination,
         :all
       ]
@@ -324,6 +331,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     |> QueryBuilder.apply_body_size_filter(:response_body_size, arguments[:response_body_size])
     |> QueryBuilder.apply_status_filter(arguments[:status])
     |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
+    |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
     |> QueryBuilder.apply_termination_filter(arguments[:termination])
     |> QueryBuilder.apply_all_filter(arguments[:all])
   end
@@ -381,6 +389,13 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       # (`Proxy.ForwardedTarget`); omitted when NULL. The query is masked as
       # `url`'s is.
       result = put_forwarded_target(result, exchange, scope)
+
+      # The exchange whose pipeline's Request step made this call; omitted
+      # when this row is not such a call.
+      result =
+        if exchange.parent_exchange_id,
+          do: Map.put(result, :parent_exchange_id, exchange.parent_exchange_id),
+          else: result
 
       # Add request body info if present
       result =

@@ -92,16 +92,24 @@ defmodule ReactiveProxy.Plugin do
   The context of every phase carries `:section` (`:on_receive`,
   `:on_send` or `:on_error`), `:path` (the step's place in the tree),
   `:time_left_ms` (the step's timeout or the pipeline's budget left,
-  whichever is less), `:call_depth`, and `:error` (the error a catch or On
-  error handles, else nil).
+  whichever is less), `:call_depth`, `:error` (the error a catch or On
+  error handles, else nil) and `:provisional?` (true while the request
+  phase runs on the head only to decide whether the body must be read; a
+  step with effects outside the exchange returns `needs_body: true` in its
+  summary instead of acting, and runs in the pass that decides,
+  `Pipelines.BodyMatch.body_needed?/1`). `:dry_run?` is true in a preview
+  (`Pipelines.Preview`): a step with effects outside the exchange (a call)
+  describes them in its summary and does not act.
 
   Three optional callbacks describe a plugin to the runner and the editor:
   `any_phase?/1` (the step answers or fails where the walk reaches it: in
   a catch or On error it runs in whichever phase the error happened in;
   Respond and Fail), `stoppable?/1` (a timeout interrupts the step rather
   than discarding a late result; the editor shows the timeout field only
-  then) and `calls/1` (the pipelines the step calls, for the editor's
-  cycle note).
+  then), `calls/1` (the pipelines the step calls, for the editor's
+  cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
+  it in a task of its own and kills the task at the step's time left, so
+  the step is stopped, not waited for; the Request step).
 
   `sections/0` names the sections a step of the plugin may sit in; the
   default is all three. A write that places a step elsewhere is refused
@@ -168,6 +176,8 @@ defmodule ReactiveProxy.Plugin do
           optional(:section) => :on_receive | :on_send | :on_error,
           optional(:time_left_ms) => pos_integer(),
           optional(:call_depth) => non_neg_integer(),
+          optional(:provisional?) => boolean(),
+          optional(:dry_run?) => boolean(),
           optional(:error) => ReactiveProxy.Pipelines.Runner.Error.t() | nil,
           optional(:content_type) => String.t() | nil,
           optional(:view) => ReactiveProxy.Plugins.Location.view()
@@ -292,6 +302,7 @@ defmodule ReactiveProxy.Plugin do
   @callback calls(opts()) :: [String.t()]
   @callback sections() :: [:on_receive | :on_send | :on_error]
   @callback body_required?(opts()) :: boolean()
+  @callback run_in_task?(opts()) :: boolean()
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -301,7 +312,8 @@ defmodule ReactiveProxy.Plugin do
                       keeps_request_body?: 1,
                       any_phase?: 1,
                       stoppable?: 1,
-                      calls: 1
+                      calls: 1,
+                      run_in_task?: 1
 
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)

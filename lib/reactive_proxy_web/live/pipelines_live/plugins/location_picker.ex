@@ -1,6 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @moduledoc """
-  The From and To of a step editor (`TransformEditor`, `ScriptEditor`): a
+  The From and To of a step editor (`TransformEditor`, `ScriptEditor`,
+  `RequestEditor`): a
   place of the exchange (`ReactiveProxy.Plugins.Location`) picked as a
   kind (a select) and, for it, a name or a JSON path (a text field, with
   the source exchange's header and query names or body paths as
@@ -123,19 +124,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   The role a save error is about (`"source"`, `"target"`), or nil: the
   plugins word a location's refusal as `Transform source: …`,
   `Script target: …`, or `Transform: a request step cannot read …` /
-  `… cannot write …` for one its direction does not allow
+  `… cannot write …` for one its direction does not allow, and a Request
+  step's as `Request: source: …` / `Request: target…`
   (`Plugins.Location.allowed/3`). The pipeline editor leaves these out of
   the step's error box, since the picker shows them at its row.
   """
   @spec role_of_error(String.t()) :: String.t() | nil
   def role_of_error(message) when is_binary(message) do
     cond do
-      String.starts_with?(message, ["Transform source:", "Script source:"]) -> "source"
-      String.starts_with?(message, ["Transform target:", "Script target:"]) -> "target"
-      not String.starts_with?(message, ["Transform: ", "Script: "]) -> nil
-      String.contains?(message, "cannot read") -> "source"
-      String.contains?(message, ["cannot write", "cannot be written"]) -> "target"
-      true -> nil
+      String.starts_with?(message, ["Transform source:", "Script source:", "Request: source:"]) ->
+        "source"
+
+      String.starts_with?(message, ["Transform target:", "Script target:", "Request: target"]) ->
+        "target"
+
+      not String.starts_with?(message, ["Transform: ", "Script: "]) ->
+        nil
+
+      String.contains?(message, "cannot read") ->
+        "source"
+
+      String.contains?(message, ["cannot write", "cannot be written"]) ->
+        "target"
+
+      true ->
+        nil
     end
   end
 
@@ -143,7 +156,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   # At its row the error needs no "Transform target:" in front of it.
   defp shown_error(message) do
-    case String.split(message, ~r/^(Transform|Script)( source| target)?: /, parts: 2) do
+    case String.split(
+           message,
+           ~r/^(?:(?:Transform|Script)(?: source| target)?|Request: (?:source|target)): /,
+           parts: 2
+         ) do
       ["", <<first::utf8, rest::binary>>] -> String.upcase(<<first::utf8>>) <> rest
       _ -> message
     end

@@ -51,12 +51,20 @@ defmodule ReactiveProxy.PluginContractTest do
   @bare_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}]
 
   # A plugin that needs one setting to mean anything gets it here, by
-  # plugin id: a Call names the pipeline it runs.
+  # plugin id: a Call names the pipeline it runs, a Validate its schema, a
+  # Request what it calls, as whom and where the answer goes.
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
     "validate" => [
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}
+    ],
+    "request" => [
+      %{
+        "url" => "https://service.example/x",
+        "target" => %{"in" => "vars", "name" => "x"},
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+      }
     ]
   }
 

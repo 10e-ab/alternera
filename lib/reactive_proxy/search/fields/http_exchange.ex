@@ -87,6 +87,23 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "connection_id", operator, value, negate),
     do: apply_connection_id_field(query, operator, value, negate)
 
+  # The exchange whose pipeline's Request step made this call. Equality on
+  # one full UUID only: a fragment of an id names no particular parent. A
+  # value that is not a UUID matches no row (and every row negated), like a
+  # parent no exchange has.
+  def apply_condition(query, "parent_exchange_id", operator, value, negate)
+      when operator in ["eq", "not_eq"] do
+    case Ecto.UUID.cast(value) do
+      {:ok, uuid} ->
+        FieldOps.apply_uuid_field(query, :parent_exchange_id, operator, uuid, negate)
+
+      :error ->
+        Logger.warning("Search: parent_exchange_id is not a UUID: #{inspect(value)}")
+
+        if FieldOps.negated?(operator, negate), do: query, else: filter(query, false)
+    end
+  end
+
   # `contains` is the advanced builder's fuzzy operator, so on a URL it obeys
   # the same path-only rule as the filter box — see
   # `QueryBuilder.apply_url_path_filter/3`. `eq`/`not_eq` still address the
@@ -991,6 +1008,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "client_ip",
       "proxy_user_id",
       "connection_id",
+      "parent_exchange_id",
       "proxy_user_name",
       "proxy_user",
       "headers",
@@ -1225,6 +1243,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :string,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "Reverse Site ID"
+      },
+      "parent_exchange_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq],
+        label: "Called By (Exchange ID)"
       },
       "alpn_protocol" => %{
         type: :string,

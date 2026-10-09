@@ -275,6 +275,21 @@ The box is offered where licensing covers the companion relay; a user
 that holds the permission shows a **Relay client address** badge in the
 list.
 
+**Pipelines may act as this user**, off by default, lets a pipeline's
+Request step call the forward side as this user: the call is
+authenticated, matched and recorded as the user's own traffic, and the
+user's forward-side pipelines and allowed hosts apply to it, so a
+forward-side pipeline matched on this user can add the called service's
+credentials. Only a tenant admin can change it, over the web application,
+the API and the MCP tools alike; a test admin edits the rest of the user
+but not this, and the box is shown to tenant admins only. A user that
+holds the grant shows a **Pipelines may act as** badge in the list, and
+the call's exchange links back to the exchange that made it ([calls a
+pipeline made](recording.md#calls-a-pipeline-made)).
+Grant it to a user made for the purpose rather than to one a person or
+a client uses, because whoever writes a pipeline can then send requests
+with that user's reach. Turning it off takes effect on the next call.
+
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in
