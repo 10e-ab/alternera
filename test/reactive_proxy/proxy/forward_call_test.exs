@@ -124,6 +124,13 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       line =~ " /slow " ->
         Process.sleep(10_000)
 
+      # The entity's length, no body: a HEAD's answer, and a 304's.
+      line =~ " /head-only " ->
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+
+      line =~ " /not-modified " ->
+        :gen_tcp.send(sock, "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n")
+
       match = Regex.run(~r{ /status/(\d+) }, line) ->
         [_, status] = match
         :gen_tcp.send(sock, "HTTP/1.1 #{status} X\r\nContent-Length: 3\r\n\r\nnay")
@@ -303,6 +310,13 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   test "a non-success status is a response, not an error: the step decides", ctx do
     assert {{:ok, %{status: 503, body: "nay"}}, _} = via_call(ctx, "/status/503")
+  end
+
+  test "a HEAD and a 304 have no body whatever their content-length says", ctx do
+    assert {{:ok, %{status: 200, body: ""}}, _} =
+             via_call(ctx, "/head-only", %{method: "HEAD"})
+
+    assert {{:ok, %{status: 304, body: ""}}, _} = via_call(ctx, "/not-modified")
   end
 
   test "a refused dial fails connection", ctx do

@@ -249,7 +249,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         end
       end
 
-    finish(result, handler, monitor, ref, exchange_id, deadline)
+    finish(result, handler, monitor, ref, {exchange_id, call.method}, deadline)
   end
 
   defp handle(listen, opts, timeout) do
@@ -313,7 +313,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # The handler's failure report, when it sent one, is the result: the
   # bytes it wrote are the proxy's own answer for a client. It reports
   # before it answers, so once it has exited the report is in the mailbox.
-  defp finish(result, handler, monitor, ref, exchange_id, deadline) do
+  defp finish(result, handler, monitor, ref, {exchange_id, method}, deadline) do
     exited? =
       receive do
         {:DOWN, ^monitor, :process, ^handler, _reason} -> true
@@ -337,7 +337,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
     case {report, result} do
       {{:error, _, _} = error, _} -> error
-      {nil, {:read, bytes}} -> parse_response(bytes, exchange_id)
+      {nil, {:read, bytes}} -> parse_response(bytes, exchange_id, method)
       {nil, error} -> error
     end
   end
@@ -406,9 +406,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   ## The response
 
-  defp parse_response(bytes, exchange_id) do
+  defp parse_response(bytes, exchange_id, method) do
     with {:ok, status, headers, rest} <- parse_head(bytes),
-         {:ok, body} <- parse_body(headers, rest) do
+         {:ok, body} <- response_body(method, status, headers, rest) do
       {:ok, %{status: status, headers: headers, body: body, exchange_id: exchange_id}}
     else
       {:error, reason} ->
@@ -460,6 +460,12 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   defp header_name(name) when is_atom(name), do: Atom.to_string(name)
   defp header_name(name), do: name
+
+  # A response to HEAD, and a 204 or 304, has no body whatever its
+  # `content-length` says (RFC 9110 §6.4.1): that length is the entity's.
+  defp response_body("HEAD", _status, _headers, _rest), do: {:ok, <<>>}
+  defp response_body(_method, status, _headers, _rest) when status in [204, 304], do: {:ok, <<>>}
+  defp response_body(_method, _status, headers, rest), do: parse_body(headers, rest)
 
   defp parse_body(headers, rest) do
     cond do
