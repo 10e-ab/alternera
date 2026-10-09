@@ -6,6 +6,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
   termination, as the HTTP/2 door does; without an answer the row is the
   proxy's own failure row, as before.
   """
+  # async: false — the application's recorder writes the rows, reaching the
+  # sandbox only in shared mode (`checkout_proxy_repos!/0`).
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Pipelines.Pipeline

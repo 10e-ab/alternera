@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
   Harness: as `H1ToH2BridgeTerminationTest` (raw H1 client socket →
   forwarder → Bandit HTTP/2 upstream that reports back and waits).
   """
+  # async: false — switches the bridge on through the application env.
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Pipelines.Pipeline

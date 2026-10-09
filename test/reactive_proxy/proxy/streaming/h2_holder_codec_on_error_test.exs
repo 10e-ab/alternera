@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
   waits, a frame-scripted h2c upstream that resets, and a raw HTTP/1.1
   upstream for the bridge.
   """
+  # async: false — stops every live H2 holder in the global registry and
+  # registers a process name; the recorder needs the shared sandbox.
   use ExUnit.Case, async: false
 
   import ReactiveProxy.H2TestClient
