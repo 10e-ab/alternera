@@ -475,7 +475,8 @@ These conditions mean the same on a pipeline as on a
 [mock or spy](tests.md#the-test-editor). A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
-applies.
+applies. A `scheme` condition, which older pipelines may carry, is read as
+**Protocol**: it matches the scheme of the listener the request arrived on.
 
 `has_request_body` is answered from the request's head, since a pipeline
 runs before the body has arrived: a request has a body when it declares

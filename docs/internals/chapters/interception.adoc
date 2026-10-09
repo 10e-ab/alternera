@@ -213,7 +213,9 @@ tests alike:
 * An unknown type, and a known type without the key its clause needs (a
   `method`, `protocol` or `port` without `value`, a `boolean` without
   `field` and `value`), does not match. A `host` condition on a pipeline
-  is evaluated like one on a test.
+  is evaluated like one on a test. Two spellings are read as another type:
+  `headers` as `header`, and `scheme` as `protocol` (the pipelines list has
+  long labelled a `scheme` condition, which pipelines used to answer `true`).
 * `negate` (`true` or `"true"`) inverts the answer.
 * Path `equals` and `starts_with` compare raw, then with the leading `/`
   trimmed from both. Path `matches` is the glob (anchored, `*` any run,

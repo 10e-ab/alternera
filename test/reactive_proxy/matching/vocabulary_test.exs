@@ -271,6 +271,30 @@ defmodule ReactiveProxy.Matching.VocabularyTest do
     end
   end
 
+  describe "scheme" do
+    # A `scheme` condition, which the pipelines list labels and stored
+    # pipelines may carry, is read as `protocol` rather than as unknown.
+    test "matches the request's scheme, as protocol does" do
+      assert_both(
+        %{"type" => "scheme", "value" => "https"},
+        %{base_request() | scheme: "https"},
+        true
+      )
+
+      assert_both(
+        %{"type" => "scheme", "value" => "HTTP"},
+        %{base_request() | scheme: "http"},
+        true
+      )
+
+      assert_both(
+        %{"type" => "scheme", "value" => "https"},
+        %{base_request() | scheme: "http"},
+        false
+      )
+    end
+  end
+
   describe "negate" do
     # §2 "negate": honoured everywhere (tests ignored it).
     test "true inverts" do

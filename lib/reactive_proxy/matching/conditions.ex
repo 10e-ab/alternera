@@ -91,7 +91,7 @@ defmodule ReactiveProxy.Matching.Conditions do
   @types ~w(method path url host header query protocol port client_ip proxy_user boolean) ++
            @body_types
 
-  @doc "The condition types (`headers` is also read, as `header`)."
+  @doc "The condition types (`headers` is also read, as `header`, and `scheme` as `protocol`)."
   @spec types() :: [String.t()]
   def types, do: @types
 
@@ -337,6 +337,16 @@ defmodule ReactiveProxy.Matching.Conditions do
   # -- protocol ---------------------------------------------------------------
 
   # A value that is not text raises, as it did on both sides (see method).
+  # `scheme` is read as `protocol`. The pipelines list has always labelled a
+  # `scheme` condition, and stored pipelines may carry one; neither old
+  # evaluator had a clause for it, so pipelines answered it with their
+  # unknown-type `true`. Under "an unknown type never matches" those
+  # pipelines would silently stop matching anything, so the condition now
+  # means what its name says: the scheme of the listener the request came in
+  # on (`request[:scheme]`), as `protocol` does.
+  defp evaluate_type(%{"type" => "scheme"} = condition, request),
+    do: evaluate_type(Map.put(condition, "type", "protocol"), request)
+
   defp evaluate_type(%{"type" => "protocol", "value" => expected}, request) do
     scheme = request_scheme(request)
 
