@@ -209,4 +209,13 @@ defmodule ReactiveProxy.HostPattern.ParseTest do
       refute HostPattern.match?("ms..com", "ms..com", nil)
     end
   end
+
+  describe "glob size" do
+    # Each `*` becomes `.*`; k of them can backtrack ~n^k steps against a
+    # client-chosen host, so a glob holds at most four.
+    test "four stars parse, five are refused" do
+      assert {:ok, {:pattern, _, nil}} = HostPattern.parse("*a*b*c*.example.com")
+      assert {:error, :syntax} = HostPattern.parse("*a*b*c*d*.example.com")
+    end
+  end
 end

@@ -77,6 +77,7 @@ defmodule ReactiveProxy.Application do
 
     # Initialize test matcher no-match cache
     TestMatcher.init_no_match_cache()
+    ReactiveProxy.HostPattern.init_report_counter()
 
     # Initialize pipelines cache (ETS table)
     ReactiveProxy.Pipelines.start_cache()

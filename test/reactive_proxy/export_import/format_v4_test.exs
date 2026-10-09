@@ -107,4 +107,9 @@ defmodule ReactiveProxy.ExportImport.FormatV4Test do
       assert Format.twin_host_list(["ms.com:8443"]) == ["ms.com:8443"]
     end
   end
+
+  test "a ^ entry is kept exactly as written and gets no twin" do
+    assert Format.twin_host_list(["^Api\\D+\\.example\\.com\\.$", "ms.com"]) ==
+             ["^Api\\D+\\.example\\.com\\.$", "ms.com", "*.ms.com"]
+  end
 end

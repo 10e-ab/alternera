@@ -28,7 +28,8 @@ defmodule ReactiveProxy.HostPattern do
       its meaning), or a glob for any other `*`: escaped, `*` becomes `.*`,
       anchored and case-insensitive, as `Pipelines.Matcher` compiled it.
       Every label of a glob must still be a valid label with its `*`s read
-      as letters, and `**` is refused. Both compile through `RegexCache`
+      as letters, `**` is refused, and a glob holds at most four `*`.
+      Both compile through `RegexCache`
       and match under its ReDoS limit.
 
   `"*:8443"` (any host, one port) is the pattern tier with `^.*$`, since
@@ -66,6 +67,7 @@ defmodule ReactiveProxy.HostPattern do
 
   @all_tiers [:any, :exact, :suffix, :pattern]
   @max_hostname_bytes 253
+  @max_glob_stars 4
   @max_label_bytes 63
   @any_texts ["", "*", ".*", "^.*$"]
 
@@ -218,11 +220,17 @@ defmodule ReactiveProxy.HostPattern do
   end
 
   # Every label stays a valid label with each `*` read as a letter; `**`
-  # says nothing a single `*` does not, and is refused as a typo.
+  # says nothing a single `*` does not, and is refused as a typo. Each `*`
+  # becomes `.*`, and against a request host (which the client chooses) k of
+  # them can backtrack on the order of n^k steps before RegexCache's limit
+  # gives up and reports no match, so a glob holds at most four.
   defp glob?(host) do
     byte_size(host) <= @max_hostname_bytes and not String.contains?(host, "**") and
+      star_count(host) <= @max_glob_stars and
       host |> String.replace("*", "a") |> labels?()
   end
+
+  defp star_count(host), do: host |> :binary.matches("*") |> length()
 
   # The glob escaping `Pipelines.Matcher.compile_wildcard_pattern/1` did,
   # on text that by now holds only `[a-z0-9.*-]`.
@@ -516,15 +524,28 @@ defmodule ReactiveProxy.HostPattern do
 
   defp reports_remembered, do: :counters.get(report_counter(), 1)
 
-  # One counter per node, created on first use. Two processes racing here
-  # may each create one; the loser's count is lost, which only lets a few
-  # extra entries in under the cap.
+  @doc """
+  Create the node's report counter. Called once from
+  `ReactiveProxy.Application.start/2`, so request processes never race to
+  create it (each `:persistent_term.put/2` of a new value costs a global GC
+  scan). Calling it again keeps the existing counter.
+  """
+  @spec init_report_counter() :: :ok
+  def init_report_counter do
+    if :persistent_term.get({__MODULE__, :report_counter}, nil) == nil do
+      :persistent_term.put({__MODULE__, :report_counter}, :counters.new(1, [:atomics]))
+    end
+
+    :ok
+  end
+
+  # Created at application start; the fallback covers code that runs before
+  # it (a test without the application) and creates it the same way.
   defp report_counter do
     case :persistent_term.get({__MODULE__, :report_counter}, nil) do
       nil ->
-        counter = :counters.new(1, [:atomics])
-        :persistent_term.put({__MODULE__, :report_counter}, counter)
-        counter
+        init_report_counter()
+        :persistent_term.get({__MODULE__, :report_counter})
 
       counter ->
         counter

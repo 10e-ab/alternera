@@ -90,7 +90,12 @@ defmodule ReactiveProxy.Repo.Migrations.TwinBareHostEntries do
     """
     UPDATE tenants SET #{column} = (
       WITH norm AS (
-        SELECT e.ord, regexp_replace(lower(btrim(e.entry)), '\\.$', '') AS entry
+        -- A `^` entry is a regular expression, which these lists never
+        -- accepted: it is kept exactly as written (lowercasing would turn
+        -- \\D into \\d) and gets no twin.
+        SELECT e.ord,
+               CASE WHEN btrim(e.entry) LIKE '^%' THEN e.entry
+                    ELSE regexp_replace(lower(btrim(e.entry)), '\\.$', '') END AS entry
           FROM unnest(#{column}) WITH ORDINALITY AS e(entry, ord)
       ),
       expanded AS (
@@ -99,6 +104,7 @@ defmodule ReactiveProxy.Repo.Migrations.TwinBareHostEntries do
         SELECT n.ord * 2 + 1, '*.' || n.entry FROM norm n
          WHERE n.entry <> ''
            AND strpos(n.entry, '*') = 0
+           AND n.entry NOT LIKE '^%'
            AND strpos(n.entry, ':') = 0
            AND n.entry !~ '(^|\\.)[0-9]+$'
       )
