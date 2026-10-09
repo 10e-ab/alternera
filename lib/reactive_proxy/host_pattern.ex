@@ -188,8 +188,9 @@ defmodule ReactiveProxy.HostPattern do
   defp any_host_on(nil), do: {:ok, :any}
 
   defp any_host_on(port) do
-    {:ok, regex} = RegexCache.compile("^.*$", "i")
-    {:ok, {:pattern, regex, port}}
+    with {:ok, regex} <- compile_pattern_regex("^.*$") do
+      {:ok, {:pattern, regex, port}}
+    end
   end
 
   defp exact_ipv6(host, port) do
@@ -208,8 +209,9 @@ defmodule ReactiveProxy.HostPattern do
 
   defp glob(host, port) do
     if glob?(host) do
-      {:ok, regex} = RegexCache.compile(glob_source(host), "i")
-      {:ok, {:pattern, regex, port}}
+      with {:ok, regex} <- compile_pattern_regex(glob_source(host)) do
+        {:ok, {:pattern, regex, port}}
+      end
     else
       {:error, :syntax}
     end
@@ -390,7 +392,7 @@ defmodule ReactiveProxy.HostPattern do
         match?(parsed, host, port)
 
       {:error, reason} ->
-        Logger.warning("Host pattern #{inspect(pattern)} does not parse (#{reason}); no match")
+        report_unusable("Host pattern", pattern, "does not parse (#{reason}); no match")
         false
     end
   end
@@ -459,6 +461,44 @@ defmodule ReactiveProxy.HostPattern do
       end
     else
       host
+    end
+  end
+
+  # A glob source is built from `[a-z0-9.*-]` only and always compiles; a
+  # compile error here would be RegexCache's, and it must not crash a parse
+  # on the request path.
+  defp compile_pattern_regex(source) do
+    case RegexCache.compile(source, "i") do
+      {:ok, regex} ->
+        {:ok, regex}
+
+      {:error, reason} ->
+        Logger.error("Host pattern regex #{inspect(source)} did not compile: #{inspect(reason)}")
+        {:error, :syntax}
+    end
+  end
+
+  @doc """
+  Log, once per node, that a stored entry cannot be used: `subject` names
+  where it lives ("Tenant host-list entry"), `detail` says why.
+
+  Stored entries are checked on every request or dial, and one written
+  before validation existed would otherwise log on each of them. The
+  first report per subject and entry is kept in `:persistent_term`;
+  entries are operator-written, so the set stays small.
+  """
+  @spec report_unusable(String.t(), term(), String.t()) :: :ok
+  def report_unusable(subject, entry, detail) do
+    key = {__MODULE__, :reported, subject, entry}
+
+    if :persistent_term.get(key, false) do
+      :ok
+    else
+      :persistent_term.put(key, true)
+
+      Logger.warning(
+        "#{subject} #{inspect(entry)} #{detail} (reported once per node until restart)"
+      )
     end
   end
 end

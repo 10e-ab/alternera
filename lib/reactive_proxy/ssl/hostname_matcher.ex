@@ -16,8 +16,6 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
   with a warning.
   """
 
-  require Logger
-
   alias ReactiveProxy.HostPattern
 
   @tiers [:exact, :suffix]
@@ -92,17 +90,19 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
       {:ok, parsed}
     else
       {:error, reason} ->
-        Logger.warning(
-          "[HostnameMatcher] host pattern #{inspect(pattern)} does not parse (#{reason}); " <>
-            "it matches nothing"
+        HostPattern.report_unusable(
+          "[HostnameMatcher] host pattern",
+          pattern,
+          "does not parse (#{reason}); it matches nothing"
         )
 
         :error
 
       false ->
-        Logger.warning(
-          "[HostnameMatcher] host pattern #{inspect(pattern)} is neither an exact host " <>
-            "nor a *.suffix; it matches nothing"
+        HostPattern.report_unusable(
+          "[HostnameMatcher] host pattern",
+          pattern,
+          "is neither an exact host nor a *.suffix; it matches nothing"
         )
 
         :error

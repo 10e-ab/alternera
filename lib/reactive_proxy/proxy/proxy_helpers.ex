@@ -356,9 +356,10 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
       HostPattern.match_normalized?(parsed, host, port)
     else
       {:error, reason} ->
-        Logger.warning(
-          "Tenant host-list entry #{inspect(entry)} is not a host or *.domain " <>
-            "(#{reason}); it matches nothing"
+        HostPattern.report_unusable(
+          "Tenant host-list entry",
+          entry,
+          "is not a host or *.domain (#{reason}); it matches nothing"
         )
 
         false
@@ -366,7 +367,12 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   end
 
   defp list_entry_matches?(entry, _host, _port) do
-    Logger.warning("Tenant host-list entry #{inspect(entry)} is not a string; it matches nothing")
+    HostPattern.report_unusable(
+      "Tenant host-list entry",
+      entry,
+      "is not a string; it matches nothing"
+    )
+
     false
   end
 
