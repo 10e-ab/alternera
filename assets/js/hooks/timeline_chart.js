@@ -62,6 +62,8 @@ const TimelineChart = {
     response_time: ["#0072B2", "#E69F00", "#D55E00"],  // Blue (avg), Orange (p95), Vermillion (max)
     // Cool = the client leg, warm = upstream; the second shade of each pair is its P95.
     ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
+    // Same three as response_time: the overhead stages are its components.
+    proxy_overhead: ["#0072B2", "#E69F00", "#D55E00"],  // Authentication, Pipelines, Test matching
     errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
@@ -377,6 +379,7 @@ const TimelineChart = {
         return "bar";
       case "response_time":
       case "ssl_handshake":
+      case "proxy_overhead":
       case "errors_refusals":
       case "websocket_throughput":
       case "recording_depth":
@@ -407,6 +410,7 @@ const TimelineChart = {
     switch (graphType) {
       case "response_time":
       case "ssl_handshake":
+      case "proxy_overhead":
       // A pool count, a stream budget, an amount of free RAM and a window size
       // are all real at 0 — "no pools", "budget exhausted", "out of memory",
       // "the window collapsed". None of those may be invented for a minute
@@ -476,6 +480,12 @@ const TimelineChart = {
           { name: "Client P95", data: [] },
           { name: "Upstream avg", data: [] },
           { name: "Upstream P95", data: [] }
+        ];
+      case "proxy_overhead":
+        return [
+          { name: "Authentication", data: [] },
+          { name: "Pipelines", data: [] },
+          { name: "Test matching", data: [] }
         ];
       case "errors_refusals":
         return [
@@ -593,6 +603,19 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
+      case "proxy_overhead":
+        // The lines are the averages; each stage's p95 rides along in the
+        // tooltip, looked up by the hovered minute.
+        return (val, { seriesIndex, dataPointIndex, w }) => {
+          if (val == null) return "no requests";
+          const avg = this.formatMicroseconds(val);
+          const x = w && w.globals.seriesX[seriesIndex]
+            ? w.globals.seriesX[seriesIndex][dataPointIndex]
+            : null;
+          const p95s = this.overheadP95 && this.overheadP95.get(this.snapToBucket(x));
+          const p95 = p95s ? p95s[seriesIndex] : null;
+          return p95 == null ? `${avg} avg` : `${avg} avg, ${this.formatMicroseconds(p95)} p95`;
+        };
       case "errors_refusals":
         return (val, { seriesIndex }) => {
           const labels = ["5xx responses", "front-door refusals"];
@@ -728,6 +751,7 @@ const TimelineChart = {
         return (val) => this.rateAxisLabel(val);
       case "response_time":
       case "ssl_handshake":
+      case "proxy_overhead":
         return (val) => this.formatMicroseconds(val);
       case "requests_per_sec":
         return (val) => this.rateAxisLabel(val);
@@ -1400,6 +1424,8 @@ const TimelineChart = {
           ["Client avg", "Client P95", "Upstream avg", "Upstream P95"],
           graphType
         );
+      case "proxy_overhead":
+        return this.transformProxyOverheadData(buckets, mode);
       case "errors_refusals":
         return this.transformPairData(
           buckets,
@@ -1637,6 +1663,28 @@ const TimelineChart = {
       name,
       data: this.fillEmptyBuckets(this.rawData[slots[i]], gap)
     }));
+  },
+
+  // Used by metrics_tab; not wired to search graph types.
+  // Three average lines; the p95 of each stage is kept beside them, keyed by
+  // bucket start, for the tooltip — a p95 line per stage would double the
+  // chart for a number the reader only wants on hover.
+  transformProxyOverheadData(buckets, mode) {
+    if (mode === "replace" || !this.overheadP95) this.overheadP95 = new Map();
+    buckets.forEach(b => {
+      const t = this.snapToBucket(new Date(b.t).getTime());
+      if (t != null && !isNaN(t)) {
+        this.overheadP95.set(t, [b.auth_p95 ?? null, b.pipelines_p95 ?? null, b.tests_p95 ?? null]);
+      }
+    });
+
+    return this.transformSeriesData(
+      buckets,
+      mode,
+      ["auth", "pipelines", "tests"],
+      ["Authentication", "Pipelines", "Test matching"],
+      "proxy_overhead"
+    );
   },
 
   // Used by metrics_tab; not wired to search graph types.

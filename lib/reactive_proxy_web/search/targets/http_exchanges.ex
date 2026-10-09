@@ -45,6 +45,9 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :pipeline_evaluation_mode,
     :pipeline_evaluation_time_us,
     :compiled_pipelines_version,
+    # Feature 044: the Timing section's Test matching field and its mode
+    :test_matching_time_us,
+    :test_matching_mode,
     :upstream_protocol,
     :client_protocol,
     :protocol_negotiated,

@@ -172,6 +172,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"errors_refusals", "Errors", "hero-exclamation-triangle"},
     {"websocket_throughput", "WebSocket", "hero-arrows-right-left"},
     {"ssl_handshake", "TLS Handshake", "hero-lock-closed"},
+    {"proxy_overhead", "Proxy Overhead", "hero-funnel"},
     {"recording_depth", "Recording Queue", "hero-circle-stack"},
     {"queue_pressure", "Queues", "hero-queue-list"},
     {"pools", "Pools", "hero-square-3-stack-3d"},
@@ -234,6 +235,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "is excluded from both, so they are directly comparable. Across " <>
         "several nodes each average is weighted by its handshake count, and " <>
         "each P95 is the worst node's.",
+    "proxy_overhead" =>
+      "Time spent inside the proxy before the upstream call, per stage: " <>
+        "authentication, pipeline matching and steps, test matching. Average " <>
+        "per minute, weighted by request count across nodes; the tooltip " <>
+        "shows the worst node's p95.",
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
         "recording buffer — the deepest each queue got within the minute. " <>
@@ -2391,12 +2397,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     num(perf, :ssl_handshake_samples) + num(perf, :upstream_handshake_samples) == 0
   end
 
+  defp lacks_samples_for?("proxy_overhead", perf), do: num(perf, :total_requests) == 0
+
   defp lacks_samples_for?(_graph_type, _perf), do: false
 
   @doc """
   Shapes snapshot rows into timeline buckets for one series (data-model §5).
 
-  `requests_per_sec`, `response_time`, `errors_refusals`,
+  `requests_per_sec`, `response_time`, `proxy_overhead`, `errors_refusals`,
   `websocket_throughput` and `ssl_handshake` read `PerformanceMetricSnapshot`
   rows; `recording_depth` reads `SystemMetricSnapshot` rows. Durations stay in
   microseconds — the chart formats them.
@@ -2430,6 +2438,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         avg: measured(merged, :latency_avg, :latency_samples),
         p95: measured(merged, :latency_p95, :latency_samples),
         max: measured(merged, :latency_max, :latency_samples)
+      }
+    end)
+  end
+
+  # The overhead columns carry no sample count of their own, so the minute's
+  # request count is the gate: no requests, nothing was timed.
+  def format_snapshots_as_buckets("proxy_overhead", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      merged = PerformanceMetrics.merge_node_rows(rows)
+
+      %{
+        t: DateTime.to_iso8601(at),
+        auth: measured(merged, :overhead_auth_avg, :total_requests),
+        pipelines: measured(merged, :overhead_routing_avg, :total_requests),
+        tests: measured(merged, :overhead_test_matching_avg, :total_requests),
+        auth_p95: measured(merged, :overhead_auth_p95, :total_requests),
+        pipelines_p95: measured(merged, :overhead_routing_p95, :total_requests),
+        tests_p95: measured(merged, :overhead_test_matching_p95, :total_requests)
       }
     end)
   end

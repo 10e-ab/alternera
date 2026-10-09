@@ -420,6 +420,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       proxy_user_id: Map.get(exchange, :proxy_user_id),
       pipeline_evaluation_mode: Map.get(exchange, :pipeline_evaluation_mode),
       pipeline_evaluation_time_us: Map.get(exchange, :pipeline_evaluation_time_us),
+      test_matching_time_us: Map.get(exchange, :test_matching_time_us),
+      test_matching_mode: Map.get(exchange, :test_matching_mode),
       compiled_pipelines_version: Map.get(exchange, :compiled_pipelines_version),
       inbound_connection_id: Map.get(exchange, :inbound_connection_id),
       outbound_connection_id: Map.get(exchange, :outbound_connection_id),

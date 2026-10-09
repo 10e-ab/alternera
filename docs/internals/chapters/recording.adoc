@@ -379,6 +379,26 @@ it, must pass its own `at`. If it lets the function stamp the current time
 instead, the value drifts to whenever the capture happened and the measured
 request duration inflates.
 
+Two more columns time a stage rather than the exchange.
+`pipeline_evaluation_time_us` is the pipeline engine's window.
+`test_matching_time_us` is the test decision window: the sum of every
+`TestMatcher` lookup the codec made for the request, from the head match
+(both passes of `Testing.BodyMatch.decide/3` when the body may decide) to
+the match run against a body read for it, or the head match again when
+that body could not be read. A lookup only: a mock's execution and its
+response delay are not in it. `test_matching_mode` says how the last lookup
+was answered: `compiled` or `interpreted` when tests were evaluated,
+`no_host_tests` when the host no-match cache, the compiled module's host
+index or the interpreted host pre-filter said no before any evaluation,
+and `skipped` with a nil time when the request never reached matching (the
+pipelines answered it, an auto-mock mutation, a stream or request refused
+before dispatch, a tenant-less request). The H1 forwarder and the H2 codec
+add each lookup into `pipeline_meta` (`add_test_matching`), which starts
+at nil / `skipped`; `Streaming.Recording.do_emit/2` copies the two keys
+into the prepared request, and the recorder writes `skipped` where none
+arrived. A matcher that raised adds nothing, so its request records as
+never matched.
+
 === Redaction and masking
 
 Two mechanisms with different guarantees. `DataRedactor` runs before

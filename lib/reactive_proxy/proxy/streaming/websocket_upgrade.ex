@@ -1837,6 +1837,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           compiled_pipelines_version: Map.get(pipeline_meta, :compiled_pipelines_version),
           pipeline_evaluation_time_us: Map.get(pipeline_meta, :pipeline_evaluation_time_us),
           pipeline_evaluation_mode: Map.get(pipeline_meta, :pipeline_evaluation_mode),
+          # Matched on the handshake by the H1 forwarder before the upgrade;
+          # nil / `:skipped` when it never got that far.
+          test_matching_time_us: Map.get(pipeline_meta, :test_matching_time_us),
+          test_matching_mode: Map.get(pipeline_meta, :test_matching_mode) || :skipped,
           record_execution: Map.get(pipeline_meta, :record_execution, false)
         })
 

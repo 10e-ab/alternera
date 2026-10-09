@@ -63,21 +63,29 @@ defmodule ReactiveProxy.Testing.BodyMatch do
   `request` is the request the codec built from the head, with the empty
   placeholder body. `body?` says whether the request carries a body at all.
 
-  Returns `:read_body` when the body decides which test matches. The codec
-  then reads it, up to `cap_bytes/1`, and matches again with the body in
-  place of the placeholder.
+  Returns `{:read_body, lookup_us, mode}` when the body decides which test
+  matches. The codec then reads it, up to `cap_bytes/1`, and matches again
+  with the body in place of the placeholder, adding that lookup's time to
+  `lookup_us`.
 
-  Returns `{:head, request, result, lookup_us}` otherwise: `result` is what
-  `TestExecutor.find_match/2` answered for `request`, which now carries the
-  marker it was matched under, and the codec carries on from there without
-  looking the test up again. A miss has already emitted its matching
+  Returns `{:head, request, result, lookup_us, mode}` otherwise: `result` is
+  what `TestExecutor.find_match/2` answered for `request`, which now carries
+  the marker it was matched under, and the codec carries on from there
+  without looking the test up again. A miss has already emitted its matching
   telemetry, as `TestExecutor.find_match_timed/2` does.
+
+  `lookup_us` is the time both passes took together, and `mode` how the
+  last of them was answered (`TestExecutor.find_match_measured/3`): the
+  codec records them as the exchange's `test_matching_time_us` and
+  `test_matching_mode`. The second pass emits its own matching event,
+  marked `pass: 2`.
 
   A tenant with body matching off is matched on the head with body
   conditions failing.
   """
   @spec decide(map(), binary() | nil, boolean()) ::
-          :read_body | {:head, map(), term(), non_neg_integer()}
+          {:read_body, non_neg_integer(), atom()}
+          | {:head, map(), term(), non_neg_integer(), atom()}
   def decide(request, tenant_id, body?) do
     cond do
       not enabled?(tenant_id) -> head(unavailable(request), tenant_id)
@@ -87,26 +95,28 @@ defmodule ReactiveProxy.Testing.BodyMatch do
   end
 
   defp head(request, tenant_id) do
-    {result, lookup_us} = TestExecutor.find_match_timed(request, tenant_id)
-    {:head, request, result, lookup_us}
+    {result, lookup_us, mode} = TestExecutor.find_match_measured(request, tenant_id)
+    {:head, request, result, lookup_us, mode}
   end
 
   defp decide_with_body(request, tenant_id) do
     assumed = Map.put(request, :body_match, :assumed)
 
-    case TestExecutor.find_match_timed(assumed, tenant_id) do
-      {{:ok, test, _match_info}, assumed_us} ->
+    case TestExecutor.find_match_measured(assumed, tenant_id) do
+      {{:ok, test, _match_info}, assumed_us, _mode} ->
         request = unavailable(request)
-        started = System.monotonic_time(:microsecond)
-        result = TestExecutor.find_match(request, tenant_id)
-        lookup_us = assumed_us + System.monotonic_time(:microsecond) - started
+
+        {result, unavailable_us, mode} =
+          TestExecutor.find_match_measured(request, tenant_id, pass: 2)
+
+        lookup_us = assumed_us + unavailable_us
 
         if same_test?(result, test),
-          do: {:head, request, result, lookup_us},
-          else: :read_body
+          do: {:head, request, result, lookup_us, mode},
+          else: {:read_body, lookup_us, mode}
 
-      {miss, lookup_us} ->
-        {:head, unavailable(request), miss, lookup_us}
+      {miss, lookup_us, mode} ->
+        {:head, unavailable(request), miss, lookup_us, mode}
     end
   end
 

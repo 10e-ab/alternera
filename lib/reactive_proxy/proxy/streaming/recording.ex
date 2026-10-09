@@ -1207,6 +1207,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         request_trailing_headers: []
       }
       |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
+      # The request's test decision window and how it was answered, set by
+      # the codec's test lookups; absent (nil / `:skipped` on the row) when
+      # the request never reached matching.
+      |> maybe_put(:test_matching_time_us, Map.get(pipeline_meta, :test_matching_time_us))
+      |> maybe_put(:test_matching_mode, Map.get(pipeline_meta, :test_matching_mode))
       |> maybe_put(:request_body_received_us, request_body_received_us)
       # Realizing a truncated-inline capture drops the pre-baked storage map
       # (the recorder must re-run decompression/redaction), so the fact that

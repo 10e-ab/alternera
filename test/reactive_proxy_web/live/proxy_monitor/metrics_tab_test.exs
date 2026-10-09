@@ -1172,6 +1172,53 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.upstream_p95 == nil
     end
 
+    test "proxy_overhead carries each stage's avg and p95", %{tenant: tenant} do
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          total_requests: 40,
+          overhead_auth_avg: 120.0,
+          overhead_auth_p95: 300.0,
+          overhead_routing_avg: 450.0,
+          overhead_routing_p95: 900.0,
+          overhead_test_matching_avg: 15.0,
+          overhead_test_matching_p95: 40.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("proxy_overhead", [snapshot])
+
+      assert bucket == %{
+               t: DateTime.to_iso8601(snapshot.snapshot_at),
+               auth: 120.0,
+               pipelines: 450.0,
+               tests: 15.0,
+               auth_p95: 300.0,
+               pipelines_p95: 900.0,
+               tests_p95: 40.0
+             }
+    end
+
+    test "proxy_overhead reports nil, not zero, for a minute with no requests",
+         %{tenant: tenant} do
+      # The overhead columns have no sample count of their own and store 0.0
+      # for a minute nothing was timed; the request count is the gate.
+      snapshot =
+        seed_tenant_snapshot(tenant.id, %{
+          total_requests: 0,
+          overhead_auth_avg: 0.0,
+          overhead_auth_p95: 0.0,
+          overhead_routing_avg: 0.0,
+          overhead_routing_p95: 0.0,
+          overhead_test_matching_avg: 0.0,
+          overhead_test_matching_p95: 0.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("proxy_overhead", [snapshot])
+
+      for key <- ~w(auth pipelines tests auth_p95 pipelines_p95 tests_p95)a do
+        assert Map.fetch!(bucket, key) == nil, "#{key} should be nil"
+      end
+    end
+
     test "errors_refusals splits upstream 5xx from front-door refusals", %{tenant: tenant} do
       snapshot =
         seed_tenant_snapshot(tenant.id, %{responses_5xx: 7, front_door_refusals: 4})
@@ -1280,7 +1327,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
     test "an empty snapshot list yields no buckets" do
       for graph <- ~w(requests_per_sec response_time errors_refusals websocket_throughput
-                      ssl_handshake recording_depth queue_pressure pools stream_budget
+                      ssl_handshake proxy_overhead recording_depth queue_pressure pools stream_budget
                       memory_window) do
         assert MetricsTab.format_snapshots_as_buckets(graph, []) == []
       end
@@ -2062,7 +2109,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 13
+      assert length(MetricsTab.timeline_graphs()) == 14
     end
 
     test "every series names its lines in the legend", %{conn: conn} do
@@ -2090,6 +2137,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
         assert MetricsTab.timeline_caption(key), "#{key} has no caption"
         assert MetricsTab.timeline_scope(key) in [:tenant, :installation]
       end
+    end
+
+    test "proxy_overhead follows TLS Handshake, describes the tenant and has a legend",
+         %{conn: conn} do
+      graphs = MetricsTab.timeline_graphs()
+      index = Enum.find_index(graphs, &(elem(&1, 0) == "ssl_handshake"))
+
+      assert {"proxy_overhead", "Proxy Overhead", _icon} = Enum.at(graphs, index + 1)
+
+      caption = MetricsTab.timeline_caption("proxy_overhead")
+      assert is_binary(caption) and caption != ""
+      assert MetricsTab.timeline_scope("proxy_overhead") == :tenant
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> element(~s{button[phx-value-graph="proxy_overhead"]})
+      |> render_click()
+
+      render_async(view)
+
+      for series <- ~w(0 1 2) do
+        assert has_element?(view, ~s{button[data-series="#{series}"]}),
+               "proxy_overhead has no legend entry for series #{series}"
+      end
+
+      refute has_element?(view, ~s{button[data-series="3"]})
     end
 
     test "the 035 series are registered with the scope their signal lives at" do

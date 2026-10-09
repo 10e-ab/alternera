@@ -160,7 +160,11 @@ arrived last. Flushes run a minute apart, so another node's row for a
 minute has landed by this node's next flush. A node that never served the
 tenant broadcasts nothing for it, and the minutes its peers wrote appear
 on that tab only when it reloads. The provisional current-minute point is this
-node's live window alone. A page-wide node picker narrows both the
+node's live window alone. The Proxy Overhead graph plots the existing
+`overhead_auth_*`, `overhead_routing_*` and `overhead_test_matching_*`
+snapshot columns, merged across nodes like the other tenant series
+(averages as lines, the worst node's p95 in the tooltip), and gaps a minute
+whose `total_requests` is 0. A page-wide node picker narrows both the
 timeline and the aggregated tiles; the live sections, which read
 node-local ETS and registries, cannot follow it and say so with a badge
 naming their node. The tab's Hosts table is a third kind of source:
@@ -208,6 +212,18 @@ Latency is one series per tenant. The row has a single set of `latency_*`
 columns, with no split by protocol or by host; per-host detail exists only
 in the live pool tables, which are bounded by the pools that exist, and
 the persisted pool columns are per tenant.
+
+The `overhead_test_matching` series samples the `duration` of every
+`[:reactive_proxy, :hot_path, :test_matching]` event, and a request can
+emit more than one. `TestExecutor` emits it once per answered match: from
+`execute/2` and `execute_matched/5`, or from `find_match_timed/2` on a
+miss. When `Testing.BodyMatch.decide/3` matches a request with a body on
+its head twice (body conditions assumed, then failing), the second lookup
+emits its own event with `pass: 2` in the metadata, hit or miss, so that
+lookup's cost is in the series and the double count per request is
+visible. A body read for matching adds the event of the match run against
+it. The exchange row keeps the request's own figure:
+`test_matching_time_us` sums every lookup made for it (<<recording>>).
 
 ==== The four TLS handshakes
 

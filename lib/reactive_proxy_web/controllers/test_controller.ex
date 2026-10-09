@@ -1041,6 +1041,8 @@ defmodule ReactiveProxyWeb.TestController do
       compiled_pipelines_version: ex.compiled_pipelines_version,
       pipeline_evaluation_time_us: ex.pipeline_evaluation_time_us,
       pipeline_evaluation_mode: ex.pipeline_evaluation_mode,
+      test_matching_time_us: ex.test_matching_time_us,
+      test_matching_mode: ex.test_matching_mode,
       test_executed: ex.test_executed,
       executed_test_id: ex.executed_test_id,
       test_execution_id: ex.test_execution_id,

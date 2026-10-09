@@ -159,6 +159,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       compiled_pipelines_version: Map.get(request_data, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(request_data, :pipeline_evaluation_time_us),
       pipeline_evaluation_mode: Map.get(request_data, :pipeline_evaluation_mode),
+      # The request's test decision window (feature 044)
+      test_matching_time_us: Map.get(request_data, :test_matching_time_us),
+      test_matching_mode: Map.get(request_data, :test_matching_mode),
       # Flag to control whether to save pipeline execution records
       record_execution: Map.get(request_data, :record_execution, false),
       # Original body size (for streaming uploads where body is a placeholder)
@@ -1363,6 +1366,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
       pipeline_evaluation_mode: Map.get(prepared_request, :pipeline_evaluation_mode),
+      # The request's test decision window; a request that never reached
+      # test matching records nil / :skipped.
+      test_matching_time_us: Map.get(prepared_request, :test_matching_time_us),
+      test_matching_mode: Map.get(prepared_request, :test_matching_mode) || :skipped,
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -1434,6 +1441,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
       pipeline_evaluation_mode: Map.get(prepared_request, :pipeline_evaluation_mode),
+      # The request's test decision window; a request that never reached
+      # test matching records nil / :skipped.
+      test_matching_time_us: Map.get(prepared_request, :test_matching_time_us),
+      test_matching_mode: Map.get(prepared_request, :test_matching_mode) || :skipped,
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -1940,8 +1951,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # Convert attrs map to a database-ready record for TrafficRepo.insert_all
-  # Handles UUID conversion and adds required fields
-  defp attrs_to_db_record(attrs, record_id, now) do
+  # Handles UUID conversion and adds required fields. Public for the
+  # key-homogeneity tests only.
+  @doc false
+  def attrs_to_db_record(attrs, record_id, now) do
     attrs
     |> Map.put(:id, Ecto.UUID.dump!(record_id))
     |> Map.put(:created_at, now)
@@ -1953,6 +1966,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:outbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:applied_pipeline_ids, [], &dump_uuid_list/1)
     |> Map.update(:pipeline_evaluation_mode, nil, &atom_to_string/1)
+    # Feature 044: every builder sets both; a row built elsewhere carries
+    # the keys anyway, for the same key-homogeneity reason as `direction`.
+    |> Map.update(:test_matching_mode, nil, &atom_to_string/1)
+    |> Map.put_new(:test_matching_time_us, nil)
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
     # Traffic direction (feature 026). Normalized HERE, on every

@@ -65,13 +65,26 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   Finds matching test and executes it based on type.
   """
   def execute(request, tenant_id) do
+    {result, _lookup_us, _mode} = execute_timed(request, tenant_id)
+    result
+  end
+
+  @doc """
+  `execute/2` plus what the lookup cost and how it was answered:
+  `{result, lookup_us, mode}`, `mode` as `find_match_measured/3` reports it.
+
+  For a codec that records the request's test decision window
+  (`test_matching_time_us`): `lookup_us` is the lookup alone, without the
+  mock's execution or its response delay.
+  """
+  def execute_timed(request, tenant_id) do
     telemetry_start = System.monotonic_time(:microsecond)
 
-    {result, timing_details} = do_execute_with_timing(request, tenant_id)
+    {result, timing_details, mode} = do_execute_with_timing(request, tenant_id)
 
     emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start)
 
-    result
+    {result, timing_details.lookup_us, mode}
   end
 
   @doc """
@@ -102,25 +115,61 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   is the same event `execute/2` emits for an unmatched request.
   """
   def find_match_timed(request, tenant_id) do
-    started = System.monotonic_time(:microsecond)
-    result = find_match(request, tenant_id)
-    lookup_us = System.monotonic_time(:microsecond) - started
+    {result, lookup_us, _mode} = find_match_measured(request, tenant_id)
+    {result, lookup_us}
+  end
 
-    case result do
-      {:ok, _test, _match_info} ->
+  @doc """
+  `find_match_timed/2` plus how the answer was reached:
+  `{result, lookup_us, mode}`, `mode` one of `:compiled`, `:interpreted` or
+  `:no_host_tests` (`TestMatcher.find_matching_test_with_mode/2`).
+
+  `pass: 2` marks a second lookup of the same request
+  (`Testing.BodyMatch.decide/3` matching the head again with body
+  conditions failing). Nothing executes after it on its own account, so it
+  emits its `[:reactive_proxy, :hot_path, :test_matching]` event whether it
+  hit or missed, with `pass: 2` in the metadata: the time it adds is counted,
+  and the second event for the request is told apart from the first.
+  """
+  def find_match_measured(request, tenant_id, opts \\ []) do
+    started = System.monotonic_time(:microsecond)
+    {result, mode} = TestMatcher.find_matching_test_with_mode(request, tenant_id)
+    lookup_us = System.monotonic_time(:microsecond) - started
+    pass = Keyword.get(opts, :pass, 1)
+
+    case {result, pass} do
+      {{:ok, _test, _match_info}, 1} ->
         :ok
 
-      miss ->
+      {result, 1} ->
+        emit_matching_telemetry(result, lookup_timing(lookup_us), tenant_id, started)
+
+      {result, pass} ->
         emit_matching_telemetry(
-          miss,
-          %{lookup_us: lookup_us, match_us: 0, execute_us: 0, tests_checked: 0},
+          lookup_outcome(result),
+          lookup_timing(lookup_us),
           tenant_id,
-          started
+          started,
+          %{pass: pass}
         )
     end
 
-    {result, lookup_us}
+    {result, lookup_us, mode}
   end
+
+  defp lookup_timing(lookup_us),
+    do: %{lookup_us: lookup_us, match_us: 0, execute_us: 0, tests_checked: 0}
+
+  # A lookup reported on its own: a hit reads as matched, with the matched
+  # test's type, without anything having executed.
+  defp lookup_outcome({:ok, test, _match_info}) do
+    case Map.get(test, :type) do
+      type when type in [:spy, "spy"] -> {:spy_and_continue, %{}}
+      _ -> {:ok, %{}}
+    end
+  end
+
+  defp lookup_outcome(miss), do: miss
 
   @doc """
   Execute a test already resolved by `find_match/2`.
@@ -141,7 +190,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     result
   end
 
-  defp emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start) do
+  defp emit_matching_telemetry(result, timing_details, tenant_id, telemetry_start, extra \\ %{}) do
     duration = System.monotonic_time(:microsecond) - telemetry_start
 
     {matched, test_type} =
@@ -159,11 +208,15 @@ defmodule ReactiveProxy.Testing.TestExecutor do
       tests_checked: Map.get(timing_details, :tests_checked, 0)
     }
 
-    metadata = %{
-      tenant_id: tenant_id,
-      matched: matched,
-      test_type: test_type
-    }
+    metadata =
+      Map.merge(
+        %{
+          tenant_id: tenant_id,
+          matched: matched,
+          test_type: test_type
+        },
+        extra
+      )
 
     :telemetry.execute(
       [:reactive_proxy, :hot_path, :test_matching],
@@ -177,24 +230,21 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
     # Find matching test with timing
     lookup_start = System.monotonic_time(:microsecond)
-    match_result = TestMatcher.find_matching_test(request, tenant_id)
+    {match_result, mode} = TestMatcher.find_matching_test_with_mode(request, tenant_id)
     lookup_time = System.monotonic_time(:microsecond) - lookup_start
 
     case match_result do
       {:ok, test, match_info} ->
         match_time = System.monotonic_time(:microsecond) - start_time
-        run_matched_test(test, match_info, request, tenant_id, lookup_time, match_time)
+
+        {result, timing_details} =
+          run_matched_test(test, match_info, request, tenant_id, lookup_time, match_time)
+
+        {result, timing_details, mode}
 
       error ->
         # No test matched - return timing for the lookup only
-        timing_details = %{
-          lookup_us: lookup_time,
-          match_us: 0,
-          execute_us: 0,
-          tests_checked: 0
-        }
-
-        {error, timing_details}
+        {error, lookup_timing(lookup_time), mode}
     end
   end
 

@@ -751,11 +751,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         dispatch_url_header_mock(state, parsed)
 
       true ->
-        dispatch_head_match(state, parsed, head_match(state, parsed))
+        head_match = head_match(state, parsed)
+        dispatch_head_match(state, put_head_match_timing(parsed, head_match), head_match)
     end
   end
 
-  defp dispatch_head_match(state, parsed, :read_body) do
+  # The head match's lookups open the request's test decision window
+  # (`test_matching_time_us`); a body read for matching adds its own lookup
+  # to it (`run_body_match/3`, or the over-cap fallback in
+  # `maybe_serve_url_header_mock/3`).
+  defp put_head_match_timing(parsed, {:read_body, lookup_us, mode}),
+    do: add_test_matching(parsed, lookup_us, mode)
+
+  defp put_head_match_timing(parsed, {:head, _request, _result, lookup_us, mode}),
+    do: add_test_matching(parsed, lookup_us, mode)
+
+  # Every lookup made for the request adds its time; the mode is the last
+  # one's. Held in `parsed.pipeline_meta`, which every recording site
+  # threads into the exchange row. A matcher that raised (nil mode) adds
+  # nothing: the request records as one that never reached matching.
+  defp add_test_matching(parsed, _lookup_us, nil), do: parsed
+
+  defp add_test_matching(%{pipeline_meta: %{} = meta} = parsed, lookup_us, mode) do
+    so_far = Map.get(meta, :test_matching_time_us) || 0
+
+    meta =
+      meta
+      |> Map.put(:test_matching_time_us, so_far + lookup_us)
+      |> Map.put(:test_matching_mode, mode)
+
+    %{parsed | pipeline_meta: meta}
+  end
+
+  defp add_test_matching(parsed, _lookup_us, _mode), do: parsed
+
+  defp dispatch_head_match(state, parsed, {:read_body, _lookup_us, _mode}) do
     cap = body_match_cap(state)
 
     if body_within_cap?(parsed, cap) do
@@ -769,7 +799,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp dispatch_head_match(state, parsed, {:head, _request, _result, _lookup_us} = head_match) do
+  defp dispatch_head_match(
+         state,
+         parsed,
+         {:head, _request, _result, _lookup_us, _mode} = head_match
+       ) do
     dispatch_url_header_mock(state, parsed, head_match)
   end
 
@@ -806,7 +840,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             Exception.format(:error, e, __STACKTRACE__)
         )
 
-        {:head, BodyMatch.unavailable(request), {:error, :no_match}, 0}
+        {:head, BodyMatch.unavailable(request), {:error, :no_match}, 0, nil}
     end
   end
 
@@ -1819,16 +1853,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # Timed, because `execute_matched/5` below cannot measure a lookup that
       # already happened — without this the hot-path matching telemetry (and
       # the recorded execution's match time) reads zero for every mock hit.
-      {pipeline_request, match_result, lookup_us} =
+      {pipeline_request, match_result, lookup_us, parsed} =
         case head_match do
-          {:head, pipeline_request, match_result, lookup_us} ->
-            {pipeline_request, match_result, lookup_us}
+          {:head, pipeline_request, match_result, lookup_us, _mode} ->
+            {pipeline_request, match_result, lookup_us, parsed}
 
           nil ->
             # The body is there but was not read: body conditions fail.
             pipeline_request = state |> head_pipeline_request(parsed) |> BodyMatch.unavailable()
-            {result, lookup_us} = TestExecutor.find_match_timed(pipeline_request, state.tenant_id)
-            {pipeline_request, result, lookup_us}
+
+            {result, lookup_us, mode} =
+              TestExecutor.find_match_measured(pipeline_request, state.tenant_id)
+
+            {pipeline_request, result, lookup_us, add_test_matching(parsed, lookup_us, mode)}
         end
 
       case match_result do
@@ -2908,6 +2945,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       compiled_pipelines_version: Map.get(tracked || %{}, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(tracked || %{}, :pipeline_evaluation_time_us),
       pipeline_evaluation_mode: Map.get(tracked || %{}, :pipeline_evaluation_mode),
+      # The request's test decision window, added to by every test lookup
+      # made for it (`add_test_matching/3`). A request the pipelines answer
+      # never reaches matching and keeps nil / `:skipped`.
+      test_matching_time_us: nil,
+      test_matching_mode: :skipped,
       record_execution: Map.get(tracked || %{}, :record_execution, false),
       # The directives of the matched pipelines' Configuration steps, merged
       # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
@@ -6746,7 +6788,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     try do
-      case TestExecutor.execute(pipeline_request, state.tenant_id) do
+      # Timed: this second pass belongs to the request's test decision
+      # window as much as the head match did.
+      {result, lookup_us, mode} = TestExecutor.execute_timed(pipeline_request, state.tenant_id)
+      parsed = add_test_matching(parsed, lookup_us, mode)
+
+      case result do
         {:ok, mock_response} ->
           # Body-matcher mock fired. Stash on parsed for
           # `serve_or_forward_read_body/3` to serve pre-upstream.
