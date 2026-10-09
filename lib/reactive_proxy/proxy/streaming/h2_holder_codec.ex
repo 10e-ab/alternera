@@ -880,6 +880,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:body_floor_check, sid, token} ->
         {:cont, check_body_floor(state, sid, token)}
 
+      {:response_head_timeout, sid, token} ->
+        {:cont, response_head_timeout(state, sid, token)}
+
       {:send_stall_check, sid} ->
         {:cont, check_send_stall(state, sid)}
 
@@ -2938,7 +2941,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       case H2HpackCodecPair.encode(state.hpack, decoded_with_spy) do
         {:ok, header_block, hpack} ->
           frame = headers_frames(state, sid, header_block, end_stream?)
-          state = %{state | hpack: hpack}
+          state = mark_head_sent(%{state | hpack: hpack}, sid)
           state = send_inbound(state, frame)
           if end_stream?, do: release_stream(state, sid), else: state
       end
@@ -3137,9 +3140,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         # Mark the stream as no longer buffering BEFORE sending DATA
         # so downstream DATA arriving while we flush isn't redirected
-        # back into the buffer.
+        # back into the buffer. The head is now the client's.
         cleared_entry =
           entry
+          |> Map.put(:head_sent?, true)
           |> Map.put(:spy_buffering?, false)
           |> Map.delete(:buffered_headers)
           |> Map.put(:buffered_data, [])
@@ -4836,6 +4840,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state
     else
       %{state | inbound_done_sids: MapSet.put(state.inbound_done_sids, sid)}
+      |> start_pending_head_timer(sid)
     end
   end
 
@@ -5803,7 +5808,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             pipeline_meta: pipeline_meta,
             spy_info: spy_info,
             original_decoded: original_decoded,
-            outbound_connection_id: Map.get(handle, :outbound_record_id)
+            outbound_connection_id: Map.get(handle, :outbound_record_id),
+            head_timer:
+              head_timer(
+                state,
+                inbound_sid,
+                pipeline_meta,
+                end_stream? or inbound_done?(state, inbound_sid)
+              )
           },
           end_stream?
         )
@@ -5909,7 +5921,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               failure_body = upstream_failure_body(host, port, reason)
               pending = pending_meta_for(state, inbound_sid)
 
-              case on_error_stop(pending.pipeline_meta, failure_type(reason), 502, failure_body) do
+              case on_error_stop(
+                     pending.pipeline_meta,
+                     failure_type(reason),
+                     502,
+                     failure_body,
+                     reason
+                   ) do
                 {:answered, stop, outcomes} ->
                   state
                   |> put_pending_response_outcomes(inbound_sid, outcomes)
@@ -5963,7 +5981,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # an On error answered (the stop marked `upstream_failure`, so no On
   # response runs on the answer; the handler's outcomes keyed by pipeline),
   # else `:none` and the caller answers as it would without pipelines.
-  defp on_error_stop(pipeline_meta, type, status, message) do
+  # `termination` is the upstream failure: the stop carries it as
+  # `upstream_termination`, and `release_stream/3` records it on the row
+  # beside the pipeline's answer, however the stream ends.
+  defp on_error_stop(pipeline_meta, type, status, message, termination) do
     applied = (pipeline_meta && Map.get(pipeline_meta, :applied_pipelines)) || []
 
     with [_ | _] <- applied,
@@ -5975,12 +5996,59 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              status,
              Map.get(pipeline_meta, :exchange)
            ) do
-      {:answered, Map.put(handled.summary, :upstream_failure, true),
-       handler_outcomes(applied, handled)}
+      stop =
+        handled.summary
+        |> Map.put(:upstream_failure, true)
+        |> Map.put(:upstream_termination, termination)
+
+      {:answered, stop, handler_outcomes(applied, handled)}
     else
       _ -> :none
     end
   end
+
+  # FR-097 after promotion: the upstream failed (reset the stream, closed
+  # its connection, failed a send, sent a malformed head, or, through the H1
+  # bridge, sent no head in time or closed) before the response head went
+  # to the client. When the failure is the upstream's (`Termination`
+  # classifies it `upstream_aborted`) and a matched pipeline's On error
+  # answers, the answer goes out in place of a reset, and the row keeps
+  # `termination` beside the pipeline's answer. Otherwise, and always once
+  # the head has gone out, `fallback` ends the stream as before.
+  defp after_promotion_failure(state, sid, termination, message, upstream_open?, fallback) do
+    with %{} = entry <- Map.get(state.streams, sid),
+         false <- Map.get(entry, :head_sent?, false),
+         {:upstream_aborted, kind} <- Termination.classify(termination),
+         {type, status} = after_promotion_type(kind),
+         {:answered, stop, outcomes} <-
+           on_error_stop(Map.get(entry, :pipeline_meta), type, status, message, termination) do
+      Logger.info(
+        "[H2HolderCodec] sid=#{sid}: upstream #{kind} before the response head; On error answers"
+      )
+
+      state
+      |> update_stream_entry(sid, fn entry ->
+        Map.update(entry, :pipeline_meta, nil, &record_response_outcomes(&1, outcomes))
+      end)
+      |> answer_response_stream(sid, nil, stop, upstream_open?)
+    else
+      _no_answer -> fallback.(state)
+    end
+  end
+
+  defp with_answered_failure(opts, %{pipeline_stop: %{upstream_termination: termination}})
+       when not is_nil(termination),
+       do: Keyword.put_new(opts, :termination, termination)
+
+  defp with_answered_failure(opts, _stream), do: opts
+
+  defp after_promotion_type(:upstream_timeout), do: {"timeout", 504}
+  defp after_promotion_type(:upstream_tls_error), do: {"tls", 502}
+  defp after_promotion_type(_kind), do: {"connection", 502}
+
+  # The response head is the client's: nothing can answer in its place now.
+  defp mark_head_sent(state, sid),
+    do: update_stream_entry(state, sid, &Map.put(&1, :head_sent?, true))
 
   defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
 
@@ -7223,14 +7291,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     )
   end
 
+  # A malformed head (an END_STREAM head declaring a body) has not reached
+  # the client, so On error can answer it; a length mismatch in the DATA
+  # comes after the head and always resets.
   defp refuse_malformed_response(state, sid, reason, upstream_open?) do
     warn_length_mismatch("upstream response", sid, reason)
 
-    state =
-      if upstream_open?, do: abort_upstream_side(state, sid, @h2_protocol_error), else: state
+    after_promotion_failure(
+      state,
+      sid,
+      reason,
+      "the upstream sent a malformed response",
+      upstream_open?,
+      fn state ->
+        state =
+          if upstream_open?, do: abort_upstream_side(state, sid, @h2_protocol_error), else: state
 
-    state = send_inbound_rst(state, sid, @h2_protocol_error)
-    release_stream(state, sid, termination: reason)
+        state = send_inbound_rst(state, sid, @h2_protocol_error)
+        release_stream(state, sid, termination: reason)
+      end
+    )
   end
 
   defp dispatch_to_inbound(state, sid, {:headers, decoded, end_stream?}) do
@@ -7247,6 +7327,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     if not end_stream? and interim_response_head?(decoded) do
       emit_interim_response_headers(state, sid, decoded)
     else
+      state = cancel_head_timer(state, sid)
       upstream_decoded = decoded
       {state, decoded} = maybe_apply_response_transformations(state, sid, decoded)
       response_head_or_answer(state, sid, upstream_decoded, decoded, end_stream?)
@@ -7264,8 +7345,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_to_inbound(state, sid, {:rst_stream, code}) do
-    state = send_inbound_rst(state, sid, code)
-    release_stream(state, sid, termination: {:upstream_aborted, :upstream_reset})
+    termination = {:upstream_aborted, :upstream_reset}
+
+    after_promotion_failure(
+      state,
+      sid,
+      termination,
+      "the upstream reset the stream (code #{code}) before a response head",
+      false,
+      fn state ->
+        state = send_inbound_rst(state, sid, code)
+        release_stream(state, sid, termination: termination)
+      end
+    )
   end
 
   # Async upstream send failed (holder pending-send overflow — the holder has
@@ -7277,8 +7369,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       "[H2HolderCodec] upstream send_data failed sid=#{sid}: #{inspect(reason)}; releasing stream"
     )
 
-    state = send_inbound_rst(state, sid, h2_cancel())
-    release_stream(state, sid, termination: {:send_error, reason})
+    after_promotion_failure(
+      state,
+      sid,
+      {:send_error, reason},
+      "the request could not be sent to the upstream",
+      false,
+      fn state ->
+        state = send_inbound_rst(state, sid, h2_cancel())
+        release_stream(state, sid, termination: {:send_error, reason})
+      end
+    )
   end
 
   # Same-protocol (H2→H2) request-upload backpressure: the holder has WRITTEN
@@ -7357,8 +7458,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       )
 
       Enum.reduce(affected, state, fn sid, acc ->
-        acc = send_inbound_rst(acc, sid, @h2_internal_error)
-        release_stream(acc, sid, termination: {:upstream_closed, reason})
+        after_promotion_failure(
+          acc,
+          sid,
+          {:upstream_closed, reason},
+          "the upstream connection closed before a response head",
+          false,
+          fn acc ->
+            acc = send_inbound_rst(acc, sid, @h2_internal_error)
+            release_stream(acc, sid, termination: {:upstream_closed, reason})
+          end
+        )
       end)
     end
   end
@@ -7468,7 +7578,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     body = "upstream pool exhausted\r\n"
     meta = get_in(state.streams, [sid, :pipeline_meta])
 
-    case on_error_stop(meta, "unavailable", 503, String.trim(body)) do
+    case on_error_stop(meta, "unavailable", 503, String.trim(body), reason) do
       {:answered, stop, outcomes} ->
         state
         |> update_stream_entry(sid, fn entry ->
@@ -7498,14 +7608,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
+
     # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
     # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
     # rather than blanket INTERNAL_ERROR which tells the client it failed
     # permanently. See `h2_internal_error_for/1`.
-    state = count_refusal_if_refused(state, reason)
-    state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
-    release_stream(state, sid, termination: reason)
+    reset = fn state ->
+      state = count_refusal_if_refused(state, reason)
+      state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
+      release_stream(state, sid, termination: reason)
+    end
+
+    # Those two stay retryable refusals; any other failure of the upstream
+    # before the head (no head in time, a closed connection, a head the
+    # translator could not read) reaches On error.
+    if reason in [:no_capacity, :goaway],
+      do: reset.(state),
+      else:
+        after_promotion_failure(state, sid, reason, bridge_failure_message(reason), false, reset)
   end
+
+  defp bridge_failure_message(reason) when reason in [:recv_timeout, :timeout],
+    do: "the upstream sent no response head within the read timeout"
+
+  defp bridge_failure_message(reason),
+    do: "the upstream failed: #{UpstreamFailure.describe(reason)}"
 
   defp refuse_bridge_capacity(state, sid, body) do
     synthesized = [
@@ -7545,6 +7672,122 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       termination: {:proxy_refused, :refused_capacity},
       termination_phase: :awaiting_response_head
     )
+  end
+
+  ## ── response-head timer (H2→H2, D5) ─────────────────────────────────────
+
+  # A stream promoted to an HTTP/2 upstream waits for the response head at
+  # most the tenant's `read_timeout_ms` (or a matched pipeline's
+  # `timeout_ms` override), as the H1 pool and the H2→H1 bridge do. Without
+  # it a stream the upstream never answers would wait for the inbound
+  # connection's idle timeout, which a busy connection never reaches.
+  #
+  # The wait starts when the client's request is complete, as the H1 pool's
+  # read timeout starts once the request is sent: an upstream owes no head
+  # for a request it does not have yet, and a client still uploading is the
+  # body-idle check's business (408). Until then the timer is `pending`, and
+  # `mark_inbound_done/3` starts it.
+  defp head_timer(state, sid, pipeline_meta, request_done?) do
+    ms =
+      entry_override(%{pipeline_meta: pipeline_meta}, :timeout_ms) ||
+        ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms)
+
+    if request_done?, do: start_head_timer(sid, ms), else: %{pending: ms}
+  end
+
+  defp start_head_timer(sid, ms) do
+    token = make_ref()
+
+    %{
+      token: token,
+      ms: ms,
+      ref: Process.send_after(self(), {:response_head_timeout, sid, token}, ms)
+    }
+  end
+
+  # A stream that goes before its head stops its head timer, so the mailbox
+  # gets no stale timeout.
+  defp stop_head_timer(%{head_timer: %{ref: ref}}), do: Process.cancel_timer(ref)
+  defp stop_head_timer(_stream), do: :ok
+
+  # The client's request half completed: a pending timer starts.
+  defp start_pending_head_timer(state, sid) do
+    case get_in(state.streams, [sid, :head_timer]) do
+      %{pending: ms} ->
+        update_stream_entry(state, sid, &Map.put(&1, :head_timer, start_head_timer(sid, ms)))
+
+      _ ->
+        state
+    end
+  end
+
+  # The final response head arrived (or the stream is going): the timer
+  # stops. A 1xx head does not stop it; the final head is still owed.
+  defp cancel_head_timer(state, sid) do
+    case get_in(state.streams, [sid, :head_timer]) do
+      %{ref: ref} ->
+        Process.cancel_timer(ref)
+        update_stream_entry(state, sid, &Map.delete(&1, :head_timer))
+
+      %{pending: _} ->
+        update_stream_entry(state, sid, &Map.delete(&1, :head_timer))
+
+      _ ->
+        state
+    end
+  end
+
+  # The timer fired while the stream still waits for its head: the upstream
+  # stream is reset, and On error answers (`timeout`, 504), else the proxy
+  # answers 504 as the H1 door does. A timer of a stream that is gone or
+  # got its head (another token) is stale and ignored.
+  defp response_head_timeout(state, sid, token) do
+    case Map.get(state.streams, sid) do
+      %{head_timer: %{token: ^token, ms: ms}} = entry ->
+        if Map.get(entry, :head_sent?, false) do
+          state
+        else
+          Logger.warning(
+            "[H2HolderCodec] sid=#{sid}: no response head from the upstream within #{ms} ms"
+          )
+
+          message = "the upstream sent no response head within the read timeout (#{ms} ms)"
+
+          state
+          |> abort_upstream_side(sid, @h2_cancel)
+          |> update_stream_entry(sid, &Map.delete(&1, :head_timer))
+          |> after_promotion_failure(sid, :timeout, message, false, &refuse_head_timeout(&1, sid))
+        end
+
+      _stale ->
+        state
+    end
+  end
+
+  defp refuse_head_timeout(state, sid) do
+    body = "Gateway timeout - the upstream sent no response head within the read timeout\r\n"
+
+    synthesized = [
+      {":status", "504"},
+      {"content-type", "text/plain"},
+      {"content-length", Integer.to_string(byte_size(body))}
+    ]
+
+    state = capture_response_headers_in_rec(state, sid, synthesized)
+    state = capture_response_data_in_rec(state, sid, body)
+
+    # As `refuse_bridge_capacity/3`: an early answer to an upload still in
+    # progress is followed by RST_STREAM(NO_ERROR) (RFC 9113 §8.1).
+    inbound_done? =
+      case Map.fetch(state.streams, sid) do
+        {:ok, entry} -> Map.get(entry, :inbound_done?, false)
+        :error -> true
+      end
+
+    state = send_bridge_refused(state, sid, 504, body)
+    state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+
+    release_stream(state, sid, termination: :timeout, termination_phase: :awaiting_response_head)
   end
 
   ## ── inbound request-body floor (streams the codec reads itself) ────────
@@ -8283,12 +8526,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   #     bypass the rate-limit gate (non-delivered rows must always land).
   #   * `termination_phase:` — optional hint; otherwise derived from whether a head
   #     was captured and whether the client had finished its request half.
+  # A stream an On error answered after an upstream failure ends with that
+  # failure as its termination unless `opts` names another
+  # (`on_error_stop/5`'s `upstream_termination`).
   defp release_stream(state, sid, opts \\ []) do
     case Map.pop(state.streams, sid) do
       {nil, _} ->
         state
 
       {stream, streams} ->
+        opts = with_answered_failure(opts, stream)
+        stop_head_timer(stream)
+
         # Stream completion is request activity for the idle-at-close metric.
         state = %{state | last_activity_mono: System.monotonic_time(:microsecond)}
 

@@ -289,17 +289,27 @@ steps still run (to set a variable a later On send reads, or to
 record something in a header of the answer).
 
 An **upstream failure** reaches On error too: the upstream could not be
-reached (`connection`), its TLS handshake failed (`tls`), it gave no
-response head in time (`timeout`) or the proxy had no connection to give
-the request (`unavailable`, the pool or the handshake limit was full).
-On error runs from the last matched pipeline, in the response phase,
-with `${error.status}` the status the proxy would answer with (502, 503
-or 504). When it answers, the client gets its answer instead of the
-proxy's error; when it does not, the proxy answers as it always did. A
-client on HTTP/1.1 reaches On error on all four; a client on HTTP/2 on
-a failed connection or TLS handshake and on a full pool of the HTTP/2
-to HTTP/1.1 bridge; its other upstream failures end as they did before
-pipelines had On error.
+reached, reset the request or closed its connection before answering
+(`connection`), its TLS handshake failed (`tls`), it gave no response
+head in time (`timeout`) or the proxy had no connection to give the
+request (`unavailable`, the pool or the handshake limit was full). On
+error runs from the last matched pipeline, in the response phase, with
+`${error.status}` the status the proxy would answer with (502, 503 or
+504). When it answers, the client gets its answer instead of the proxy's
+error, on HTTP/1.1 and on HTTP/2 alike; when it does not, the proxy
+answers as it always did. Only a failure before the response head
+reached the client can be answered: once the head is out, a failing
+upstream ends the response as before. In the
+[monitor](app:/monitor?monitor_tab=http) the exchange shows the
+pipeline's answer and still says how the upstream failed.
+
+An upstream that sends no response head within the tenant's **read
+timeout** (or a matched pipeline's timeout override), counted from when
+the client finished sending its request, fails with `timeout` on every
+protocol: HTTP/1.1, HTTP/2 to an HTTP/2 upstream, and HTTP/2 through the
+bridge to an HTTP/1.1 upstream. Without an On error that answers, the
+client gets `504`. An upstream that holds the head longer on purpose (a
+long poll) needs a longer read timeout.
 
 An upstream that answers is not a failure, whatever its status: a `404`
 or a `500` is a response, and **On send** runs on it. To treat a status

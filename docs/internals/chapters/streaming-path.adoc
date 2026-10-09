@@ -435,7 +435,11 @@ admission.
 ==== What the client gets when it fails
 
 Every refusal below except the first records an exchange row before
-answering, so the monitor and the wire agree.
+answering, so the monitor and the wire agree. For an upstream failure
+that happens before the response head reached the client (capacity, TLS,
+no head in time, a reset or closed upstream), a matched pipeline's On
+error may answer instead; the row then keeps the failure as its
+termination beside the answer (<<interception>>).
 
 * A head that will not parse: 431 when a header field blew a cap, 505 for
   an unsupported version, 400 otherwise. An empty `Host` is 400. These are
@@ -452,7 +456,10 @@ answering, so the monitor and the wire agree.
 * An upstream that produces no response head within the tenant's
   `read_timeout_ms`, or within a matched pipeline's `timeout_ms` override:
   504, not 502, so "upstream slow" and "upstream broken" stay
-  distinguishable in the monitor. A reused pooled connection that times
+  distinguishable in the monitor. On the HTTP/2 door the bound holds
+  through the H2→H1 bridge (the translator's `recv_timeout_ms`) and on a
+  stream an H2 holder carries (the codec's head timer, started when the
+  client's request is complete). A reused pooled connection that times
   out on a bodyless request the retry policy allows is retried once on a
   fresh one first, since a keep-alive flow reaped inside the idle window
   looks identical to a slow origin. The same policy decides whether a

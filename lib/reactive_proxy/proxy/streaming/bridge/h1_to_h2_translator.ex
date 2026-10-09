@@ -38,10 +38,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     H2ConnectionHolder,
     LocalAnswer,
     ResponsePipelineTransforms,
-    SpyInjection
+    SpyInjection,
+    Termination
   }
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   # RFC 7540 §7 error code — stream no longer needed.
@@ -1262,7 +1264,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       headers ++
         [{"content-length", Integer.to_string(byte_size(body))}, {"connection", "close"}]
 
-    _ = H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
+    if state.stream_handle, do: H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
 
     payload = [
       "HTTP/1.1 #{answer.status} #{reason_phrase(answer.status)}\r\n",
@@ -2260,6 +2262,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp finalize(state, reason) do
     {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)
+    state = answer_upstream_failure(state, reason)
 
     # If we're finalizing before any response head reached the wire (upstream
     # RST_STREAM before HEADERS, idle timeout, send error, or a crash), the
@@ -2345,6 +2348,73 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     )
 
     :ok
+  end
+
+  # FR-097: the upstream failed before any response head reached the
+  # client (its connection died, it reset the stream, it sent no head
+  # within the read timeout). A matched pipeline's On error answers in
+  # place of the best-effort 502 (`answer_in_place/4`, which sets
+  # `response_status`, so finalize writes no 502). The stop carries the
+  # failure as `upstream_termination`; the owner records `reason` as the
+  # row's termination either way.
+  defp answer_upstream_failure(state, reason) do
+    applied = state.applied_pipelines
+
+    with true <- is_nil(state.response_status) and not state.inbound_closed?,
+         [_ | _] <- applied,
+         {:upstream_aborted, kind} <- upstream_failure_kind(reason),
+         {type, status} = upstream_failure_type(kind),
+         {:respond, _answer, handled} <-
+           Runner.upstream_failure(
+             applied,
+             type,
+             upstream_failure_message(kind),
+             status,
+             state.exchange
+           ) do
+      Logger.info(
+        "[H1ToH2Translator] upstream #{kind} before the response head; On error answers"
+      )
+
+      stop =
+        handled.summary
+        |> Map.put(:upstream_failure, true)
+        |> Map.put(:upstream_termination, reason)
+
+      state
+      |> Map.update!(:response_step_outcomes, &Map.merge(&1, handler_outcomes(applied, handled)))
+      |> answer_in_place(nil, nil, stop)
+    else
+      _no_answer -> state
+    end
+  end
+
+  # The translator's reasons: `{:rst_stream, code}` is the upstream's reset
+  # (an H1 client cannot reset a stream), `:idle_timeout` with no head is the
+  # upstream not answering within the read timeout.
+  defp upstream_failure_kind({:rst_stream, code}) when is_integer(code),
+    do: Termination.classify({:upstream_rst_stream, code})
+
+  defp upstream_failure_kind(:idle_timeout), do: {:upstream_aborted, :upstream_timeout}
+  defp upstream_failure_kind(reason), do: Termination.classify(reason)
+
+  defp upstream_failure_type(:upstream_timeout), do: {"timeout", 504}
+  defp upstream_failure_type(:upstream_tls_error), do: {"tls", 502}
+  defp upstream_failure_type(_kind), do: {"connection", 502}
+
+  defp upstream_failure_message(:upstream_timeout),
+    do: "the upstream sent no response head within the read timeout"
+
+  defp upstream_failure_message(kind),
+    do: "the upstream failed before a response head (#{kind})"
+
+  defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
+
+  defp handler_outcomes(applied, %{handled_by: handler_id, outcomes: outcomes}) do
+    case Enum.find(applied, &(Runner.pipeline_id(&1) == handler_id)) do
+      nil -> %{}
+      pipeline -> %{StepOutcomes.key(pipeline) => outcomes}
+    end
   end
 
   # Exchange aborted while a body-assertion spy was still buffering the

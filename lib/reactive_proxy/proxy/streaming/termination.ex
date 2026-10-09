@@ -174,6 +174,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify(:epipe), do: {:upstream_aborted, :upstream_reset}
   def classify({:aborted, _}), do: {:upstream_aborted, :upstream_reset}
   def classify(:timeout), do: {:upstream_aborted, :upstream_timeout}
+  # The H2->H1 translator's wait for the response head ran out.
+  def classify(:recv_timeout), do: {:upstream_aborted, :upstream_timeout}
   def classify(:etimedout), do: {:upstream_aborted, :upstream_timeout}
   def classify(:connect_timeout), do: {:upstream_aborted, :upstream_timeout}
   def classify(:settings_timeout), do: {:upstream_aborted, :upstream_timeout}

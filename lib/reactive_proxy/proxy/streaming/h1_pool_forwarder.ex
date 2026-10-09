@@ -1096,8 +1096,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # goes out (the connection closes after it: the request body may still be
   # on the socket) and is recorded with the handler's outcomes:
   # `{:answered, status}`. Otherwise `:none`, and the caller answers and
-  # records the failure as it would without pipelines.
-  defp on_error_answer(state, parsed, acc, type, status, message) do
+  # records the failure as it would without pipelines. `termination` is the
+  # failure the caller would record without an answer; the answered row
+  # keeps it beside the pipeline's answer.
+  defp on_error_answer(state, parsed, acc, type, status, message, termination) do
     meta = Map.get(parsed, :pipeline_meta)
     applied = (meta && Map.get(meta, :applied_pipelines)) || []
 
@@ -1125,7 +1127,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       acc
       |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
-      |> emit_answer_recording(state, parsed)
+      |> emit_answer_recording(state, parsed, nil, termination)
 
       {:answered, answer.status}
     else
@@ -1189,8 +1191,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The recording of an exchange a pipeline answered: without a test, and
   # no auto-mock capture (the answer is not an upstream's). With no `conn`
   # the request never went upstream (as a mock's); with one, a response
-  # step replaced the upstream's response.
-  defp emit_answer_recording(acc, state, parsed, conn \\ nil) do
+  # step replaced the upstream's response. With `termination` (an On error
+  # answer to an upstream failure) the row also keeps the failure, and
+  # `Recording.emit/2` treats it as a failure row: it always lands.
+  defp emit_answer_recording(acc, state, parsed, conn \\ nil, termination \\ nil) do
     ctx = %{
       tenant_id: state.tenant_id,
       client_ip: state.client_ip,
@@ -1212,6 +1216,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         nil -> ctx
         pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
       end
+
+    ctx =
+      if termination,
+        do:
+          ctx
+          |> Map.put(:termination, Termination.classify(termination))
+          |> Map.put(:termination_phase, :awaiting_response_head),
+        else: ctx
 
     Recording.emit(acc, ctx)
   end
@@ -5659,24 +5671,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           parsed
       end
 
-    # A pipeline's answer or failure replaced the upstream's response in the
-    # translator (`H1ToH2Translator.answer_in_place/4`): the stop goes on
-    # the executions and the upstream's head is kept whole.
-    parsed =
-      case {Map.get(summary, :pipeline_stop), Map.get(parsed, :pipeline_meta)} do
-        {%{} = stop, %{} = meta} ->
-          original =
-            OriginalResponse.replaced(
-              upstream_headers_of(meta) || Map.get(summary, :response_original_h1_headers) || [],
-              Map.get(summary, :upstream_status)
-            )
-
-          meta = meta |> LocalAnswer.put_recording(stop) |> Map.put(:original_response, original)
-          Map.put(parsed, :pipeline_meta, meta)
-
-        _ ->
-          parsed
-      end
+    parsed = put_bridge_stop(parsed, summary)
 
     # nil when the client left before any head existed (feature 038): the
     # translator sent nothing, so nothing is recorded as sent.
@@ -5700,6 +5695,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       emit_passthrough_stats(state, parsed, rec_acc, status || 0)
     else
       do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
+    end
+  end
+
+  # A pipeline's answer or failure replaced the upstream's response in the
+  # translator (`H1ToH2Translator.answer_in_place/4`): the stop goes on the
+  # executions and the upstream's head is kept whole. When On error
+  # answered an upstream failure the upstream sent no response, so there
+  # is none to keep.
+  defp put_bridge_stop(parsed, summary) do
+    case {Map.get(summary, :pipeline_stop), Map.get(parsed, :pipeline_meta)} do
+      {%{upstream_failure: true} = stop, %{} = meta} ->
+        Map.put(parsed, :pipeline_meta, LocalAnswer.put_recording(meta, stop))
+
+      {%{} = stop, %{} = meta} ->
+        original =
+          OriginalResponse.replaced(
+            upstream_headers_of(meta) || Map.get(summary, :response_original_h1_headers) || [],
+            Map.get(summary, :upstream_status)
+          )
+
+        meta = meta |> LocalAnswer.put_recording(stop) |> Map.put(:original_response, original)
+        Map.put(parsed, :pipeline_meta, meta)
+
+      _ ->
+        parsed
     end
   end
 
@@ -6183,7 +6203,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         acc = start_recording(state, parsed)
 
-        case on_error_answer(state, parsed, acc, "unavailable", 503, failure_body) do
+        case on_error_answer(
+               state,
+               parsed,
+               acc,
+               "unavailable",
+               503,
+               failure_body,
+               termination_for_status(503)
+             ) do
           {:answered, status} ->
             emit_request_stop(state, parsed, started_us, status, :ok)
 
@@ -6207,7 +6235,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         failure_body = upstream_502_body(parsed, inner)
         acc = start_recording(state, parsed)
 
-        case on_error_answer(state, parsed, acc, failure_type(inner), 502, failure_body) do
+        case on_error_answer(state, parsed, acc, failure_type(inner), 502, failure_body, inner) do
           {:answered, status} ->
             emit_request_stop(state, parsed, started_us, status, :ok)
             {:ok, :close, state}
@@ -6369,7 +6397,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           "Service unavailable - outbound TLS handshake concurrency " <>
             "limit reached, retry shortly"
 
-        case on_error_answer(state, parsed, acc, "unavailable", 503, failure_body) do
+        case on_error_answer(
+               state,
+               parsed,
+               acc,
+               "unavailable",
+               503,
+               failure_body,
+               termination_for_status(503)
+             ) do
           {:answered, status} ->
             {:close, {:close, state, status}}
 
@@ -6408,7 +6444,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         failure_body = upstream_502_body(parsed, reason)
 
-        case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body) do
+        case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
           {:answered, status} ->
             {:close, {:close, state, status}}
 
@@ -6453,7 +6489,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     body = "TLS handshake failed for #{parsed.host}:#{parsed.port} - #{error_message}"
 
-    case on_error_answer(state, parsed, acc, "tls", 502, body) do
+    case on_error_answer(
+           state,
+           parsed,
+           acc,
+           "tls",
+           502,
+           body,
+           {:upstream_aborted, :upstream_tls_error}
+         ) do
       {:answered, status} ->
         {:close, {:close, state, status}}
 
@@ -6756,7 +6800,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         "Gateway timeout - upstream #{parsed.host}:#{parsed.port} did not " <>
           "produce a response head within the read timeout"
 
-      case on_error_answer(state, parsed, acc, "timeout", 504, failure_body) do
+      case on_error_answer(
+             state,
+             parsed,
+             acc,
+             "timeout",
+             504,
+             failure_body,
+             termination_for_status(504)
+           ) do
         {:answered, status} ->
           {:close, {:close, state, status}}
 
@@ -6781,7 +6833,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     else
       failure_body = upstream_502_body(parsed, reason)
 
-      case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body) do
+      case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
         {:answered, status} ->
           {:close, {:close, state, status}}
 
