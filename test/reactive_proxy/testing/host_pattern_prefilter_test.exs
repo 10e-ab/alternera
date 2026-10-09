@@ -156,4 +156,76 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
       assert length(String.split(log, "Skipping test #{inspect(broken.id)}")) == 2
     end
   end
+
+  describe "a url condition only pins a host when its pattern is a literal URL" do
+    # The pre-filter read a host out of ANY url condition with URI.parse. A
+    # wildcard or regex pattern yields `*.example.com` or `api\.example\.com`,
+    # which no request host equals, so the test was dropped before evaluation
+    # and the host was cached as having no tests at all.
+
+    defp url_mock(tenant, operator, pattern) do
+      create_mock(tenant, %{"type" => "url", "operator" => operator, "pattern" => pattern})
+    end
+
+    defp no_match_cached?(tenant_id, host) do
+      :ets.match_object(:test_no_match_cache, {{tenant_id, host, :_}, :_}) != []
+    end
+
+    test "a wildcard pattern reaches evaluation and caches nothing", %{tenant: tenant} do
+      mock = url_mock(tenant, "wildcard", "https://*.example.com/api/*")
+
+      assert {:ok, %{id: id}, _} =
+               TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+
+      assert id == mock.id
+      refute no_match_cached?(tenant.id, "api.example.com")
+    end
+
+    test "a regex pattern reaches evaluation and caches nothing", %{tenant: tenant} do
+      mock = url_mock(tenant, "regex", "^https://api\\.example\\.com/api/.*$")
+
+      assert {:ok, %{id: id}, _} =
+               TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+
+      assert id == mock.id
+      refute no_match_cached?(tenant.id, "api.example.com")
+    end
+
+    test "matches (the editor's spelling) is treated like any non-literal pattern", %{
+      tenant: tenant
+    } do
+      url_mock(tenant, "matches", "https://*.example.com/api/*")
+
+      # Whatever the full match decides, the pre-filter must not have
+      # declared the host empty of tests.
+      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute no_match_cached?(tenant.id, "api.example.com")
+    end
+
+    test "starts_with on a bare scheme and host prefix pins no host", %{tenant: tenant} do
+      # `https://api.ex` is a prefix of `https://api.example.com`, so the
+      # pre-filter must not read `api.ex` as the test's host. (The full match
+      # normalises the pattern to `https://api.ex/`, which decides the rest.)
+      url_mock(tenant, "starts_with", "https://api.ex")
+
+      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute no_match_cached?(tenant.id, "api.example.com")
+    end
+
+    test "a literal URL still filters other hosts out", %{tenant: tenant} do
+      url_mock(tenant, "equals_without_query", "https://api.example.com/api/users")
+
+      assert {:error, _} = TestMatcher.find_matching_test(request("other.example.com"), tenant.id)
+      assert no_match_cached?(tenant.id, "other.example.com")
+    end
+
+    test "the pinned host is compared without regard to case", %{tenant: tenant} do
+      # Hostnames are case-insensitive, and a pre-filter may only ever be
+      # wider than the match it guards; the full match decides the rest.
+      url_mock(tenant, "starts_with", "https://API.Example.com/api")
+
+      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute no_match_cached?(tenant.id, "api.example.com")
+    end
+  end
 end

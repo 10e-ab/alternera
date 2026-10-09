@@ -672,13 +672,16 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       # request's matching for the whole tenant.
       conditions = ConditionEvaluator.enabled_conditions(test.conditions)
 
-      url_cond = Enum.find(conditions, &(&1["type"] == "url"))
+      url_host =
+        conditions
+        |> Enum.filter(&(&1["type"] == "url"))
+        |> Enum.find_value(:any, &url_condition_host/1)
+
       host_cond = Enum.find(conditions, &(&1["type"] == "host"))
 
       cond do
-        url_cond ->
-          test_host = url_cond |> Map.get("pattern", "") |> extract_host_from_pattern()
-          test_host == :any or test_host == host
+        url_host != :any ->
+          String.downcase(url_host) == String.downcase(host || "")
 
         host_cond ->
           host_condition_could_match?(test, host_cond, host)
@@ -716,14 +719,34 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       true
   end
 
-  defp extract_host_from_pattern(pattern) when is_binary(pattern) do
-    case URI.parse(pattern) do
-      %URI{host: h} when is_binary(h) and h != "" -> h
-      _ -> :any
+  # The host a url condition pins, or nil when it pins none. Only the
+  # operators whose pattern is a literal URL pin one — equals,
+  # equals_without_query, and starts_with when the pattern continues past the
+  # host (a bare `https://api.ex` prefix also matches `api.example.com`).
+  # A wildcard or regex pattern parses to a "host" like `*.example.com` or
+  # `api\.example\.com` that no request host equals, so reading one dropped
+  # the test before evaluation and cached the host as having no tests. This
+  # is the rule `TestsCompiler.url_prefilters/2` already applies to compiled
+  # tests; a pattern still carrying a `{{VAR}}` is substituted only during the
+  # full match, so it pins nothing here.
+  defp url_condition_host(condition) do
+    pattern = condition |> Map.get("pattern") |> url_pattern_string()
+
+    operator =
+      ConditionEvaluator.canonical_operator("url", Map.get(condition, "operator", "equals"))
+
+    with true <- operator in ["equals", "equals_without_query", "starts_with"],
+         false <- String.contains?(pattern, "{{"),
+         %URI{host: host, path: path} when is_binary(host) and host != "" <- URI.parse(pattern),
+         true <- operator != "starts_with" or (is_binary(path) and path != "") do
+      host
+    else
+      _ -> nil
     end
   end
 
-  defp extract_host_from_pattern(_), do: :any
+  defp url_pattern_string(pattern) when is_binary(pattern), do: String.trim(pattern)
+  defp url_pattern_string(_pattern), do: ""
 
   # Check if the compiled test data has inline response data
   # Mock tests with status_code have inline response data

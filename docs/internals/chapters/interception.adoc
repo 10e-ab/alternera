@@ -2368,9 +2368,19 @@ on the test's request so the editor shows what triggers it. If the recorded
 request already carried the header, under any casing, its value is
 adopted. `TestMatcher` uses the compiled module when the tenant has one,
 and its verdict is final: a compiled no-match is a no-match. Interpretation
-runs only for a tenant with no compiled module. The matcher keeps a
-no-match cache, and substitutes `{{VARIABLE}}` references from the test's
-environment and the global variables before comparing.
+runs only for a tenant with no compiled module. Before evaluating, the
+interpreted matcher asks whether any test could apply to the request's host,
+and caches a "no" per tenant, host and version. A test's host comes from its
+`host` condition, evaluated as the full match would, or from a `url`
+condition, but only one whose operator is `equals`, `equals_without_query`,
+or `starts_with` with a pattern that continues past the host: the rule
+`TestsCompiler.url_prefilters/2` applies to compiled tests. A wildcard or
+regex URL pins no host, since its parsed "host" (`*.example.com`) equals no
+real one, and reading it dropped the test and cached its host as empty. The
+comparison ignores case, which can only widen a check that must never be
+narrower than the match. The matcher substitutes `{{VARIABLE}}` references
+from the test's environment and the global variables before comparing; a
+pattern still carrying one pins no host.
 
 A matched mock is executed by `TestExecutor`, which builds the response.
 An ordinary mock hit is recorded through `TestExecutionBuffer`, a batched
