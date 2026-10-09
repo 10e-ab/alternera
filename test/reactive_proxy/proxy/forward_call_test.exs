@@ -361,6 +361,9 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
                url: "http://127.0.0.1:#{ctx.upstream.port}/a\r\nX-Evil: 1"
              })
 
+    assert {{:error, "invalid_request", _}, _} =
+             via_call(ctx, "/inject", %{method: "GET /x HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET"})
+
     refute_received {:upstream_request, _}
   end
 

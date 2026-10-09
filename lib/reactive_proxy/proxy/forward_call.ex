@@ -114,6 +114,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     depth = Map.get(call, :depth, 1)
 
     with :ok <- check_depth(depth),
+         :ok <- check_method(call.method),
          {:ok, uri} <- parse_url(call.url),
          :ok <- check_headers(Map.get(call, :headers) || []),
          {:ok, user} <- granted_user(call) do
@@ -139,6 +140,17 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       _ ->
         {:error, "connection", "not an http or https URL: #{url}"}
     end
+  end
+
+  # The method goes into the request line as it is: only a known one is
+  # sent, whoever the caller (the Request plugin checks it at save too).
+  @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
+
+  defp check_method(method) when method in @methods, do: :ok
+
+  defp check_method(method) do
+    Logger.warning("[ForwardCall] refused method #{inspect(method)}")
+    {:error, "invalid_request", "the method #{inspect(method)} is not one a call may use"}
   end
 
   # A header value comes from a template resolved against the exchange, so
