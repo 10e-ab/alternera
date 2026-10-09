@@ -239,4 +239,28 @@ defmodule ReactiveProxy.HostPattern.ParseTest do
       end
     end
   end
+
+  describe "regex tier edge cases" do
+    # The rule Pipelines.Matcher had (`^(.+):(\\d+)$`): a trailing `:digits`
+    # is the port, even without a closing `$`; a `:` followed by a regex
+    # token is part of the regex.
+    test "a trailing :digits is the port, a :\\d+ is regex" do
+      assert {:ok, {:pattern, _, 80}} = HostPattern.parse("^foo:80")
+      assert {:ok, {:pattern, _, 8443}} = HostPattern.parse("^api\\.ms\\.com$:8443")
+      assert {:ok, {:pattern, _, nil}} = HostPattern.parse("^a:\\d+$")
+    end
+
+    # Operator-written regex meets a client-chosen host: a catastrophic
+    # pattern must give up under RegexCache's step limit and answer no
+    # match, quickly, rather than hang the request.
+    test "a catastrophically backtracking regex answers no match, fast" do
+      {:ok, pattern} = HostPattern.parse("^(a+)+$")
+      host = String.duplicate("a", 60) <> "b"
+
+      {micros, result} = :timer.tc(fn -> HostPattern.match?(pattern, host, nil) end)
+
+      refute result
+      assert micros < 1_000_000
+    end
+  end
 end
