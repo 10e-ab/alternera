@@ -2129,6 +2129,7 @@ masked too. The `BeforeAfterComponents` take the raw-judged flags
 because a masked value a step replaced reads as the mask token on both
 sides.
 
+[[compiling-pipelines-and-tests]]
 === Compiling pipelines and tests
 
 Compilation exists for speed, and the design constraint is *parity by
@@ -2223,10 +2224,24 @@ dashes removed, or `CompiledSpies` for spies. It exports `match_mock/8`
 `runtime_toggling?/0` and `has_tests_for_host?/1`. The last answers `true`
 for every host as soon as one test is not pinned to an exact host; it is
 what separates "this host has no tests", which is safe to cache, from a
-request that merely did not match. The entry point computes the request's
-normalised URL once, and only when some clause matches on it, then calls
-the private `do_match/8`, whose clauses follow the interpreted order:
-priority ascending, then `inserted_at` ascending. Each clause carries its
+request that merely did not match. `execute_match/3` folds the two
+modules' answers into one, and only that one reaches `TestMatcher`, which
+caches a `:no_host_tests` answer in `:test_no_match_cache`, keyed by
+tenant, host and the request's mock version override, and answers later
+requests for that host "no match" without asking either module. The fold
+therefore answers `:no_host_tests` only when both modules do. A
+`:no_match` from either side means that side has tests for the host, so
+it outranks the other side's `:no_host_tests`: passing the spy module's
+`:no_host_tests` on after a mock `:no_match` would cache a host whose
+mocks only missed this one request, and they would stop matching until a
+test write invalidated the tenant. A side that falls back, or has no
+active module, makes the fold fall back to the interpreted scan, which
+evaluates mocks and spies together and makes its own caching decision,
+unless the other side matched outright. The entry point computes the
+request's normalised URL once, and only when some clause matches on it,
+then calls the private `do_match/8`, whose clauses follow the
+interpreted order: priority ascending, then `inserted_at` ascending. Each
+clause carries its
 test's data inline. A test without conditions gets no clause, since the
 interpreted matcher never matches it by conditions either.
 
@@ -2378,21 +2393,23 @@ test created from a recorded exchange is addressed by an id, the
 identifying condition is a header equality, and the same header is stored
 on the test's request so the editor shows what triggers it. If the recorded
 request already carried the header, under any casing, its value is
-adopted. `TestMatcher` uses the compiled module when the tenant has one,
-and its verdict is final: a compiled no-match is a no-match. Interpretation
-runs only for a tenant with no compiled module. Before evaluating, the
-interpreted matcher asks whether any test could apply to the request's host,
-and caches a "no" per tenant, host and version. A test's host comes from its
-`host` condition, evaluated as the full match would, or from a `url`
-condition, but only one whose operator is `equals`, `equals_without_query`,
-or `starts_with` with a pattern that continues past the host: the rule
-`TestsCompiler.url_prefilters/2` applies to compiled tests. A wildcard or
-regex URL pins no host, since its parsed "host" (`*.example.com`) equals no
-real one, and reading it dropped the test and cached its host as empty. The
-comparison ignores case, which can only widen a check that must never be
-narrower than the match. The matcher substitutes `{{VARIABLE}}` references
-from the test's environment and the global variables before comparing; a
-pattern still carrying one pins no host.
+adopted. `TestMatcher` uses the compiled modules when the tenant has
+them, and their verdict is final: a compiled no-match is a no-match.
+Interpretation runs when a type has no compiled module and the other type
+did not match outright (<<compiling-pipelines-and-tests>>). Before
+evaluating, the interpreted matcher asks whether any test could apply to
+the request's host, and caches a "no" per tenant, host and version. A
+test's host comes from its `host` condition, evaluated as the full match
+would, or from a `url` condition, but only one whose operator is `equals`,
+`equals_without_query`, or `starts_with` with a pattern that continues past
+the host: the rule `TestsCompiler.url_prefilters/2` applies to compiled
+tests. A wildcard or regex URL pins no host, since its parsed "host"
+(`*.example.com`) equals no real one, and reading it dropped the test and
+cached its host as empty. The comparison ignores case, which can only widen
+a check that must never be narrower than the match. The matcher
+substitutes `{{VARIABLE}}` references from the test's environment and the
+global variables before comparing; a pattern still carrying one pins no
+host.
 
 A matched mock is executed by `TestExecutor`, which builds the response.
 An ordinary mock hit is recorded through `TestExecutionBuffer`, a batched
