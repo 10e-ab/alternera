@@ -128,6 +128,12 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       line =~ " /head-only " ->
         :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
 
+      line =~ " /chunked " ->
+        :gen_tcp.send(
+          sock,
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+        )
+
       line =~ " /not-modified " ->
         :gen_tcp.send(sock, "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n")
 
@@ -317,6 +323,10 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
              via_call(ctx, "/head-only", %{method: "HEAD"})
 
     assert {{:ok, %{status: 304, body: ""}}, _} = via_call(ctx, "/not-modified")
+  end
+
+  test "a chunked response is read whole", ctx do
+    assert {{:ok, %{status: 200, body: "hello"}}, _} = via_call(ctx, "/chunked")
   end
 
   test "a refused dial fails connection", ctx do

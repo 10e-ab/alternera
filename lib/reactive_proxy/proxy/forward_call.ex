@@ -515,11 +515,16 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   defp within_cap(result), do: result
 
+  # Chunked when the last transfer coding, across every field, is exactly
+  # `chunked` (RFC 9112 §6.3), not when the word appears in one.
   defp chunked?(headers) do
-    Enum.any?(headers, fn {name, value} ->
-      String.downcase(name) == "transfer-encoding" and
-        value |> String.downcase() |> String.contains?("chunked")
-    end)
+    headers
+    |> Enum.filter(fn {name, _value} -> String.downcase(name) == "transfer-encoding" end)
+    |> Enum.flat_map(fn {_name, value} -> String.split(value, ",") end)
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+    |> List.last()
+    |> Kernel.==("chunked")
   end
 
   defp content_length_of(headers) do
