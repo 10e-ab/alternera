@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTestMatchingTest do
   carries both keys whether its builder set them or not, and the mode is
   normalised to text there.
   """
+  # async: false — subscribes to the global StreamBuffer, on which the recorder's
+  # own Task broadcasts every tenant's exchanges.
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
 
