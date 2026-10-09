@@ -169,10 +169,13 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   ## Returns
   - `{:ok, test, match_info}` - Mock matched
   - `{:error, :no_match}` - No mock matched
+  - `{:error, :no_host_tests}` - The mock module has no test for the request's host
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
   @spec execute_mock_match(binary(), map(), integer() | nil) ::
-          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+          {:ok, map(), map()}
+          | {:error, :no_match | :no_host_tests}
+          | {:fallback, :interpreted}
   def execute_mock_match(tenant_id, request, version_override \\ nil) do
     case version_override do
       0 ->
@@ -210,10 +213,13 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   ## Returns
   - `{:ok, test, match_info}` - Spy matched
   - `{:error, :no_match}` - No spy matched
+  - `{:error, :no_host_tests}` - The spy module has no test for the request's host
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
   @spec execute_spy_match(binary(), map(), integer() | nil) ::
-          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+          {:ok, map(), map()}
+          | {:error, :no_match | :no_host_tests}
+          | {:fallback, :interpreted}
   def execute_spy_match(tenant_id, request, version_override \\ nil) do
     case version_override do
       0 ->
@@ -253,6 +259,28 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
   deployments where only one test type is compiled — keep the historical
   mock-first behavior.
 
+  ## Combining the two answers
+
+  `TestMatcher` caches `{:error, :no_host_tests}` as "this host has no
+  tests" and stops asking either module for that host, so the combined
+  answer says `:no_host_tests` only when both modules said it. A
+  `:no_match` from either side means that side has tests for the host, and
+  a later request could match them, so it wins over the other side's
+  `:no_host_tests`. `{:fallback, :interpreted}` sends `TestMatcher` to the
+  interpreted scan, which evaluates mocks AND spies and decides its own
+  host-miss caching; a side with no active module answers it too.
+
+  | mock / spy        | `{:ok, ..}` | `:no_match` | `:no_host_tests` | `:fallback` | no module   |
+  |-------------------|-------------|-------------|------------------|-------------|-------------|
+  | `{:ok, ..}`       | mock (spy if it ranks higher) | mock | mock | mock | mock |
+  | `:no_match`       | spy         | `:no_match` | `:no_match`      | `:fallback` | `:fallback` |
+  | `:no_host_tests`  | spy         | `:no_match` | `:no_host_tests` | `:fallback` | `:fallback` |
+  | `:fallback`       | spy         | `:fallback` | `:fallback`      | `:fallback` | `:fallback` |
+  | no module         | spy         | `:fallback` | `:fallback`      | `:fallback` | `:fallback` |
+
+  A mock-side fallback with a matching compiled spy serves the spy without
+  running the interpreted mocks.
+
   ## Parameters
   - `tenant_id` - Tenant UUID
   - `request` - Request map
@@ -260,11 +288,14 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   ## Returns
   - `{:ok, test, match_info}` - Test matched
-  - `{:error, :no_match}` - No test matched
+  - `{:error, :no_match}` - No test matched; the host has compiled tests
+  - `{:error, :no_host_tests}` - Neither compiled module has a test for the host
   - `{:fallback, :interpreted}` - Should use interpreted matching
   """
   @spec execute_match(binary(), map(), map() | nil) ::
-          {:ok, map(), map()} | {:error, :no_match} | {:fallback, :interpreted}
+          {:ok, map(), map()}
+          | {:error, :no_match | :no_host_tests}
+          | {:fallback, :interpreted}
   def execute_match(tenant_id, request, version_overrides \\ nil) do
     mock_override = if version_overrides, do: version_overrides[:mock], else: nil
     spy_override = if version_overrides, do: version_overrides[:spy], else: nil
@@ -275,10 +306,10 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
         maybe_prefer_spy(mock_result, tenant_id, request, spy_override)
 
       {:error, :no_host_tests} ->
-        try_spy_after_no_host_tests(tenant_id, request, spy_override)
+        try_spy_match(tenant_id, request, spy_override)
 
       {:error, :no_match} ->
-        try_spy_match(tenant_id, request, spy_override)
+        try_spy_after_mock_no_match(tenant_id, request, spy_override)
 
       {:fallback, :interpreted} ->
         try_spy_match_or_fallback(tenant_id, request, spy_override)
@@ -305,30 +336,24 @@ defmodule ReactiveProxy.Testing.TestsRuntime do
 
   defp maybe_prefer_spy(mock_result, _tenant_id, _request, _spy_override), do: mock_result
 
-  # Mock compiled module confirmed no tests for this host. Spies get one more
-  # chance; if they also have no host tests, propagate :no_host_tests so the
-  # caller can safely cache the miss. If spies have no compiled module at all,
-  # fall back to interpreted matching — interpreted-only spies must still get
-  # evaluated (and the interpreted path does its own host-miss caching).
-  defp try_spy_after_no_host_tests(tenant_id, request, spy_override) do
-    case execute_spy_match(tenant_id, request, spy_override) do
-      {:ok, spy_data, match_info} ->
-        {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
-
-      {:error, :no_host_tests} ->
-        {:error, :no_host_tests}
-
-      {:fallback, :interpreted} ->
-        {:fallback, :interpreted}
-
-      other ->
-        other
-    end
-  end
-
+  # The mock module has no tests for this host, so the spy side's answer is
+  # the combined one: its :no_host_tests is cacheable as is, and a missing
+  # spy module falls back so interpreted-only spies still get evaluated (the
+  # interpreted path does its own host-miss caching).
   defp try_spy_match(tenant_id, request, spy_override) do
     case execute_spy_match(tenant_id, request, spy_override) do
       {:ok, spy_data, match_info} -> {:ok, spy_data, Map.put(match_info, :test_type, :spy)}
+      other -> other
+    end
+  end
+
+  # The mock module has tests for this host and this request missed them. A
+  # spy-side :no_host_tests must not reach TestMatcher as the combined answer:
+  # it would cache the host as empty and the host's mocks would never be
+  # asked again.
+  defp try_spy_after_mock_no_match(tenant_id, request, spy_override) do
+    case try_spy_match(tenant_id, request, spy_override) do
+      {:error, :no_host_tests} -> {:error, :no_match}
       other -> other
     end
   end
