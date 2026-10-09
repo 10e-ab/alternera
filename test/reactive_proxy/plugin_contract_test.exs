@@ -52,7 +52,13 @@ defmodule ReactiveProxy.PluginContractTest do
 
   # A plugin that needs one setting to mean anything gets it here, by
   # plugin id: a Call names the pipeline it runs.
-  @fixtures %{"call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}]}
+  @fixtures %{
+    "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
+    "validate" => [
+      %{"direction" => "request", "schema" => %{"type" => "object"}},
+      %{"direction" => "response", "schema" => %{"type" => "object"}}
+    ]
+  }
 
   defp bare_opts(plugin) do
     settings = @bare_settings ++ Map.get(@fixtures, plugin.__plugin__().id, [])
@@ -66,6 +72,7 @@ defmodule ReactiveProxy.PluginContractTest do
     assert "map" in ids
     assert "script" in ids
     assert "configuration" in ids
+    assert "validate" in ids
     refute "request_transform" in ids
     refute "response_transform" in ids
   end

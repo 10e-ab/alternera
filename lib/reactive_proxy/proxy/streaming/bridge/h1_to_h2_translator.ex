@@ -1299,6 +1299,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp handle_transformed_response_headers(state, status, h1_headers, end_stream?) do
     state = response_body_rewrite(state, status, h1_headers, end_stream?)
 
+    case Runner.stop(state.exchange) do
+      nil -> hold_or_emit_response_head(state, status, h1_headers, end_stream?)
+      # A step that requires the body failed because it could not be held.
+      stop -> answer_in_place(state, status, h1_headers, stop)
+    end
+  end
+
+  defp hold_or_emit_response_head(state, status, h1_headers, end_stream?) do
     if state.response_rewrite != [] or spy_needs_body_buffering?(state, status, end_stream?) do
       # Body-assertion spy on a body-bearing response: hold the head, accumulate
       # DATA up to the per-tenant cap, then emit head + buffered body + spy
@@ -1849,10 +1857,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       transformations ->
         case response_rewrite_skip(state, status, h1_headers, end_stream?) do
-          nil -> %{state | response_rewrite: transformations}
-          :interim -> state
-          reason -> %{state | response_rewrite_outcome: {:skipped, reason}}
+          nil ->
+            %{state | response_rewrite: transformations}
+
+          :interim ->
+            state
+
+          "response has no body" = reason ->
+            %{state | response_rewrite_outcome: {:skipped, reason}}
+
+          reason ->
+            unheld_response_body(state, transformations, reason, h1_headers)
         end
+    end
+  end
+
+  # A response body not held for the steps: a step that requires it
+  # (Validate) fails instead of being skipped (`BodyRewrite.unheld/5`), and
+  # `handle_transformed_response_headers/4` answers from the stop.
+  defp unheld_response_body(state, pipelines, reason, h1_headers) do
+    content_type =
+      Enum.find_value(h1_headers, fn {k, v} -> if String.downcase(k) == "content-type", do: v end)
+
+    case BodyRewrite.unheld(pipelines, :response, reason, content_type, state.exchange) do
+      {:skip, reason} ->
+        %{state | response_rewrite_outcome: {:skipped, reason}}
+
+      {:unchanged, outcomes, exchange} ->
+        %{state | response_rewrite_outcome: {:unchanged, outcomes}, exchange: exchange}
     end
   end
 

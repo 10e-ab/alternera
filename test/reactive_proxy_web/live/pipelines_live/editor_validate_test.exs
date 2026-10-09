@@ -1,0 +1,101 @@
+defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
+  @moduledoc """
+  The Validate step editor: a JSON Schema textarea whose text, when it is
+  a JSON object, is saved as the step's schema; other text shows the
+  parse problem under the field and is refused on save. A Validate step
+  has no Timeout field (a timeout does not stop it).
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Validate Tenant #{System.unique_integer([:positive])}"})
+
+    user =
+      create_user(%{
+        email: "validate_#{System.unique_integer([:positive])}@example.com",
+        password: "Password123!",
+        password_confirmation: "Password123!",
+        current_tenant_id: tenant.id
+      })
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Main #{System.unique_integer([:positive])}",
+          host_pattern: "main.example.com",
+          priority: 50
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
+  end
+
+  @card "pipeline-step-on_receive-0"
+
+  defp add_step(view) do
+    view
+    |> element("#pipeline-add-step-on_receive")
+    |> render_change(%{
+      "_target" => ["add_step", "on_receive"],
+      "add_step" => %{"on_receive" => "validate"}
+    })
+  end
+
+  defp type_schema(view, text) do
+    name = "#{@card}-schema"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => text})
+  end
+
+  defp save(view, pipeline) do
+    view
+    |> form("#pipeline-editor-form", %{
+      "pipeline" => %{
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
+        "priority" => "50"
+      }
+    })
+    |> render_submit()
+  end
+
+  test "a schema typed as JSON is saved as the step's schema", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    assert has_element?(view, "label[for='#{@card}-schema']", "JSON Schema")
+    refute has_element?(view, "##{@card}-timeout")
+
+    type_schema(view, ~s({"type": "object", "required": ["texts"]}))
+    refute has_element?(view, "##{@card}-schema-error")
+    save(view, ctx.pipeline)
+
+    assert [%{"plugin" => "validate", "settings" => settings}] =
+             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+
+    assert settings == %{"schema" => %{"type" => "object", "required" => ["texts"]}}
+  end
+
+  test "text that is not a JSON object shows the problem and is not saved", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    type_schema(view, "{not json")
+    assert has_element?(view, "##{@card}-schema-error", "not JSON")
+
+    save(view, ctx.pipeline)
+
+    assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive ==
+             []
+  end
+end

@@ -133,6 +133,9 @@ defmodule ReactiveProxy.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
+      # JSON Schema for the Validate plugin and the test body assertions;
+      # also a dependency of ash_json_api, made direct because lib/ calls it.
+      {:json_xema, "~> 0.6"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
       {:ezstd, "~> 1.0"},

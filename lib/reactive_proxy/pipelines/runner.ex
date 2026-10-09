@@ -979,22 +979,32 @@ defmodule ReactiveProxy.Pipelines.Runner do
   wins. Returns a `Runner.Result` with `body`, `content_type` and the
   exchange (after the request body phase it holds the request body when
   `keep_request_body?/1`); `outcomes` per pipeline as in `run_response/3`.
+
+  `unheld: reason` runs the phase for a body the codec could not hold
+  (`reason` says why: body transformations off, over the cap, a coding it
+  cannot decode). A step that does not need the body to be checked is
+  recorded as skipped with the reason, as before; a step whose plugin says
+  the body is required (`body_required?/1`, Validate) runs with an empty
+  body and `:unheld` in its context, and fails, so the error handling
+  (its policy, a try, On error) decides what the client gets.
   """
   @spec run_body(
           [pipeline()],
           :request_body | :response_body,
           binary(),
           String.t() | nil,
-          exchange() | nil
+          exchange() | nil,
+          keyword()
         ) ::
           Result.t()
-  def run_body(pipelines, phase, body, content_type \\ nil, exchange \\ nil)
+  def run_body(pipelines, phase, body, content_type \\ nil, exchange \\ nil, opts \\ [])
       when phase in [:request_body, :response_body] do
     exchange = fresh_phase(exchange)
+    unheld = Keyword.get(opts, :unheld)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
-        Map.merge(frame, %{body: body, content_type: content_type})
+        Map.merge(frame, %{body: body, content_type: content_type, unheld: unheld})
       end)
 
     exchange =
@@ -1042,6 +1052,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, section, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
+            |> Map.put(:unheld, Map.get(acc, :unheld))
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
 
@@ -1785,7 +1796,40 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
   end
 
-  defp call_body(step, context, frame) do
+  # A body the codec could not hold: only a step that requires it runs.
+  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason) do
+    if body_required?(step) do
+      call_held_body(step, Map.put(context, :unheld, reason), frame)
+    else
+      {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+    end
+  end
+
+  defp call_body(step, context, frame), do: call_held_body(step, context, frame)
+
+  @doc """
+  Whether any step of `pipelines`' section for `phase` (`:request_body` or
+  `:response_body`) runs in that phase and requires the body
+  (`body_required?/1`): the codec then runs the phase for a body it could
+  not hold (`run_body/6`'s `unheld:`) instead of skipping it.
+  """
+  @spec requires_body?([pipeline()], :request_body | :response_body) :: boolean()
+  def requires_body?(pipelines, phase) when is_list(pipelines) do
+    Enum.any?(pipelines, fn pipeline ->
+      Enum.any?(section_steps(pipeline, phase), &(asks_for?(&1, phase) and body_required?(&1)))
+    end)
+  end
+
+  def requires_body?(_pipelines, _phase), do: false
+
+  defp body_required?(%{module: module, opts: opts}) do
+    Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and
+      module.body_required?(opts) == true
+  end
+
+  defp body_required?(_step), do: false
+
+  defp call_held_body(step, context, frame) do
     body = frame.body || <<>>
 
     # The prepared context is a literal shared by every exchange; the
