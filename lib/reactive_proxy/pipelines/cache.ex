@@ -53,8 +53,8 @@ defmodule ReactiveProxy.Pipelines.Cache do
 
     :telemetry.execute(
       [:reactive_proxy, :pipelines, :cache, :invalidated],
-      %{tenant_id: tenant_id},
-      %{reason: reason}
+      %{count: 1},
+      %{tenant_id: tenant_id, reason: reason}
     )
 
     :ok
