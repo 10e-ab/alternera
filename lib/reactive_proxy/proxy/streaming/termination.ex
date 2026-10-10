@@ -182,6 +182,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify(:backpressure_timeout), do: {:upstream_aborted, :upstream_timeout}
   def classify(:econnrefused), do: {:upstream_aborted, :upstream_unreachable}
   def classify(:nxdomain), do: {:upstream_aborted, :upstream_unreachable}
+  # The SSRF guard resolves the name before the dial, so a name that does
+  # not resolve arrives as its refusal; the upstream is unreachable, not
+  # refused by policy (`UpstreamFailure.describe/1` reads it the same way).
+  def classify({:ssrf_blocked, :dns_resolution_failed}),
+    do: {:upstream_aborted, :upstream_unreachable}
+
   def classify(:ehostunreach), do: {:upstream_aborted, :upstream_unreachable}
   def classify(:enetunreach), do: {:upstream_aborted, :upstream_unreachable}
   def classify({:alpn_no_h2_cached, _}), do: {:upstream_aborted, :upstream_unreachable}

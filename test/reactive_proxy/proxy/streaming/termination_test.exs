@@ -179,6 +179,8 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
       {:backpressure_timeout, {:upstream_aborted, :upstream_timeout}},
       {:econnrefused, {:upstream_aborted, :upstream_unreachable}},
       {:nxdomain, {:upstream_aborted, :upstream_unreachable}},
+      # The SSRF guard's failed lookup is an unresolvable name, not a policy refusal.
+      {{:ssrf_blocked, :dns_resolution_failed}, {:upstream_aborted, :upstream_unreachable}},
       {:ehostunreach, {:upstream_aborted, :upstream_unreachable}},
       {:enetunreach, {:upstream_aborted, :upstream_unreachable}},
       {{:connect_failed, :econnrefused}, {:upstream_aborted, :upstream_unreachable}},
