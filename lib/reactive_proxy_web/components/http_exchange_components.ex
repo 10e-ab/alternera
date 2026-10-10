@@ -426,11 +426,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           >
             No response
           </span>
-          <.upstream_badge
-            upstream={Map.get(exchange, :upstream)}
-            on_error={Map.get(exchange, :on_error)}
-            exchange_id={exchange.id}
-          />
         </div>
       </:col>
       <%!-- Only meaningful once the reverse-proxy ingress can run: with the
@@ -498,15 +493,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col
         :let={exchange}
         label="Pipelines"
-        class="hidden xl:flex xl:flex-col xl:items-start gap-0.5 w-24"
+        class="hidden xl:flex xl:flex-col xl:items-start xl:justify-center xl:py-1 gap-px w-32"
       >
+        <%!-- Full size for up to two items; with the timing badge and two
+              outcome pills all three go compact, to stay within the row. --%>
         <.pipelines_applied_badge
+          compact={pipelines_cell_compact?(exchange)}
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
           pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}
           pipeline_time={Map.get(exchange, :pipeline_evaluation_time_us)}
           compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
           target={@target}
+        />
+        <.upstream_badge
+          :if={outcome_pills?(exchange)}
+          upstream={Map.get(exchange, :upstream)}
+          on_error={Map.get(exchange, :on_error)}
+          exchange_id={Map.get(exchange, :id)}
+          compact={pipelines_cell_compact?(exchange)}
         />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
@@ -823,24 +828,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </div>
             </div>
 
-            <%!-- What happened to the upstream and whether On error ran
-                  (`http_exchanges.upstream`, `on_error`); absent on a row
-                  recorded before the columns. The execution under Pipelines
-                  names the pipeline and the step. --%>
+            <%!-- What the upstream did, when no pipeline or mock explains it:
+                  it answered, it failed, or the proxy refused before the
+                  dial. The rest, and On error, is in the Pipelines group,
+                  which names the pipeline and the step. --%>
             <div
-              :if={upstream_detail_text(@full_exchange)}
+              :if={transport_upstream_text(@full_exchange)}
               id={"exchange-upstream-#{@full_exchange.id}"}
             >
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Upstream:
               </span>
               <div class="mt-1 flex flex-wrap items-center gap-2">
-                <.upstream_badge
-                  upstream={Map.get(@full_exchange, :upstream)}
-                  on_error={Map.get(@full_exchange, :on_error)}
-                />
+                <.upstream_badge upstream={Map.get(@full_exchange, :upstream)} />
                 <span class="text-xs text-gray-500 dark:text-gray-300">
-                  {upstream_detail_text(@full_exchange)}
+                  {transport_upstream_text(@full_exchange)}
                 </span>
               </div>
             </div>
@@ -1272,6 +1274,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       assigns
       |> assign(:show?, Map.get(exchange, :pipelines_applied, false) == true and info != [])
       |> assign(:pipelines_info, info)
+      |> assign(:outcome, pipeline_outcome(exchange, info))
       |> assign(
         :mode,
         loaded_or_nil(exchange, :pipeline_evaluation_mode, &normalize_pipeline_mode/1)
@@ -1344,6 +1347,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             do: "step entry was not applied",
             else: "step entries were not applied"}. Show lists each with its reason.
         </p>
+        <%!-- What the pipelines did to the upstream and whether On error
+              ran, with the pipeline and the step from the executions. --%>
+        <div
+          :if={@outcome}
+          id={"exchange-pipeline-outcome-#{@exchange.id}"}
+          class="mt-1 flex flex-wrap items-center gap-2"
+        >
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Outcome:</span>
+          <.upstream_badge
+            upstream={if pipeline_upstream?(@exchange), do: Map.get(@exchange, :upstream)}
+            on_error={Map.get(@exchange, :on_error)}
+          />
+          <.outcome_sentence
+            id={"exchange-pipeline-outcome-text-#{@exchange.id}"}
+            segments={@outcome}
+          />
+        </div>
         <ul class="mt-1 space-y-2">
           <li :for={pipeline_info <- @pipelines_info}>
             <div class="flex items-center gap-2">
@@ -2308,6 +2328,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
   attr :target, :any, default: nil
+  attr :compact, :boolean, default: false, doc: "smaller, beside outcome pills"
 
   def pipelines_applied_badge(assigns) do
     ~H"""
@@ -2325,7 +2346,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           phx-target={@target}
           data-no-expand="true"
           class={[
-            "inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-medium transition-colors",
+            "inline-flex items-center gap-1 rounded-full font-medium transition-colors",
+            if(@compact,
+              do: "px-1 py-0 text-[10px] leading-tight",
+              else: "px-1.5 py-0.5"
+            ),
             @pipeline_mode == :compiled &&
               "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800",
             @pipeline_mode == :interpreted &&
@@ -2403,61 +2428,288 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  The sentence the expanded exchange gives for what happened to the
-  upstream and whether a pipeline's On error ran, or nil when the row
-  records neither.
+  The Transport group's sentence on what the upstream did, or nil when a
+  pipeline or a mock explains it (the Pipelines and Test Execution groups
+  say so): it answered, it failed, or the proxy refused before the dial.
   """
-  @spec upstream_detail_text(map()) :: String.t() | nil
-  def upstream_detail_text(exchange) do
-    case [
-           upstream_sentence(Map.get(exchange, :upstream)),
-           on_error_sentence(Map.get(exchange, :on_error))
-         ]
-         |> Enum.reject(&is_nil/1) do
-      [] -> nil
-      sentences -> Enum.join(sentences, " ")
+  @spec transport_upstream_text(map()) :: String.t() | nil
+  def transport_upstream_text(exchange) do
+    case Map.get(exchange, :upstream) do
+      "called" ->
+        "The upstream answered."
+
+      "failed" ->
+        "The upstream failed; Termination says how."
+
+      "not_called" ->
+        if refused?(exchange),
+          do: "Not called: the proxy refused the request before contacting the upstream."
+
+      _other ->
+        nil
     end
   end
 
-  defp upstream_sentence("called"), do: "The upstream answered."
-
-  defp upstream_sentence("not_called"),
-    do: "Not called: the exchange was answered on the request without contacting the upstream."
-
-  defp upstream_sentence("failed"), do: "The upstream failed; Termination says how."
-
-  defp upstream_sentence("replaced"),
-    do: "The upstream answered and a pipeline replaced its response."
-
-  defp upstream_sentence(_upstream), do: nil
-
-  defp on_error_sentence("answered"), do: "A pipeline's On error answered the error."
-
-  defp on_error_sentence("ran"),
-    do: "A pipeline's On error ran and did not answer, so the error stood."
-
-  defp on_error_sentence(_on_error), do: nil
+  defp refused?(exchange),
+    do: exchange |> Map.get(:termination) |> normalize_termination() == :proxy_refused
 
   @doc """
-  Small badges beside an exchange's status for what is not the plain case:
-  what happened to the upstream (`http_exchanges.upstream`) when it was not
-  simply called, and whether a pipeline's On error ran (`on_error`).
-  Nothing for an upstream that answered with no On error. One span per
-  value with its words and colours written out: they render in stream rows,
-  where a computed class or an `<.icon>` would be re-sent for every row.
+  Whether a pipeline decided what happened to the upstream: it answered on
+  the request (or failed it with nothing answering) or replaced the
+  upstream's response. Then the Pipelines group carries the upstream pill.
+  """
+  @spec pipeline_upstream?(map()) :: boolean()
+  def pipeline_upstream?(exchange) do
+    case Map.get(exchange, :upstream) do
+      "replaced" ->
+        true
+
+      "not_called" ->
+        Map.get(exchange, :pipelines_applied, false) == true and
+          not Map.get(exchange, :test_executed, false) and not refused?(exchange)
+
+      _other ->
+        false
+    end
+  end
+
+  @doc """
+  The Pipelines group's outcome: what a pipeline did to the upstream and
+  whether On error ran, naming the pipeline and the step from the
+  executions' stop (`:pipeline_stop`, `ExchangePipelineChanges.stop/1`) and
+  `pipelines_info` (`%{id, name}`). A list of segments for
+  `outcome_sentence/1` to draw (`{:text, s}`, `{:pipeline, name}`,
+  `{:step, id}`, `{:failure, label, detail}`), or nil when no pipeline did
+  either.
+  """
+  @spec pipeline_outcome(map(), [map()]) :: [tuple()] | nil
+  def pipeline_outcome(exchange, pipelines_info) do
+    stop = Map.get(exchange, :pipeline_stop) || %{}
+    names = Map.new(pipelines_info, &{to_string(&1.id), &1.name})
+
+    case upstream_outcome(exchange, stop, names) ++ on_error_outcome(exchange, stop, names) do
+      [] -> nil
+      segments -> segments
+    end
+  end
+
+  @doc "`pipeline_outcome/2` as plain text."
+  @spec pipeline_outcome_text(map(), [map()]) :: String.t() | nil
+  def pipeline_outcome_text(exchange, pipelines_info) do
+    case pipeline_outcome(exchange, pipelines_info) do
+      nil -> nil
+      segments -> segments |> Enum.map(&segment_text/1) |> Enum.join()
+    end
+  end
+
+  defp segment_text({:text, text}), do: text
+  defp segment_text({:pipeline, name}), do: name
+  defp segment_text({:step, id}), do: id
+  defp segment_text({:failure, label, nil}), do: label
+  defp segment_text({:failure, label, detail}), do: "#{label} (#{detail})"
+
+  attr :id, :string, required: true
+  attr :segments, :list, required: true
+
+  # The outcome sentence: pipeline names stand out, step ids are code and
+  # the error is a pill, red for an upstream failure. Built as one escaped
+  # run of markup, so no template whitespace falls between the segments.
+  defp outcome_sentence(assigns) do
+    ~H"""
+    <span id={@id} class="text-xs text-gray-500 dark:text-gray-300">{outcome_markup(@segments)}</span>
+    """
+  end
+
+  defp outcome_markup(segments), do: {:safe, Enum.map(segments, &segment_markup/1)}
+
+  defp segment_markup({:text, text}), do: escape(text)
+
+  defp segment_markup({:pipeline, name}),
+    do: [~s(<span class="font-medium text-gray-700 dark:text-gray-200">), escape(name), "</span>"]
+
+  defp segment_markup({:step, id}),
+    do: [~s(<code class="font-mono text-gray-700 dark:text-gray-200">), escape(id), "</code>"]
+
+  defp segment_markup({:failure, label, detail}) do
+    colours =
+      if label == "upstream failure",
+        do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+        else: "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+
+    [
+      ~s(<span data-outcome-failure="),
+      escape(label),
+      ~s(" class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium ),
+      colours,
+      ~s(">),
+      escape(label),
+      "</span>",
+      if(detail, do: [" (", escape(detail), ")"], else: [])
+    ]
+  end
+
+  defp escape(value),
+    do: value |> to_string() |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+  defp upstream_outcome(exchange, stop, names) do
+    answered = stop_value(stop, :answered_by)
+
+    cond do
+      not pipeline_upstream?(exchange) ->
+        []
+
+      Map.get(exchange, :upstream) == "replaced" ->
+        [{:text, "The upstream answered and "}] ++
+          who(answered, names) ++ [{:text, " replaced its response."}]
+
+      Map.get(exchange, :on_error) in ["answered", "ran"] ->
+        [{:text, "Not called: "}]
+
+      Map.get(exchange, :answered_by) == "pipeline" ->
+        [{:text, "Not called: answered on the request by "}] ++
+          who(answered, names) ++ [{:text, "."}]
+
+      true ->
+        [{:text, "Not called: "}] ++
+          failure(stop) ++ [{:text, " and nothing answered, so the proxy answered 502."}]
+    end
+  end
+
+  defp on_error_outcome(exchange, stop, names) do
+    handler = pipeline_name(stop_value(stop, :handled_by), names)
+    error = error_segments(stop_value(stop, :error), Map.get(exchange, :upstream))
+
+    case Map.get(exchange, :on_error) do
+      "answered" ->
+        step = stop |> stop_value(:answered_by) |> stop_value(:step_id)
+
+        [{:text, "On error of "}, handler, {:text, " answered "}] ++
+          error ++
+          if(step, do: [{:text, " with step "}, {:step, step}], else: []) ++ [{:text, "."}]
+
+      "ran" ->
+        [{:text, "On error of "}, handler, {:text, " ran on "}] ++
+          error ++ [{:text, " and did not answer, so the error stood."}]
+
+      _other ->
+        []
+    end
+  end
+
+  defp who(answered, names) do
+    pipeline = pipeline_name(stop_value(answered, :pipeline_id), names)
+
+    case stop_value(answered, :step_id) do
+      nil -> [pipeline]
+      step -> [{:text, "step "}, {:step, step}, {:text, " of "}, pipeline]
+    end
+  end
+
+  defp pipeline_name(nil, _names), do: {:text, "a pipeline"}
+  defp pipeline_name(id, names), do: {:pipeline, Map.get(names, to_string(id), "pipeline #{id}")}
+
+  defp error_segments(error, upstream) do
+    label = if upstream == "failed", do: "upstream failure", else: "error"
+    detail = [stop_value(error, :type), stop_value(error, :message)] |> Enum.reject(&is_nil/1)
+    detail = if detail == [], do: nil, else: Enum.join(detail, ": ")
+
+    case stop_value(error, :step_id) do
+      nil ->
+        [{:text, "the "}, {:failure, label, detail}]
+
+      step ->
+        [{:text, "the "}, {:failure, label, nil}, {:text, " from step "}, {:step, step}] ++
+          detail_text(detail)
+    end
+  end
+
+  defp detail_text(nil), do: []
+  defp detail_text(detail), do: [{:text, " (#{detail})"}]
+
+  defp failure(stop) do
+    case stop_value(stop, :error) do
+      nil ->
+        [{:text, "a step failed"}]
+
+      error ->
+        [{:text, "step "}, {:step, stop_value(error, :step_id) || "?"}, {:text, " failed ("}] ++
+          [{:text, "#{stop_value(error, :type)})"}]
+    end
+  end
+
+  # Summaries come back from jsonb with string keys.
+  defp stop_value(nil, _key), do: nil
+
+  defp stop_value(map, key) when is_map(map),
+    do: Map.get(map, key) || Map.get(map, to_string(key))
+
+  defp stop_value(_other, _key), do: nil
+
+  @doc """
+  Whether an exchange has an outcome pill to show (`upstream_badge/1`):
+  an upstream that was not simply called, or an On error that ran.
+  """
+  @spec outcome_pills?(map()) :: boolean()
+  def outcome_pills?(exchange), do: outcome_pill_count(exchange) > 0
+
+  @doc """
+  Whether the Pipelines cell holds three items (the timing badge and two
+  outcome pills), the one case where they are drawn compact to fit the row.
+  """
+  @spec pipelines_cell_compact?(map()) :: boolean()
+  def pipelines_cell_compact?(exchange),
+    do: Map.get(exchange, :pipelines_applied, false) == true and outcome_pill_count(exchange) == 2
+
+  defp outcome_pill_count(exchange) do
+    Enum.count(
+      [
+        Map.get(exchange, :upstream) in ["not_called", "failed", "replaced"],
+        Map.get(exchange, :on_error) in ["answered", "ran"]
+      ],
+      & &1
+    )
+  end
+
+  @doc """
+  Small badges for what is not the plain case: what happened to the
+  upstream (`http_exchanges.upstream`) when it was not simply called, and
+  whether a pipeline's On error ran (`on_error`). Nothing for an upstream
+  that answered with no On error. In the Pipelines column they sit under
+  the timing badge, which goes compact beside them. One span per value with
+  its words and colours written out: they render in stream rows, where a
+  computed class or an `<.icon>` would be re-sent for every row.
   """
   attr :upstream, :string, default: nil
   attr :on_error, :string, default: nil
   attr :exchange_id, :string, default: nil
+  attr :compact, :boolean, default: false, doc: "less vertical padding, beside the timing badge"
 
+  # Stacked. Compact pills get one pixel of vertical padding instead of two.
+  # Both wrappers are written out, template statics rather than a computed
+  # class: they render in stream rows.
   def upstream_badge(assigns) do
+    ~H"""
+    <span :if={@compact} class="inline-flex flex-col items-start gap-px [&>*]:py-px">
+      <.outcome_pills upstream={@upstream} on_error={@on_error} exchange_id={@exchange_id} />
+    </span>
+    <span :if={!@compact} class="inline-flex flex-col items-start gap-0.5">
+      <.outcome_pills upstream={@upstream} on_error={@on_error} exchange_id={@exchange_id} />
+    </span>
+    """
+  end
+
+  attr :upstream, :string, default: nil
+  attr :on_error, :string, default: nil
+  attr :exchange_id, :string, default: nil
+
+  defp outcome_pills(assigns) do
     ~H"""
     <span
       :if={@upstream == "not_called"}
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="not_called"
       title="The upstream was not called: a pipeline, a mock or the proxy answered on the request"
-      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
+      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
     >
       Not called
     </span>
@@ -2466,7 +2718,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="failed"
       title="The upstream failed: unreachable, timed out, reset or closed"
-      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
     >
       Upstream failed
     </span>
@@ -2475,7 +2727,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="replaced"
       title="The upstream answered and a pipeline replaced its response"
-      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
     >
       Replaced
     </span>
@@ -2484,7 +2736,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="answered"
       title="A pipeline's On error ran and answered the error"
-      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
     >
       On error
     </span>
@@ -2493,7 +2745,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="ran"
       title="A pipeline's On error ran and did not answer: the error stood"
-      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
     >
       On error ran
     </span>

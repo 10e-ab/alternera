@@ -120,12 +120,12 @@ page instead.
 | **Timestamp** | When the request arrived, in your timezone (the header names it), with microseconds |
 | **URL**       | The URL without its query string (the query is in the expanded row)   |
 | **Method**    | The HTTP method                                                       |
-| **Status**    | The status code, or **Pending** while the response is still open. A [terminated exchange](#terminated-exchanges) shows an amber badge with the status the client did not get in full, **No response** when there was none, or **Failed** when the status is 0. Beside it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
+| **Status**    | The status code, or **Pending** while the response is still open. A [terminated exchange](#terminated-exchanges) shows an amber badge with the status the client did not get in full, **No response** when there was none, or **Failed** when the status is 0 |
 | **Dir**       | **OUT** for forward-proxy traffic, **IN** for reverse-proxy traffic; only present when the reverse proxy is enabled for the installation |
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed) |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
@@ -193,8 +193,15 @@ reads "No response was sent to the client" with the termination. The
 ### What happened to the upstream
 
 Each exchange also records what happened to the upstream, shown as a
-badge beside the status and, in words, under **Upstream** in the
-expanded row's **Transport** group:
+badge in the **Pipelines** column. The expanded row says it in words
+where the cause is: what the network or the proxy did (the upstream
+answered, failed, or a refusal before the dial) under **Upstream** in
+the **Transport** group, and what a pipeline did under **Outcome** in the
+**Pipelines** group, which names the pipeline and the step from its
+executions ("Not called: answered on the request by step answer-hello of
+Demo 01", "On error of Demo 05 answered the upstream failure (connection:
+…) with step answer-down"). A mock's answer is the **Test Execution**
+group's, whose type says **Mock**.
 
 | Upstream        | Badge | Meaning |
 |-----------------|-------|---------|
@@ -349,8 +356,11 @@ spins until the response arrives.
   **INTERPRETED**), the total pipeline engine time and the compiled
   pipelines version. **Show** opens every
   pipeline execution for the exchange; **Edit** opens the pipeline. See
-  [executions](pipelines.md#executions). Under the list,
-  [**Changes**](#what-the-pipelines-changed) shows what they did to it.
+  [executions](pipelines.md#executions). **Outcome** says what a pipeline
+  did to the upstream and whether its On error ran, naming the pipeline
+  and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
+  Under the list, [**Changes**](#what-the-pipelines-changed) shows what
+  they did to it.
   On an exchange without a response the group sits at the foot of the
   **Response** column.
 - **Response Content** — **Headers**, **Trailing Headers** and the
