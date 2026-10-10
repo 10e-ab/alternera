@@ -2607,6 +2607,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # walks and per-holder capacity calls are paid once and shared with the
   # broadcast below.
   defp sample_pool_gauges do
+    # Read before the registries: the tab compares it with when it last read
+    # them itself, so a pool spawned during the walk can only make this
+    # sample look older, never newer.
+    sampled_at = System.monotonic_time()
     pool_stats = PoolStats.get_stats()
     http2_stats = PoolStats.get_http2_connection_stats()
     budget_by_tenant = Map.new(StreamBudget.stats(), &{&1.tenant_id, &1})
@@ -2619,6 +2623,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       |> Map.new(&{&1, tenant_pool_rows(&1, pool_stats, http2_stats)})
 
     %{
+      sampled_at: sampled_at,
       pool_stats: pool_stats,
       http2_stats: http2_stats,
       budget_by_tenant: budget_by_tenant,
@@ -2776,6 +2781,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     %{
       tenant_id: tenant_id,
       timestamp: DateTime.utc_now(),
+      # When the registries were read (`System.monotonic_time/0`, this node).
+      # `timestamp` is when the payload was built, after the fold, which can
+      # be well after the read on a loaded node.
+      sampled_at: samples.sampled_at,
       pools: tenant_pools,
       summary: summary,
       pool_config: pool_config,

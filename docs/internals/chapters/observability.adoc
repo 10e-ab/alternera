@@ -340,7 +340,12 @@ whose interval is under a second writes nothing.
 
 The gauges are read on four cadences, and sampling runs whether or not
 anyone has the Metrics tab open: only the broadcast is gated on a
-subscriber.
+subscriber. The five-second broadcast carries `sampled_at`, the
+`System.monotonic_time/0` taken before the registries were walked, and
+the tab ignores the payload's pool rows when it has read the registries
+itself since (a Refresh does): sampling, folding and the stream buffer's
+batch can deliver the payload after that newer read, which it would
+otherwise overwrite.
 
 [cols="1,2,3"]
 |===

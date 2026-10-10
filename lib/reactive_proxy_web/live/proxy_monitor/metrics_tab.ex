@@ -317,6 +317,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      socket
      |> assign(:initialized, false)
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
+     |> assign(:pools_sampled_at, nil)
      |> assign(:memory_pressure, initial_memory_pressure())
      # Read rather than computed: utilisation needs two scheduler readings, so
      # only the aggregator can produce it. nil until its first 5s tick.
@@ -383,11 +384,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     # time range instead of collapsing to the current minute.
     socket =
       socket
-      |> assign(:tenant_pools, stats.pools)
-      |> assign(:pool_config, stats.pool_config)
-      |> assign(:pool_stats, %{
-        pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
-      })
+      |> assign_live_pools(stats)
       |> assign(
         :memory_pressure,
         Map.get(stats, :memory_pressure) || socket.assigns.memory_pressure
@@ -399,7 +396,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       )
       |> assign(:system_live, Map.get(stats, :system) || socket.assigns.system_live)
       |> assign(:last_refresh, System.system_time(:second))
-      |> sync_pools_page()
 
     socket =
       case Map.get(stats, :perf_metrics) do
@@ -677,8 +673,35 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   # Live, node-local state (source badge: "this instance, live")
   # ------------------------------------------------------------------
 
+  # The tick's pool rows, unless the tab has read the registries itself since
+  # they were sampled. The tick is sampled, folded and batched before it gets
+  # here, so on a loaded node it can arrive after a Refresh that read newer
+  # pools, and would put the older rows back. A payload without `:sampled_at`
+  # is applied.
+  defp assign_live_pools(socket, stats) do
+    sampled_at = Map.get(stats, :sampled_at)
+    read_at = socket.assigns.pools_sampled_at
+
+    if sampled_at && read_at && sampled_at < read_at do
+      socket
+    else
+      socket
+      |> assign(:tenant_pools, stats.pools)
+      |> assign(:pool_config, stats.pool_config)
+      |> assign(:pool_stats, %{
+        pool_count: stats.summary.total_http1_pools + stats.summary.total_http2_pools
+      })
+      |> assign(:pools_sampled_at, sampled_at)
+      |> sync_pools_page()
+    end
+  end
+
   defp load_pool_data(socket) do
     tenant_id = socket.assigns.tenant_id
+
+    # Taken before the read, the same way the tick stamps its sample, so the
+    # two order correctly (`assign_live_pools/2`).
+    sampled_at = System.monotonic_time()
 
     # Pool registries of THIS node only — a sibling instance's pools are
     # invisible here by construction, which is exactly why this section is
@@ -745,6 +768,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     |> assign(:pool_stats, pool_stats)
     |> assign(:pool_config, pool_config)
     |> assign(:tenant_pools, tenant_pools)
+    |> assign(:pools_sampled_at, sampled_at)
     |> assign(:last_refresh, System.system_time(:second))
     |> sync_pools_page()
   end
