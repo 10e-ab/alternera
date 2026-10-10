@@ -604,6 +604,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert html =~ "live-node@127.0.0.1"
     end
 
+    # The tick is sampled, folded and batched before it reaches the tab, so on
+    # a loaded node it can land after a Refresh that read newer pools.
+    test "a tick sampled before a Refresh does not put its older pools back", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      sampled_before = System.monotonic_time()
+
+      view |> element("button[phx-click='refresh_metrics']") |> render_click()
+
+      payload = Map.put(broadcast_payload(tenant.id, :no_update), :sampled_at, sampled_before)
+      refute send_pool_stats_update(view, payload) =~ "pool-host.example"
+
+      payload = Map.put(payload, :sampled_at, System.monotonic_time())
+      assert send_pool_stats_update(view, payload) =~ "pool-host.example"
+    end
+
     test ":no_update keeps the last known aggregate instead of blanking it", %{
       conn: conn,
       tenant: tenant
