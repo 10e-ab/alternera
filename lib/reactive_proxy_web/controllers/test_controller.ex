@@ -1001,6 +1001,9 @@ defmodule ReactiveProxyWeb.TestController do
       forwarded_host: ex.forwarded_host,
       # "pipeline" when a pipeline step answered instead of the upstream.
       answered_by: ex.answered_by,
+      # What happened to the upstream, and whether On error ran.
+      upstream: ex.upstream,
+      on_error: ex.on_error,
       # The exchange whose pipeline's Request step made this call, if any.
       parent_exchange_id: ex.parent_exchange_id,
       query_params: ex.query_params,

@@ -125,7 +125,7 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed) |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
@@ -190,6 +190,35 @@ head promised. When no status line was sent at all, **Response Summary**
 reads "No response was sent to the client" with the termination. The
 **Termination** filter selects one kind, or **Terminated (any)**.
 
+### What happened to the upstream
+
+Each exchange also records what happened to the upstream, shown as a
+badge in the **Pipelines** column. The expanded row says it in words
+where the cause is: what the network or the proxy did (the upstream
+answered, failed, or a refusal before the dial) under **Upstream** in
+the **Transport** group, and what a pipeline did under **Outcome** in the
+**Pipelines** group, which names the pipeline and the step from its
+executions ("Not called: answered on the request by step answer-hello of
+Demo 01", "On error of Demo 05 answered the upstream failure (connection:
+…) with step answer-down"). A mock's answer is the **Test Execution**
+group's, whose type says **Mock**.
+
+| Upstream        | Badge | Meaning |
+|-----------------|-------|---------|
+| **Called**      | none  | The upstream answered and its response went to the client |
+| **Not called**  | **Not called** | The exchange was answered without contacting the upstream: a pipeline's Respond or Fail on the request, a mock, or a refusal over capacity or policy |
+| **Failed**      | **Upstream failed** | The upstream was unreachable, timed out, reset or closed; the termination says how. It stays **Failed** when a pipeline's On error answered in its place |
+| **Replaced**    | **Replaced** | The upstream answered and a pipeline replaced its response |
+
+Whether a pipeline's [On error](pipelines.md#on-error) ran is recorded
+apart from that, because it also runs on a step's error: **On error**
+when it answered the error, **On error ran** when it ran and did not
+answer, so the error stood. A failed upstream that On error answered
+with a 200 still shows **Upstream failed**. The **Upstream** and **On
+error** filters select on each. An exchange the client or the proxy ended
+otherwise (a client abort, a proxy error) has no upstream value, and
+neither has one recorded before this was kept; both match only **All**.
+
 ## Filtering exchanges
 
 The **Filters** panel above the list narrows what is shown. Filters
@@ -210,7 +239,8 @@ amber.
 | **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
 | **Direction**        | Forward or reverse traffic (reverse proxy installations only)       |
 | **Termination**      | Completed, one of the four terminations, or **Terminated (any)**    |
-| **Answered by**      | **Pipeline** (a pipeline step answered instead of the upstream) or **Upstream** (every other exchange) |
+| **Upstream**         | [What happened to the upstream](#what-happened-to-the-upstream): **Called**, **Not called**, **Failed** or **Replaced** |
+| **On error**         | Whether a pipeline's On error ran: **Ran** (answered or not), **Answered**, or **Ran, did not answer** |
 | **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
 | **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
 | **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |
@@ -326,8 +356,11 @@ spins until the response arrives.
   **INTERPRETED**), the total pipeline engine time and the compiled
   pipelines version. **Show** opens every
   pipeline execution for the exchange; **Edit** opens the pipeline. See
-  [executions](pipelines.md#executions). Under the list,
-  [**Changes**](#what-the-pipelines-changed) shows what they did to it.
+  [executions](pipelines.md#executions). **Outcome** says what a pipeline
+  did to the upstream and whether its On error ran, naming the pipeline
+  and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
+  Under the list, [**Changes**](#what-the-pipelines-changed) shows what
+  they did to it.
   On an exchange without a response the group sits at the foot of the
   **Response** column.
 - **Response Content** — **Headers**, **Trailing Headers** and the

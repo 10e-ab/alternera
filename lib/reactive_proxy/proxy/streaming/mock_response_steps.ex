@@ -106,33 +106,33 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
           nil ->
             run_rewrite(pipeline_meta, pipelines, headers, body, opts)
 
+          # Nothing to check; only a Respond or Fail after a body step runs,
+          # and the caller answers from the exchange's stop.
           "response has no body" = reason ->
-            {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+            without_body(pipeline_meta, pipelines, headers, body, reason, &BodyRewrite.bodiless/5)
 
           # A step that requires the body (Validate) fails instead of being
           # skipped; the caller answers from the exchange's stop.
           reason ->
-            content_type = header_value(headers, "content-type")
-
-            case BodyRewrite.unheld(
-                   pipelines,
-                   :response,
-                   reason,
-                   content_type,
-                   exchange_of(pipeline_meta)
-                 ) do
-              {:skip, reason} ->
-                {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
-
-              {:unchanged, outcomes, exchange} ->
-                meta =
-                  pipeline_meta
-                  |> record_outcome({:unchanged, outcomes})
-                  |> put_exchange(exchange)
-
-                {meta, headers, body}
-            end
+            without_body(pipeline_meta, pipelines, headers, body, reason, &BodyRewrite.unheld/5)
         end
+    end
+  end
+
+  defp without_body(pipeline_meta, pipelines, headers, body, reason, run) do
+    content_type = header_value(headers, "content-type")
+
+    case run.(pipelines, :response, reason, content_type, exchange_of(pipeline_meta)) do
+      {:skip, reason} ->
+        {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+
+      {:unchanged, outcomes, exchange} ->
+        meta =
+          pipeline_meta
+          |> record_outcome({:unchanged, outcomes})
+          |> put_exchange(exchange)
+
+        {meta, headers, body}
     end
   end
 

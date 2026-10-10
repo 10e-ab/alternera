@@ -97,12 +97,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by " <>
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by]]}} ->
-        %{status: status, termination: termination, reason: reason, answered_by: answered_by}
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+        %{
+          status: status,
+          termination: termination,
+          reason: reason,
+          answered_by: answered_by,
+          upstream: upstream,
+          on_error: on_error
+        }
 
       _ when attempts > 0 ->
         Process.sleep(30)
@@ -130,6 +137,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
     assert row.answered_by == "pipeline"
     assert row.termination == "upstream_aborted"
     assert row.reason == "upstream_unreachable"
+    assert row.upstream == "failed"
+    assert row.on_error == "answered"
   end
 
   test "no head within the read timeout, answered by On error, keeps the timeout" do
@@ -147,5 +156,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
     assert row.answered_by == "pipeline"
     assert row.termination == "upstream_aborted"
     assert row.reason == "upstream_timeout"
+    assert row.upstream == "failed"
+    assert row.on_error == "answered"
   end
 end

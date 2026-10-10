@@ -53,10 +53,47 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
   A panel built while the executions may still arrive is marked
   `provisional?: true` (`provisional?/1`): the caller must not cache it, so
   the next render builds it again.
+
+  The same read gives `:pipeline_stop`, how the pipelines ended the
+  exchange as their executions recorded it (`stop/1`), for the Pipelines
+  group's outcome line; `nil` with no executions.
   """
   @spec put(map(), term(), String.t() | nil) :: map()
   def put(exchange, actor, tenant_id) do
-    Map.put(exchange, :pipeline_changes, changes(exchange, actor, tenant_id))
+    {changes, executions} = changes(exchange, actor, tenant_id)
+
+    exchange
+    |> Map.put(:pipeline_changes, changes)
+    |> Map.put(:pipeline_stop, stop(executions))
+  end
+
+  @doc """
+  How the pipelines ended an exchange, from its executions' summaries
+  (`Pipelines.StepOutcomes.record_stop/2`): `answered_by` (`%{pipeline_id,
+  step_id}` of the step that answered), `handled_by` (the pipeline whose On
+  error ran) and `error` (the error, with its type, message and step), each
+  the first execution that has one, or nil. Nil when there are no
+  executions or none recorded a stop.
+  """
+  @spec stop([map()]) :: map() | nil
+  def stop(executions) do
+    summaries = Enum.map(executions, &(Map.get(&1, :summary) || %{}))
+
+    stop = %{
+      answered_by: first_value(summaries, "answered_by"),
+      handled_by: first_value(summaries, "handled_by"),
+      error: first_value(summaries, "error")
+    }
+
+    if Enum.all?(Map.values(stop), &is_nil/1), do: nil, else: stop
+  end
+
+  # Summaries come back from jsonb with string keys; a freshly built one
+  # (a test, the recorder's own map) has atoms.
+  defp first_value(summaries, key) do
+    Enum.find_value(summaries, fn summary ->
+      Map.get(summary, key) || Map.get(summary, String.to_existing_atom(key))
+    end)
   end
 
   @doc """
@@ -71,10 +108,10 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
        when is_binary(tenant_id) do
     case executions(exchange_id, actor, tenant_id) do
       {:ok, [_ | _] = executions} ->
-        ExchangeChanges.build(exchange, executions, tenant_id)
+        {ExchangeChanges.build(exchange, executions, tenant_id), executions}
 
       {:ok, []} ->
-        without_executions(exchange, actor, tenant_id, executions_may_arrive?(exchange))
+        {without_executions(exchange, actor, tenant_id, executions_may_arrive?(exchange)), []}
 
       {:error, error} ->
         Logger.error(
@@ -82,11 +119,11 @@ defmodule ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges do
             "for its expanded row: #{inspect(error)}"
         )
 
-        without_executions(exchange, actor, tenant_id, true)
+        {without_executions(exchange, actor, tenant_id, true), []}
     end
   end
 
-  defp changes(_exchange, _actor, _tenant_id), do: nil
+  defp changes(_exchange, _actor, _tenant_id), do: {nil, []}
 
   # The forwarded URL then comes from the upstream connection the request was
   # sent on, read as `actor` (`ExchangeChanges.build/4`).

@@ -95,7 +95,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
       # A select applies at once (a text field waits out the debounce).
       view
-      |> form("#filter-form", %{"filters" => %{"answered_by" => "upstream"}})
+      |> form("#filter-form", %{"filters" => %{"termination" => "completed"}})
       |> render_change()
 
       assert has_element?(view, "#parent-exchange-filter-chip")
@@ -178,7 +178,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   end
 
   # Mirrors what the recorder broadcasts through StreamBuffer for a completed
-  # exchange (see http_tab_answered_by_test.exs).
+  # exchange (see http_tab_upstream_test.exs).
   defp live_exchange(url, parent_id) do
     %{
       id: Uniq.UUID.uuid7(),

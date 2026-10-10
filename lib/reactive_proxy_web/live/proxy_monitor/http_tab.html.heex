@@ -427,19 +427,36 @@
           ]}
           id="termination-filter"
         />
-        <%!-- Answered-by Filter (feature 043). "Pipeline" is a row a
-              pipeline step (Respond, or On error) answered instead of the
-              upstream; "Upstream" is every other row (a NULL answered_by). --%>
+        <%!-- Upstream Filter: what happened to the upstream
+              (`http_exchanges.upstream`). A row recorded before the column,
+              or ended by the client or the proxy, matches only All. --%>
         <.reactive_filter_select
-          label="Answered by"
-          name="filters[answered_by]"
-          value={@filters["answered_by"] || ""}
+          label="Upstream"
+          name="filters[upstream]"
+          value={@filters["upstream"] || ""}
           options={[
             {"All", ""},
-            {"Pipeline", "pipeline"},
-            {"Upstream", "upstream"}
+            {"Called", "called"},
+            {"Not called", "not_called"},
+            {"Failed", "failed"},
+            {"Replaced", "replaced"}
           ]}
-          id="answered-by-filter"
+          id="upstream-filter"
+        />
+        <%!-- On error Filter: whether a pipeline's On error ran
+              (`http_exchanges.on_error`), apart from whether the upstream
+              failed: it also runs on a step's error. --%>
+        <.reactive_filter_select
+          label="On error"
+          name="filters[on_error]"
+          value={@filters["on_error"] || ""}
+          options={[
+            {"All", ""},
+            {"Ran", "any"},
+            {"Answered", "answered"},
+            {"Ran, did not answer", "ran"}
+          ]}
+          id="on-error-filter"
         />
         <%!-- Response Time Min --%>
         <.reactive_filter_text_input

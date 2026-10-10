@@ -174,7 +174,11 @@ Within a section a step runs in the head phase, before any body is read,
 unless it needs the body: a body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
 the section. A Respond or Fail step runs where the steps before it are:
-after a body step it waits for the body too.
+after a body step (or a Call step, which counts as one) it waits for the
+body too. It still answers or fails when there is no body to wait for: a
+request without one, a `204` or another response without a body, a body
+the proxy does not hold (body transformations off, over the cap); only
+the body steps before it are skipped.
 
 ## Choice and try
 
@@ -326,12 +330,13 @@ reaches On error like any other error and gets the shared answer. A
 Respond step in that branch replaces the response without going through
 On error.
 
-A pipeline's answer, from On error or a Respond step, is recorded with
-the exchange marked **Answered by pipeline** in the monitor's
-[HTTP](app:/monitor?monitor_tab=http) tab, where the **Answered by**
-filter set to **Pipeline** lists only those exchanges. Its execution
-names the pipeline and the step that answered and, when On error
-handled an error, the pipeline whose On error did.
+In the monitor's [HTTP](app:/monitor?monitor_tab=http) tab an exchange
+whose On error ran carries an **On error** badge (**On error ran** when
+it did not answer), and the **On error** filter lists them; whether the
+upstream failed, was not called or had its response replaced is a
+[badge and filter of its own](recording.md#what-happened-to-the-upstream).
+The execution names the pipeline and the step that answered and, when On
+error handled an error, the pipeline whose On error did.
 
 ## Timeouts and the deadline
 
@@ -1318,8 +1323,9 @@ a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
 that resolves to a line break fails the step, and a `Connection` header
 is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
 fails the step with `invalid_result`. A `HEAD` request, a 1xx, a 204 and
-a 304 get no body. The exchange is recorded with **Answered by
-pipeline**, and its execution names the step.
+a 304 get no body. The exchange is recorded with the upstream **Not
+called** (on the request) or **Replaced** (in On send), and its execution
+names the step.
 
 ## The Fail plugin
 
@@ -1887,7 +1893,12 @@ copies the headers after the steps, as shown.
   full. These follow the tenant's [**Allow body
   transformations**](#body-transformations) and its cap as live traffic
   does; a body that is off, over the cap, stored compressed or not stored
-  says so instead.
+  says so instead. When a Respond, Fail or Validate step must still run
+  without the body, it reads **No body to run on** with the reason and the
+  steps' outcomes. The body of an answer (a Respond, On error, the 502 of
+  a failure) shows in **Response body**, marked **answer**, even when no
+  On send step works on it: in full and open, as there is no body before
+  it to compare with.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'
@@ -1941,14 +1952,19 @@ pipeline has, is flagged under the field as you type; so is a
 description that is not valid. The preview shows each step's description
 under the step in its step lists.
 
-A plugin step then shows its plugin's own form: the [Rewrite or
+A plugin step then shows its plugin's own form under **Configuration**,
+open at first; its chevron folds the form to that line while you work on
+the rest of the card. The form is the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) list, the
 [Script](#the-script-plugin) source, the
 [Configuration](#the-configuration-plugin) fields, or the
 [Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
 from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
 **Message**, **Status**), [Validate](#the-validate-plugin) (**JSON
-Schema**, a problem parsing it shown under the field) or [Call pipeline](#the-call-pipeline-plugin)
+Schema**, a problem parsing it shown under the field), [Request](#the-request-plugin)
+(**Method**, **URL**, **Headers**, **Send a body** with **From**, **To**,
+**Proxy user**, **Success statuses**, **Follow redirects** and a
+**Retry** group) or [Call pipeline](#the-call-pipeline-plugin)
 fields. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
 this one back ("Calls back into this pipeline …"). No step has a
@@ -1956,8 +1972,8 @@ direction field: its section sets it.
 
 Under the form, an **Advanced** toggle that opens like **Id &
 description** holds **On failure**, **Fail** (the default) or
-**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script
-or Call pipeline step, **Timeout (ms)**; the card's header says
+**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script,
+Call pipeline or Request step, **Timeout (ms)**; the card's header says
 **Continue on failure** whenever that is set, so the policy is visible
 with the toggle closed.
 

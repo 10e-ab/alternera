@@ -956,7 +956,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-preview-request-stop")
     end
 
-    test "shows a Respond step's answer on the request, by step, without its body", ctx do
+    test "shows a Respond step's answer on the request, by step; its body in the response", ctx do
       pipeline =
         insert_pipeline(ctx.tenant, %{
           source_exchange_id: ctx.exchange.id,
@@ -979,7 +979,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       assert has_element?(view, stop, "Answered on the request by step teapot: status 418")
       assert has_element?(view, stop, "text/plain")
       assert has_element?(view, stop, "15 bytes")
-      refute render(element(view, "#pipeline-preview")) =~ "short and stout"
+      refute render(element(view, stop)) =~ "short and stout"
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-section-status",
+               "answer"
+             )
+
+      assert render(element(view, "#pipeline-preview-body-response")) =~ "short and stout"
+      # Shown open, not as "Unchanged" behind the full-bodies toggle.
+      assert has_element?(view, "#pipeline-preview-body-response-answer-container")
+      refute has_element?(view, "#pipeline-preview-body-response-unchanged")
+      refute has_element?(view, "#pipeline-preview-body-response-toggle")
 
       assert has_element?(
                view,

@@ -2841,9 +2841,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         finish_spy_buffering_with_trailers(state, sid, decoded)
 
       end_stream? ->
-        # No body coming — partial eval is exact. Fast path.
-        state = skip_response_rewrite_without_body(state, sid, decoded)
-        do_emit_response_headers(state, sid, decoded, true)
+        emit_response_headers_without_body(state, sid, decoded)
 
       true ->
         # A pipeline's response body transformation holds the body the way a
@@ -2884,9 +2882,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           nil ->
             {state, transformations}
 
-          # A response without a body by the protocol has nothing to check.
+          # A response without a body by the protocol has nothing to check;
+          # only a Respond or Fail after a body step runs.
           "response has no body" = reason ->
-            {record_response_body_outcome(state, sid, {:skipped, reason}), []}
+            {bodiless_response_body(state, sid, decoded, transformations, reason), []}
 
           reason ->
             {unheld_response_body(state, sid, decoded, transformations, reason), []}
@@ -2924,28 +2923,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp unheld_response_body(state, sid, decoded, pipelines, reason) do
     content_type = h2_header_value(decoded, "content-type")
 
-    case BodyRewrite.unheld(
-           pipelines,
-           :response,
-           reason,
-           content_type,
-           stream_exchange(state, sid)
-         ) do
-      {:skip, reason} ->
-        record_response_body_outcome(state, sid, {:skipped, reason})
+    pipelines
+    |> BodyRewrite.unheld(:response, reason, content_type, stream_exchange(state, sid))
+    |> settle_response_without_body(state, sid)
+  end
 
-      {:unchanged, outcomes, exchange} ->
-        state
-        |> record_response_body_outcome(sid, {:unchanged, outcomes})
-        |> put_stream_exchange(sid, exchange)
+  defp bodiless_response_body(state, sid, decoded, pipelines, reason) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    pipelines
+    |> BodyRewrite.bodiless(:response, reason, content_type, stream_exchange(state, sid))
+    |> settle_response_without_body(state, sid)
+  end
+
+  defp settle_response_without_body({:skip, reason}, state, sid),
+    do: record_response_body_outcome(state, sid, {:skipped, reason})
+
+  defp settle_response_without_body({:unchanged, outcomes, exchange}, state, sid) do
+    state
+    |> record_response_body_outcome(sid, {:unchanged, outcomes})
+    |> put_stream_exchange(sid, exchange)
+  end
+
+  # No body coming — partial eval is exact. Fast path, unless a Respond or
+  # Fail after a body step answered or failed.
+  defp emit_response_headers_without_body(state, sid, decoded) do
+    state = skip_response_rewrite_without_body(state, sid, decoded)
+
+    case Runner.stop(stream_exchange(state, sid)) do
+      nil -> do_emit_response_headers(state, sid, decoded, true)
+      stop -> answer_response_stream(state, sid, decoded, stop, false)
     end
   end
 
-  # A final response HEADERS with END_STREAM has no body to rewrite.
+  # A final response HEADERS with END_STREAM has no body to rewrite; a
+  # Respond or Fail after a body step still runs (`BodyRewrite.bodiless/5`).
   defp skip_response_rewrite_without_body(state, sid, decoded) do
-    if response_transformations(state, sid) != [] and find_pseudo(decoded, ":status") != nil,
-      do: record_response_body_outcome(state, sid, {:skipped, "response has no body"}),
-      else: state
+    case response_transformations(state, sid) do
+      [_ | _] = transformations ->
+        if find_pseudo(decoded, ":status") != nil,
+          do:
+            bodiless_response_body(state, sid, decoded, transformations, "response has no body"),
+          else: state
+
+      [] ->
+        state
+    end
   end
 
   defp response_transformations(state, sid) do
@@ -6108,9 +6131,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                   |> put_pending_response_outcomes(inbound_sid, outcomes)
                   |> serve_pipeline_answer(inbound_sid, decoded_headers, end_stream?, stop)
 
-                :none ->
-                  refuse_unreachable(
-                    state,
+                not_answered ->
+                  state
+                  |> record_pending_handler(inbound_sid, not_answered)
+                  |> refuse_unreachable(
                     inbound_sid,
                     decoded_headers,
                     {host, port, scheme},
@@ -6154,8 +6178,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `type` is `connection`, `tls`, `timeout` or `unavailable`, `status` the
   # status the proxy would answer with. `{:answered, stop, outcomes}` when
   # an On error answered (the stop marked `upstream_failure`, so no On
-  # response runs on the answer; the handler's outcomes keyed by pipeline),
-  # else `:none` and the caller answers as it would without pipelines.
+  # response runs on the answer; the handler's outcomes keyed by pipeline).
+  # `{:ran, stop, outcomes}` when an On error ran and did not answer: the
+  # caller answers as it would without pipelines and records the stop and
+  # the outcomes (`record_handler/3`). Else `:none`.
   # `termination` is the upstream failure: the stop carries it as
   # `upstream_termination`, and `release_stream/3` records it on the row
   # beside the pipeline's answer, however the stream ends.
@@ -6178,8 +6204,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:answered, stop, handler_outcomes(applied, handled)}
     else
-      _ -> :none
+      {:none, %{handled_by: handler} = handled} when not is_nil(handler) ->
+        {:ran, handled.summary, handler_outcomes(applied, handled)}
+
+      _ ->
+        :none
     end
+  end
+
+  # An On error that ran and did not answer: its outcomes and the stop on
+  # the executions, so the row says it ran (`Recording`'s `on_error`).
+  defp record_pending_handler(state, sid, {:ran, stop, outcomes}),
+    do: update_pending_pipeline_meta(state, sid, &record_handler(&1, stop, outcomes))
+
+  defp record_pending_handler(state, _sid, :none), do: state
+
+  defp record_handler(nil, _stop, _outcomes), do: nil
+
+  defp record_handler(pipeline_meta, stop, outcomes) do
+    pipeline_meta
+    |> record_response_outcomes(outcomes)
+    |> LocalAnswer.put_recording(stop)
   end
 
   # FR-097 after promotion: the upstream failed (reset the stream, closed
@@ -6207,7 +6252,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end)
       |> answer_response_stream(sid, nil, stop, upstream_open?)
     else
-      _no_answer -> fallback.(state)
+      {:ran, stop, outcomes} ->
+        state
+        |> update_stream_entry(sid, fn entry ->
+          Map.update(entry, :pipeline_meta, nil, &record_handler(&1, stop, outcomes))
+        end)
+        |> fallback.()
+
+      _no_answer ->
+        fallback.(state)
     end
   end
 
@@ -6242,10 +6295,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
   end
 
-  defp put_pending_response_outcomes(state, sid, outcomes) do
+  defp put_pending_response_outcomes(state, sid, outcomes),
+    do: update_pending_pipeline_meta(state, sid, &record_response_outcomes(&1, outcomes))
+
+  defp update_pending_pipeline_meta(state, sid, fun) do
     case pending_meta_for(state, sid) do
       %{pipeline_meta: %{} = meta} = entry ->
-        entry = %{entry | pipeline_meta: record_response_outcomes(meta, outcomes)}
+        entry = %{entry | pipeline_meta: fun.(meta)}
         %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
 
       _ ->
@@ -6714,6 +6770,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         },
         state
       )
+
+    # The pipelines that ran on the request, and an On error that ran on
+    # the failure, as the H1 door's failure rows carry them.
+    ctx =
+      case pending_meta_for(state, inbound_sid) do
+        %{pipeline_meta: %{} = pipeline_meta} -> Map.put(ctx, :pipeline_meta, pipeline_meta)
+        _ -> ctx
+      end
 
     Recording.emit(acc, ctx)
   end
@@ -7760,6 +7824,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           Map.update(entry, :pipeline_meta, nil, &record_response_outcomes(&1, outcomes))
         end)
         |> answer_response_stream(sid, nil, stop, false)
+
+      {:ran, stop, outcomes} ->
+        state
+        |> update_stream_entry(sid, fn entry ->
+          Map.update(entry, :pipeline_meta, nil, &record_handler(&1, stop, outcomes))
+        end)
+        |> refuse_bridge_capacity(sid, body)
 
       :none ->
         refuse_bridge_capacity(state, sid, body)
@@ -9022,6 +9093,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Map.put(:upstream_protocol, nil)
           |> Map.put(:alpn_protocol, nil)
           |> Map.put(:outbound_connection_id, nil)
+          # A mock or a pipeline's answer on the request: no dial
+          # (`Recording`'s `upstream`).
+          |> Map.put(:upstream_called, false)
           |> Map.put(:executed_test_id, Map.get(mock_meta, :test_id))
           |> Map.put(:test_execution_id, Map.get(mock_meta, :test_execution_id))
           |> Map.put(:test_assertion_failed, Map.get(mock_meta, :assertion_failed, false))

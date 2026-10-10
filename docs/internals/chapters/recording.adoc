@@ -104,7 +104,16 @@ the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*: on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
-copies the whole table. Each buffer also has a `terminate/2` that drains
+copies the whole table. Each pass schedules the next (`:flush_tick`), and a
+chain that stops leaves every row parked in the table for good, never
+dropped and never written; a dev node once showed exactly that, with the
+process alive, no restart and nothing logged. So an independent interval
+(`:watchdog`, every 5 seconds) checks when the last pass ran: after
+`ExchangeBuffer.stall_after_ms/1` without one (3 seconds by default, the
+retry back-off three times over) it logs the stall at error level and
+restarts the chain. Each pass cancels any other pending tick, so a
+restarted chain never runs beside a surviving one, and an unexpected
+message is logged rather than crashing the flusher. Each buffer also has a `terminate/2` that drains
 one last time, `ExchangeBuffer` and `WebSocketMessageBuffer` until a pass
 makes no progress and the other two a single pass. All four trap exits,
 which is what lets a supervisor `:shutdown` reach that callback at all,
@@ -872,6 +881,36 @@ for a head that never came, and so on). Every codec passes it: the H1
 forwarder's `emit_answer_recording/5`, the holder codec through the
 stop's `upstream_termination`, and the H1→H2 bridge through the
 translator's summary reason.
+
+Two more columns say what happened to the upstream and whether On error
+ran, so the monitor badges and filters them without joining the
+executions. `Recording` derives both when it builds the row.
+`upstream_outcome/2` gives `upstream`: `failed` for an `upstream_aborted`
+termination, whoever answered after it; `not_called` when the codec says
+it served the exchange without dialling (`upstream_called: false` in the
+ctx: the H1 forwarder's `emit_mock_recording/3`, and
+`emit_answer_recording/5` with no connection and no termination; the
+holder codec for a `mock_served?` stream, which a pipeline's answer on
+the request is too) or for a `refused_capacity` or `refused_policy`
+refusal, decided before the dial; `replaced` for a completed exchange a
+pipeline answered (`answered_by`); `called` for any other completed one;
+and NULL for a client abort, a proxy error or another refusal, where the
+termination already says it. A dial that failed before an HTTP/2 stream
+was promoted is answered on the local serve path, which is why a
+termination wins over the flag. `on_error_outcome/1` gives `on_error`
+from the executions' summaries: `answered` when one names an On error
+(`handled_by`) and an answer (`answered_by`), `ran` when only the
+handler, NULL when none ran.
+
+An On error that ran on an upstream failure and did not answer must leave
+its trace for `ran`: the H1 forwarder's `on_error_answer/7` returns
+`{:none, parsed}` with the handler's outcomes and stop recorded on
+`parsed`, the holder codec's `on_error_stop/5` returns `{:ran, stop,
+outcomes}` for its callers to record, and the H1→H2 translator puts the
+stop on its summary as `on_error_stop`, which the owner records
+(`put_bridge_stop/2`). The holder codec's refusal row
+(`emit_bridge_refusal_recording/3`) carries the request's pipeline meta,
+as the H1 forwarder's failure rows do, so its executions are saved too.
 
 The four terminations separate fault from correct behaviour.
 `client_aborted` is the client closing, resetting or stalling;

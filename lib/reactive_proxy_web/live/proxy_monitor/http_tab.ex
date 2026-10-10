@@ -1392,7 +1392,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       "client_protocol" => "",
       "direction" => "",
       "termination" => "",
-      "answered_by" => "",
+      "upstream" => "",
+      "on_error" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -1795,7 +1796,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
       exchange_direction_matches?(exchange, filters["direction"]) and
       exchange_termination_matches?(exchange, filters["termination"]) and
-      exchange_answered_by_matches?(exchange, filters["answered_by"]) and
+      exchange_outcome_matches?(exchange, filters) and
       exchange_response_time_matches?(exchange, filters)
   end
 
@@ -2000,21 +2001,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # Answered-by filter (feature 043) — the live-stream twin of
-  # `QueryBuilder.apply_answered_by_filter/2`. A broadcast map without an
-  # `answered_by` key (a pending row, or a row a pipeline did not answer)
-  # reads as answered by the upstream, the same rule the DB predicate applies
-  # to a NULL column. Unknown filter values match everything, mirroring the
-  # query side, which logs and ignores them.
-  defp exchange_answered_by_matches?(_exchange, filter) when filter in [nil, ""], do: true
+  # Upstream and On error filters — the live-stream twins of
+  # `QueryBuilder.apply_upstream_filter/2` and `apply_on_error_filter/2`. A
+  # broadcast map without the key (a pending row) reads as NULL, the same
+  # rule the DB predicate applies to the column. Unknown filter values match
+  # everything, mirroring the query side, which logs and ignores them.
+  defp exchange_outcome_matches?(exchange, filters) do
+    exchange_upstream_matches?(exchange, filters["upstream"]) and
+      exchange_on_error_matches?(exchange, filters["on_error"])
+  end
 
-  defp exchange_answered_by_matches?(exchange, "pipeline"),
-    do: Map.get(exchange, :answered_by) == "pipeline"
+  defp exchange_upstream_matches?(_exchange, filter) when filter in [nil, ""], do: true
 
-  defp exchange_answered_by_matches?(exchange, "upstream"),
-    do: is_nil(Map.get(exchange, :answered_by))
+  defp exchange_upstream_matches?(exchange, filter)
+       when filter in ~w(called not_called failed replaced),
+       do: Map.get(exchange, :upstream) == filter
 
-  defp exchange_answered_by_matches?(_exchange, _filter), do: true
+  defp exchange_upstream_matches?(_exchange, _filter), do: true
+
+  defp exchange_on_error_matches?(_exchange, filter) when filter in [nil, ""], do: true
+  defp exchange_on_error_matches?(exchange, "any"), do: not is_nil(Map.get(exchange, :on_error))
+
+  defp exchange_on_error_matches?(exchange, filter) when filter in ["answered", "ran"],
+    do: Map.get(exchange, :on_error) == filter
+
+  defp exchange_on_error_matches?(_exchange, _filter), do: true
 
   # Ash reads and broadcasts carry the atom; tolerate the string form the
   # way `exchange_direction_matches?/2` does. An unknown string falls through
@@ -2938,8 +2949,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # Feature 044: the request's test decision window and its mode.
       :test_matching_time_us,
       :test_matching_mode,
-      # Feature 043: a pipeline's own answer, badged in the Pipelines column.
+      # Feature 043: a pipeline's own answer.
       :answered_by,
+      # What happened to the upstream and whether On error ran: the Upstream
+      # badge and the two filters.
+      :upstream,
+      :on_error,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
@@ -2995,7 +3010,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
     |> QueryBuilder.apply_direction_filter(filters["direction"])
     |> QueryBuilder.apply_termination_filter(filters["termination"])
-    |> QueryBuilder.apply_answered_by_filter(filters["answered_by"])
+    |> QueryBuilder.apply_upstream_filter(filters["upstream"])
+    |> QueryBuilder.apply_on_error_filter(filters["on_error"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]

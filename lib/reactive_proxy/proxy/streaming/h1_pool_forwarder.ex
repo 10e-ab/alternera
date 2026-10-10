@@ -1151,47 +1151,68 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # status the proxy would answer with. When an On error answers, the answer
   # goes out (the connection closes after it: the request body may still be
   # on the socket) and is recorded with the handler's outcomes:
-  # `{:answered, status}`. Otherwise `:none`, and the caller answers and
-  # records the failure as it would without pipelines. `termination` is the
-  # failure the caller would record without an answer; the answered row
-  # keeps it beside the pipeline's answer.
+  # `{:answered, status}`. Otherwise `{:none, parsed}`, and the caller
+  # answers and records the failure as it would without pipelines, on
+  # `parsed`: an On error that ran and did not answer leaves its outcomes
+  # and `handled_by` there. `termination` is the failure the caller would
+  # record without an answer; the answered row keeps it beside the
+  # pipeline's answer.
   defp on_error_answer(state, parsed, acc, type, status, message, termination) do
     meta = Map.get(parsed, :pipeline_meta)
     applied = (meta && Map.get(meta, :applied_pipelines)) || []
 
-    with [_ | _] <- applied,
-         {:respond, answer, handled} <-
+    case applied != [] and
            Runner.upstream_failure(applied, type, message, status, Map.get(meta, :exchange)) do
-      parsed =
+      {:respond, answer, handled} ->
         parsed
-        |> record_step_outcomes(:response, handler_outcomes(applied, handled))
-        |> Map.update!(:pipeline_meta, &LocalAnswer.put_recording(&1, handled.summary))
+        |> record_handler(applied, handled)
+        |> answer_upstream_failure(state, acc, answer, termination)
 
-      answer = LocalAnswer.with_content_type(answer)
-      body = if answer_has_body?(parsed.method, answer.status), do: answer.body, else: <<>>
-
-      case send_inbound(
-             state,
-             build_mock_response_bytes(answer.status, answer.headers, body, false)
-           ) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning("[H1PoolForwarder] On error answer send failed: #{inspect(reason)}")
-      end
-
-      acc
-      |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
-      |> emit_answer_recording(state, parsed, nil, termination)
-
-      {:answered, answer.status}
-    else
-      _ ->
+      {:none, handled} ->
         report_failure(state, type, message)
-        :none
+        {:none, record_handler(parsed, applied, handled)}
+
+      false ->
+        report_failure(state, type, message)
+        {:none, parsed}
     end
   end
+
+  # On error's outcomes and the stop on the executions, when one ran.
+  defp record_handler(parsed, _applied, %{handled_by: nil}), do: parsed
+
+  defp record_handler(parsed, applied, handled) do
+    parsed
+    |> record_step_outcomes(:response, handler_outcomes(applied, handled))
+    |> Map.update!(:pipeline_meta, &LocalAnswer.put_recording(&1, handled.summary))
+  end
+
+  defp answer_upstream_failure(parsed, state, acc, answer, termination) do
+    answer = LocalAnswer.with_content_type(answer)
+    body = if answer_has_body?(parsed.method, answer.status), do: answer.body, else: <<>>
+
+    case send_inbound(
+           state,
+           build_mock_response_bytes(answer.status, answer.headers, body, false)
+         ) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] On error answer send failed: #{inspect(reason)}")
+    end
+
+    acc
+    |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
+    |> emit_answer_recording(state, parsed, nil, termination)
+
+    {:answered, answer.status}
+  end
+
+  # No connection and no upstream failure: answered on the request, no
+  # dial (`Recording`'s `upstream`).
+  defp put_upstream_called(ctx, nil, nil), do: Map.put(ctx, :upstream_called, false)
+  defp put_upstream_called(ctx, _conn, _termination), do: ctx
 
   # A Request step's call (`Proxy.ForwardCall`) reads the response off its
   # own connection, where a timeout, a refused dial and a failed forward-side
@@ -1204,8 +1225,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp report_failure(_state, _type, _message), do: :ok
-
-  defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
 
   defp handler_outcomes(applied, %{handled_by: handler_id, outcomes: outcomes}) do
     case Enum.find(applied, &(Runner.pipeline_id(&1) == handler_id)) do
@@ -1289,6 +1308,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state)
     }
+
+    ctx = put_upstream_called(ctx, conn, termination)
 
     ctx = put_reverse_recording_ctx(ctx, state)
 
@@ -1478,10 +1499,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # A request body the forwarder did not hold for the steps (`reason`). A
-  # step that requires it (Validate) fails instead of being skipped
+  # step that requires it (Validate) fails instead of being skipped, and a
+  # Respond or Fail placed after a body step answers or fails
   # (`BodyRewrite.unheld/5`); the caller then answers from the exchange's
-  # stop, and the connection closes after the answer, since the body may
-  # still be on the socket, unread.
+  # stop. The connection closes after the answer, since the body may still
+  # be on the socket, unread, unless the request has none.
   defp unheld_request_body(parsed, pipelines, reason) do
     content_type = header_value(parsed.headers, "content-type")
 
@@ -1490,11 +1512,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         skip_request_body_rewrite(parsed, reason)
 
       {:unchanged, outcomes, exchange} ->
-        %{parsed | keep_alive?: false}
+        parsed
+        |> close_unless_bodiless(reason)
         |> record_request_body_outcome({:unchanged, outcomes})
         |> put_exchange(exchange)
     end
   end
+
+  defp close_unless_bodiless(parsed, "request has no body"), do: parsed
+  defp close_unless_bodiless(parsed, _reason), do: %{parsed | keep_alive?: false}
 
   defp skip_request_body_rewrite(parsed, "request has no body" = reason),
     do: record_request_body_outcome(parsed, {:skipped, reason})
@@ -2439,6 +2465,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       alpn_protocol: nil,
       inbound_connection_id: state.inbound_connection_id,
       outbound_connection_id: nil,
+      upstream_called: false,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       # T103: a mock match carries the matched test's id (stamped on
@@ -3138,8 +3165,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Names the upstream sent get its casing back; names it did not send (a
   # step's new header, the spy's `reactive-proxy-test-*` lines) keep their own.
-  # `recv_phase/4` sets the map for every response; a head built without it
-  # is a bug, so the access is assertive.
+  # `recv_phase/4` sets the map for every response, and the H1→H2 bridge an
+  # empty one (`emit_bridge_recording/4`); a head built without it is a bug,
+  # so the access is assertive.
   defp restore_response_header_case(parsed, headers) do
     case parsed.response_header_case do
       case_map when case_map == %{} ->
@@ -5769,6 +5797,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
+    # The upstream spoke HTTP/2, whose header names are lowercase by spec:
+    # there is no wire casing to restore (`restore_response_header_case/2`,
+    # which `recv_phase/4` feeds on the H1 path and this path never reaches).
+    parsed = Map.put(parsed, :response_header_case, %{})
+
     # The translator applied the rules' response body transformations in its
     # own process; what became of them rides home on the summary.
     parsed =
@@ -5844,6 +5877,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         meta = meta |> LocalAnswer.put_recording(stop) |> Map.put(:original_response, original)
         Map.put(parsed, :pipeline_meta, meta)
+
+      # An On error that ran on the upstream failure and did not answer.
+      {nil, %{} = meta} ->
+        case Map.get(summary, :on_error_stop) do
+          nil -> parsed
+          stop -> Map.put(parsed, :pipeline_meta, LocalAnswer.put_recording(meta, stop))
+        end
 
       _ ->
         parsed
@@ -6343,7 +6383,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:answered, status} ->
             emit_request_stop(state, parsed, started_us, status, :ok)
 
-          :none ->
+          {:none, parsed} ->
             emit_failure_recording(state, parsed, acc, 503, failure_body)
             send_error(state, 503, failure_body)
             emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
@@ -6368,7 +6408,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             emit_request_stop(state, parsed, started_us, status, :ok)
             {:ok, :close, state}
 
-          :none ->
+          {:none, parsed} ->
             emit_failure_recording(state, parsed, acc, 502, failure_body, termination: inner)
             send_error_safe(state, 502, failure_body)
             emit_request_stop(state, parsed, started_us, nil, {:error, reason})
@@ -6537,7 +6577,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:answered, status} ->
             {:close, {:close, state, status}}
 
-          :none ->
+          {:none, parsed} ->
             emit_failure_recording(state, parsed, acc, 503, failure_body)
             send_error(state, 503, failure_body)
             {:close, {:close, state, 503}}
@@ -6576,7 +6616,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:answered, status} ->
             {:close, {:close, state, status}}
 
-          :none ->
+          {:none, parsed} ->
             # `run_transaction`'s error arm sends the same string on the wire.
             emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
             {:error, reason}
@@ -6634,7 +6674,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:answered, status} ->
         {:close, {:close, state, status}}
 
-      :none ->
+      {:none, parsed} ->
         emit_failure_recording(state, parsed, acc, 502, body,
           termination: {:upstream_aborted, :upstream_tls_error}
         )
@@ -6956,7 +6996,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:answered, status} ->
           {:close, {:close, state, status}}
 
-        :none ->
+        {:none, parsed} ->
           emit_failure_recording(state, parsed, acc, 504, failure_body)
           send_error(state, 504, failure_body)
           {:close, {:close, state, 504}}
@@ -6981,7 +7021,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:answered, status} ->
           {:close, {:close, state, status}}
 
-        :none ->
+        {:none, parsed} ->
           emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
           {:error, reason}
       end
@@ -7321,9 +7361,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           nil ->
             {parsed, pipelines}
 
-          # A response without a body by the protocol has nothing to check.
+          # A response without a body by the protocol has nothing to check;
+          # only a Respond or Fail after a body step runs.
           "response has no body" = reason ->
-            {record_body_outcome(parsed, :response, {:skipped, reason}), []}
+            {bodiless_response_body(parsed, pipelines, reason, resp_headers), []}
 
           reason ->
             {unheld_response_body(parsed, pipelines, reason, resp_headers), []}
@@ -7357,15 +7398,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp unheld_response_body(parsed, pipelines, reason, resp_headers) do
     content_type = header_value(resp_headers, "content-type")
 
-    case BodyRewrite.unheld(pipelines, :response, reason, content_type, exchange_of(parsed)) do
-      {:skip, reason} ->
-        record_body_outcome(parsed, :response, {:skipped, reason})
+    pipelines
+    |> BodyRewrite.unheld(:response, reason, content_type, exchange_of(parsed))
+    |> settle_response_without_body(parsed)
+  end
 
-      {:unchanged, outcomes, exchange} ->
-        parsed
-        |> record_body_outcome(:response, {:unchanged, outcomes})
-        |> put_exchange(exchange)
-    end
+  defp bodiless_response_body(parsed, pipelines, reason, resp_headers) do
+    content_type = header_value(resp_headers, "content-type")
+
+    pipelines
+    |> BodyRewrite.bodiless(:response, reason, content_type, exchange_of(parsed))
+    |> settle_response_without_body(parsed)
+  end
+
+  defp settle_response_without_body({:skip, reason}, parsed),
+    do: record_body_outcome(parsed, :response, {:skipped, reason})
+
+  defp settle_response_without_body({:unchanged, outcomes, exchange}, parsed) do
+    parsed
+    |> record_body_outcome(:response, {:unchanged, outcomes})
+    |> put_exchange(exchange)
   end
 
   defp event_stream?(headers) do

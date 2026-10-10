@@ -94,35 +94,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
       )
 
     ~H"""
-    <div id={@id} data-step-editor="validate" class="space-y-2">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Checks the body of this section's message against a JSON Schema (draft 4, 6 or 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.
-      </p>
-      <label
-        for={"#{@prefix}-schema"}
-        class="block text-xs font-medium text-gray-700 dark:text-gray-300"
-      >
-        JSON Schema
-      </label>
-      <textarea
-        id={"#{@prefix}-schema"}
-        name={"#{@prefix}-schema"}
-        rows="8"
-        spellcheck="false"
-        placeholder={@placeholder}
-        phx-change="change"
-        phx-debounce="400"
-        phx-target={@myself}
-        disabled={@read_only}
-        class={@input_class}
-      >{@text}</textarea>
-      <p
-        :if={@parse_error}
-        id={"#{@prefix}-schema-error"}
-        class="text-xs text-red-600 dark:text-red-400"
-      >
-        {@parse_error}
-      </p>
+    <div id={@id} data-step-editor="validate" class="group/code">
+      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Checks the body of this section's message against a JSON Schema (draft 4, 6 or 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.
+        </p>
+        <label
+          for={"#{@prefix}-schema"}
+          class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+        >
+          JSON Schema
+        </label>
+        <textarea
+          id={"#{@prefix}-schema"}
+          name={"#{@prefix}-schema"}
+          rows="8"
+          spellcheck="false"
+          placeholder={@placeholder}
+          phx-change="change"
+          phx-debounce="400"
+          phx-target={@myself}
+          disabled={@read_only}
+          class={@input_class}
+        >{@text}</textarea>
+        <p
+          :if={@parse_error}
+          id={"#{@prefix}-schema-error"}
+          class="text-xs text-red-600 dark:text-red-400"
+        >
+          {@parse_error}
+        </p>
+      </div>
     </div>
     """
   end

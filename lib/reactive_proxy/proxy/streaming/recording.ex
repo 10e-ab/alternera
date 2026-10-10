@@ -981,6 +981,54 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp completed?(ctx), do: is_nil(termination(ctx))
 
+  # What happened to the upstream (`http_exchanges.upstream`). An upstream
+  # failure is the termination's, whoever answered after it (a dial that
+  # failed before an HTTP/2 stream was promoted is answered on the local
+  # serve path). A codec that served the exchange without dialling (a
+  # pipeline's answer or failure on the request, a mock) says so with
+  # `upstream_called: false`; a refusal over capacity or policy is decided
+  # before the dial. Otherwise a completed exchange was called, or replaced
+  # when a pipeline answered over it. Nil when the client or the proxy ended
+  # the exchange otherwise: the termination says how.
+  defp upstream_outcome(ctx, pipeline_meta) do
+    case {termination(ctx), Map.get(ctx, :upstream_called, true)} do
+      {{:upstream_aborted, _reason}, _called?} ->
+        "failed"
+
+      {_termination, false} ->
+        "not_called"
+
+      {{:proxy_refused, reason}, _called?} when reason in [:refused_capacity, :refused_policy] ->
+        "not_called"
+
+      {nil, true} ->
+        if Map.get(pipeline_meta, :answered_by) == "pipeline", do: "replaced", else: "called"
+
+      _other ->
+        nil
+    end
+  end
+
+  # Whether a pipeline's On error ran (`http_exchanges.on_error`), from the
+  # executions the stop was recorded on (`StepOutcomes.record_stop/2`, the
+  # engine's request-phase summary): `handled_by` names the pipeline whose
+  # On error ran, `answered_by` beside it says it answered.
+  defp on_error_outcome(pipeline_meta) do
+    summaries =
+      pipeline_meta
+      |> Map.get(:matching_pipelines, [])
+      |> Enum.map(&get_in(&1, [Access.key(:execution_data, %{}), Access.key(:summary, %{})]))
+
+    cond do
+      not Enum.any?(summaries, &summary_value(&1, :handled_by)) -> nil
+      Enum.any?(summaries, &summary_value(&1, :answered_by)) -> "answered"
+      true -> "ran"
+    end
+  end
+
+  defp summary_value(%{} = summary, key), do: Map.get(summary, key) != nil
+  defp summary_value(_summary, _key), do: false
+
   # Where a terminated exchange ended: the codec's hint wins (it knows
   # when the upload was still in flight); otherwise a captured response head
   # means the body phase, no head means we were still waiting for it.
@@ -1247,6 +1295,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       |> maybe_put(:forwarded_host, forwarded_host)
       # A pipeline answered the exchange itself (`Streaming.LocalAnswer`).
       |> maybe_put(:answered_by, Map.get(pipeline_meta, :answered_by))
+      # What happened to the upstream, and whether a pipeline's On error ran:
+      # the monitor's badge and filters, without joining the executions.
+      |> maybe_put(:upstream, upstream_outcome(ctx, pipeline_meta))
+      |> maybe_put(:on_error, on_error_outcome(pipeline_meta))
       # The exchange whose pipeline's Request step made this call; only
       # `Proxy.ForwardCall` sets the ctx key.
       |> maybe_put(:parent_exchange_id, Map.get(ctx, :parent_exchange_id))

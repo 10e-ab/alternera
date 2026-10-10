@@ -55,6 +55,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :forwarded_host,
       :status_code,
       :answered_by,
+      :upstream,
+      :on_error,
       :parent_exchange_id,
       :request_headers,
       :response_headers,
@@ -143,6 +145,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         # Response fields
         :status_code,
         :answered_by,
+        :upstream,
+        :on_error,
         :parent_exchange_id,
         :response_headers,
         :response_text_body,
@@ -875,6 +879,23 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       public? true
 
       description ~s{"pipeline" when a pipeline answered the exchange itself (a Respond step, or its On error answering a failure) instead of the upstream, or replaced the upstream's response; nil otherwise. The pipeline execution says which pipeline and step.}
+    end
+
+    # What happened to the upstream on this exchange. Set by the recording
+    # path; nil on rows recorded before the column.
+    attribute :upstream, :string do
+      allow_nil? true
+      public? true
+
+      description ~s{What happened to the upstream: "called" (it answered and its response went to the client), "not_called" (the exchange was answered without contacting it: a pipeline's Respond on the request, a pipeline failure answered by the proxy, a mock, or a refusal before the dial), "failed" (the upstream failed: unreachable, timed out, reset or closed; termination says how), "replaced" (it answered and a pipeline replaced its response). Nil on rows recorded before this column, and when the client or the proxy ended the exchange otherwise (termination says how).}
+    end
+
+    # Whether a pipeline's On error ran for this exchange.
+    attribute :on_error, :string do
+      allow_nil? true
+      public? true
+
+      description ~s{Whether a pipeline's On error ran for this exchange: "answered" (it answered the error), "ran" (it ran and did not answer, so the error stood); nil when no On error ran. The pipeline execution names the pipeline and its steps.}
     end
 
     # The call a Request step made to the forward side. Set only by the

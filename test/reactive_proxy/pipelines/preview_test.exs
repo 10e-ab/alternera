@@ -196,7 +196,122 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert result.response.before.status == 502
     assert result.response.after == result.response.before
     assert result.response.outcomes == []
-    assert result.bodies.response == nil
+    assert %{answer?: true, changed?: false, outcomes: [], before: body} = result.bodies.response
+    assert body != ""
+  end
+
+  test "an answer no response body step runs on shows its body as it is" do
+    respond = %{
+      "plugin" => "respond",
+      "settings" => %{
+        "status" => 400,
+        "body" => ~s({"error":"bad"}),
+        "content_type" => "application/json"
+      }
+    }
+
+    result = run(pipeline([], %{on_receive: [respond]}), exchange())
+
+    assert result.response.before.status == 400
+
+    assert %{answer?: true, before: ~s({"error":"bad"}), after: ~s({"error":"bad"})} =
+             result.bodies.response
+  end
+
+  test "an On error answer to an upstream failure shows its recorded body" do
+    body = ~s({"upstream":"down"})
+
+    answered =
+      exchange(%{
+        status_code: 503,
+        answered_by: "pipeline",
+        termination: :upstream_aborted,
+        response_text_body: body
+      })
+
+    result = run(pipeline([]), answered)
+    assert %{answer?: true, before: ^body, after: ^body} = result.bodies.response
+
+    # An upstream's own response, or a failure no pipeline answered, has no
+    # answer to show without a response body step.
+    assert result_body(run(pipeline([]), exchange())) == nil
+
+    unanswered = exchange(%{status_code: 502, termination: :upstream_aborted})
+    assert result_body(run(pipeline([]), unanswered)) == nil
+  end
+
+  defp result_body(result), do: result.bodies.response
+
+  describe "a Respond after a body step with no body to run on" do
+    setup do
+      tenant = "tenant-#{System.unique_integer([:positive])}"
+      on_exit(fn -> :ets.delete(:pipelines_cache, {tenant, :pipelines}) end)
+      %{tenant: tenant}
+    end
+
+    @respond %{
+      "plugin" => "respond",
+      "settings" => %{"status" => 200, "body" => "answered", "content_type" => "text/plain"}
+    }
+
+    test "after a Call, on an exchange with no recorded request body, it answers", %{
+      tenant: tenant
+    } do
+      callee = %{
+        id: "callee",
+        name: "callee",
+        tenant_id: tenant,
+        on_receive: [
+          %{
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [%{"type" => "headers", "set" => %{"X-Called" => "yes"}}]
+            }
+          }
+        ],
+        on_send: [],
+        on_error: []
+      }
+
+      :ets.insert(:pipelines_cache, {{tenant, :pipelines}, [callee]})
+      call = %{"plugin" => "call", "settings" => %{"pipeline_id" => "callee"}}
+
+      result =
+        run(
+          pipeline([], %{tenant_id: tenant, on_receive: [call, @respond]}),
+          exchange(%{
+            tenant_id: tenant,
+            method: "GET",
+            request_text_body: nil,
+            request_body_size: 0
+          })
+        )
+
+      assert %{unheld: _reason, outcomes: outcomes} = result.bodies.request
+      assert Enum.any?(outcomes, &(&1.outcome == :responded))
+      assert %{status: :respond, answer: %{status: 200}} = result.request_stop
+      assert result.response.before.status == 200
+      assert %{answer?: true, before: "answered"} = result.bodies.response
+    end
+
+    test "with body transformations off it answers too" do
+      append = %{
+        "plugin" => "transform",
+        "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+      }
+
+      result =
+        run(pipeline([], %{on_receive: [append, @respond]}), exchange(),
+          body_transformations_enabled: false
+        )
+
+      assert %{unheld: "body transformations are off" <> _, outcomes: [skipped, responded]} =
+               result.bodies.request
+
+      assert skipped.outcome == :skipped
+      assert responded.outcome == :responded
+      assert result.request_stop.status == :respond
+    end
   end
 
   test "body steps run on the recorded bodies" do
