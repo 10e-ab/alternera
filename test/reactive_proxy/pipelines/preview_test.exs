@@ -218,6 +218,30 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
              result.bodies.response
   end
 
+  test "an On error answer to an upstream failure shows its recorded body" do
+    body = ~s({"upstream":"down"})
+
+    answered =
+      exchange(%{
+        status_code: 503,
+        answered_by: "pipeline",
+        termination: :upstream_aborted,
+        response_text_body: body
+      })
+
+    result = run(pipeline([]), answered)
+    assert %{answer?: true, before: ^body, after: ^body} = result.bodies.response
+
+    # An upstream's own response, or a failure no pipeline answered, has no
+    # answer to show without a response body step.
+    assert result_body(run(pipeline([]), exchange())) == nil
+
+    unanswered = exchange(%{status_code: 502, termination: :upstream_aborted})
+    assert result_body(run(pipeline([]), unanswered)) == nil
+  end
+
+  defp result_body(result), do: result.bodies.response
+
   describe "a Respond after a body step with no body to run on" do
     setup do
       tenant = "tenant-#{System.unique_integer([:positive])}"

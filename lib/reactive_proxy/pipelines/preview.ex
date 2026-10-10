@@ -42,8 +42,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
       then runs as the codecs run it (`BodyRewrite.unheld/5`), and the
       result names the reason (`:unheld`) beside the steps' outcomes and
       the stop a step set. The body of an answer the request side gave
-      (a Respond, the fail-closed 502) that no response body step runs on
-      is shown as it is, marked `answer?`.
+      (a Respond, the fail-closed 502), or an On error's answer to an
+      upstream failure as the exchange recorded it, that no response body
+      step runs on is shown as it is, marked `answer?`.
 
   `step_input/4` answers a narrower question with the same code: the body
   of one side as the pipeline's steps leave it (the pipeline editor's
@@ -595,8 +596,23 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp response_body(prepared, exchange, :recorded, type, opts, shared) do
     opts = Map.put(opts, :bodiless?, bodiless_response?(exchange))
-    body(prepared, :response_body, stored_body(exchange, :response), type, opts, shared)
+    stored = stored_body(exchange, :response)
+    {result, shared} = body(prepared, :response_body, stored, type, opts, shared)
+    {result || recorded_answer_body(exchange, stored), shared}
   end
+
+  # An upstream failure an On error answered is recorded with the
+  # pipeline's answer as its response; with no response body step to run on
+  # it, that answer is shown as it is, as for an answer on the request.
+  defp recorded_answer_body(exchange, {:ok, body}) do
+    if Map.get(exchange, :answered_by) == "pipeline" and upstream_failed?(exchange),
+      do: answer_body(%{body: body})
+  end
+
+  defp recorded_answer_body(_exchange, _stored), do: nil
+
+  defp upstream_failed?(exchange),
+    do: to_string(Map.get(exchange, :termination)) == "upstream_aborted"
 
   # The body of an answer a step or the proxy gave, unchanged by any step.
   defp answer_body(%{body: body}) when is_binary(body) and body != <<>> do
