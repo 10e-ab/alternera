@@ -169,6 +169,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :compiled_pipelines_version,
         :pipeline_evaluation_time_us,
         :pipeline_evaluation_mode,
+        :test_matching_time_us,
+        :test_matching_mode,
         # Mock/Test tracking
         :test_executed,
         :executed_test_id,
@@ -1093,6 +1095,19 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
                   ]
 
       description "Whether pipelines were evaluated in compiled or interpreted mode (with optional caching), or skipped because no pipeline's host pattern matched"
+    end
+
+    attribute :test_matching_time_us, :integer do
+      allow_nil? true
+
+      description "The request's test decision window in microseconds: from the first test lookup to its answer, both passes summed when the body was matched; nil when matching never ran"
+    end
+
+    attribute :test_matching_mode, :atom do
+      allow_nil? true
+      constraints one_of: [:compiled, :interpreted, :no_host_tests, :skipped]
+
+      description "How the test decision was answered: compiled or interpreted evaluation, no test for the host (answered before any evaluation), or skipped (matching never ran)"
     end
 
     # Mock/Test tracking

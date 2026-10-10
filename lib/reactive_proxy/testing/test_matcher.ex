@@ -584,6 +584,25 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   Returns {:ok, test, match_info} or {:error, reason}
   """
   def find_matching_test(request, tenant_id) do
+    {result, _mode} = find_matching_test_with_mode(request, tenant_id)
+    result
+  end
+
+  @doc """
+  `find_matching_test/2` plus how the answer was reached:
+
+    * `:no_host_tests` — the host no-match cache, the compiled module's host
+      index or the interpreted host pre-filter said no before any test was
+      evaluated (also a tenant without tests)
+    * `:compiled` — the compiled module evaluated the request
+    * `:interpreted` — the tests were evaluated one by one
+
+  The mode is recorded on the exchange (`test_matching_mode`) next to the
+  time the lookup took.
+  """
+  @spec find_matching_test_with_mode(map(), term()) ::
+          {{:ok, map(), map()} | {:error, term()}, :compiled | :interpreted | :no_host_tests}
+  def find_matching_test_with_mode(request, tenant_id) do
     host = request[:host] || ""
 
     # Extract version overrides from auth_info (if present)
@@ -603,7 +622,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     case check_host_no_match_cache(tenant_id, host, effective_mock_version) do
       :no_match ->
         # Host is cached as having no matching tests
-        {:error, :no_match}
+        {{:error, :no_match}, :no_host_tests}
 
       :not_cached ->
         # Not cached, do full evaluation
@@ -622,8 +641,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test, %{match_type: :conditions} = match_info} ->
         # An interpreted mock that outranked the compiled spy: already the
-        # full record, exactly what the interpreted scan returns.
-        {:ok, test, match_info}
+        # full record, exactly what the interpreted scan returns, and found by
+        # that scan, so the recorded mode is :interpreted.
+        {{:ok, test, match_info}, :interpreted}
 
       {:ok, test_data, match_info} when is_map(test_data) ->
         # Serve straight from the compiled module when it baked everything
@@ -631,23 +651,23 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         if servable_from_compiled_data?(test_data) do
           Logger.debug("[TestMatcher] Using inline compiled data for test #{test_data.id}")
 
-          {:ok, test_data, Map.put(match_info, :inline_response, true)}
+          {{:ok, test_data, Map.put(match_info, :inline_response, true)}, :compiled}
         else
           Logger.debug("[TestMatcher] Compiled match found, fetching full test #{test_data.id}")
-          fetch_test_by_id(test_data.id, tenant_id, match_info)
+          {fetch_test_by_id(test_data.id, tenant_id, match_info), :compiled}
         end
 
       {:error, :no_host_tests} ->
         # Compiled module confirmed: this host has no tests at all. Safe to cache.
         Logger.debug("[TestMatcher] No compiled tests for host #{host}")
         cache_host_no_match(tenant_id, host, effective_mock_version, gen)
-        {:error, :no_match}
+        {{:error, :no_match}, :no_host_tests}
 
       {:error, :no_match} ->
         # Compiled tests exist for this host but this specific request didn't match.
         # Do NOT cache — a different request (path/method/headers) could still match.
         Logger.debug("[TestMatcher] No compiled test match")
-        {:error, :no_match}
+        {{:error, :no_match}, :compiled}
 
       {:fallback, :interpreted} ->
         # No compiled module — use interpreted matching.
@@ -658,15 +678,15 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           {:error, :no_host_tests} ->
             Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
             cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+            {result, :no_host_tests}
 
           {:error, :no_tests} ->
             cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+            {result, :no_host_tests}
 
           _ ->
-            :ok
+            {result, :interpreted}
         end
-
-        result
     end
   end
 

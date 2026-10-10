@@ -2939,6 +2939,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :pipeline_evaluation_mode,
       :pipeline_evaluation_time_us,
       :compiled_pipelines_version,
+      # Feature 044: the request's test decision window and its mode.
+      :test_matching_time_us,
+      :test_matching_mode,
       # Feature 043: a pipeline's own answer, badged in the Pipelines column.
       :answered_by,
       :test_executed,

@@ -1085,6 +1085,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 value={format_response_time(@response.request_body_received_us)}
               />
 
+              <%!-- The request's test decision window: every test lookup
+                    made for it, both passes when its body was matched.
+                    Formatted as the pipeline engine time is; how it was
+                    answered goes in the title. --%>
+              <.details_field
+                :if={is_integer(Map.get(@response, :test_matching_time_us))}
+                label="Test matching"
+              >
+                <p
+                  class="text-sm text-gray-600 dark:text-gray-300"
+                  title={test_matching_mode_title(Map.get(@response, :test_matching_mode))}
+                >
+                  {format_evaluation_time(@response.test_matching_time_us)}
+                </p>
+              </.details_field>
+
               <.details_field
                 :if={
                   Map.has_key?(@response, :retry_count) &&
@@ -1877,6 +1893,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_evaluation_time(_), do: "-"
 
+  # The title of the Timing section's Test matching value.
+  defp test_matching_mode_title(mode) do
+    label =
+      case to_string(mode || "") do
+        "compiled" -> "compiled"
+        "interpreted" -> "interpreted"
+        "no_host_tests" -> "no host tests"
+        _ -> nil
+      end
+
+    if label, do: "Mode: #{label}"
+  end
+
   attr :exchange, :map, required: true
 
   defp body_sizes(assigns) do
@@ -2104,6 +2133,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       response_time_us: ex.response_time_us,
       first_byte_response_time_us: Map.get(ex, :first_byte_response_time_us),
       request_body_received_us: Map.get(ex, :request_body_received_us),
+      test_matching_time_us: loaded_or_nil(ex, :test_matching_time_us, & &1),
+      test_matching_mode: loaded_or_nil(ex, :test_matching_mode, & &1),
       responded_at: ex.responded_at,
       headers: ex.response_headers || %{},
       trailing_headers: Map.get(ex, :response_trailing_headers) || %{},
@@ -2141,6 +2172,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         response_time_us: Map.get(ex, :response_time_us),
         first_byte_response_time_us: Map.get(ex, :first_byte_response_time_us),
         request_body_received_us: Map.get(ex, :request_body_received_us),
+        test_matching_time_us: loaded_or_nil(ex, :test_matching_time_us, & &1),
+        test_matching_mode: loaded_or_nil(ex, :test_matching_mode, & &1),
         responded_at: Map.get(ex, :responded_at),
         headers: Map.get(ex, :response_headers, %{}),
         trailing_headers: Map.get(ex, :response_trailing_headers, %{}),

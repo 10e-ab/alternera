@@ -426,7 +426,9 @@ The cards, top to bottom:
   **Reverse Proxy Handshake** with p95 (the last two only when they had
   samples); a **Samples** row, the **Worst minute P95**, and the
   **Authentication**, **Pipelines** and **Test Matching** stages under
-  **Stage overhead**. Request counts are exact. Timings are computed from
+  **Stage overhead** (the **Proxy Overhead** graph on
+  [the timeline](#the-timeline) plots them per minute). Request counts
+  are exact. Timings are computed from
   at most 10,000 samples per minute for each figure, taken across the
   whole minute, so under heavy traffic the percentiles are estimates and
   **Samples** stops at that number.
@@ -473,9 +475,12 @@ The cards, top to bottom:
 
 The timeline chart draws one graph at a time, chosen from the picker:
 **Req/sec**, **Response Time**, **Errors**, **WebSocket**, **TLS
-Handshake**, **Recording Queue**, **Queues**, **Pools**, **Stream
-Budget**, **Memory / Window**, **CPU**, **Runtime Memory** and **Ports /
-Processes**. A graph can hold several lines, toggled in its legend, and a
+Handshake**, **Proxy Overhead**, **Recording Queue**, **Queues**,
+**Pools**, **Stream Budget**, **Memory / Window**, **CPU**, **Runtime
+Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
+per stage (authentication, pipelines, test matching): the average time
+each took per minute before the upstream call, with its p95 in the
+tooltip and a gap for a minute with no requests. A graph can hold several lines, toggled in its legend, and a
 caption under it says what the lines measure. It plots one-minute
 buckets (the **1m buckets** chip) for this tenant or the installation
 (the scope chip). The current minute is appended as a hollow,

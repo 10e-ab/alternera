@@ -314,7 +314,11 @@ spins until the response arrives.
 - **Timing** — **Response Time** (request arrival to the start of the
   response), **First Byte Sent** (arrival to the first byte of the
   response head), **Request Body Received** (arrival to the last
-  request-body byte; absent for bodyless requests) and **Retries**
+  request-body byte; absent for bodyless requests), **Test matching**
+  (how long the proxy took to decide which mock or spy, if any, answers
+  the request, every lookup added together; the tooltip says how it was
+  answered: compiled, interpreted, or no host tests when no test names
+  the host; absent when a pipeline answered first) and **Retries**
   (upstream attempts before this response; shown only when there were
   any).
 - **Pipelines** — when pipelines applied: **Applied Pipelines**, the

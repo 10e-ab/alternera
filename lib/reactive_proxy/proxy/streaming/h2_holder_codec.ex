@@ -1175,7 +1175,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       case LocalAnswer.request_stop(pending.pipeline_meta) do
         nil ->
-          match = match_without_body(state, headers, pending.original_decoded, pending.record_id)
+          {match, lookup_us, mode} =
+            match_without_body(state, headers, pending.original_decoded, pending.record_id)
+
+          state = add_test_matching(state, sid, lookup_us, mode)
           dispatch_match(state, sid, headers, false, match)
 
         stop ->
@@ -1238,20 +1241,73 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     #     `body_inspect_max_bytes`; the match itself already stands.
     #
     # Every other stream is answered or forwarded here, unbuffered.
-    match =
+    {match, lookup_us, mode} =
       if AutoMockDispatch.mutation?(
            original_decoded || decoded,
            state.reverse,
            state.auth_info,
            state.tenant_id
          ),
-         do: :no_match,
+         do: {:no_match, 0, nil},
          else: match_before_dispatch(state, decoded, original_decoded, end_stream?, record_id)
+
+    state = add_test_matching(state, sid, lookup_us, mode)
 
     case match do
       :read_body -> dispatch_body_match(state, sid, decoded, original_decoded, end_stream?)
       match -> dispatch_match(state, sid, decoded, end_stream?, match)
     end
+  end
+
+  # The stream's test decision window (`test_matching_time_us`): every test
+  # lookup made for it adds its time, and the mode is the last one's. Kept
+  # in the stream's pipeline meta, pending and (once held or open) in its
+  # stream entry, which the recording reads. A lookup that never ran or
+  # raised (nil mode) adds nothing: the stream records as one that never
+  # reached matching (nil / `:skipped`).
+  defp add_test_matching(state, _sid, _lookup_us, nil), do: state
+
+  defp add_test_matching(state, sid, lookup_us, mode) do
+    add = &add_test_matching_to_meta(&1, lookup_us, mode)
+
+    {state, pending?} =
+      case Map.fetch(state.pending_pipeline_meta, sid) do
+        {:ok, %{pipeline_meta: %{} = meta} = entry} ->
+          entry = %{entry | pipeline_meta: add.(meta)}
+
+          {%{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)},
+           true}
+
+        _ ->
+          {state, false}
+      end
+
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pipeline_meta: %{} = meta} = entry} ->
+        %{state | streams: Map.put(state.streams, sid, %{entry | pipeline_meta: add.(meta)})}
+
+      _ when pending? ->
+        state
+
+      # Neither the pending entry nor the stream carries pipeline_meta, so
+      # the exchange will record no test-matching time. Say so rather than
+      # drop it quietly (the H1 forwarder does the same).
+      _ ->
+        Logger.debug(
+          "[H2HolderCodec] test-matching time (#{lookup_us} µs, #{inspect(mode)}) for " <>
+            "stream #{sid} not recorded: no pipeline_meta on the pending entry or the stream"
+        )
+
+        state
+    end
+  end
+
+  defp add_test_matching_to_meta(meta, lookup_us, mode) do
+    so_far = Map.get(meta, :test_matching_time_us) || 0
+
+    meta
+    |> Map.put(:test_matching_time_us, so_far + lookup_us)
+    |> Map.put(:test_matching_mode, mode)
   end
 
   # A stream matched on its head: `{:matched, test, matched}` or `:no_match`.
@@ -1286,9 +1342,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     else
       emit_body_match_skipped(state, decoded, cap)
 
-      matched =
+      {matched, lookup_us, mode} =
         match_head_without_body(state, decoded, original_decoded, stream_record_id(state, sid))
 
+      state = add_test_matching(state, sid, lookup_us, mode)
       dispatch_executed(state, sid, decoded, end_stream?, matched)
     end
   end
@@ -1317,6 +1374,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # this match (`TestExecutor.execute_matched/5`) instead of repeating the whole
   # lookup, and a miss here is a miss for the same request the executor would
   # have built, so it short-circuits rather than looking twice.
+  #
+  # Returns `{match, lookup_us, mode}`: the match, and what the lookups cost
+  # and how they were answered, hit or miss, for the stream's
+  # `test_matching_time_us` / `test_matching_mode` (`add_test_matching/4`).
+  # A nil mode means no lookup ran.
   defp match_before_dispatch(
          %{tenant_id: nil},
          _decoded,
@@ -1324,7 +1386,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          _end_stream?,
          _exchange_record_id
        ),
-       do: :no_match
+       do: {:no_match, 0, nil}
 
   # `exchange_record_id` is the stream's own (`do_dispatch_new_stream/4`): a
   # mock answered here records under it, and its test execution links to it.
@@ -1335,11 +1397,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> put_has_body(decoded, end_stream?)
 
     case BodyMatch.decide(pipeline_request, state.tenant_id, not end_stream?) do
-      :read_body ->
-        :read_body
+      {:read_body, lookup_us, mode} ->
+        {:read_body, lookup_us, mode}
 
-      {:head, pipeline_request, result, lookup_us} ->
-        head_match_result(result, pipeline_request, exchange_record_id, lookup_us)
+      {:head, pipeline_request, result, lookup_us, mode} ->
+        {head_match_result(result, pipeline_request, exchange_record_id, lookup_us), lookup_us,
+         mode}
     end
   rescue
     e ->
@@ -1347,15 +1410,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
       )
 
-      :no_match
+      {:no_match, 0, nil}
   end
 
   # The head match of a stream whose body is there but will not be read: body
   # conditions fail.
   defp match_head_without_body(state, decoded, original_decoded, exchange_record_id) do
     case match_without_body(state, decoded, original_decoded, exchange_record_id) do
-      {:matched, _test, matched} -> matched
-      :no_match -> :no_match
+      {{:matched, _test, matched}, lookup_us, mode} -> {matched, lookup_us, mode}
+      {:no_match, lookup_us, mode} -> {:no_match, lookup_us, mode}
     end
   end
 
@@ -1363,7 +1426,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # goes through `dispatch_match/5`. An auto-mock mutation the client may
   # send (`AutoMockDispatch.mutation?/4`) never matches.
   defp match_without_body(%{tenant_id: nil}, _decoded, _original_decoded, _exchange_record_id),
-    do: :no_match
+    do: {:no_match, 0, nil}
 
   defp match_without_body(state, decoded, original_decoded, exchange_record_id) do
     if AutoMockDispatch.mutation?(
@@ -1372,7 +1435,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          state.auth_info,
          state.tenant_id
        ) do
-      :no_match
+      {:no_match, 0, nil}
     else
       pipeline_request =
         state
@@ -1380,8 +1443,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         |> put_has_body(decoded, false)
         |> BodyMatch.unavailable()
 
-      {result, lookup_us} = TestExecutor.find_match_timed(pipeline_request, state.tenant_id)
-      head_match_result(result, pipeline_request, exchange_record_id, lookup_us)
+      {result, lookup_us, mode} =
+        TestExecutor.find_match_measured(pipeline_request, state.tenant_id)
+
+      {head_match_result(result, pipeline_request, exchange_record_id, lookup_us), lookup_us,
+       mode}
     end
   rescue
     e ->
@@ -1389,7 +1455,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         "[H2HolderCodec] test match error: " <> Exception.format(:error, e, __STACKTRACE__)
       )
 
-      :no_match
+      {:no_match, 0, nil}
   end
 
   defp head_match_result(result, pipeline_request, exchange_record_id, lookup_us) do
@@ -2096,14 +2162,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     %{original_decoded: original_decoded, record_id: record_id} =
       pending_meta_for(state, sid)
 
-    deferred_result =
+    {deferred_result, lookup_us, mode} =
       if AutoMockDispatch.mutation?(
            original_decoded || headers,
            state.reverse,
            state.auth_info,
            state.tenant_id
          ),
-         do: :no_mock,
+         do: {:no_mock, 0, nil},
          else:
            run_deferred_executor(
              state,
@@ -2113,6 +2179,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
              body_match,
              record_id
            )
+
+    # The second pass belongs to the stream's test decision window too.
+    state = add_test_matching(state, sid, lookup_us, mode)
 
     case deferred_result do
       {:mock, mock_response} ->
@@ -2439,6 +2508,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       compiled_pipelines_version: nil,
       pipeline_evaluation_time_us: nil,
       pipeline_evaluation_mode: nil,
+      test_matching_time_us: nil,
+      test_matching_mode: :skipped,
       record_execution: false,
       overrides: %{}
     }
@@ -3284,6 +3355,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       compiled_pipelines_version: Map.get(tracked || %{}, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(tracked || %{}, :pipeline_evaluation_time_us),
       pipeline_evaluation_mode: Map.get(tracked || %{}, :pipeline_evaluation_mode),
+      # The stream's test decision window, added to by every test lookup
+      # made for it (`add_test_matching/4`). A stream the pipelines answer
+      # never reaches matching and keeps nil / `:skipped`.
+      test_matching_time_us: nil,
+      test_matching_mode: :skipped,
       record_execution: Map.get(tracked || %{}, :record_execution, false),
       # The directives of the matched pipelines' Configuration steps, merged
       # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
@@ -3520,7 +3596,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          _body_match,
          _exchange_record_id
        ),
-       do: :no_mock
+       do: {:no_mock, 0, nil}
 
   defp run_deferred_executor(
          state,
@@ -3542,9 +3618,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         :unavailable -> BodyMatch.unavailable(pipeline_request)
       end
 
-    run_executor(state, pipeline_request, exchange_record_id, fn ->
-      TestExecutor.execute(pipeline_request, state.tenant_id)
-    end)
+    # Timed: what the lookup cost goes into the stream's test decision
+    # window (`add_test_matching/4`), next to the head match's.
+    {result, lookup_us, mode} = TestExecutor.execute_timed(pipeline_request, state.tenant_id)
+    {run_executor(state, pipeline_request, exchange_record_id, fn -> result end), lookup_us, mode}
+  rescue
+    e ->
+      Logger.warning(
+        "[H2HolderCodec] TestExecutor error: " <> Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:no_mock, 0, nil}
   end
 
   # What the head declares, for the `has_request_body` condition. A HEADERS

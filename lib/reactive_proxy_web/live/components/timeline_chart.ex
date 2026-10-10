@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - errors_refusals: upstream 5xx vs front-door refusals
   - websocket_throughput: messages/sec and bytes/sec (dual axis)
   - ssl_handshake: handshake avg/p95
+  - proxy_overhead: per-stage overhead averages (p95 in the tooltip)
   - recording_depth: recording buffer depth min/avg/max
   """
 
@@ -376,6 +377,28 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                   color="border-[#D55E00]"
                   dash="border-solid"
                   label="Upstream P95"
+                  chart_id={@id}
+                />
+              <% "proxy_overhead" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Authentication"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Pipelines"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Test matching"
                   chart_id={@id}
                 />
               <% "errors_refusals" -> %>
