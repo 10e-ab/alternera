@@ -58,6 +58,15 @@ active, and receive batches (<<observability>>). Rows arrive in the
 LiveView as `{:stream_batch, type, batch}` and are folded into Phoenix
 streams, so the server keeps no copy of the rendered rows.
 
+A batch can be bigger than the page it lands on. The pipelines page's
+Executions tab (`PipelinesLive.ExecutionsTab`) keeps twenty rows, so of a
+batch's executions for the tenant only the newest twenty are inserted
+(the stream would drop the rest in the same pass), their pipelines are
+read in one query selecting the fields the row shows, and each inserted
+row joins the tab's `loaded_rows` so it can be expanded like a loaded
+one. Paused, or on a page past the first, the batch is only counted and
+nothing is read.
+
 Subscribing is half of the contract. `StreamBuffer` keeps its subscribers
 in its own state, so a restart drops every subscription and the page goes
 quiet rather than erroring. The monitor is the only page that recovers on
@@ -165,6 +174,16 @@ parent a map of parameters, `nil` meaning "back to the default", and the
 parent merges it and patches the URL. Most patches replace the current
 history entry; an admin table's sort and a filter change on the
 monitor's Passthrough and Metrics tabs push a new one.
+
+A patch runs `handle_params/3`, which reads the whole list state back and
+reloads the list. On the pipelines page a row or tree toggle, a group-key
+change and the table/labels switch patch the URL too, to mirror the
+expansion, and the handler has already re-inserted the row, rebuilt the
+tree or loaded the view; `PipelinesLive.Index` sets a `skip_list_reload`
+assign before such a patch and `apply_action/3` consumes it on the pass
+that follows, so the toggle costs no count, page, enabled-count or
+expanded-row query and no stream reset. A filter, page, sort or tab
+patch does not set it and loads as before.
 
 The monitor's tabs share one query string, and switching tabs keeps all
 of it, so a key two tabs read is a filter that follows the user from one

@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -486,47 +487,75 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
     {:noreply, socket}
   end
 
+  # A batch holds up to a hundred executions of the last 200 ms, oldest first,
+  # and the stream keeps `@page_size` rows, so at most the newest `@page_size`
+  # of the tenant's executions are inserted; the rest would be pushed out of
+  # the stream by the same batch. Paused, or on a later page, the batch only
+  # counts: nothing is read for rows that are not shown. The rows that are
+  # shown get their pipeline (`pipeline_display_fields/0`) in one query.
   defp process_pipeline_batch(socket, batch) do
-    tenant_id = socket.assigns.tenant_id
+    tenant_id = normalize_tenant_id(socket.assigns.tenant_id)
 
-    # Process each message in the batch
-    Enum.reduce(batch.messages, socket, fn message, acc_socket ->
-      case message do
-        {:pipeline_execution, execution} ->
-          # Verify tenant isolation and load pipeline relationship
-          execution_tenant_id = normalize_tenant_id(execution.tenant_id)
-          current_tenant_id = normalize_tenant_id(tenant_id)
-
-          if not is_nil(current_tenant_id) and execution_tenant_id == current_tenant_id do
-            # Load the pipeline relationship for proper display
-            current_user = acc_socket.assigns.current_user
-
-            execution_with_pipeline =
-              load_execution_with_pipeline(execution, tenant_id, current_user)
-
-            handle_pipeline_execution(acc_socket, execution_with_pipeline)
-          else
-            acc_socket
-          end
-
-        _ ->
-          acc_socket
+    executions =
+      if is_nil(tenant_id) do
+        []
+      else
+        for {:pipeline_execution, execution} <- batch.messages,
+            normalize_tenant_id(execution.tenant_id) == tenant_id,
+            do: execution
       end
-    end)
+
+    cond do
+      executions == [] ->
+        socket
+
+      socket.assigns.paused ->
+        update(socket, :pending_updates, &(&1 + length(executions)))
+
+      socket.assigns.pipelines_page != 1 ->
+        update(socket, :new_executions_count, &(&1 + length(executions)))
+
+      true ->
+        bounds = DatetimeHelpers.id_bounds(effective_date_range(socket))
+
+        executions
+        |> Enum.take(-@page_size)
+        |> with_pipelines(socket)
+        |> Enum.reduce(socket, &insert_live_execution(&2, &1, bounds))
+    end
   end
 
-  defp load_execution_with_pipeline(execution, tenant_id, current_user) do
-    case ReactiveProxy.Pipelines.get_execution(execution.id,
-           actor: current_user,
-           tenant: tenant_id,
-           load: [:pipeline]
-         ) do
-      {:ok, loaded_execution} ->
-        loaded_execution
+  # The broadcast record is a plain map with a `pipeline_id`; the row reads
+  # `execution.pipeline` the way it does for a loaded page, and `nil` leaves
+  # it at "Pipeline <id>...". Reading the pipelines by id, not the executions
+  # back from the database, also shows an execution whose row the recorder
+  # has not written yet.
+  defp with_pipelines(executions, socket) do
+    ids = executions |> Enum.map(& &1.pipeline_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+    pipelines = read_pipelines_by_id(ids, socket)
+    Enum.map(executions, &Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
+  end
 
-      _ ->
-        # Fall back to the original execution if loading fails
-        execution
+  defp read_pipelines_by_id([], _socket), do: %{}
+
+  defp read_pipelines_by_id(ids, socket) do
+    %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
+
+    query =
+      Pipeline
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.Query.select(pipeline_display_fields())
+
+    case Ash.read(query, actor: current_user, tenant: tenant_id) do
+      {:ok, pipelines} ->
+        Map.new(pipelines, &{&1.id, &1})
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the pipelines of #{length(ids)} live executions for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
     end
   end
 
@@ -534,26 +563,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   defp normalize_tenant_id(<<_::128>> = binary_uuid), do: Ecto.UUID.cast!(binary_uuid)
   defp normalize_tenant_id(str) when is_binary(str), do: str
 
-  defp handle_pipeline_execution(socket, execution) do
-    if socket.assigns.paused do
-      assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
+  # A live row joins `loaded_rows` too, trimmed to the page the stream keeps,
+  # so `toggle_expand` finds it; a row the stream has but the list has not
+  # cannot be expanded.
+  defp insert_live_execution(socket, execution, bounds) do
+    if execution_passes_filters?(execution, socket.assigns.pipelines_filters, bounds) do
+      socket
+      |> stream_insert(:pipeline_executions, execution, at: 0, limit: @page_size)
+      |> update(:loaded_rows, &Enum.take([execution | &1], @page_size))
     else
-      # Only stream updates when on page 1 - otherwise just count new executions
-      if socket.assigns.pipelines_page == 1 do
-        # Check if execution passes current filters before inserting
-        if execution_passes_filters?(
-             execution,
-             socket.assigns.pipelines_filters,
-             DatetimeHelpers.id_bounds(effective_date_range(socket))
-           ) do
-          stream_insert(socket, :pipeline_executions, execution, at: 0, limit: @page_size)
-        else
-          socket
-        end
-      else
-        # Not on page 1 - just increment the new executions counter
-        update(socket, :new_executions_count, &(&1 + 1))
-      end
+      socket
     end
   end
 

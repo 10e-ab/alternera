@@ -458,18 +458,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           </div>
         </:col>
         <:col :let={execution} label="Status" class="w-32">
+          <%!-- Literal spans rather than <.icon>: this renders inside a
+               stream row, where a static class is shared across the diff. --%>
           <span
             :if={execution.success}
             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
           >
-            <.icon name="hero-check-circle" class="w-3 h-3 mr-1" /> Success
+            <span class="hero-check-circle w-3 h-3 mr-1" /> Success
           </span>
           <span
             :if={!execution.success}
             class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
             title={execution.error_message}
           >
-            <.icon name="hero-x-circle" class="w-3 h-3 mr-1" /> Failed
+            <span class="hero-x-circle w-3 h-3 mr-1" /> Failed
           </span>
         </:col>
         <:col :let={execution} label="Mode" class="hidden lg:block w-40">

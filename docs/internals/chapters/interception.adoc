@@ -1413,8 +1413,13 @@ pattern-tier entries, since otherwise the lookup costs no more than
 reading the verdict would; it has no TTL, and the invalidations below drop
 the verdicts and the index together. A compiled tenant gets the answer
 from its module's `has_pipelines_for_host?/1`, which the compiler generates
-from the same tiers, and caches every per-host verdict: it never reads the
-pipeline list on the request path, so it has no index. Otherwise
+from the same tiers, and caches its per-host verdicts: it never reads the
+pipeline list on the request path, so it has no index. A tenant writes at
+most 10,000 verdicts between two invalidations
+(`Evaluator.max_host_verdicts/0`, a counter under `{tenant_id,
+:host_has_pipelines, :count}` that the same `select_delete` resets): a
+forward proxy sees as many hosts as its clients visit, and past the bound
+the answer is still computed, only not written down. Otherwise
 `Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and
@@ -1433,7 +1438,9 @@ steps already prepared (host patterns are parsed by `HostPattern` and
 memoised per pattern text under `{:host_pattern, text}` by
 `Pipelines.Matcher.parse_host_pattern/1`); it is read only
 when the tenant's mode is interpreted, so a compiled tenant skips the
-fetch. The engine resolves the mode once per request and hands it to
+fetch. A miss reads and prepares inline; a read that fails is logged and
+not cached, so a database blip during a fill cannot stand as "no
+pipelines" until the tenant's next write. The engine resolves the mode once per request and hands it to
 `Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
 fetch and the evaluation agree on it.
 
@@ -1473,7 +1480,11 @@ or a failure that ended the cascade, makes the row `success: false` and
 puts it in `error_message`. The later phases' outcomes are folded in by
 `StepOutcomes.record/3`, matched to the request phase's entries by path. Everything but the pipeline's own fields is the same
 for every row of a request, both URLs included, so it is built once per
-request, and not at all when no pipeline fired. `save_pipeline_executions/3` writes the rows of one
+request, and not at all when no pipeline fired. The recorder hands on
+only each applied pipeline's `id` and `execution_data`
+(`Engine.execution_rows/1`), not the prepared pipeline it rides on: the
+exchange buffer's table and the writing task copy what they are given,
+and the rows never read the sections. `save_pipeline_executions/3` writes the rows of one
 exchange in an unlinked task as one raw `TrafficRepo` insert through
 `RecordingRetry.insert_with_retry/3`, salvaging row by row when the batch
 is poison, and broadcasts each durable row on the tenant's
@@ -1489,7 +1500,9 @@ no request and no refresh re-reads, and everyone is served the stale mode
 if there is one, so a failing database costs one read per tenant per
 window rather than one per request. An exception raised inside the
 compiled module is rescued and the request is re-evaluated by the
-interpreter. Compiled *tests* are the opposite: a compiled no-match is
+interpreter, from the engine's cached pipeline list (filled on the first
+such request; a module that keeps raising costs no database read per
+request). Compiled *tests* are the opposite: a compiled no-match is
 final, and interpretation runs only for a tenant with no compiled module
 at all.
 
@@ -1511,13 +1524,25 @@ activation (<<multi-instance>>); `Storage.set_active_version/2` and the
 compilation-status writes re-prime the entry on the node that made the
 change, so the first request there does not pay for it.
 
-The GenServer behind the engine only owns the cache and statistics and
-reacts to change notifications; evaluation never queues behind it. A
+The GenServer behind the engine only reacts to change notifications and
+answers `get_stats/0`; evaluation never queues behind it, and nothing on
+the request path sends it a message. The statistics (requests processed,
+pipelines applied, cache hits and misses) are a `:counters` array reached
+through `:persistent_term`, written lock-free from the request's own
+process and created by `Pipelines.Cache.start/0` at boot. A
 write hook on the pipeline resource
-(`Pipelines.Changes.ClearCacheAfterChange`) broadcasts on
-`pipelines:changes` after the transaction commits, which drops the
-tenant's entry in `:pipelines_cache`, its host index and the
-per-host "any pipeline matches" verdicts. The same hook repeats the event
+(`Pipelines.Changes.ClearCacheAfterChange`) clears this node's cache
+synchronously after the transaction commits (`Pipelines.Cache.clear/2`:
+the tenant's entry in `:pipelines_cache`, its host index and the per-host
+"any pipeline matches" verdicts, one `select_delete` scan of the table,
+which `RegexCache`, `HostPattern` and `JsonSchema` memoise in too) and
+broadcasts `{event, tenant_id, node}` on `pipelines:changes`, which the
+engine on every other node clears its own cache for; the engine on the
+node named skips it, since that node has just done it. The engine still
+clears for the two-element message a node running older code sends; such
+a node ignores the three-element one, so during a rolling upgrade its
+cache keeps the list until a write made on a node of its own version
+(<<multi-instance>>). The same hook repeats the event
 on the tenant's own `pipelines:<tenant_id>` topic, which the pipelines
 page subscribes to, so a write in one tenant reaches only that tenant's
 open pages. The page uses it to raise its "Pipelines changed" badge: a
@@ -2363,8 +2388,11 @@ once, when it connects, and keeps it until Refresh with the last match
 selected, so the preview does not move during an edit. Starting from
 `original_request` matters most there: the pipeline being edited already
 changed that exchange. The editor reads the chosen exchange once and
-re-runs the preview on open and after every form, condition and step
-change; Refresh reads the exchange again. When the linked exchange (as
+re-runs the preview on open, after every condition and step change, and
+after a form change to a field the preview reads, the host pattern or the
+deadline (a Name, Description or Priority edit, debounced 300 ms like the
+step fields, leaves the preview as it is); Refresh reads the exchange
+again. When the linked exchange (as
 saved, not a link changed in the editor) is no longer stored, the editor
 selects the pipeline's `linked_exchange_snapshot` and runs against
 `ExchangeSnapshot.as_exchange/2` of it, an atom-keyed map with the fields

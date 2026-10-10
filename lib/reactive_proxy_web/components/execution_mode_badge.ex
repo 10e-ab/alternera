@@ -13,8 +13,6 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
 
   use Phoenix.Component
 
-  import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
-
   @doc """
   Renders the badge, or a dash for executions recorded before the mode was
   captured — a real state, not missing data, so it is shown rather than
@@ -44,7 +42,12 @@ defmodule ReactiveProxyWeb.Components.ExecutionModeBadge do
           else: "Matched by the interpreted matcher"
       }
     >
-      <.icon name={if @mode == :compiled, do: "hero-bolt", else: "hero-cog-8-tooth"} class="w-3 h-3" />
+      <%!-- Two literal spans rather than one <.icon> with a computed name: the
+           badge renders inside the executions tables' stream rows, where a
+           static class is shared across the diff and a dynamic one is sent
+           with every row. --%>
+      <span :if={@mode == :compiled} class="hero-bolt w-3 h-3" />
+      <span :if={@mode != :compiled} class="hero-cog-8-tooth w-3 h-3" />
       {@mode |> to_string() |> String.capitalize()}
       <span :if={@version} class="font-normal">
         &nbsp;v{@version}

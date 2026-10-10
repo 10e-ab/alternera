@@ -88,6 +88,7 @@
           compiling={@compiling}
           enabled_pipelines_count={@enabled_pipelines_count}
           selected_version={@selected_version}
+          selected_version_options={@selected_version_options}
           active_version={@active_version}
           available_versions={@available_versions}
           version_names={@version_names}
@@ -403,13 +404,15 @@
               sortable={true}
               class="hidden md:block w-30"
             >
+              <%!-- Literal spans rather than <.icon>: this renders inside a
+                   stream row, where a static class is shared across the diff. --%>
               <%= if Map.get(pipeline, :continue, false) do %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                  <.icon name="hero-arrow-right" class="h-3 w-3 mr-1" /> Continue
+                  <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
                 </span>
               <% else %>
                 <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                  <.icon name="hero-stop" class="h-3 w-3 mr-1" /> Terminal
+                  <span class="hero-stop h-3 w-3 mr-1" /> Terminal
                 </span>
               <% end %>
             </:col>

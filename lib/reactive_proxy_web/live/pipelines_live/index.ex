@@ -133,8 +133,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:version_names, %{})
       |> assign(:active_version, nil)
       |> assign(:selected_version, nil)
+      |> assign(:selected_version_options, %{})
       |> assign(:compiled_pipelines_licensed, compiled_pipelines_licensed?())
       |> assign(:compiling, false)
+      # Set by `push_view_state_to_url/1` and read once by `apply_action/3`:
+      # a patch that mirrors expansion state carries nothing the list is
+      # loaded from.
+      |> assign(:skip_list_reload, false)
       |> assign(:show_compile_modal, false)
       |> assign(:compile_options, %{
         version_name: "",
@@ -508,7 +513,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   defp apply_action(socket, :index, _params) do
+    # A row or tree toggle patches the URL to mirror the expansion; the list
+    # it would reload (count, page, enabled count, one read per expanded row,
+    # and in the labels view every pipeline of the tenant twice) is the one
+    # already on screen, so that one pass skips the load. The flag is consumed
+    # here so the next patch, from a filter, a page or a sort, loads again.
+    skip_reload? = socket.assigns.skip_list_reload
+
     socket
+    |> assign(:skip_list_reload, false)
     |> assign(:page_title, "Pipelines")
     |> assign(:selected_pipeline, nil)
     |> assign(:show_editor, false)
@@ -516,7 +529,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> then(fn s ->
       # The Executions tab owns its own data - skip reloading the (hidden)
       # pipelines view; switching back re-enters here with active_tab == "pipelines"
-      if s.assigns.active_tab == "executions", do: s, else: maybe_load_view(s)
+      if s.assigns.active_tab == "executions" or skip_reload?, do: s, else: maybe_load_view(s)
     end)
   end
 
@@ -1064,7 +1077,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         v when is_binary(v) and v != "" -> String.to_integer(v)
       end
 
-    {:noreply, assign(socket, :selected_version, selected_version)}
+    {:noreply, assign_selected_version(socket, selected_version)}
   end
 
   def handle_event("delete_version", %{"version" => version_str}, socket) do
@@ -1915,7 +1928,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         "/pipelines?" <> URI.encode_query(updated_params)
       end
 
-    push_patch(socket, to: url, replace: true)
+    # Every caller already holds the data this URL describes: a toggle has
+    # re-inserted its row, a group-key change has rebuilt the tree and
+    # `switch_view` has loaded the view. The `handle_params/3` pass this
+    # patch triggers only reads the expansion state back (see
+    # `apply_action/3`).
+    socket
+    |> assign(:skip_list_reload, true)
+    |> push_patch(to: url, replace: true)
   end
 
   # A label filter narrows the list from the top, so the page goes too.
@@ -3397,7 +3417,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         )
         |> assign(:version_names, load_version_names(tenant_id))
         |> assign(:active_version, status.active_version)
-        |> assign(:selected_version, status.active_version)
+        |> assign_selected_version(status.active_version)
 
       {:ok, []} ->
         # No compilation status yet
@@ -3406,7 +3426,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> assign(:available_versions, [])
         |> assign(:version_names, %{})
         |> assign(:active_version, nil)
-        |> assign(:selected_version, nil)
+        |> assign_selected_version(nil)
 
       error ->
         # A read failure is NOT "no versions": log it instead of silently
@@ -3420,7 +3440,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> assign(:available_versions, [])
         |> assign(:version_names, %{})
         |> assign(:active_version, nil)
-        |> assign(:selected_version, nil)
+        |> assign_selected_version(nil)
+    end
+  end
+
+  # The badges next to the version selector show the selected version's
+  # compiler options (Metrics, Exchanges, Debug), so the options are read
+  # once here, when the selection changes, rather than on every render of
+  # the status bar. Nothing is read for "None (Use Interpreted)".
+  defp assign_selected_version(socket, version) do
+    options =
+      if is_nil(version),
+        do: %{},
+        else: load_version_compiler_options(socket.assigns.tenant_id, version)
+
+    socket
+    |> assign(:selected_version, version)
+    |> assign(:selected_version_options, options)
+  end
+
+  defp load_version_compiler_options(tenant_id, version) do
+    case Storage.version_compiler_options(tenant_id, version) do
+      {:ok, options} ->
+        options
+
+      {:error, _error} ->
+        # A failed read is logged by Storage; `:not_found` is a version deleted
+        # from another session. Either way the badges render as unset options.
+        %{}
     end
   end
 
@@ -3543,18 +3590,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
   end
 
-  defp get_version_compiler_options(tenant_id, version) do
-    case Storage.get_module(tenant_id, version) do
-      {:ok, module_data} when is_map(module_data.metadata) ->
-        # Try both atom and string keys since metadata might have string keys
-        Map.get(module_data.metadata, :compiler_options) ||
-          Map.get(module_data.metadata, "compiler_options", %{})
-
-      _ ->
-        %{}
-    end
-  end
-
   # Allowed sort fields for pipelines
   @sort_fields ~w(priority name host_pattern enabled continue inserted_at)a
 
@@ -3585,6 +3620,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   attr :compiling, :boolean, required: true
   attr :enabled_pipelines_count, :integer, required: true
   attr :selected_version, :integer, default: nil
+
+  attr :selected_version_options, :map,
+    default: %{},
+    doc: "the selected version's compiler options, read with the selection"
+
   attr :active_version, :integer, default: nil
   attr :available_versions, :list, default: []
   attr :version_names, :map, default: %{}
@@ -3722,8 +3762,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           <.version_status_badges
             compiling={@compiling}
             selected_version={@selected_version}
+            selected_version_options={@selected_version_options}
             active_version={@active_version}
-            tenant_id={@tenant_id}
             compilation_status={@compilation_status}
             pipelines_changed={@pipelines_changed}
           />
@@ -3741,8 +3781,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   attr :compiling, :boolean, required: true
   attr :selected_version, :integer, default: nil
+
+  attr :selected_version_options, :map,
+    default: %{},
+    doc: """
+    the selected version's compiler options, read by `assign_selected_version/2`
+    when the selection changes rather than here on every render
+    """
+
   attr :active_version, :integer, default: nil
-  attr :tenant_id, :string, required: true
   attr :compilation_status, :map, default: nil
   attr :pipelines_changed, :boolean, default: false
 
@@ -3758,7 +3805,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             Compiling
           </span>
         <% @selected_version -> %>
-          <% selected_options = get_version_compiler_options(@tenant_id, @selected_version) %>
+          <% selected_options = @selected_version_options %>
           <% record_execution =
             Map.get(selected_options, :record_execution) ||
               Map.get(selected_options, "record_execution", false) %>

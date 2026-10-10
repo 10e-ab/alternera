@@ -918,11 +918,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     # Only update the form to show validation errors. The typed params are
     # kept so a condition or label edit rebuilds the form with them
     # (`rebuild_form/2`) instead of the values the editor opened with.
-    {:noreply,
-     socket
-     |> assign(:form, to_form(changeset))
-     |> assign(:form_params, Map.delete(pipeline_params, "conditions"))
-     |> refresh_preview()}
+    #
+    # Of this form, the preview's result depends on the host pattern and the
+    # deadline (`preview_form_fields/1`; the name it also takes only labels
+    # the step contexts), so only a change to one of those re-runs it: a
+    # keystroke in Name, Description or Priority ran the whole pipeline
+    # against the exchange for a result that could not differ.
+    previous = socket.assigns.form.source
+
+    socket =
+      socket
+      |> assign(:form, to_form(changeset))
+      |> assign(:form_params, Map.delete(pipeline_params, "conditions"))
+
+    socket =
+      if preview_form_fields(changeset) == preview_form_fields(previous),
+        do: socket,
+        else: refresh_preview(socket)
+
+    {:noreply, socket}
   end
 
   # Fallback for validate events that don't have pipeline params
@@ -1780,6 +1794,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # them, the sections in their stored form (`sections`, the editor's by
   # default) and the deadline. A timeout that is not a whole number yet is
   # left out (save refuses it by name).
+  # The form fields the preview's result depends on; `validate` re-runs the
+  # preview only when one of them changed.
+  defp preview_form_fields(%Ecto.Changeset{} = changeset) do
+    {Ecto.Changeset.get_field(changeset, :host_pattern),
+     Ecto.Changeset.get_field(changeset, :deadline_ms)}
+  end
+
   defp preview_pipeline(socket, sections \\ nil) do
     %{pipeline: pipeline, form: form, tenant_id: tenant_id} = socket.assigns
     params = prepare_params(%{"conditions" => pipeline.conditions}, tenant_id)
@@ -4841,6 +4862,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       id="pipeline_name"
                       name="pipeline[name]"
                       value={@form[:name].value}
+                      phx-debounce="300"
                       required
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Enter pipeline name"
@@ -4858,6 +4880,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       id="pipeline_description"
                       name="pipeline[description]"
                       rows="2"
+                      phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Enter pipeline description"
                     >{@form[:description].value}</textarea>
@@ -4877,6 +4900,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       value={@form[:priority].value}
                       min="1"
                       max="1000"
+                      phx-debounce="300"
                       required
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="100"
@@ -4897,6 +4921,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       value={@form[:deadline_ms].value}
                       min="1"
                       max="600000"
+                      phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="10000"
                     />

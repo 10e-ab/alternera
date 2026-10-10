@@ -36,18 +36,36 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
         "Clearing pipeline cache for tenant #{tenant_id} after #{changeset.action.name} (pipeline: #{record.name})"
       )
 
-      # Broadcast the change via PubSub for cache invalidation
       event_type =
         case changeset.action.name do
           :destroy -> :pipelines_deleted
           _ -> :pipeline_changed
         end
 
+      # The other nodes' caches first, so they are told whatever the local
+      # clear below does: `Pipelines.Engine` on every node receives this and
+      # clears its own cache, except on the node named here, which does it
+      # itself next.
       Phoenix.PubSub.broadcast(
         ReactiveProxy.PubSub,
         "pipelines:changes",
-        {event_type, tenant_id}
+        {event_type, tenant_id, node()}
       )
+
+      # This node's cache, synchronously, so the caller observes the cleared
+      # cache when the action returns. One clear: it used to run three
+      # times per write (here, through an engine cast and again when the
+      # engine received the broadcast above), each a scan of the whole
+      # `:pipelines_cache` table under its write lock.
+      try do
+        Pipelines.Cache.clear(tenant_id, event_type)
+      rescue
+        ArgumentError ->
+          # The table does not exist (a write before the application started
+          # the cache); nothing to clear.
+          Logger.debug("ETS table not found, skipping ETS cache clear")
+          :ok
+      end
 
       # The tenant's own topic carries the same event for the pipelines page. A
       # page subscribed to the global topic above received every write of every
@@ -58,33 +76,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
         "pipelines:#{tenant_id}",
         {event_type, tenant_id}
       )
-
-      # Clear the cache for this specific tenant
-      # The Pipelines.Engine will handle this via the PubSub message,
-      # but we also call it directly for backward compatibility
-      Pipelines.Engine.clear_cache(tenant_id)
-
-      # Also clear from the ETS cache if it exists
-      # Clear all cache key formats used by Pipelines.Engine and Cache module
-      try do
-        :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
-        :ets.delete(:pipelines_cache, tenant_id)
-
-        # Clear host pipelines cache entries for this tenant
-        # Uses select_delete to clear all {tenant_id, :host_has_pipelines, host} keys
-        match_spec = [
-          {{{:"$1", :host_has_pipelines, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
-        ]
-
-        :ets.select_delete(:pipelines_cache, match_spec)
-
-        Logger.debug("Cleared ETS cache for tenant #{tenant_id}")
-      rescue
-        ArgumentError ->
-          Logger.debug("ETS table not found, skipping ETS cache clear")
-          # Table might not exist
-          :ok
-      end
     end
   end
 end
