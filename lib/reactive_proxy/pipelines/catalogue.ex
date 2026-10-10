@@ -75,7 +75,10 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   name, description, licence `feature` (nil when it has none), whether
   this installation may use it (`licensed`), the `sections` it may sit
   in, whether a timeout stops it (`stoppable`; otherwise a late result is
-  discarded), the `phases` it implements and its `settings`
+  discarded), whether its steps reach outside the proxy (`side_effect`: a
+  call; the preview can play such a step) and whether it can take its
+  output from a call live traffic recorded (`replays_recorded`), the
+  `phases` it implements and its `settings`
   (`settings_schema/0` without `direction`, which a step takes from its
   section).
   """
@@ -93,6 +96,8 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       licensed: Plugins.licensed?(plugin),
       sections: Enum.map(plugin.sections(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
+      side_effect: side_effect?(plugin),
+      replays_recorded: function_exported?(plugin, :replay_recorded, 2),
       phases: phases(plugin),
       settings: plugin |> settings_fields(meta) |> Enum.map(&field/1)
     }
@@ -107,6 +112,16 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   def stoppable?(plugin) do
     Code.ensure_loaded!(plugin)
     function_exported?(plugin, :stoppable?, 1) and plugin.stoppable?(%{}) == true
+  end
+
+  @doc """
+  Whether `plugin`'s steps reach outside the proxy (`side_effect?/0`): the
+  editor marks them, and the preview can play them.
+  """
+  @spec side_effect?(module()) :: boolean()
+  def side_effect?(plugin) do
+    Code.ensure_loaded!(plugin)
+    function_exported?(plugin, :side_effect?, 0) and plugin.side_effect?() == true
   end
 
   @doc "The phases `plugin` implements, in the order they run (e.g. `[\"request head\"]`)."

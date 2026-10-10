@@ -58,6 +58,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       post :create_from_exchange, route: "/from-exchange"
       route :post, "/validate", :validate
       route :post, "/preview", :preview
+      route :post, "/run-step", :run_step
+      route :post, "/forget-step-output", :forget_step_output
+      route :post, "/use-recorded-call", :use_recorded_call
       route :post, "/match-test", :match_test
     end
   end
@@ -90,8 +93,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       :inserted_at,
       :updated_at,
       :linked_exchange_snapshot,
-      :linked_exchange_snapshot_at
+      :linked_exchange_snapshot_at,
+      :step_outputs
     ])
+
+    # Saving or dropping a played step's output changes `step_outputs`
+    # only, which versions ignore; Ash still counts it as a change, so
+    # without this each one would write an empty version row.
+    ignore_actions([:save_step_output, :drop_step_output])
   end
 
   actions do
@@ -257,6 +266,37 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
         only_when_valid? true
       end
+
+      # Outputs of steps this write removed go with them.
+      change ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
+        only_when_valid? true
+      end
+    end
+
+    # (`:drop_step_output`, not `:forget_step_output`: that is the generic
+    # action below, which calls this one.)
+    # Saving and dropping a played step's output (`Pipelines.StepOutputs`).
+    # Neither is an edit of the definition: no validation, no cache
+    # clearing (the compiled pipelines do not hold outputs, so nothing is
+    # recompiled), no version (`ignore_actions` above). Same write policy
+    # as `:update`.
+    update :save_step_output do
+      accept []
+      require_atomic? false
+
+      argument :step_id, :string, allow_nil?: false
+      argument :entry, :map, allow_nil?: false
+
+      change {ReactiveProxy.Pipelines.Changes.UpdateStepOutput, op: :save}
+    end
+
+    update :drop_step_output do
+      accept []
+      require_atomic? false
+
+      argument :step_id, :string, allow_nil?: false
+
+      change {ReactiveProxy.Pipelines.Changes.UpdateStepOutput, op: :forget}
     end
 
     destroy :destroy do
@@ -339,6 +379,71 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
+      end
+    end
+
+    action :run_step, :map do
+      description """
+      Run one step that reaches outside (a Request step) for real, with the inputs the preview has at that point, and save its output on the pipeline so later previews feed it to the steps after it. Sends the call as the step's proxy user and records it. Needs the right to edit the pipeline. Returns the preview, masked, with played.
+      """
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline whose step to play."
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+
+        description "The id of the step to play, or \"__upstream__\" for the upstream call (sent straight to the upstream of a forward-proxy exchange, not recorded)."
+      end
+
+      argument :exchange_id, :uuid do
+        description "The recorded exchange to run against; default: the pipeline's linked exchange."
+      end
+
+      run fn input, context ->
+        ApiActions.run_step(input.arguments, context)
+      end
+    end
+
+    action :forget_step_output, :map do
+      description "Drop the saved output of a played step."
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline."
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+        description "The id of the step whose saved output to drop."
+      end
+
+      run fn input, context ->
+        ApiActions.forget_step_output(input.arguments, context)
+      end
+    end
+
+    action :use_recorded_call, :map do
+      description "Save, as a step's output, the call the step made when the pipeline's linked exchange went through it on live traffic, without sending anything."
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline."
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+        description "The id of the step to save the recorded call for."
+      end
+
+      argument :exchange_id, :uuid do
+        description "The exchange that went through the pipeline; default: its linked exchange."
+      end
+
+      run fn input, context ->
+        ApiActions.use_recorded_call(input.arguments, context)
       end
     end
 
@@ -568,6 +673,20 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     # When the copy above was taken.
     attribute :linked_exchange_snapshot_at, :utc_datetime_usec do
       public? false
+    end
+
+    # The outputs of the pipeline's played steps (`Pipelines.StepOutputs`),
+    # keyed by step id: what a step that reaches outside wrote when it ran
+    # for real, which a later preview feeds to the steps after it. A cache
+    # of real calls, not part of the definition: not in versions, not
+    # exported, not imported. Private (not in the JSON:API or the MCP
+    # tools: raw values) and not selected by default: the proxy's reads of
+    # the pipelines never need it, the editor and the preview load it.
+    attribute :step_outputs, :map do
+      allow_nil? false
+      default %{}
+      public? false
+      select_by_default? false
     end
 
     create_timestamp :inserted_at, public?: true

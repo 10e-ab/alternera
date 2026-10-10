@@ -1132,7 +1132,139 @@ among `ProxyUser.granted_proxy_users/1` of the tenant, except on import.
 `Pipelines.Preview` prepares with `dry_run?: true` in the identity: every
 step context then carries `dry_run?: true`, the runner hands it on to a
 callee through the exchange, and a Request step returns `would_call`,
-`as_proxy_user_id` and `target` in its summary and sends nothing.
+`as_proxy_user_id`, `target`, `fingerprint` and `call` in its summary
+and sends nothing.
+
+[[run-steps]]
+===== Running a step from the preview, and saved outputs
+
+A plugin whose steps act outside the proxy says so with `side_effect?/0`
+(`Plugin`; Request answers true, `Pipelines.Catalogue` reports it as
+`side_effect`). Three conventions let the runner, the storage and the
+editor handle such a step without knowing what it does. Its summary
+carries `fingerprint`, `"hmac-sha256:"` and an HMAC of the resolved
+call (Request: method, URL, headers with lowercased names sorted, body
+and proxy user), written length-prefixed by `StepOutputs.fingerprint/1`
+so it does not depend on the runtime's term encoding, and keyed from the
+endpoint's `secret_key_base` so a stored fingerprint cannot confirm a
+guessed secret in a header without that key; in the dry run and the
+real run alike, both computed from the request map `resolve_call/3`
+builds. Its real run's extras carry `record`, a JSON-ready copy of what
+it did (Request: the request as built and the final response, bodies cut
+at 64 KB by `ExchangeSnapshot.cut_body/1`, or base64 when not UTF-8).
+What a later preview reuses is its `writes`, nothing else.
+
+The identity of a preview carries two more keys. `run_step_id` names
+the one step that runs for real: `context/5` gives that step `play?:
+true` and no `dry_run?`, and `run_step/3` computes the step's dry run as
+`not play? and (dry_run? or frame.ex.dry_run?)`, so the played step is
+not turned dry by the steps before it, and a Call step's callee stays
+dry. `step_outputs` holds the pipeline's saved entries;
+`prepare_loaded/6` marks a side-effect step `side_effect?: true` and
+attaches its entry as `saved` unless it is the played step.
+
+`outside/3` wraps the plugin's result in `call_head/3` and
+`call_held_body/3`. For the played step it pops `record` from the extras
+and adds `played` (`plugin`, `fingerprint`, `writes`, `summary`, `record`)
+to the summary. For a dry-run step with a saved entry it adds the
+entry's writes (`StepOutputs.writes/1` parses the stored locations back)
+to the result, so they go through the ordinary writes path
+(`Location.allowed/3`, `write_all/3`) and a refused location fails the
+step; the summary gets `saved_output` (`StepOutputs.shown/3`), with
+`stale?` true when the entry's fingerprint differs from the one the dry
+run resolved. A dry run that cannot resolve its call has no fingerprint
+and is not called stale. `StepOutputs.shown/3` takes the dry run's
+summary: a Request dry run also returns `call`, `%{method, url}`, and
+for a stale entry `shown/2` compares it with the method and URL of the
+saved record's request (`call_then`, `call_now`) and lists what differs
+in `changed` (`"method"`, `"URL"`, or `"headers, body or proxy user"`
+when neither does, the fingerprint's other parts). `Preview.mask/2`
+masks both URLs and the dry run's `call` with `shown_url/3`. An entry that did not keep its writes writes
+nothing. Live traffic never has `dry_run?`, so it ignores both keys.
+
+`Preview.run/3` takes `play:` and the pipeline map's `step_outputs`, and
+lifts `played` out of the outcomes into the result (`take_played/3`),
+so `mask/2` never shows the raw call: it drops `played` and masks a
+`saved_output`'s record with the exchange masking (`shown_headers/3`,
+`shown_url/3`, `shown_body/3`).
+
+`Pipelines.StepOutputs.entry/2` turns `played` into the stored entry:
+string keys, the locations as settings (`Location.to_settings/1`), the
+writes kept only when each value is at most 64 KB as JSON
+(`writes_kept`, `writes_bytes`, each value encoded once), the writes
+redacted as the recording redacts first (a variable or header by name,
+the whole value, as `StepVars.redact_summary/2` does; a query parameter
+by name; a body or a JSON value at a path in one by the body patterns,
+through its JSON text), so a later preview writes the redaction marker
+where the step wrote a redacted value, the query of every `url` in the
+plugin's summary (a Request step's `calls`), and the record's header values, URL
+query and bodies redacted by `DataRedactor` as the recording would
+store them (a body kept as base64 by its bytes, as a stored binary
+body). The entries live in `pipelines.step_outputs`, a private jsonb
+column not selected by default, ignored by paper_trail
+(`ignore_attributes`) and written only by `:save_step_output` and
+`:drop_step_output` (`Changes.UpdateStepOutput`, which re-reads the
+column `FOR UPDATE` inside the transaction so two saves do not lose each
+other's entry); both actions are in paper_trail's `ignore_actions`, so a
+save writes no version row, and neither clears the engine's caches.
+`Changes.PruneStepOutputs` on `:update` drops the entries whose step id
+no longer exists (`Node.ids/1`) when a section changes, reading the
+column `FOR UPDATE` too, so an output saved during the edit waits for it
+instead of being overwritten by the copy read before it. The exporter and
+importer list their fields, so the column travels with neither.
+
+`Pipelines.ApiActions` runs the three entry points the editor, the
+JSON:API and MCP share. `run_step/2` checks `Ash.can/3` for
+`:save_step_output` before anything is sent, runs the preview with
+`play:`, saves the entry and answers the preview run again on it, with
+`run` (the step id, the call's exchange id, whether the writes were
+kept; nil when the step failed and nothing was saved).
+`use_recorded_call/2` reads the pipeline's newest `PipelineExecution`
+for the exchange, takes the step entry's last call id from its
+`summary.calls` (or a body or response phase entry's), reads that
+exchange and has the plugin's `replay_recorded/2` build writes, summary
+and record from it; it saves under the fingerprint a dry run of the
+step resolves now. `forget_step_output/2` drops the entry.
+
+`Pipelines.PreviewUpstream` makes the upstream call a node of the
+preview. `Preview.run/3` builds the forwarded request after the request
+body phase (`forwarded_request/4`: the head after the request phase,
+with the headers the body steps wrote, and the body as they left it) and
+decides what the response side runs on (`upstream/7`): when a step
+answered (`LocalAnswer.for_stop/1`), `"answered"` and the answer as
+before; with a kept entry under `"__upstream__"` (`PreviewUpstream.key/0`)
+in `step_outputs`, `"called"` and a `{:played, response}` source that
+`response/4` and `response_body/6` run on, its body an error when the
+copy cut it; otherwise `"recorded"` and the exchange's response. Stale
+compares the forwarded request with the one that got the response: for
+the recorded response `PreviewUpstream.recorded/2` (method and headers
+as recorded, which are the forwarded ones, the URL from `forwarded_url`
+else `url`, `Host` from `forwarded_host`, the body from an inline
+`rewritten_bodies.request` else the recorded body, unknown otherwise);
+for a called one the entry's fingerprint and record. Both sides go
+through `canonical_url/1`, which drops the scheme's default port the
+recording writes (`https://h:443/p`), and the header comparison leaves
+out the names the proxy owns on the way out (`ignored_headers/0`), so an
+unchanged pipeline is never stale against its own exchange. `changed`
+names the parts that differ (a binary body by its bytes, when the copy
+kept it whole); a kept copy was redacted when it was saved,
+so the request it is compared with is redacted the same way first
+(`PreviewUpstream.redacted/2`, and for a step's call the URL query in
+`StepOutputs.shown/3`), and a redacted value never reads as changed.
+
+`play: "__upstream__"` sends the forwarded request through the
+`:upstream_play` seam, `Proxy.ReplayExecutor.replay/2` in `:direct` mode
+(SSRF guard, the tenant's TLS options, no pipeline, no recording), with
+the exchange's `client_protocol` and a timeout from the request phase's
+`timeout_ms` directive, else `default_timeout_ms/0` (10 s). Only a
+forward-door exchange calls its upstream (`playable/1`): a reverse site's upstream is
+its own and direct mode applies no upstream client certificate. The
+played entry (`plugin` `"upstream"`, empty writes) goes into the result's
+`played` like a run step's, and `ApiActions.run_step/2` saves it the
+same way; `StepOutputs.prune/2` always keeps the key, and no step id can
+take it, since a step id starts with a letter or digit. A failed call
+leaves the response side on what it ran on before and sets
+`play_error`. `mask/2` masks the node's URLs and its copy as a step's.
 
 [[the-exchange]]
 ==== The exchange
@@ -1248,7 +1380,12 @@ step entry and phase entry with the tenant's header redaction
 (`redact_summary/2`), and `PipelineExecutionComponents.step_outcomes/1`
 shows the variables after a step's last phase that wrote them, masked by
 the tenant's header masking (`shown/3`, under `vars_scope`) or as the
-preview already masked them (`Preview.mask/2`).
+preview already masked them (`Preview.mask/2`). The same record redacts
+the query of every URL the entries name, a Request step's `calls` in its
+own, its later phases' and its called pipelines' entries
+(`DataRedactor.redact_url_queries/2`, the walk `StepOutputs` uses for a
+kept summary), and the executions views show those URLs masked as the
+exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
 
 ==== Evaluation
 

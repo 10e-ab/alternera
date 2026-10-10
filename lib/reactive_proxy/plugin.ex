@@ -111,6 +111,33 @@ defmodule ReactiveProxy.Plugin do
   it in a task of its own and kills the task at the step's time left, so
   the step is stopped, not waited for; the Request step).
 
+  ## Steps that reach outside
+
+  `side_effect?/0` (optional, false when absent) says the plugin's steps
+  act outside the proxy: a call, a query. The editor marks such a plugin,
+  and its step can be **played** in the preview: run for real, once, with
+  the inputs the preview has at that point, its output saved on the
+  pipeline (`pipelines.step_outputs`) and fed back into later previews in
+  place of the dry run's empty answer (`Pipelines.Runner`,
+  `Pipelines.Preview`). Such a plugin follows three conventions the
+  runner reads without knowing what the step does:
+
+    * its summary carries `:fingerprint`, a string naming the resolved
+      call (`"hmac-sha256:" <> hex`, `Pipelines.StepOutputs.fingerprint/1`), in the dry run and in the real run alike
+      and computed from the same values, so a saved output whose call no
+      longer resolves the same is marked stale. A dry run may add `:call`,
+      `%{method, url}`, which the preview compares with the saved call's
+      to say what changed;
+    * its real run's extras carry `:record`, a JSON-ready copy of what it
+      did (for a call: the request as sent and the response as it came),
+      saved with the output and shown in the preview;
+    * the output a later preview reuses is its `writes`, nothing else.
+
+  `replay_recorded/2` (optional) builds the same from what live traffic
+  recorded: given the prepared settings and the exchange the step's real
+  run recorded, `{:ok, writes, summary, record}` or `{:error, reason}`.
+  The editor offers "Use the recorded call" only for a plugin that has it.
+
   `sections/0` names the sections a step of the plugin may sit in; the
   default is all three. A write that places a step elsewhere is refused
   (`Pipelines.SectionsCheck`), the editor offers the plugin only there,
@@ -303,6 +330,9 @@ defmodule ReactiveProxy.Plugin do
   @callback sections() :: [:on_receive | :on_send | :on_error]
   @callback body_required?(opts()) :: boolean()
   @callback run_in_task?(opts()) :: boolean()
+  @callback side_effect?() :: boolean()
+  @callback replay_recorded(opts(), exchange :: map()) ::
+              {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -313,7 +343,8 @@ defmodule ReactiveProxy.Plugin do
                       any_phase?: 1,
                       stoppable?: 1,
                       calls: 1,
-                      run_in_task?: 1
+                      run_in_task?: 1,
+                      replay_recorded: 2
 
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)
@@ -384,7 +415,7 @@ defmodule ReactiveProxy.Plugin do
   # The defaults for a plugin that does not define its own: `requirements/1`
   # names the request phase when the plugin has it, `settings_schema/0`
   # describes no settings, `sections/0` allows all three sections, and
-  # `load/1` is `init/1` skipping nothing.
+  # `load/1` is `init/1` skipping nothing, and `side_effect?/0` is false.
   defmacro __before_compile__(env) do
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
@@ -398,6 +429,11 @@ defmodule ReactiveProxy.Plugin do
        quote do
          @impl ReactiveProxy.Plugin
          def exchange?(_opts), do: false
+       end},
+      {{:side_effect?, 0},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def side_effect?, do: false
        end},
       {{:settings_schema, 0},
        quote do

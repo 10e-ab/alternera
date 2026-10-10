@@ -516,7 +516,8 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert masked.request.after.headers ==
              DataMasker.mask_headers(result.request.after.headers, @tenant)
 
-    assert Preview.mask(result, :unmasked) == result
+    # `played` (the run step's raw call) is never shown: mask/2 drops it.
+    assert Preview.mask(result, :unmasked) == Map.delete(result, :played)
   end
 
   test "an exchange a pipeline changed is previewed from the head as the client sent it" do

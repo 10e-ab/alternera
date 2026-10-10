@@ -14,15 +14,24 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   """
 
   require Logger
+  require Ash.Query
 
   alias Ash.Error.Action.InvalidArgument
+  alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.MatchTest
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Validation
+  alias ReactiveProxy.Plugins
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
   @doc """
@@ -73,7 +82,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     actor = Map.get(context, :actor)
 
     with {:ok, tenant_id} <- tenant(context),
-         {:ok, stored} <- stored(Map.get(arguments, :pipeline_id), tenant_id, context),
+         {:ok, stored} <-
+           stored_with_copies(Map.get(arguments, :pipeline_id), tenant_id, context),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
       pipeline = preview_pipeline(stored, arguments, tenant_id)
@@ -81,16 +91,565 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
+  # The pipeline a preview runs: the stored one's fields, those given
+  # replacing them, and the stored outputs of its played steps (never
+  # given: they are made by playing).
   defp preview_pipeline(stored, arguments, tenant_id) do
     base =
       case stored do
-        nil -> %{host_pattern: "", conditions: [], on_receive: [], on_send: [], on_error: []}
-        pipeline -> Map.take(pipeline, [:id | @preview_fields])
+        nil ->
+          %{host_pattern: "", conditions: [], on_receive: [], on_send: [], on_error: []}
+
+        pipeline ->
+          pipeline
+          |> Map.take([:id | @preview_fields])
+          |> Map.put(:step_outputs, loaded_map(Map.get(pipeline, :step_outputs)))
       end
 
     given = arguments |> Map.take(@preview_fields) |> Map.reject(fn {_k, v} -> is_nil(v) end)
     base |> Map.merge(given) |> Map.put(:tenant_id, tenant_id)
   end
+
+  defp loaded_map(%{} = map) when not is_struct(map), do: map
+  defp loaded_map(_not_loaded), do: %{}
+
+  # ── played steps ────────────────────────────────────────────────────────
+
+  @doc """
+  Plays step `step_id` of stored pipeline `pipeline_id`: runs the preview
+  (`Pipelines.Preview.run/3` with `play:`) against `exchange_id`, else the
+  linked exchange or its copy, with that one step run for real. Its call is
+  sent as the step's proxy user and recorded with the preview's exchange as
+  its parent. On success the output is saved
+  (`Pipelines.StepOutputs.entry/2`, action `:save_step_output`) and the
+  answer is the preview run again on it, masked, with `played`: the step id
+  and whether its writes were kept. A play whose step failed saves nothing
+  and answers the playing run, with `played` nil.
+
+  `step_id` `"__upstream__"` (`PreviewUpstream.key/0`) plays the upstream
+  call instead: the request as the request side leaves it, sent straight
+  to the upstream of a forward-door exchange and not recorded; its response
+  is what later previews run the response side on.
+
+  `pipeline` may be given (the editor's unsaved sections, atom keys as
+  `Preview.run/3` takes them) to play the step as the editor holds it;
+  the output still goes on the stored pipeline. Refused before anything is
+  sent unless the actor may update the pipeline.
+  """
+  @spec run_step(map(), map()) :: {:ok, map()} | {:error, term()}
+  def run_step(arguments, context) do
+    actor = Map.get(context, :actor)
+    step_id = Map.get(arguments, :step_id)
+
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, stored} <- required_pipeline(arguments, tenant_id, context),
+         :ok <- may_save(stored, step_id, actor, tenant_id),
+         pipeline = Map.get(arguments, :pipeline) || preview_pipeline(stored, %{}, tenant_id),
+         pipeline = Map.put(pipeline, :step_outputs, loaded_map(stored.step_outputs)),
+         :ok <- playable_step(pipeline, step_id),
+         {:ok, exchange, source} <-
+           preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id),
+         {:ok, result} <- run_play(pipeline, exchange, source, step_id, tenant_id) do
+      case result.played do
+        %{played: played} ->
+          entry =
+            StepOutputs.entry(played, %{
+              tenant_id: tenant_id,
+              source: "run",
+              ran_by_user_id: actor_id(actor),
+              preview_exchange_id: source.id
+            })
+
+          with {:ok, saved} <- save_output(stored, step_id, entry, actor, tenant_id) do
+            pipeline = Map.put(pipeline, :step_outputs, saved.step_outputs)
+
+            with {:ok, shown} <- run_preview(pipeline, exchange, source, actor, tenant_id) do
+              {:ok,
+               Map.put(shown, :run, %{
+                 step_id: step_id,
+                 writes_kept: entry["writes_kept"],
+                 exchange_id: entry["exchange_id"]
+               })}
+            end
+          end
+
+        nil ->
+          Logger.info("Pipeline #{stored.id}: playing step #{step_id} saved nothing")
+          {:ok, result |> shown(source, actor, tenant_id) |> Map.put(:run, nil)}
+      end
+    end
+  end
+
+  @doc """
+  Drops the saved output of step `step_id` of stored pipeline
+  `pipeline_id`. Answers `%{step_id, forgotten: boolean}`.
+  """
+  @spec forget_step_output(map(), map()) :: {:ok, map()} | {:error, term()}
+  def forget_step_output(arguments, context) do
+    actor = Map.get(context, :actor)
+    step_id = Map.get(arguments, :step_id)
+
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, stored} <- required_pipeline(arguments, tenant_id, context),
+         :ok <- may_save(stored, step_id, actor, tenant_id) do
+      had? = Map.has_key?(loaded_map(stored.step_outputs), step_id)
+
+      case stored
+           |> Ash.Changeset.for_update(:drop_step_output, %{step_id: step_id},
+             actor: actor,
+             tenant: tenant_id
+           )
+           |> Ash.update() do
+        {:ok, _pipeline} ->
+          {:ok, %{step_id: step_id, forgotten: had?}}
+
+        {:error, error} ->
+          Logger.error(
+            "Pipeline #{stored.id}: failed to forget the output of step #{step_id}: " <>
+              inspect(error)
+          )
+
+          {:error, error}
+      end
+    end
+  end
+
+  @doc """
+  Saves, as the output of step `step_id` of stored pipeline `pipeline_id`,
+  the call that step made when an exchange went through the pipeline on
+  live traffic: `exchange_id`, else the pipeline's linked exchange. Reads
+  the pipeline's execution for that exchange, the exchange the step's last
+  call recorded, and has the plugin build the output from it
+  (`replay_recorded/2`). Sends nothing. The output is saved under the
+  fingerprint the preview resolves now, so it reads as current until the
+  step changes. Answers the preview run on it, as `run_step/2` does,
+  `source` "recorded".
+  """
+  @spec use_recorded_call(map(), map()) :: {:ok, map()} | {:error, term()}
+  def use_recorded_call(arguments, context) do
+    actor = Map.get(context, :actor)
+    step_id = Map.get(arguments, :step_id)
+
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, stored} <- required_pipeline(arguments, tenant_id, context),
+         :ok <- may_save(stored, step_id, actor, tenant_id),
+         pipeline = Map.get(arguments, :pipeline) || preview_pipeline(stored, %{}, tenant_id),
+         pipeline = Map.put(pipeline, :step_outputs, loaded_map(stored.step_outputs)),
+         {:ok, module} <- outside_step(pipeline, step_id),
+         {:ok, exchange_id} <- recorded_exchange_id(arguments, stored),
+         {:ok, call_id} <- recorded_call_id(stored.id, exchange_id, step_id, actor, tenant_id),
+         {:ok, call} <- read_call(call_id, actor, tenant_id),
+         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, writes, summary, record} <- replay(module, opts, call, step_id),
+         {:ok, exchange, source} <-
+           preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
+      fingerprint = dry_fingerprint(pipeline, exchange, step_id)
+
+      entry =
+        StepOutputs.entry(
+          %{
+            plugin: module.__plugin__().id,
+            fingerprint: fingerprint,
+            writes: writes,
+            summary: summary,
+            record: record
+          },
+          %{
+            tenant_id: tenant_id,
+            source: "recorded",
+            ran_by_user_id: actor_id(actor),
+            preview_exchange_id: source.id
+          }
+        )
+
+      with {:ok, saved} <- save_output(stored, step_id, entry, actor, tenant_id),
+           pipeline = Map.put(pipeline, :step_outputs, saved.step_outputs),
+           {:ok, shown} <- run_preview(pipeline, exchange, source, actor, tenant_id) do
+        {:ok,
+         Map.put(shown, :run, %{
+           step_id: step_id,
+           writes_kept: entry["writes_kept"],
+           exchange_id: call_id
+         })}
+      end
+    end
+  end
+
+  @doc """
+  The calls each step of `pipeline_id` made when `exchange_id` went through
+  it on live traffic, `%{step_id => call exchange id}`, from the pipeline's
+  newest execution for that exchange; `%{}` without one (a failed read is
+  logged). The editor offers "Use the recorded call" for these steps.
+  """
+  @spec recorded_calls(String.t(), String.t() | nil, term(), String.t()) :: map()
+  def recorded_calls(_pipeline_id, nil, _actor, _tenant_id), do: %{}
+
+  def recorded_calls(pipeline_id, exchange_id, actor, tenant_id) do
+    case execution(pipeline_id, exchange_id, actor, tenant_id) do
+      {:ok, %{summary: summary}} ->
+        summary
+        |> detail(:steps)
+        |> List.wrap()
+        |> Enum.reduce(%{}, fn step, acc ->
+          case {detail(step, :id), last_call_id(step)} do
+            {id, call} when is_binary(id) and is_binary(call) -> Map.put(acc, id, call)
+            _other -> acc
+          end
+        end)
+
+      _none ->
+        %{}
+    end
+  end
+
+  defp run_play(pipeline, exchange, source, step_id, tenant_id) do
+    {:ok, Preview.run(pipeline, exchange, play: step_id)}
+  rescue
+    error ->
+      Logger.error(
+        "Pipeline #{inspect(Map.get(pipeline, :id))} of tenant #{tenant_id}: playing step " <>
+          "#{step_id} against exchange #{source.id} failed: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      {:error, "Playing the step failed: #{Exception.message(error)}"}
+  end
+
+  defp shown(result, source, actor, tenant_id) do
+    result
+    |> Preview.mask(MaskingAccess.scope(actor, tenant_id))
+    |> Map.put(:exchange, source)
+    |> Preview.external()
+  end
+
+  # The fingerprint the step's dry run resolves on `exchange` now.
+  defp dry_fingerprint(pipeline, exchange, step_id) do
+    result = Preview.run(Map.put(pipeline, :step_outputs, %{}), exchange)
+
+    result
+    |> all_outcomes()
+    |> Enum.find_value(fn outcome ->
+      if Map.get(outcome, :id) == step_id,
+        do: get_in(outcome, [:summary, :fingerprint])
+    end)
+  rescue
+    error ->
+      Logger.error(
+        "Pipeline #{inspect(Map.get(pipeline, :id))}: the preview to fingerprint step " <>
+          "#{step_id} failed: " <> Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      nil
+  end
+
+  defp all_outcomes(result) do
+    bodies =
+      for {_side, %{outcomes: outcomes}} <- Map.get(result, :bodies, %{}),
+          do: outcomes
+
+    response = (Map.get(result, :response) || %{}) |> Map.get(:outcomes, [])
+    Enum.concat([result.request_outcomes, response | bodies])
+  end
+
+  defp required_pipeline(arguments, tenant_id, context) do
+    case Map.get(arguments, :pipeline_id) do
+      id when is_binary(id) ->
+        stored_with_copies(id, tenant_id, context)
+
+      _none ->
+        Logger.info("A played step was asked for without a pipeline")
+        {:error, invalid(:pipeline_id, "a played step's output is kept on a saved pipeline")}
+    end
+  end
+
+  # The stored pipeline with the private copies a preview reads: its linked
+  # exchange's copy and the outputs of its played steps.
+  defp stored_with_copies(nil, _tenant_id, _context), do: {:ok, nil}
+
+  defp stored_with_copies(id, tenant_id, context) do
+    Pipeline
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.Query.ensure_selected([
+      :step_outputs,
+      :linked_exchange_snapshot,
+      :linked_exchange_snapshot_at
+    ])
+    |> Ash.read_one(actor: Map.get(context, :actor), tenant: tenant_id)
+    |> case do
+      {:ok, %Pipeline{} = pipeline} ->
+        {:ok, pipeline}
+
+      {:ok, nil} ->
+        Logger.info("Pipeline #{id} of tenant #{tenant_id} is not stored")
+        {:error, NotFound.exception(resource: Pipeline, primary_key: id)}
+
+      {:error, error} ->
+        Logger.warning(
+          "Pipeline #{id} of tenant #{tenant_id} could not be read: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # Whether the actor may write the pipeline's saved outputs, asked before
+  # anything is sent: the save comes after the call.
+  defp may_save(stored, step_id, actor, tenant_id) do
+    subject = {stored, :save_step_output, %{step_id: step_id || "", entry: %{}}}
+
+    case Ash.can(subject, actor,
+           tenant: tenant_id,
+           return_forbidden_error?: true,
+           maybe_is: false
+         ) do
+      {:ok, true} ->
+        :ok
+
+      {:ok, false, error} ->
+        log_refused(stored, actor)
+        {:error, error}
+
+      {:ok, false} ->
+        log_refused(stored, actor)
+        {:error, Forbidden.exception([])}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline #{stored.id}: could not check whether #{inspect(actor_id(actor))} may " <>
+            "save step outputs: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp log_refused(stored, actor) do
+    Logger.warning(
+      "Pipeline #{stored.id}: #{inspect(actor_id(actor))} may not play or save step outputs " <>
+        "(the right to edit the pipeline is needed)"
+    )
+  end
+
+  defp save_output(stored, step_id, entry, actor, tenant_id) do
+    stored
+    |> Ash.Changeset.for_update(:save_step_output, %{step_id: step_id, entry: entry},
+      actor: actor,
+      tenant: tenant_id
+    )
+    # `step_outputs` is not selected by default: without this the record
+    # comes back with it nil, and the preview run on it shows no output.
+    |> Ash.Changeset.ensure_selected([:step_outputs])
+    |> Ash.update()
+    |> case do
+      {:ok, pipeline} ->
+        {:ok, pipeline}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline #{stored.id}: failed to save the output of step #{step_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # A step that can be played: the upstream call (`PreviewUpstream.key/0`),
+  # or a step whose plugin reaches outside.
+  defp playable_step(pipeline, step_id) do
+    if step_id == PreviewUpstream.key() do
+      :ok
+    else
+      with {:ok, _module} <- outside_step(pipeline, step_id), do: :ok
+    end
+  end
+
+  # The step `step_id` of the pipeline when its plugin reaches outside.
+  defp outside_step(pipeline, step_id) do
+    case find_step(pipeline, step_id) do
+      nil ->
+        Logger.info("Play asked for step #{inspect(step_id)}, which the pipeline does not have")
+        {:error, invalid(:step_id, "the pipeline has no step #{inspect(step_id)}")}
+
+      node ->
+        plugin_id = node["plugin"] || node[:plugin]
+
+        with {:ok, module} <- plugin_module(plugin_id),
+             true <- module.side_effect?() do
+          {:ok, module}
+        else
+          _not_outside ->
+            Logger.info("Play asked for step #{step_id}, whose plugin does not reach outside")
+
+            {:error,
+             invalid(:step_id, "step #{step_id} (#{plugin_id}) does not reach outside the proxy")}
+        end
+    end
+  end
+
+  defp plugin_module(plugin_id) do
+    case Plugins.fetch(plugin_id) do
+      {:ok, module} -> {:ok, module}
+      _error -> :error
+    end
+  end
+
+  # The stored node of step `step_id`, anywhere in the sections.
+  defp find_step(pipeline, step_id) do
+    pipeline
+    |> Map.take(Sections.keys())
+    |> Map.values()
+    |> Enum.find_value(&find_node(&1, step_id))
+  end
+
+  defp find_node(nodes, step_id) when is_list(nodes),
+    do: Enum.find_value(nodes, &find_node(&1, step_id))
+
+  defp find_node(%{} = node, step_id) do
+    if (node["plugin"] || node[:plugin]) && Step.id(node) == step_id do
+      node
+    else
+      node
+      |> Map.values()
+      |> Enum.find_value(fn
+        value when is_list(value) or is_map(value) -> find_node(value, step_id)
+        _other -> nil
+      end)
+    end
+  end
+
+  defp find_node(_other, _step_id), do: nil
+
+  defp step_opts(module, pipeline, step_id) do
+    settings =
+      case find_step(pipeline, step_id) do
+        %{} = node -> node["settings"] || node[:settings] || %{}
+        nil -> %{}
+      end
+
+    case module.init(settings) do
+      {:ok, opts} ->
+        {:ok, opts}
+
+      {:error, messages} ->
+        Logger.info("Step #{step_id} has settings its plugin refuses: #{inspect(messages)}")
+        {:error, invalid(:step_id, "step #{step_id} has settings its plugin refuses")}
+    end
+  end
+
+  defp replay(module, opts, call, step_id) do
+    if function_exported?(module, :replay_recorded, 2) do
+      case module.replay_recorded(opts, call) do
+        {:ok, writes, summary, record} ->
+          {:ok, writes, summary, record}
+
+        {:error, reason} ->
+          Logger.info("Step #{step_id}: the recorded call cannot be used: #{reason}")
+          {:error, invalid(:step_id, "the recorded call cannot be used: #{reason}")}
+      end
+    else
+      Logger.info("Step #{step_id}: its plugin cannot use a recorded call")
+      {:error, invalid(:step_id, "step #{step_id}'s plugin cannot use a recorded call")}
+    end
+  end
+
+  defp recorded_exchange_id(arguments, stored) do
+    case Map.get(arguments, :exchange_id) || stored.source_exchange_id do
+      id when is_binary(id) ->
+        {:ok, id}
+
+      _none ->
+        Logger.info("Pipeline #{stored.id}: a recorded call was asked for without an exchange")
+
+        {:error,
+         invalid(:exchange_id, "the pipeline has no linked exchange to take a recorded call from")}
+    end
+  end
+
+  defp recorded_call_id(pipeline_id, exchange_id, step_id, actor, tenant_id) do
+    case Map.get(recorded_calls(pipeline_id, exchange_id, actor, tenant_id), step_id) do
+      id when is_binary(id) ->
+        {:ok, id}
+
+      nil ->
+        Logger.info(
+          "Pipeline #{pipeline_id}: no recorded call of step #{step_id} for exchange #{exchange_id}"
+        )
+
+        {:error,
+         invalid(
+           :step_id,
+           "exchange #{exchange_id} did not go through step #{step_id} with a call on live traffic"
+         )}
+    end
+  end
+
+  defp read_call(call_id, actor, tenant_id) do
+    case Preview.load_exchange(call_id, actor, tenant_id) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      :gone ->
+        {:error, invalid(:step_id, "the recorded call (exchange #{call_id}) is no longer stored")}
+
+      :error ->
+        {:error, "The recorded call #{call_id} could not be read"}
+    end
+  end
+
+  defp execution(pipeline_id, exchange_id, actor, tenant_id) do
+    # `pipeline_executions` is partitioned: `RequireTimeRange` refuses a read
+    # it cannot prune. An execution is written at or after its exchange, so
+    # the exchange's own id is the floor.
+    PipelineExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and exchange_id == ^exchange_id)
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, nil} ->
+        :none
+
+      {:ok, execution} ->
+        {:ok, execution}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline #{pipeline_id}: failed to read its execution for exchange #{exchange_id}: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  # The exchange id of the last call a recorded step entry made: its own
+  # summary's, else a phase entry's (`response`, `request_body`,
+  # `response_body`, `body.request`, `body.response`).
+  defp last_call_id(step) do
+    [
+      step,
+      detail(step, :response),
+      detail(step, :request_body),
+      detail(step, :response_body),
+      step |> detail(:body) |> detail(:request),
+      step |> detail(:body) |> detail(:response)
+    ]
+    |> Enum.flat_map(fn
+      %{} = entry -> entry |> detail(:summary) |> detail(:calls) |> List.wrap()
+      _other -> []
+    end)
+    |> Enum.filter(&is_map/1)
+    |> Enum.map(&detail(&1, :exchange_id))
+    |> Enum.filter(&is_binary/1)
+    |> List.last()
+  end
+
+  defp detail(%{} = map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp detail(_other, _key), do: nil
+
+  defp actor_id(%{id: id}), do: to_string(id)
+  defp actor_id(_actor), do: nil
 
   defp preview_exchange(exchange_id, _stored, actor, tenant_id) when is_binary(exchange_id) do
     case Preview.load_exchange(exchange_id, actor, tenant_id) do
@@ -137,14 +696,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
   # A preview that raises is a failed request, not a crashed caller.
   defp run_preview(pipeline, exchange, source, actor, tenant_id) do
-    result =
-      pipeline
-      |> Preview.run(exchange)
-      |> Preview.mask(MaskingAccess.scope(actor, tenant_id))
-      |> Map.put(:exchange, source)
-      |> Preview.external()
-
-    {:ok, result}
+    {:ok, pipeline |> Preview.run(exchange) |> shown(source, actor, tenant_id)}
   rescue
     error ->
       Logger.error(

@@ -528,7 +528,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     action :preview_pipeline, :map do
       description """
       Run a pipeline against a recorded HTTP exchange without sending
-      anything: what the pipeline editor's preview shows. Returns match
+      anything: what the pipeline editor's preview shows. A step that
+      reaches outside (Request) sends nothing; one whose output was saved
+      (run_pipeline_step) writes that output, and its outcome's summary
+      carries saved_output (ran_at, source, status, stale?, the
+      call's copy). Returns match
       (whether the host pattern and each condition hold), request and
       response (before and after the steps), request_outcomes and each
       phase's stop (an answer or a failure), bodies (before and after, or
@@ -579,6 +583,94 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
+      end
+    end
+
+    action :run_pipeline_step, :map do
+      description """
+      Run one step that reaches outside the proxy (a Request step) for
+      real, against the pipeline's linked exchange (or exchange_id), with
+      the inputs the preview has at that point, and save its output on the
+      pipeline: later previews (preview_pipeline, the editor) feed it to the
+      steps after it, and mark it stale once the call the step resolves
+      changes. The call is sent as the step's proxy user, through the
+      forward side, and recorded with the previewed exchange as its parent.
+      Needs the right to edit the pipeline. Returns the preview, masked,
+      with played (step_id, exchange_id of the call, writes_kept); played
+      is null when the step failed, and then nothing is saved. The same as
+      POST /tenants/:tenant_id/pipelines/run-step.
+      """
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline"
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+
+        description "The step to play; its plugin must reach outside. \"__upstream__\" plays the upstream call: the request as On receive leaves it, sent straight to the upstream of a forward-proxy exchange, not recorded"
+      end
+
+      argument :exchange_id, :uuid do
+        description "The recorded exchange to run against (default: the pipeline's linked exchange)"
+      end
+
+      run fn input, context ->
+        ApiActions.run_step(input.arguments, context)
+      end
+    end
+
+    action :forget_pipeline_step_output, :map do
+      description """
+      Drop the saved output of a played step, so its preview goes back to
+      sending nothing and writing nothing. Needs the right to edit the
+      pipeline. The same as POST /tenants/:tenant_id/pipelines/forget-step-output.
+      """
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline"
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+
+        description "The step whose saved output is dropped, or \"__upstream__\" for the played upstream response"
+      end
+
+      run fn input, context ->
+        ApiActions.forget_step_output(input.arguments, context)
+      end
+    end
+
+    action :use_recorded_pipeline_call, :map do
+      description """
+      Save, as a step's output, the call that step made when the pipeline's
+      linked exchange (or exchange_id) went through it on live traffic:
+      sends nothing. Fails when that exchange has no execution of the
+      pipeline with a call by the step, or the call is no longer stored.
+      Needs the right to edit the pipeline. Returns the preview as
+      run_pipeline_step does. The same as POST
+      /tenants/:tenant_id/pipelines/use-recorded-call.
+      """
+
+      argument :pipeline_id, :uuid do
+        allow_nil? false
+        description "The stored pipeline"
+      end
+
+      argument :step_id, :string do
+        allow_nil? false
+        description "The step whose recorded call is used"
+      end
+
+      argument :exchange_id, :uuid do
+        description "The exchange that went through the pipeline (default: the linked exchange)"
+      end
+
+      run fn input, context ->
+        ApiActions.use_recorded_call(input.arguments, context)
       end
     end
 
@@ -940,7 +1032,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
              :delete_pipeline,
              :compile_pipelines,
              :activate_compiled_pipelines,
-             :deactivate_compiled_pipelines
+             :deactivate_compiled_pipelines,
+             :run_pipeline_step,
+             :forget_pipeline_step_output,
+             :use_recorded_pipeline_call
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end

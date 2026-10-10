@@ -111,6 +111,37 @@ defmodule ReactiveProxy.DataRedactor do
   def redact_url_query(url, _tenant_id), do: url
 
   @doc """
+  `term` with the query of every URL in it redacted (`redact_url_query/2`):
+  each binary value under a `:url` or `"url"` key, at any depth of maps
+  and lists. For the summaries steps record, such as a Request step's
+  `calls`, which name the URLs they called.
+
+  ## Examples
+
+      iex> ReactiveProxy.DataRedactor.redact_url_queries(%{calls: [%{url: "https://a.test/p?q=1"}]}, nil)
+      %{calls: [%{url: "https://a.test/p?q=1"}]}
+  """
+  @spec redact_url_queries(term(), String.t() | nil) :: term()
+  def redact_url_queries(term, tenant_id), do: map_urls(term, &redact_url_query(&1, tenant_id))
+
+  @doc """
+  `term` with `fun` applied to every binary value under a `:url` or
+  `"url"` key, at any depth of maps and lists (structs are left alone).
+  """
+  @spec map_urls(term(), (String.t() -> String.t())) :: term()
+  def map_urls(%_{} = struct, _fun), do: struct
+
+  def map_urls(%{} = map, fun) do
+    Map.new(map, fn
+      {key, url} when key in [:url, "url"] and is_binary(url) -> {key, fun.(url)}
+      {key, value} -> {key, map_urls(value, fun)}
+    end)
+  end
+
+  def map_urls(list, fun) when is_list(list), do: Enum.map(list, &map_urls(&1, fun))
+  def map_urls(value, _fun), do: value
+
+  @doc """
   Redact data in request/response bodies based on regex patterns.
   This permanently replaces sensitive data with [REDACTED].
 

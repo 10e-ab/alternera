@@ -79,12 +79,13 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
     "## #{meta.name}#{marker}\n\n" <>
       meta.description <>
       "\n\n" <>
-      Markdown.table(["Plugin id", "Licence feature", "Sections", "Phases"], [
+      Markdown.table(["Plugin id", "Licence feature", "Sections", "Phases", "Reaches outside"], [
         [
           Markdown.code(meta.id),
           feature,
           sections_label(plugin),
-          Enum.join(phases(plugin), ", ")
+          Enum.join(phases(plugin), ", "),
+          if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
         ]
       ]) <> settings_section(meta, documented_fields(plugin, meta))
   end
