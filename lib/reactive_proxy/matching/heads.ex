@@ -1,0 +1,362 @@
+defmodule ReactiveProxy.Matching.Heads do
+  @moduledoc """
+  Which facts a compiled clause head may prove for a list of conditions
+  (`specs/044-unified-matching-master/contracts/matching.md` §3).
+
+  Both compilers call `heads/3` and render their clause heads from the map
+  it returns; the conditions it does not list in `covered` stay in the
+  clause body, where the compiled module calls the interpreted evaluator
+  (`ReactiveProxy.Matching`) by name. A head fact is therefore always
+  NECESSARY for its condition to hold, and a covered condition's fact is
+  also SUFFICIENT — the head proves exactly what
+  `ReactiveProxy.Matching.Conditions` would answer for it.
+
+  ## Runtime slots the head is compared against
+
+  The compilers derive these from the request; a head literal only means
+  what `Matching.Conditions` means when the slot is derived this way.
+
+    * `method` — the upcased request method.
+    * `path` — the request path with its leading `/` run trimmed
+      (`Operators.paths_equal?/2` and `path_starts_with?/2` reduce to the
+      trimmed form: raw equality implies trimmed equality, and a raw prefix
+      implies a trimmed prefix).
+    * `host` — the request host, `String.downcase/1`d (host `equals` is
+      case-insensitive).
+    * `port` — the request port.
+    * `header` — the normalised headers (downcased names).
+    * `query` — the parsed query parameters.
+    * `url` — the normalised request URL (`Matching.URL`), with or without
+      its query.
+
+  ## Never baked
+
+  A condition that is not a map, is disabled (`"enabled"` falsy), is
+  negated (`Pipelines.Matcher.negated?/1`), or carries `{{` in `value`,
+  `pattern` or `expected_value` (a variable substituted at evaluation time)
+  is never baked and never covered.
+
+  ## Indexes
+
+  `covered` holds positions in the `conditions` list as given, counting
+  every entry (skipped ones too), so a compiler drops exactly the covered
+  positions from the same list to get its residual conditions.
+  """
+
+  alias ReactiveProxy.Matching.{Conditions, URL}
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.HttpUtils
+
+  @type slot :: :method | :path | :host | :port | :header | :query | :url
+
+  @type head :: %{
+          method: :any | {:exact, String.t()},
+          path:
+            :any
+            | {:equals, String.t()}
+            | {:starts_with, String.t()}
+            | {:prefilter_equals, String.t()}
+            | {:prefilter_starts_with, String.t()},
+          host: :any | {:exact, String.t()} | {:prefilter, String.t()},
+          port: :any | {:exact, integer()},
+          header: [{String.t(), String.t()}],
+          query: [{String.t(), String.t()}],
+          url:
+            nil
+            | {:nurl_equals | :nurl_nq_equals | :nurl_starts_with, String.t()},
+          host_proven?: boolean(),
+          covered: MapSet.t(non_neg_integer())
+        }
+
+  @variable_fields ["value", "pattern", "expected_value"]
+  @url_operators ["equals", "equals_without_query", "starts_with"]
+
+  @doc """
+  The head for `conditions` (a list; anything else has no conditions) and a
+  pipeline's `host_pattern` (`nil` for mocks and spies, which have none).
+
+  Options: `:slots` — the slots the caller renders (default: all). A slot
+  not listed is never filled and its conditions are never covered.
+
+  `host_proven?` says whether the head alone proves `host_pattern`: true
+  for no pattern and for an exact ASCII host (with its `:port` when one is
+  given); false for `^` regexes, `*` wildcards and non-ASCII hosts, which
+  the clause body re-checks with the interpreted host matcher.
+  """
+  @spec heads(term(), String.t() | nil, keyword()) :: head()
+  def heads(conditions, host_pattern, opts \\ []) do
+    slots = Keyword.get(opts, :slots, [:method, :path, :host, :port, :header, :query, :url])
+
+    indexed =
+      if is_list(conditions) do
+        conditions
+        |> Enum.with_index()
+        |> Enum.filter(fn {condition, _index} -> bakeable?(condition) end)
+      else
+        []
+      end
+
+    {pattern_host, pattern_port, host_proven?} = host_pattern_head(host_pattern, slots)
+
+    {method, method_covered} = if :method in slots, do: method_head(indexed), else: {:any, []}
+    {path, path_covered} = if :path in slots, do: path_head(indexed), else: {:any, []}
+
+    {host, host_covered} =
+      if :host in slots and pattern_host == :any,
+        do: host_condition_head(indexed),
+        else: {pattern_host, []}
+
+    {header, header_covered} =
+      if :header in slots, do: map_equals_head(indexed, :header), else: {[], []}
+
+    {query, query_covered} =
+      if :query in slots, do: map_equals_head(indexed, :query), else: {[], []}
+
+    {url, url_covered, host, path} =
+      if :url in slots, do: url_head(indexed, host, path, slots), else: {nil, [], host, path}
+
+    %{
+      method: method,
+      path: path,
+      host: host,
+      port: pattern_port,
+      header: header,
+      query: query,
+      url: url,
+      host_proven?: host_proven?,
+      covered:
+        MapSet.new(
+          method_covered ++
+            path_covered ++ host_covered ++ header_covered ++ query_covered ++ url_covered
+        )
+    }
+  end
+
+  # -- bakeable ---------------------------------------------------------------
+
+  defp bakeable?(condition) when is_map(condition) do
+    Map.get(condition, "enabled", true) not in [false, nil] and
+      not Pipelines.Matcher.negated?(condition) and
+      not carries_variable?(condition)
+  end
+
+  defp bakeable?(_condition), do: false
+
+  defp carries_variable?(condition) do
+    Enum.any?(@variable_fields, fn field ->
+      case Map.get(condition, field) do
+        value when is_binary(value) -> String.contains?(value, "{{")
+        _ -> false
+      end
+    end)
+  end
+
+  # The stored operator, else the legacy "comparison", else "equals" — the
+  # reading `Matching.Conditions` uses.
+  defp operator(condition) do
+    Map.get(condition, "operator") || Map.get(condition, "comparison") || "equals"
+  end
+
+  defp of_type(indexed, types) do
+    Enum.filter(indexed, fn {condition, _index} -> Map.get(condition, "type") in types end)
+  end
+
+  # -- host_pattern (pipelines' column) ----------------------------------------
+
+  # Today's parsing until HostPattern (Phase B): an exact host pattern
+  # compiles to an anchored, case-insensitive regex in the interpreted
+  # matcher, so a downcased literal is equivalent — for ASCII hosts, where
+  # Regex "i" and String.downcase/1 agree. `^` regexes and `*` wildcards are
+  # left to the interpreted matcher.
+  defp host_pattern_head(nil, _slots), do: {:any, :any, true}
+
+  defp host_pattern_head(pattern, slots) when is_binary(pattern) do
+    with false <- String.starts_with?(pattern, "^") or String.contains?(pattern, "*"),
+         {host, port} when is_binary(host) <- HttpUtils.parse_host_port(pattern),
+         true <- ascii_host?(host),
+         true <- :host in slots,
+         true <- port == nil or :port in slots do
+      {{:exact, String.downcase(host)}, port_head(port), true}
+    else
+      _ -> {:any, :any, false}
+    end
+  end
+
+  defp host_pattern_head(_pattern, _slots), do: {:any, :any, false}
+
+  defp port_head(nil), do: :any
+  defp port_head(port) when is_integer(port), do: {:exact, port}
+
+  defp ascii_host?(host), do: Regex.match?(~r/^[A-Za-z0-9._\-]+$/, host)
+
+  # -- method -----------------------------------------------------------------
+
+  # A single method with operator equals: the evaluator compares the upcased
+  # request method against the upcased value. Lists stay residual.
+  defp method_head(indexed) do
+    indexed
+    |> of_type(["method"])
+    |> Enum.find_value({:any, []}, fn {condition, index} ->
+      case Map.get(condition, "value") do
+        method when is_binary(method) ->
+          if operator(condition) == "equals", do: {{:exact, String.upcase(method)}, [index]}
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  # -- path -------------------------------------------------------------------
+
+  defp path_head(indexed) do
+    indexed
+    |> of_type(["path"])
+    |> Enum.find_value({:any, []}, fn {condition, index} ->
+      pattern = Map.get(condition, "pattern") || Map.get(condition, "value")
+
+      case operator(condition) do
+        "equals" when is_binary(pattern) ->
+          {{:equals, String.trim_leading(pattern, "/")}, [index]}
+
+        "starts_with" when is_binary(pattern) ->
+          {{:starts_with, String.trim_leading(pattern, "/")}, [index]}
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  # -- host condition ---------------------------------------------------------
+
+  # Host equals is case-insensitive; the runtime slot is the downcased host.
+  defp host_condition_head(indexed) do
+    indexed
+    |> of_type(["host"])
+    |> Enum.find_value({:any, []}, fn {condition, index} ->
+      value = Conditions.host_pattern(condition)
+
+      if Conditions.canonical_operator("host", operator(condition)) == "equals" and value != "" do
+        {{:exact, String.downcase(value)}, [index]}
+      end
+    end)
+  end
+
+  # -- header / query ---------------------------------------------------------
+
+  # equals with a concrete non-empty value is proven by a map pattern on the
+  # normalised headers / parsed query. A blank value asks for presence and a
+  # `*` name is a prefix scan — neither can be baked. A name baked twice
+  # cannot appear in one map pattern, so the first is baked and the others
+  # stay residual.
+  defp map_equals_head(indexed, kind) do
+    types = if kind == :header, do: ["header", "headers"], else: ["query"]
+
+    {pairs, covered} =
+      indexed
+      |> of_type(types)
+      |> Enum.flat_map(fn {condition, index} ->
+        name = Conditions.field_name(condition, kind)
+        value = Map.get(condition, "value")
+
+        if operator(condition) == "equals" and is_binary(name) and
+             not String.contains?(name, "*") and is_binary(value) and value != "" do
+          key = if kind == :header, do: String.downcase(name), else: name
+          [{{key, value}, index}]
+        else
+          []
+        end
+      end)
+      |> Enum.uniq_by(fn {{key, _value}, _index} -> key end)
+      |> Enum.unzip()
+
+    {Enum.sort(pairs), covered}
+  end
+
+  # -- url --------------------------------------------------------------------
+
+  # The first url condition with equals / equals_without_query / starts_with
+  # is proven in full: its pattern is normalised here with the functions the
+  # evaluator applies at match time, and the head compares it with the
+  # normalised request URL. Its host and path are also necessary-only
+  # prefilters, used when no condition proves a host or path:
+  #   equals / equals_without_query pin host and path;
+  #   starts_with pins the path prefix, and the host only when the pattern
+  #   continues past the host (otherwise a longer hostname could prefix-match).
+  defp url_head(indexed, host, path, slots) do
+    found =
+      indexed
+      |> of_type(["url"])
+      |> Enum.find_value(fn {condition, index} ->
+        pattern = Map.get(condition, "pattern") || Map.get(condition, "value")
+        operator = Conditions.canonical_operator("url", operator(condition))
+
+        if is_binary(pattern) and operator in @url_operators do
+          {String.trim(pattern), operator, index}
+        end
+      end)
+
+    case found do
+      {pattern, operator, index} ->
+        prefilters = url_prefilters(pattern, operator)
+
+        {url_promotion(operator, URL.normalize_url(pattern)), [index],
+         prefilter_host(host, prefilters[:host], slots),
+         prefilter_path(path, prefilters[:path], slots)}
+
+      nil ->
+        {nil, [], host, path}
+    end
+  end
+
+  # A url condition's host and path narrow the head only where no condition
+  # already proved one, and only in a slot the compiler renders.
+  defp prefilter_host(:any, prefilter, slots) when is_binary(prefilter) and prefilter != "" do
+    if :host in slots, do: {:prefilter, String.downcase(prefilter)}, else: :any
+  end
+
+  defp prefilter_host(host, _prefilter, _slots), do: host
+
+  defp prefilter_path(:any, {op, prefilter}, slots) do
+    if :path in slots, do: {:"prefilter_#{op}", prefilter}, else: :any
+  end
+
+  defp prefilter_path(path, _prefilter, _slots), do: path
+
+  defp url_promotion("equals", normalized), do: {:nurl_equals, normalized}
+  defp url_promotion("starts_with", normalized), do: {:nurl_starts_with, normalized}
+
+  defp url_promotion("equals_without_query", normalized),
+    do: {:nurl_nq_equals, URL.strip_query_params(normalized)}
+
+  defp url_prefilters(pattern, operator) do
+    case URI.parse(pattern) do
+      %URI{host: host, path: path} when is_binary(host) and host != "" ->
+        has_path? = is_binary(path) and path != ""
+
+        %{
+          host: if(operator != "starts_with" or has_path?, do: host),
+          path: url_path_prefilter(operator, path, has_path?)
+        }
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp url_path_prefilter(_operator, _path, false), do: nil
+
+  # An empty request path normalises to "/" during url evaluation; the root
+  # path is not baked.
+  defp url_path_prefilter(_operator, "/", _has_path), do: nil
+
+  # The path slot is the leading-slash-trimmed request path. URL equality
+  # implies raw path equality, which implies trimmed equality; a raw prefix
+  # implies a trimmed prefix.
+  defp url_path_prefilter("starts_with", path, _has_path),
+    do: {:starts_with, String.trim_leading(path, "/")}
+
+  defp url_path_prefilter(_equals, path, _has_path),
+    do: {:equals, String.trim_leading(path, "/")}
+end

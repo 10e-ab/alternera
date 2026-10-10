@@ -10,6 +10,8 @@ defmodule ReactiveProxyWeb.TestsLive do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Features
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Matching
+  alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamTypes
@@ -2828,6 +2830,13 @@ defmodule ReactiveProxyWeb.TestsLive do
   # dropdown choice for the *other* test type survives the reload instead of
   # snapping back to that type's active version. Mount and tenant switch use
   # the default reset-to-active.
+  # The status line's "Recompile needed": an active mock or spy version was
+  # compiled under other matching semantics (see NeedsRecompile).
+  defp tests_need_recompile?(nil), do: false
+
+  defp tests_need_recompile?(status),
+    do: NeedsRecompile.needs_recompile?(status.active_versions, status.semantics_version)
+
   defp load_compilation_status(socket, opts \\ []) do
     tenant_id = socket.assigns.tenant_id
 

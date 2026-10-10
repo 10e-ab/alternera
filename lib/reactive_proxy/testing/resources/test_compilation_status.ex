@@ -61,7 +61,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         :active_version,
         :available_versions,
         :active_versions,
-        :available_versions_by_type
+        :available_versions_by_type,
+        :semantics_version
       ]
     end
 
@@ -94,7 +95,8 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
         :active_version,
         :available_versions,
         :active_versions,
-        :available_versions_by_type
+        :available_versions_by_type,
+        :semantics_version
       ]
 
       require_atomic? false
@@ -225,6 +227,12 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
       description "Available versions by test type: %{mock: [1, 2, 3], spy: [1, 2]}"
     end
 
+    attribute :semantics_version, :integer do
+      public? true
+
+      description "Matching semantics version (ReactiveProxy.Matching.semantics_version/0) of the last successful compilation; null before the stamp existed"
+    end
+
     create_timestamp :inserted_at
     update_timestamp :updated_at
   end
@@ -238,6 +246,15 @@ defmodule ReactiveProxy.Testing.TestCompilationStatus do
   calculations do
     calculate :is_compiling, :boolean, expr(status == "compiling")
     calculate :has_compiled_version, :boolean, expr(not is_nil(active_version))
+
+    # An active mock or spy version compiled under other matching semantics is
+    # refused by TestsRuntime and matched interpreted until a recompile.
+    calculate :needs_recompile?,
+              :boolean,
+              {ReactiveProxy.Pipelines.Calculations.NeedsRecompile, active: :active_versions} do
+      public? true
+      description "An active version exists but was compiled under other matching semantics"
+    end
 
     calculate :using_compiled,
               :boolean,

@@ -448,15 +448,40 @@ The [editor](app:/pipelines/new) offers eleven condition types under
 
 Headers and Query Parameters conditions test presence only: the header
 or parameter has to be there, whatever its value. A condition on the
-value itself (`equals` with a `value`) can be written through the API, an
-MCP tool or an import, and the editor keeps it when you save the
-pipeline again. The same channels accept `negate: true` on any condition,
-which inverts it; the pipelines list prefixes such a condition with
-**NOT**. They also accept condition types the editor does not offer:
-`url` (equals, starts_with, contains, regex, wildcard,
-equals_without_query), `boolean` (ssl, has_request_body,
-has_query_params), a list of methods, and the path operator `matches`,
-which takes a wildcard or `^` regex like a host pattern.
+value itself can be written through the API, an MCP tool or an import,
+and the editor keeps it when you save the pipeline again: `equals`,
+`starts_with`, `contains`, `regex` (or `matches`) and `wildcard` compare
+the value, case-sensitively. A condition with an empty value, or with the
+operator `exists`, asks only that the header or parameter is there, even
+when a value is filled in.
+
+The same channels accept `negate: true` on any condition, which inverts
+it; the pipelines list prefixes such a condition with **NOT**. They also
+accept condition types and operators the editor does not offer:
+
+- `url` with `equals`, `equals_without_query`, `starts_with`, `contains`,
+  `regex` or `wildcard`; `matches` is the same as `wildcard`, and a
+  wildcard pattern starting with `^` is a regex.
+- `host` with `equals` (case-insensitive), `starts_with`, `contains`,
+  `regex` or `wildcard`, on the request host without its port; it adds to
+  the host pattern, and both must hold.
+- `boolean` on `ssl`, `has_request_body` or `has_query_params`.
+- A list of methods.
+- The path operators `matches`, which takes a wildcard or a `^` regex
+  like a host pattern, and `wildcard`, a wildcard pattern only.
+- The Client IP operator `wildcard`, e.g. `10.0.*`.
+
+These conditions mean the same on a pipeline as on a
+[mock or spy](tests.md#the-test-editor). A condition of a type the proxy
+does not know, or one missing the value it compares against (a method,
+protocol or port without a value), never matches, so its pipeline never
+applies. Older condition types that stored pipelines may carry are read
+as their current equivalent: `scheme` as **Protocol** (the scheme of the
+listener the request arrived on), `header_exists` and `header_equals` as a
+**Headers** condition, `query_param_exists` as a **Query Parameters**
+condition, and `user_agent` and `content_type` as a condition on the
+`User-Agent` and `Content-Type` headers. A `request_size` condition has no
+equivalent and never matches; the proxy logs a warning naming the type.
 
 `has_request_body` is answered from the request's head, since a pipeline
 runs before the body has arrived: a request has a body when it declares
@@ -2185,6 +2210,12 @@ browser tab, over the API or through an import, without reloading the
 page. On a multi-instance installation another node picks up an
 activation within five minutes, through its own cache, rather than at
 once.
+
+**Recompile needed** appears beside them when the active version was
+compiled under an older version of the matching rules, which an upgrade
+can bring. The proxy does not run such a version: requests are matched
+interpreted, under the current rules, until you compile and activate a
+new version. Hover the badge for the two rule versions.
 
 Which version a given client gets can also be pinned per proxy user — see
 [Pinning a version to one proxy user](members-and-proxy-users.md#pinning-a-version-to-one-proxy-user).

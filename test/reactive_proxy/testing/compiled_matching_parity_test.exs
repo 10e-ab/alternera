@@ -10,6 +10,14 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
   one that should not). Compiled matching is authoritative at runtime (no
   interpreted fallback on `:no_match`), so any divergence here is a
   production bug.
+
+  Since 044 both engines evaluate conditions through `ReactiveProxy.Matching`
+  (contracts/matching.md §2). Before that the tests evaluator ignored
+  `negate`, compared paths with `==` so `api/users` never matched
+  `/api/users`, never passed `url` operators through `canonical_operator/2`
+  so the editor's `matches` fell through to equality, compared `host equals`
+  case-sensitively and treated the `headers` type as unknown. The blocks
+  marked with a contract row pin the answer that replaced each of those.
   """
 
   use ExUnit.Case, async: true
@@ -265,11 +273,6 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       )
     end
 
-    test "equals is case-sensitive" do
-      tests = [mock_test([%{"type" => "host", "operator" => "equals", "value" => "EXAMPLE.com"}])]
-      assert_parity(tests, [{base_request(), false}])
-    end
-
     test "starts_with" do
       condition_parity(
         %{"type" => "host", "operator" => "starts_with", "value" => "exam"},
@@ -322,11 +325,6 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
         base_request(),
         base_request(%{path: "/api/users/42"})
       )
-    end
-
-    test "equals does NOT normalize leading slashes (unlike pipeline matching)" do
-      tests = [mock_test([%{"type" => "path", "operator" => "equals", "pattern" => "api/users"}])]
-      assert_parity(tests, [{base_request(), false}])
     end
 
     test "starts_with" do
@@ -910,6 +908,206 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
     test "invalid XML never matches" do
       tests = [mock_test([%{"type" => "request_body_xml", "xpath" => "//user"}])]
       assert_parity(tests, [{base_request(%{body: "<root><user"}), false}])
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # contracts/matching.md §2 rows that changed for tests
+  # ---------------------------------------------------------------------------
+
+  # §2 "negate": honoured everywhere. The tests evaluator never read it, so a
+  # negated condition matched exactly the requests it was meant to exclude.
+  describe "negate on tests" do
+    test "negated path equals" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => true},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negated method" do
+      condition_parity(
+        %{"type" => "method", "value" => "GET", "negate" => true},
+        base_request(%{method: "POST"}),
+        base_request()
+      )
+    end
+
+    test "negated header equals" do
+      condition_parity(
+        %{
+          "type" => "header",
+          "field" => "x-token",
+          "operator" => "equals",
+          "value" => "secret",
+          "negate" => true
+        },
+        base_request(%{headers: %{"host" => "example.com", "X-Token" => "other"}}),
+        base_request()
+      )
+    end
+
+    test "negated host equals" do
+      condition_parity(
+        %{"type" => "host", "operator" => "equals", "value" => "example.com", "negate" => true},
+        base_request(%{host: "other.org", headers: %{"host" => "other.org"}}),
+        base_request()
+      )
+    end
+
+    test "negated url equals_without_query" do
+      condition_parity(
+        %{
+          "type" => "url",
+          "operator" => "equals_without_query",
+          "pattern" => "https://example.com/api/users",
+          "negate" => true
+        },
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    # §1: the string "true" inverts too.
+    test "the flag may arrive as the string \"true\"" do
+      condition_parity(
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/api", "negate" => "true"},
+        base_request(%{path: "/other"}),
+        base_request()
+      )
+    end
+
+    test "negate: false is the plain condition" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users", "negate" => false},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
+    end
+
+    # §3: a negated condition is never baked, so a negated test behind a
+    # plain one with the same head still falls through correctly.
+    test "a negated and a plain condition in one test" do
+      tests = [
+        mock_test([
+          %{"type" => "path", "operator" => "starts_with", "pattern" => "/api"},
+          %{"type" => "method", "value" => "DELETE", "negate" => true}
+        ])
+      ]
+
+      assert_parity(tests, [
+        {base_request(), true},
+        {base_request(%{method: "DELETE"}), false},
+        {base_request(%{path: "/other"}), false}
+      ])
+    end
+  end
+
+  # §2 "path equals / starts_with": leading / tolerated. Tests compared with
+  # `==`, so a pattern typed without the slash never matched.
+  describe "path leading slash tolerated" do
+    test "equals without a leading slash" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "api/users"},
+        base_request(),
+        base_request(%{path: "/api/users/42"})
+      )
+    end
+
+    test "starts_with without a leading slash" do
+      condition_parity(
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "api"},
+        base_request(),
+        base_request(%{path: "/other"})
+      )
+    end
+
+    test "equals with the value key and no leading slash" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "value" => "api/users"},
+        base_request(),
+        base_request(%{path: "/api/other"})
+      )
+    end
+  end
+
+  # §2 "url operator": goes through canonical_operator/2, `matches` ⇒
+  # wildcard. Tests skipped it, so the editor's `matches` fell back to
+  # equality and a wildcard URL never matched.
+  describe "url matches is wildcard" do
+    test "matches" do
+      condition_parity(
+        %{"type" => "url", "operator" => "matches", "pattern" => "https://*.com/api/*"},
+        base_request(),
+        base_request(%{host: "example.org", headers: %{"host" => "example.org"}})
+      )
+    end
+  end
+
+  # §2 "host equals": case-insensitive. Tests compared `value == host`.
+  describe "host equals case-insensitive" do
+    test "an upper-case value matches a lower-case host" do
+      condition_parity(
+        %{"type" => "host", "operator" => "equals", "value" => "EXAMPLE.com"},
+        base_request(),
+        base_request(%{host: "other.org", headers: %{"host" => "other.org"}})
+      )
+    end
+
+    test "a lower-case value matches an upper-case host" do
+      condition_parity(
+        %{"type" => "host", "operator" => "equals", "value" => "example.com"},
+        base_request(%{host: "Example.COM", headers: %{"host" => "Example.COM"}}),
+        base_request(%{host: "other.org", headers: %{"host" => "other.org"}})
+      )
+    end
+
+    # §3 "host": the head bakes the downcased value, so the host gate agrees.
+    test "has_tests_for_host? answers for the downcased host" do
+      {mod, _} =
+        compile_module(
+          [mock_test([%{"type" => "host", "operator" => "equals", "value" => "EXAMPLE.com"}])],
+          :mock
+        )
+
+      assert mod.has_tests_for_host?("example.com")
+      refute mod.has_tests_for_host?("other.org")
+    end
+  end
+
+  # §2 "header / headers": both read, `header` written. The tests evaluator
+  # had no `headers` clause, so a condition written by the pipeline editor's
+  # shape never matched.
+  describe "headers type accepted" do
+    test "headers equals with the field key" do
+      condition_parity(
+        %{"type" => "headers", "field" => "X-TOKEN", "operator" => "equals", "value" => "secret"},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com", "X-Token" => "wrong"}})
+      )
+    end
+
+    # §1: header name precedence pattern, name, key, field.
+    test "headers with the pipeline editor's pattern key" do
+      condition_parity(
+        %{
+          "type" => "headers",
+          "pattern" => "X-Token",
+          "operator" => "equals",
+          "value" => "secret"
+        },
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
+    end
+
+    test "headers presence with an empty value" do
+      condition_parity(
+        %{"type" => "headers", "name" => "x-token", "operator" => "equals", "value" => ""},
+        base_request(),
+        base_request(%{headers: %{"host" => "example.com"}})
+      )
     end
   end
 

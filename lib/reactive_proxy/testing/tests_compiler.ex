@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   require Logger
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ConditionEvaluator
@@ -142,7 +143,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           duplicate_warnings: duplicate_warnings,
           compilation_time_us: compilation_time,
           compiled_at: DateTime.utc_now(),
-          optimized: true
+          optimized: true,
+          semantics_version: Matching.semantics_version()
         }
 
         result = %{
@@ -459,9 +461,16 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     {:url, operator(c, "equals"), String.trim(to_string(Map.get(c, "pattern") || ""))}
   end
 
+  # Host equality is case-insensitive (`Matching.Conditions`), so two equals
+  # conditions differing only in case are the same condition. The other host
+  # operators compare the value as written.
   defp condition_fingerprint(%{"type" => "host"} = c) do
-    {:host, ConditionEvaluator.canonical_operator("host", operator(c, "equals")),
-     ConditionEvaluator.host_pattern(c)}
+    operator = ConditionEvaluator.canonical_operator("host", operator(c, "equals"))
+    value = ConditionEvaluator.host_pattern(c)
+
+    if operator in ["starts_with", "contains", "regex", "wildcard"],
+      do: {:host, operator, value},
+      else: {:host, "equals", String.downcase(value)}
   end
 
   defp condition_fingerprint(%{"type" => "path"} = c) do
@@ -625,6 +634,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       # TestsRuntime keeps checking on their behalf.
       def runtime_toggling?, do: #{runtime_toggling}
 
+      @doc "The `ReactiveProxy.Matching.semantics_version/0` this module was compiled under"
+      def semantics_version, do: #{Matching.semantics_version()}
+
       #{generate_match_function(test_type, entries)}
 
       #{generate_has_tests_for_host_function(entries)}
@@ -647,13 +659,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       :never_matches
     else
       enabled_conditions = ConditionEvaluator.enabled_conditions(raw_conditions)
-      indexed = Enum.with_index(enabled_conditions)
-
-      {head, covered_indexes} = build_head(indexed)
+      {head, covered} = build_head(enabled_conditions)
 
       body_conditions =
-        indexed
-        |> Enum.reject(fn {_condition, index} -> index in covered_indexes end)
+        enabled_conditions
+        |> Enum.with_index()
+        |> Enum.reject(fn {_condition, index} -> MapSet.member?(covered, index) end)
         |> Enum.map(fn {condition, _index} -> condition end)
 
       var_scope =
@@ -682,241 +693,29 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   # -- Head extraction --------------------------------------------------------
   #
-  # A condition may be baked into the function head only when the head check
-  # is NECESSARY for the condition to match (a head reject implies the
-  # interpreted matcher would reject). Conditions whose head check is also
-  # SUFFICIENT are removed from the body. url equals/equals_without_query/
-  # starts_with conditions are proven in full by matching the per-request
-  # normalized URL (ConditionEvaluator.normalized_request_url/1) against the
-  # pattern normalized with the same functions at compile time; their derived
-  # host/path facts additionally stay in the head as prefilters for decision-
-  # tree selectivity.
+  # The head comes from `ReactiveProxy.Matching.heads/3`, shared with the
+  # pipelines compiler. A fact is baked only when the head check is NECESSARY
+  # for the condition to match; conditions whose head check is also
+  # SUFFICIENT are left out of the body (`covered`). The runtime slots the
+  # head is compared against are derived in the generated match function the
+  # way `Matching.Heads` documents: the path leading-slash-trimmed, the host
+  # downcased. url equals/equals_without_query/starts_with conditions are
+  # proven in full against the per-request normalized URL; their host/path
+  # also stay in the head as prefilters for decision-tree selectivity.
 
-  defp build_head(indexed_conditions) do
-    url_info = url_head_info(indexed_conditions)
+  @head_slots [:method, :path, :host, :port, :header, :query, :url]
 
-    {method_pattern, method_covered} = method_head(indexed_conditions)
-    {host_pattern, host_covered} = host_head(indexed_conditions, url_info)
-    {path_pattern, path_covered} = path_head(indexed_conditions, url_info)
-    {headers_pattern, headers_covered} = map_equals_head(indexed_conditions, :header)
-    {query_pattern, query_covered} = map_equals_head(indexed_conditions, :query)
-    {url_pattern, url_covered} = url_promotion(url_info)
+  defp build_head(enabled_conditions) do
+    head = Matching.heads(enabled_conditions, nil, slots: @head_slots)
 
-    head = %{
-      method: method_pattern,
-      host: host_pattern,
-      path: path_pattern,
-      headers: headers_pattern,
-      query: query_pattern,
-      url: url_pattern
-    }
-
-    covered =
-      method_covered ++
-        host_covered ++ path_covered ++ headers_covered ++ query_covered ++ url_covered
-
-    {head, MapSet.new(covered)}
-  end
-
-  # Full promotion of the url condition url_head_info selected: the head
-  # matches the request's normalized URL (with or without query, per the
-  # operator) against the pattern normalized AT COMPILE TIME by the exact
-  # same ConditionEvaluator functions the interpreted evaluator applies at
-  # match time — equality of the two strings IS the interpreted url check,
-  # so the condition is fully proven and leaves the body.
-  defp url_promotion(%{promotion: {slot, pattern}, index: index}) do
-    {{slot, pattern}, [index]}
-  end
-
-  defp url_promotion(_), do: {nil, []}
-
-  # Head-bakeable condition: enabled map condition without {{VARIABLE}}
-  # references in the fields the head would rely on.
-  defp bakeable?(condition, fields) do
-    not Enum.any?(fields, fn field ->
-      case Map.get(condition, field) do
-        value when is_binary(value) -> String.contains?(value, "{{")
-        _ -> false
-      end
-    end)
-  end
-
-  defp find_bakeable(indexed_conditions, type, fields, fun) do
-    Enum.find_value(indexed_conditions, fn {condition, index} ->
-      if Map.get(condition, "type") == type and bakeable?(condition, fields) do
-        fun.(condition, index)
-      end
-    end)
-  end
-
-  # Exact single-method conditions are fully proven by the head (the runtime
-  # passes the upcased method). Method lists stay in the body.
-  defp method_head(indexed_conditions) do
-    result =
-      find_bakeable(indexed_conditions, "method", ["value"], fn condition, index ->
-        case Map.get(condition, "value") do
-          method when is_binary(method) -> {String.upcase(method), index}
-          _ -> nil
-        end
-      end)
-
-    case result do
-      {method, index} -> {{:exact, method}, [index]}
-      nil -> {:any, []}
-    end
-  end
-
-  # host equals is fully proven by the head (runtime passes the same
-  # HttpUtils.get_host_from_request value the evaluator compares against).
-  # For url conditions the pattern's host is a necessary-only prefilter.
-  defp host_head(indexed_conditions, url_info) do
-    result =
-      find_bakeable(indexed_conditions, "host", ["value", "pattern"], fn condition, index ->
-        operator =
-          ConditionEvaluator.canonical_operator("host", Map.get(condition, "operator", "equals"))
-
-        value = ConditionEvaluator.host_pattern(condition)
-
-        if operator == "equals" and value != "" do
-          {value, index}
-        end
-      end)
-
-    case {result, url_info} do
-      {{value, index}, _} -> {{:exact, value}, [index]}
-      {nil, %{host: host}} when is_binary(host) -> {{:prefilter, host}, []}
-      _ -> {:any, []}
-    end
-  end
-
-  # path equals / starts_with conditions are fully proven by the head (the
-  # evaluator uses plain ==/String.starts_with? on the same extracted path).
-  # A path derived from a url condition is a necessary-only prefilter.
-  defp path_head(indexed_conditions, url_info) do
-    result =
-      find_bakeable(indexed_conditions, "path", ["pattern", "value"], fn condition, index ->
-        pattern = Map.get(condition, "pattern") || Map.get(condition, "value")
-        operator = Map.get(condition, "operator", "equals")
-
-        if is_binary(pattern) and operator in ["equals", "starts_with"] do
-          {String.to_atom(operator), pattern, index}
-        end
-      end)
-
-    case {result, url_info} do
-      {{op, pattern, index}, _} -> {{op, pattern}, [index]}
-      {nil, %{path: {op, path}}} -> {{:"prefilter_#{op}", path}, []}
-      _ -> {:any, []}
-    end
-  end
-
-  # Analyze the first bakeable url condition with a supported operator
-  # (equals / equals_without_query / starts_with).
-  #
-  # `promotion` fully proves the condition: the pattern is normalized AT
-  # COMPILE TIME with the same ConditionEvaluator functions the evaluator
-  # applies to both sides at match time, and the head compares it against
-  # the per-request normalized URL — so head equality ≡ evaluator equality.
-  #
-  # `host`/`path` are additional necessary-only facts for decision-tree
-  # selectivity. Sound derivations only:
-  #   equals / equals_without_query — URL equality pins host and path exactly
-  #   starts_with — pins the path prefix; pins the host only when the pattern
-  #     continues past the host (a path is present), otherwise a longer
-  #     hostname could still prefix-match.
-  defp url_head_info(indexed_conditions) do
-    find_bakeable(indexed_conditions, "url", ["pattern"], &url_head_entry/2) || %{}
-  end
-
-  defp url_head_entry(condition, index) do
-    pattern = Map.get(condition, "pattern")
-    operator = Map.get(condition, "operator", "equals")
-
-    if is_binary(pattern) and operator in ["equals", "equals_without_query", "starts_with"] do
-      trimmed = String.trim(pattern)
-
-      trimmed
-      |> url_prefilters(operator)
-      |> Map.merge(%{
-        promotion: url_promotion(operator, ConditionEvaluator.normalize_url(trimmed)),
-        index: index
-      })
-    end
-  end
-
-  # The fully-proving fact — see url_head_info/1.
-  defp url_promotion("equals", normalized), do: {:nurl_equals, normalized}
-  defp url_promotion("starts_with", normalized), do: {:nurl_starts_with, normalized}
-
-  defp url_promotion("equals_without_query", normalized),
-    do: {:nurl_nq_equals, ConditionEvaluator.strip_query_params(normalized)}
-
-  # The necessary-only host/path facts, used for decision-tree selectivity.
-  defp url_prefilters(trimmed, operator) do
-    case URI.parse(trimmed) do
-      %URI{host: host, path: path} when is_binary(host) and host != "" ->
-        has_path? = is_binary(path) and path != ""
-
-        %{
-          host: if(operator != "starts_with" or has_path?, do: host),
-          path: url_path_info(operator, path, has_path?)
-        }
-
-      _ ->
-        %{}
-    end
-  end
-
-  defp url_path_info(_operator, _path, false), do: nil
-
-  # An empty-string request path normalizes to "/" during url evaluation but
-  # would fail a literal "/" head match — don't bake the root path.
-  defp url_path_info(_operator, "/", _has_path), do: nil
-
-  defp url_path_info(operator, path, _has_path) do
-    case operator do
-      "equals" -> {:equals, path}
-      "equals_without_query" -> {:equals, path}
-      "starts_with" -> {:starts_with, path}
-    end
-  end
-
-  # header/query equals conditions with a concrete non-empty value are fully
-  # proven by a map pattern on the (normalized) headers / parsed query params.
-  # An empty-string expected value also matches an ABSENT field in the
-  # evaluator (actual || "" == "") so it cannot be baked.
-  defp map_equals_head(indexed_conditions, kind) do
-    type = if kind == :header, do: "header", else: "query"
-
-    {pairs, covered} =
-      indexed_conditions
-      |> Enum.filter(fn {condition, _index} ->
-        Map.get(condition, "type") == type and
-          Map.get(condition, "operator", "equals") == "equals" and
-          is_binary(field_name(condition)) and
-          is_binary(Map.get(condition, "value")) and
-          Map.get(condition, "value") != "" and
-          bakeable?(condition, ["value"])
-      end)
-      |> Enum.map(fn {condition, index} ->
-        field =
-          case kind do
-            :header -> String.downcase(field_name(condition))
-            :query -> field_name(condition)
-          end
-
-        {{field, Map.get(condition, "value")}, index}
-      end)
-      # A duplicated field can't be expressed twice in one map pattern; bake
-      # the first occurrence and leave the rest to the body evaluator.
-      |> Enum.uniq_by(fn {{field, _value}, _index} -> field end)
-      |> Enum.unzip()
-
-    {Enum.sort(pairs), covered}
-  end
-
-  defp field_name(condition) do
-    Map.get(condition, "field") || Map.get(condition, "name")
+    {%{
+       method: head.method,
+       host: head.host,
+       path: head.path,
+       headers: head.header,
+       query: head.query,
+       url: head.url
+     }, head.covered}
   end
 
   defp host_scope(%{host: {:exact, host}}), do: {:exact, host}
@@ -997,11 +796,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           {"", "nil", "nil"}
       end
 
+    # The heads compare the leading-slash-trimmed path and the downcased host
+    # (`ReactiveProxy.Matching.Heads`).
     """
     def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
       request = ensure_request(request, method, path, host, headers, query_params, body, scheme)
     #{nurl_lines}
-      do_match(method, path, host, headers, query_params, #{nurl_arg}, #{nurl_nq_arg}, request)
+      do_match(method, head_path(path), head_host(host), headers, query_params, #{nurl_arg}, #{nurl_nq_arg}, request)
     end
     """
   end
@@ -1405,6 +1206,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # could still match). Only tests whose host is pinned to an exact value
   # contribute a specific clause; any test that could match multiple hosts
   # (no host/url condition, or a non-equals operator) makes every host "true".
+  #
+  # The scoped hosts are downcased (host equals is case-insensitive), so the
+  # argument is downcased the same way before it is looked up.
   defp generate_has_tests_for_host_function(entries) do
     scopes = Enum.map(entries, fn {entry, _index} -> entry.host_scope end)
 
@@ -1421,10 +1225,16 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           |> Enum.map(fn {:exact, host} -> host end)
           |> Enum.uniq()
           |> Enum.map_join("\n", fn host ->
-            "  def has_tests_for_host?(#{code_literal(host)}), do: true"
+            "  defp host_scoped?(#{code_literal(host)}), do: true"
           end)
 
-        clauses <> "\n  def has_tests_for_host?(_host), do: false"
+        """
+          def has_tests_for_host?(host) when is_binary(host), do: host_scoped?(String.downcase(host))
+          def has_tests_for_host?(_host), do: false
+
+        #{clauses}
+          defp host_scoped?(_host), do: false
+        """
     end
   end
 
@@ -1450,6 +1260,16 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     defp ensure_request(request, _method, _path, _host, _headers, _query_params, _body, _scheme) do
       request
     end
+
+    # The head slots: the path with its leading slashes trimmed (a missing
+    # path is "/", as the interpreted matcher reads it) and the host
+    # downcased.
+    defp head_path(path) when is_binary(path), do: String.trim_leading(path, "/")
+    defp head_path(nil), do: ""
+    defp head_path(path), do: path
+
+    defp head_host(host) when is_binary(host), do: String.downcase(host)
+    defp head_host(host), do: host
     '''
   end
 

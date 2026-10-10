@@ -40,7 +40,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.PipelineFromExchange
   alias ReactiveProxy.Pipelines.Sections
@@ -3827,6 +3829,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           title={"A pipeline was saved after Version #{@active_version} was compiled"}
         >
           <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Pipelines changed
+        </span>
+      <% end %>
+      <%!-- The active version was compiled under other matching semantics:
+            the evaluator refuses it and runs interpreted until a recompile. --%>
+      <%= if !@compiling && @compilation_status &&
+               NeedsRecompile.needs_recompile?(
+                 @compilation_status.active_version,
+                 @compilation_status.semantics_version
+               ) do %>
+        <span
+          id="pipelines-recompile-needed"
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+          title={
+            "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
+              "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
+          }
+        >
+          <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> Recompile needed
         </span>
       <% end %>
     </div>

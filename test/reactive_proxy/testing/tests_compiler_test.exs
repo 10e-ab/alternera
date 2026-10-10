@@ -879,6 +879,124 @@ defmodule ReactiveProxy.Testing.TestsCompilerTest do
     end
   end
 
+  # contracts/matching.md §3 + §6: after switching to `Matching.heads/3` the
+  # tests compiler bakes at least what it baked before — method exact, path
+  # equals, host exact, header equals, query equals, and url promotion — so a
+  # test made only of those leaves nothing for the interpreted evaluator.
+  describe "heads/3 bakes today's facts" do
+    alias ReactiveProxy.Testing.TestsRuntime
+
+    defp baked_request(overrides \\ %{}) do
+      Map.merge(
+        %{
+          method: "GET",
+          path: "/api/users",
+          host: "example.com",
+          headers: %{"host" => "example.com", "X-Token" => "secret"},
+          query_string: "a=1",
+          query_params: %{"a" => "1"},
+          scheme: "https",
+          port: 443,
+          body: nil
+        },
+        overrides
+      )
+    end
+
+    defp compiled_id(mod, request) do
+      case TestsRuntime.match_against_module(mod, :mock, @tenant_id, request) do
+        {:ok, data, _info} -> data.id
+        {:error, :no_match} -> nil
+        {:error, :no_host_tests} -> nil
+        {:fallback, :interpreted} -> flunk("compiled module raised and fell back to interpreted")
+      end
+    end
+
+    test "method, path, host, header and query are proven by the head" do
+      test =
+        mock_test(%{
+          "conditions" => [
+            %{"type" => "method", "value" => "get"},
+            %{"type" => "host", "operator" => "equals", "value" => "example.com"},
+            %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"},
+            %{
+              "type" => "header",
+              "field" => "X-Token",
+              "operator" => "equals",
+              "value" => "secret"
+            },
+            %{"type" => "query", "field" => "a", "operator" => "equals", "value" => "1"}
+          ]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 90, test_type: :mock)
+
+      refute result.source =~ "conditions_match?"
+
+      mod = result.module_name
+      assert compiled_id(mod, baked_request()) == test["id"]
+
+      # Each baked fact still rejects on its own.
+      for miss <- [
+            %{method: "POST"},
+            %{host: "other.org", headers: %{"host" => "other.org", "X-Token" => "secret"}},
+            %{path: "/api/other"},
+            %{headers: %{"host" => "example.com", "X-Token" => "wrong"}},
+            %{query_string: "a=2", query_params: %{"a" => "2"}}
+          ] do
+        assert compiled_id(mod, baked_request(miss)) == nil,
+               "expected no match for #{inspect(miss)}"
+      end
+    end
+
+    test "url equals_without_query is still promoted" do
+      test =
+        mock_test(%{
+          "conditions" => [
+            %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "https://example.com/api/users"
+            }
+          ]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 91, test_type: :mock)
+
+      refute result.source =~ "conditions_match?"
+      assert compiled_id(result.module_name, baked_request()) == test["id"]
+      assert compiled_id(result.module_name, baked_request(%{path: "/other"})) == nil
+    end
+
+    # §3: the head now bakes what the shared rules allow — a path without its
+    # leading slash, a host in any case and the `headers` spelling — so those
+    # leave the body too.
+    test "the shared rules bake slash-free paths, upper-case hosts and headers" do
+      test =
+        mock_test(%{
+          "conditions" => [
+            %{"type" => "host", "operator" => "equals", "value" => "EXAMPLE.com"},
+            %{"type" => "path", "operator" => "starts_with", "pattern" => "api"},
+            %{
+              "type" => "headers",
+              "pattern" => "x-token",
+              "operator" => "equals",
+              "value" => "secret"
+            }
+          ]
+        })
+
+      assert {:ok, result} =
+               TestsCompiler.compile_tests(@tenant_id, [test], version: 92, test_type: :mock)
+
+      refute result.source =~ "conditions_match?"
+      assert compiled_id(result.module_name, baked_request()) == test["id"]
+      assert compiled_id(result.module_name, baked_request(%{path: "/other"})) == nil
+    end
+  end
+
   describe "Pipelines.Compiler with long strings" do
     test "pipeline with long condition values compiles" do
       pipeline = %{
