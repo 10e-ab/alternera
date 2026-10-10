@@ -67,15 +67,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
     result =
       TrafficRepo.query(
         """
-        SELECT request_text_body, response_text_body, rewritten_bodies
+        SELECT request_text_body, response_text_body, rewritten_bodies, response_headers
         FROM http_exchanges WHERE tenant_id = $1 ORDER BY requested_at DESC LIMIT 1
         """,
         [Ecto.UUID.dump!(tenant_id)]
       )
 
     case result do
-      {:ok, %{rows: [[request_body, response_body, rewritten]]}} when not is_nil(rewritten) ->
-        %{request: request_body, response: response_body, rewritten: rewritten}
+      {:ok, %{rows: [[request_body, response_body, rewritten, headers]]}}
+      when not is_nil(rewritten) ->
+        %{request: request_body, response: response_body, rewritten: rewritten, headers: headers}
 
       _ when attempts > 0 ->
         Process.sleep(20)
@@ -102,6 +103,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
              "request" => %{"storage_type" => "inline_text", "text" => "order (sent)"},
              "response" => %{"text" => "seen from upstream", "size" => 18}
            } = recorded.rewritten
+
+    # The upstream declared the length of its own body; the client got the
+    # rewritten one with its length, and so does the row.
+    assert recorded.headers["content-length"] == "18"
   end
 
   # Pipeline executions are written through the `:traffic_repo` app env,

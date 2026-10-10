@@ -97,18 +97,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
-             "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error, " <>
+             "response_headers FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error, headers]]}} ->
         %{
           status: status,
           termination: termination,
           reason: reason,
           answered_by: answered_by,
           upstream: upstream,
-          on_error: on_error
+          on_error: on_error,
+          response_headers: headers
         }
 
       _ when attempts > 0 ->
@@ -139,6 +140,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
     assert row.reason == "upstream_unreachable"
     assert row.upstream == "failed"
     assert row.on_error == "answered"
+
+    # The answer's head is recorded as sent, with the Content-Length the
+    # proxy framed the body with.
+    [_, sent_length] = Regex.run(~r/\r\nContent-Length: (\d+)\r\n/, response)
+    assert row.response_headers["Content-Length"] == sent_length
+    assert response =~ "\r\nConnection: close\r\n"
+    assert row.response_headers["Connection"] == "close"
   end
 
   test "no head within the read timeout, answered by On error, keeps the timeout" do

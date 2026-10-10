@@ -267,6 +267,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               request_line: request_line,
               h1_request_headers: h1_request_headers,
               response_framing: :unset,
+              # The headers written on the head in place of what the
+              # translated list declares (a chunked re-framing in
+              # `emit_response_head_immediately/4`, the framing and
+              # `Connection` of `spy_flush_send/5` and `answer_in_place/4`),
+              # for the recording; nil when the list already says it all.
+              response_sent_headers: nil,
               # Declared response Content-Length (integer) when framing is
               # :content_length; nil otherwise. Enforced against the actual
               # forwarded body byte count at end-of-stream so an upstream that
@@ -1280,6 +1286,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       state
       | response_status: answer.status,
         response_h1_headers: headers,
+        response_sent_headers: [
+          {"content-length", Integer.to_string(byte_size(body))},
+          {"connection", "close"}
+        ],
         response_original_h1_headers: state.response_original_h1_headers || upstream_h1_headers,
         response_body_size: byte_size(body),
         recording_buffer: %{state.recording_buffer | bytes: [body], size: byte_size(body)},
@@ -1352,19 +1362,23 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
 
-    h1_headers_out =
+    # A chunked framing the list did not declare is written on the head
+    # and kept for the recording (`response_sent_headers`); a declared
+    # one, or a Content-Length, is in the list already.
+    {h1_headers_out, sent_headers} =
       case framing do
         :no_body ->
-          h1_headers
+          {h1_headers, nil}
 
         :content_length ->
-          h1_headers
+          {h1_headers, nil}
 
         :chunked ->
           if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
-            h1_headers
+            {h1_headers, nil}
           else
-            h1_headers ++ [{"transfer-encoding", "chunked"}]
+            added = {"transfer-encoding", "chunked"}
+            {h1_headers ++ [added], [added]}
           end
       end
 
@@ -1397,6 +1411,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state = %{
           state
           | response_framing: framing,
+            response_sent_headers: sent_headers,
             response_status: final_status,
             response_content_length: declared_content_length(framing, h1_headers)
         }
@@ -1793,7 +1808,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {head_headers, state} = evaluate_buffered_spy(state, sb, eval_headers, eval_body)
 
-    {payload, framing, sent_size} =
+    {payload, framing, sent_headers, sent_size} =
       case rewritten do
         {:rewritten, new_body, _new_type} ->
           head =
@@ -1801,7 +1816,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               content_length: byte_size(new_body)
             )
 
-          {[head, new_body], :content_length, byte_size(new_body)}
+          {[head, new_body], :content_length,
+           [{"Content-Length", Integer.to_string(byte_size(new_body))}], byte_size(new_body)}
 
         :as_is ->
           head = build_buffered_response_head(sb.status, head_headers)
@@ -1811,15 +1827,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
               ["0\r\n\r\n"]
 
-          {payload, :chunked, byte_size(body)}
+          {payload, :chunked, [{"Transfer-Encoding", "chunked"}], byte_size(body)}
       end
 
     # Enrich BEFORE the single flush write so an inbound close aborts with
     # the evaluated spy result + framing + size (the throw carries this
-    # `state` to the catch), not the pre-flush snapshot.
+    # `state` to the catch), not the pre-flush snapshot. The sent headers
+    # are the framing `build_buffered_response_head/3` wrote (it writes no
+    # `Connection`), for the recording.
     state =
       state
       |> Map.put(:response_framing, framing)
+      |> Map.put(:response_sent_headers, sent_headers)
       |> Map.put(:response_body_size, sent_size)
 
     case inbound_send(state, payload) do
@@ -2374,6 +2393,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # applied — `emit_bridge_recording` falls back to
       # `response_h2_headers`.
       response_h1_headers: state.response_h1_headers,
+      # The headers the translator wrote on the head in place of what
+      # `response_h1_headers` declares (a chunked re-framing, an answer's
+      # length and `Connection`, a rewritten body's length), nil when the
+      # list says it all.
+      response_sent_headers: state.response_sent_headers,
       # FR-020 bridge parity: bounded in-memory capture of the response
       # body bytes for the recording side. May be a strict prefix of the
       # full upstream body (`< response_body_size`) when the body

@@ -1731,6 +1731,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # A rewritten response body goes out with its length where the upstream
+  # declared one (`put_content_length/2`); the recorded headers say the
+  # same, so the row carries the `content-length` the client got.
+  defp record_response_content_length(state, sid, length) do
+    case Map.get(state.streams, sid) do
+      %{rec: %Recording.Accumulator{} = rec} = entry ->
+        entry = %{entry | rec: Recording.replace_response_content_length(rec, length)}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _ ->
+        state
+    end
+  end
+
   # Header writes of the response body steps: the recorded headers get
   # them, and the ones before are kept as `original_response` unless an
   # earlier step kept the upstream's.
@@ -3014,6 +3028,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               |> record_response_content_type(sid, headers, typed, new_type)
               |> put_stream_exchange(sid, new_exchange)
               |> record_response_head_changes(sid, typed, changes)
+              |> record_response_content_length(sid, byte_size(new_body))
 
             sent = typed |> ExchangeHeads.apply(changes, lowercase_names: true)
             {state, put_content_length(sent, byte_size(new_body)), new_body}

@@ -137,6 +137,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
     end
   end
 
+  defp await_recorded_response_headers(tenant_id, attempts \\ 50) do
+    case TrafficRepo.query(
+           "SELECT response_headers FROM http_exchanges WHERE tenant_id = $1 " <>
+             "ORDER BY requested_at DESC LIMIT 1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[headers]]}} when is_map(headers) ->
+        {:ok, headers}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_recorded_response_headers(tenant_id, attempts - 1)
+
+      other ->
+        {:error, other}
+    end
+  end
+
   # ── test ────────────────────────────────────────────────────────────────
 
   describe "mock behind a rewrite_host pipeline" do
@@ -289,6 +307,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
 
       assert recorded_url =~ "/mockme",
              "recorded URL lost the original path: #{inspect(recorded_url)}"
+
+      # (3) The head is recorded as sent: the mock's own header and the
+      # Content-Length the proxy framed the body with, not the mock's list.
+      assert {:ok, headers} = await_recorded_response_headers(tenant.id)
+      assert headers["content-type"] == "application/json"
+      assert headers["Content-Length"] == Integer.to_string(byte_size(body))
+      refute Map.has_key?(headers, "content-length")
+      # The request said `Connection: close`; so did the answer.
+      assert headers["Connection"] == "close"
 
       refute recorded_url =~ "/upstream/mockme",
              "recorded URL leaked the rewritten upstream path: #{inspect(recorded_url)}"

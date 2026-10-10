@@ -338,7 +338,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
          %{tenant: tenant} do
       create_pipeline(tenant, on_send: [map_step(%{"fields" => []})])
 
-      {_head, body} = get(tenant, ok_response("<xml/>"))
+      {head, body} = get(tenant, ok_response("<xml/>"))
       assert body == "<xml/>"
 
       [step] = await_execution_steps(tenant.id)
@@ -348,6 +348,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
                "outcome" => "skipped",
                "summary" => %{"reason" => "not_json"}
              } = step
+
+      # A body held for the steps goes back chunked, whatever the upstream
+      # declared; the row carries the framing the client got.
+      assert head =~ ~r/\r\nTransfer-Encoding: chunked\r\n/
+      recorded = await_exchange(tenant.id).response
+      assert recorded["Transfer-Encoding"] == "chunked"
+      refute Enum.any?(recorded, fn {k, _v} -> String.downcase(k) == "content-length" end)
+      # The request said `Connection: close`; the proxy's own header says so too.
+      assert recorded["Connection"] == "close"
     end
   end
 
@@ -403,6 +412,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       [step] = await_execution_steps(tenant.id)
       assert %{"phase" => "response_body", "outcome" => "applied"} = step
+
+      # The row carries the length the rewritten body went out with, not
+      # the one the upstream declared for its own.
+      recorded = await_exchange(tenant.id).response
+      assert recorded["Content-Length"] == Integer.to_string(byte_size(body))
     end
 
     test "rewrites a form request body as text, with its content type", %{tenant: tenant} do

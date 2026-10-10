@@ -170,18 +170,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
-             "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error, " <>
+             "response_headers FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error, headers]]}} ->
         %{
           status: status,
           termination: termination,
           reason: reason,
           answered_by: answered_by,
           upstream: upstream,
-          on_error: on_error
+          on_error: on_error,
+          response_headers: headers
         }
 
       _ when attempts > 0 ->
@@ -215,6 +216,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     assert row.termination == "upstream_aborted"
     assert row.upstream == "failed"
     assert row.on_error == "answered"
+
+    # The answer's head is recorded as the bridge sent it, with the length
+    # it framed the body with.
+    [_, sent_length] = Regex.run(~r/\r\ncontent-length: (\d+)\r\n/i, response)
+    assert row.response_headers["content-length"] == sent_length
+    assert row.response_headers["connection"] == "close"
   end
 
   test "no head within the read timeout: On error answers 504 timeout" do

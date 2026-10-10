@@ -390,7 +390,11 @@ request as the client sent it (`original_request`), with its headers
 redacted and masked like the recorded ones; the
 [pipeline preview](pipelines.md#previewing-against-the-recorded-exchange)
 starts from it. The response headers are the ones returned to the
-client; when a pipeline changed them, the exchange also keeps the headers
+client, including the `Content-Length` or `Transfer-Encoding` and the
+`Connection` the proxy wrote when it built the head itself (a mock, a
+pipeline's answer, a body a pipeline rewrote or held for a spy, a failure
+of its own); an HTTP/2 response carries neither a length, unless the
+upstream sent one, nor a `Connection`. When a pipeline changed them, the exchange also keeps the headers
 as the upstream (or the mock that answered) sent them
 (`original_response`), redacted and masked the same way, and the preview
 starts its response from those. **Create Mock** builds the mock from

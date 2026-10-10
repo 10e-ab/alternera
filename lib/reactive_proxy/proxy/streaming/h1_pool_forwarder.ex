@@ -1062,6 +1062,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Recording.capture_response_headers(
         status_pseudo(status) ++ mock_resp_headers_list(headers)
       )
+      |> Recording.put_response_sent_headers(mock_sent_headers(wire_body, keep_alive?))
       |> Recording.capture_response_data(wire_body)
       |> emit_answer_recording(state, parsed)
 
@@ -1122,6 +1123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       :ok ->
         acc
         |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
+        |> Recording.put_response_sent_headers(mock_sent_headers(body, parsed.keep_alive?))
         |> emit_answer_recording(state, parsed, conn)
 
         :telemetry.execute(
@@ -1204,6 +1206,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     acc
     |> Recording.replace_response(answer.status, mock_resp_headers_list(answer.headers), body)
+    |> Recording.put_response_sent_headers(mock_sent_headers(body, false))
     |> emit_answer_recording(state, parsed, nil, termination)
 
     {:answered, answer.status}
@@ -1832,6 +1835,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           |> Recording.capture_response_headers(
             status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
           )
+          |> Recording.put_response_sent_headers(mock_sent_headers(served_body, keep_alive?))
           |> Recording.capture_response_data(body_bin)
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
@@ -1848,6 +1852,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         |> Recording.capture_response_headers(
           status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
         )
+        |> Recording.put_response_sent_headers(mock_sent_headers(served_body, keep_alive?))
         |> Recording.capture_response_data(body_bin)
         |> emit_mock_recording(state, stash_mock_test_meta(parsed, mock_response))
 
@@ -2269,6 +2274,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         status_int,
         resp_headers,
         body_bin,
+        mock_sent_headers(served_body, parsed.keep_alive?),
         parsed.keep_alive? and drain_outcome == :complete
       )
     end
@@ -2283,6 +2289,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          status_int,
          resp_headers,
          body_bin,
+         sent_headers,
          keep_alive?
        ) do
     case send_inbound(state, response_bytes) do
@@ -2300,6 +2307,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           |> Recording.capture_response_headers(
             status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
           )
+          |> Recording.put_response_sent_headers(sent_headers)
           |> Recording.capture_response_data(body_bin)
 
         emit_mock_recording(acc, state, stash_mock_test_meta(parsed, mock_response))
@@ -2317,6 +2325,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         |> Recording.capture_response_headers(
           status_pseudo(status_int) ++ mock_resp_headers_list(resp_headers)
         )
+        |> Recording.put_response_sent_headers(sent_headers)
         |> Recording.capture_response_data(body_bin)
         |> emit_mock_recording(state, stash_mock_test_meta(parsed, mock_response))
 
@@ -3471,23 +3480,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     header_block =
       Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
-    conn_header = if keep_alive?, do: "keep-alive", else: "close"
+    [{"Connection", conn_header}, {framing_name, framing_value}] =
+      mock_sent_headers(body, keep_alive?)
 
     status_line =
       "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
-        "Connection: #{conn_header}\r\n" <> header_block
+        "Connection: #{conn_header}\r\n" <>
+        header_block <>
+        "#{framing_name}: #{framing_value}\r\n\r\n"
 
-    if byte_size(body) > BodyStorage.inline_threshold() do
-      # Large (file-backed) mock body: frame as chunked transfer-encoding
-      # rather than a multi-MB Content-Length response, mirroring how BFF
-      # streamed over-threshold mock bodies. `chunk_frame_body/1` splits into
-      # wire chunks; the `0\r\n\r\n` terminator ends the body.
-      status_line <>
-        "Transfer-Encoding: chunked\r\n\r\n" <>
-        chunk_frame_body(body) <> "0\r\n\r\n"
-    else
-      status_line <> "Content-Length: #{byte_size(body)}\r\n\r\n" <> body
+    case framing_name do
+      "Transfer-Encoding" -> status_line <> chunk_frame_body(body) <> "0\r\n\r\n"
+      "Content-Length" -> status_line <> body
     end
+  end
+
+  # The headers `build_mock_response_bytes/4` writes itself, named as
+  # written, for the wire and for the recording
+  # (`Recording.put_response_sent_headers/2`): the `Connection` decided for
+  # the client's socket, and the framing. A large (file-backed) mock body
+  # is framed as chunked transfer-encoding rather than a multi-MB
+  # Content-Length response, mirroring how BFF streamed over-threshold
+  # mock bodies; `chunk_frame_body/1` splits it into wire chunks and the
+  # `0\r\n\r\n` terminator ends it.
+  defp mock_sent_headers(body, keep_alive?) do
+    framing =
+      if byte_size(body) > BodyStorage.inline_threshold(),
+        do: {"Transfer-Encoding", "chunked"},
+        else: {"Content-Length", Integer.to_string(byte_size(body))}
+
+    [{"Connection", if(keep_alive?, do: "keep-alive", else: "close")}, framing]
   end
 
   # Frame a binary body as HTTP/1.1 chunked-encoding wire bytes (64 KiB
@@ -5909,6 +5931,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     result =
       rec_acc
       |> capture_bridge_response_head(response_headers)
+      |> put_bridge_sent_headers(Map.get(summary, :response_sent_headers))
       |> Recording.capture_response_data(captured)
       |> append_response_size(remainder)
       |> append_response_trailers(summary.response_h2_trailers)
@@ -5927,6 +5950,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     if is_nil(Map.get(summary, :pipeline_stop)), do: dispatch_auto_mock(result, state, parsed)
     result
   end
+
+  # The headers the translator wrote itself on the head it sent, in place
+  # of what the list declares (`H1ToH2Translator`'s
+  # `response_sent_headers`): the row carries what the client got.
+  defp put_bridge_sent_headers(acc, nil), do: acc
+
+  defp put_bridge_sent_headers(acc, sent) when is_list(sent),
+    do: Recording.put_response_sent_headers(acc, sent)
 
   # No head ⇒ nothing to capture: `capture_response_headers/2` would stamp
   # the first-byte moment for a head that never existed.
@@ -7294,6 +7325,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {head_headers, acc, spied?} =
       evaluate_buffered_spy(parsed, acc, eval_headers, status, elem(sent_body, 1))
 
+    # The head goes out with the framing `buffered_payload/4` writes and the
+    # `Connection` decided here, not the upstream's; the recording carries
+    # the ones sent.
+    acc =
+      Recording.put_response_sent_headers(
+        acc,
+        buffered_sent_headers(parsed, head_headers, status, sent_body)
+      )
+
     payload = buffered_payload(parsed, status, head_headers, sent_body)
 
     case send_inbound(state, payload) do
@@ -7340,6 +7380,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp buffered_payload(parsed, status, head_headers, {:as_is, body}) do
     head = build_buffered_response_head(parsed, status, head_headers)
     [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
+  end
+
+  # The headers `build_buffered_response_head/4` writes itself, named as it
+  # writes them, for the recording: the `Connection` it decides and the
+  # framing `buffered_payload/4` sends the body with.
+  defp buffered_sent_headers(parsed, headers, status, sent_body) do
+    framing =
+      case sent_body do
+        {:rewritten, new_body} -> {"Content-Length", Integer.to_string(byte_size(new_body))}
+        {:as_is, _body} -> {"Transfer-Encoding", "chunked"}
+      end
+
+    [{"Connection", buffered_connection(parsed, headers, status)}, framing]
+  end
+
+  # Factor the upstream's own `Connection` (via `response_keep_alive?/1`)
+  # into the header we advertise, matching `finalize_exchange/6`'s close
+  # decision. Deriving it from the client's `keep_alive?` alone told the
+  # client `keep-alive` while `finalize_exchange` then closed the socket
+  # (upstream sent `Connection: close`), so the client's next reused
+  # request hit a reset.
+  defp buffered_connection(parsed, headers, status) do
+    if parsed.keep_alive? and response_keep_alive?(headers, status),
+      do: "keep-alive",
+      else: "close"
   end
 
   ## ── Response body phase (pipeline steps) ──────────────────────────
@@ -7536,8 +7601,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # upstream's casing (`restore_response_header_case/2`), as on the
   # streaming path, which relays the raw head.
   defp build_buffered_response_head(parsed, status, resp_headers, opts \\ []) do
-    keep_alive? = parsed.keep_alive?
-
     filtered =
       parsed
       |> restore_response_header_case(resp_headers)
@@ -7548,15 +7611,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           String.starts_with?(dk, ":")
       end)
 
-    # Factor the upstream's own `Connection` (via `response_keep_alive?/1`) into
-    # the header we advertise, matching `finalize_exchange/6`'s close decision.
-    # Deriving it from the client's `keep_alive?` alone told the client
-    # `keep-alive` while `finalize_exchange` then closed the socket (upstream
-    # sent `Connection: close`), so the client's next reused request hit a reset.
-    conn_header =
-      if keep_alive? and response_keep_alive?(resp_headers, status),
-        do: "keep-alive",
-        else: "close"
+    conn_header = buffered_connection(parsed, resp_headers, status)
 
     block =
       Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} ->
@@ -8111,7 +8166,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       [
         {":status", Integer.to_string(status)},
         {"content-type", "text/plain; charset=utf-8"},
-        {"content-length", Integer.to_string(byte_size(body))}
+        {"content-length", Integer.to_string(byte_size(body))},
+        # `send_error/3` closes the connection after a synthesized failure.
+        {"connection", "close"}
       ] ++ retry_after_headers(status)
 
     acc =

@@ -379,6 +379,51 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     }
   end
 
+  @owned_response_headers ["content-length", "transfer-encoding", "connection"]
+
+  @doc """
+  The recorded response headers with the ones the door wrote itself on
+  the head it sent: the `Content-Length` or `Transfer-Encoding` of a mock,
+  a pipeline's answer or a body the proxy re-framed, and the `Connection`
+  it decided for the client's socket
+  (`H1PoolForwarder.build_mock_response_bytes/4`,
+  `build_buffered_response_head/4`, the bridge's `answer_in_place/4`),
+  each named as written. Those three names are the door's on such a head:
+  every builder strips what the upstream, the mock's author or the answer
+  declared under them before writing its own, so the captured values under
+  them go whatever `sent` carries, and the row says what was sent.
+  """
+  @spec put_response_sent_headers(Accumulator.t(), [{String.t(), String.t()}]) ::
+          Accumulator.t()
+  def put_response_sent_headers(%Accumulator{} = acc, sent) when is_list(sent) do
+    kept =
+      Enum.reject(acc.response_headers, fn {k, _v} ->
+        String.downcase(to_string(k)) in @owned_response_headers
+      end)
+
+    %{acc | response_headers: kept ++ sent}
+  end
+
+  @doc """
+  The recorded response `content-length`, when the head declared one,
+  replaced by the length of the body the codec sent in its place (a
+  rewritten body on HTTP/2, `H2HolderCodec`'s `put_content_length/2`,
+  which only ever updates a declared length). A head that declared none
+  is left as it is: nothing was sent for it.
+  """
+  @spec replace_response_content_length(Accumulator.t(), non_neg_integer()) :: Accumulator.t()
+  def replace_response_content_length(%Accumulator{} = acc, length) when is_integer(length) do
+    headers =
+      Enum.map(acc.response_headers, fn
+        {k, _v} = header ->
+          if String.downcase(to_string(k)) == "content-length",
+            do: {k, Integer.to_string(length)},
+            else: header
+      end)
+
+    %{acc | response_headers: headers}
+  end
+
   @doc """
   The recorded response headers with the header writes of response body
   steps applied (`ExchangeHeads.apply/2`), so the recording shows the head

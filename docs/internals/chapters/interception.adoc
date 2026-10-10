@@ -1580,6 +1580,20 @@ for an answer, which `Streaming.Recording` writes to the new
 `http_exchanges.answered_by` column (nil otherwise; mock-served rows keep
 their own flag). The row's `upstream` and `on_error` columns follow from
 the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body.
+The row's response headers are the answer's own plus what the door
+wrote on the wire itself (`Recording.put_response_sent_headers/2`, which
+drops whatever was captured under content-length, transfer-encoding and
+connection, the names a door owns on a head it builds): on HTTP/1.1
+`build_mock_response_bytes/4` strips those from the answer and writes its
+own `Connection` (keep-alive or close, from the request) and
+`Content-Length`, or `Transfer-Encoding: chunked` for a body over the
+inline threshold, and the recording gets those headers named as written;
+the bridge's `answer_in_place/4` does the same with a lower-case
+`content-length` and `connection: close`. The H2 door sends DATA frames,
+no length and no `Connection`, and records none. Mocks are recorded the
+same way, by the same code, and a synthesized failure row
+(`emit_failure_recording/6`) carries the `connection: close` that
+`send_error/3` writes.
 
 * *Request phase.* The cascade's stop rides on the request as
   `:pipeline_result` and in the codec's meta as `result`
@@ -1753,7 +1767,17 @@ the body up to `body_inspect_max_bytes` (default 1 MiB), and
 value the codec read from the same head and the exchange the codec holds,
 and encodes the result again with the same coding (brotli at quality 5).
 The codec sends it with a new `Content-Length` in place of the original
-framing. `rewrite/7` returns the content type a step set as the fifth
+framing, and the recording says the same: on H1 the buffered leg puts the
+framing and the `Connection` it wrote on the captured head
+(`Recording.put_response_sent_headers/2`, a `Content-Length` for a
+rewritten body, `Transfer-Encoding: chunked` for one it held and sent on
+as it was, keep-alive or close as `build_buffered_response_head/4`
+decides from the request and the upstream's own header), on H2 a declared `content-length` is
+replaced by the length sent (`Recording.replace_response_content_length/2`,
+nothing added to a head that declared none), and the bridge reports the
+headers it wrote in its summary (`response_sent_headers`). The head
+captured when it arrived would otherwise keep the upstream's length next
+to a body of another size. `rewrite/7` returns the content type a step set as the fifth
 element of its `{:ok, …}` (nil when none did; a step that set only the
 type comes back `{:ok, …}` with the entity as it came) and the exchange
 after the steps as the sixth (`{:unchanged, outcomes, exchange}` when the
