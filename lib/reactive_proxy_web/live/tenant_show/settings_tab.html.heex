@@ -1394,10 +1394,14 @@
                 name="form[ignored_hosts]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder={lines_placeholder(["internal-api.com", "trusted-service.com"])}
+                placeholder={lines_placeholder(["internal-api.com", "*.trusted-service.com"])}
               >{@form_data["ignored_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                One hostname per line. These hosts will bypass proxy interception.
+                One entry per line; these hosts bypass proxy interception.
+                <code>example.com</code>
+                matches that host only; <code>*.example.com</code>
+                matches every host below it at any depth, never <code>example.com</code>
+                itself; list both lines to cover the domain and all its hosts.
               </p>
               <%!-- Hidden field to preserve recorded_hosts when in record_all mode --%>
               <input
@@ -1422,7 +1426,11 @@
                 placeholder={lines_placeholder(["api.example.com", "app.mysite.com"])}
               >{@form_data["recorded_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                One hostname per line. Only these hosts will be recorded. All others will be passed through.
+                One entry per line; only these hosts are recorded, all others are passed through.
+                <code>example.com</code>
+                matches that host only; <code>*.example.com</code>
+                matches every host below it at any depth, never <code>example.com</code>
+                itself; list both lines to cover the domain and all its hosts.
               </p>
               <%!-- Hidden field to preserve ignored_hosts when in record_selected mode --%>
               <input
@@ -1789,10 +1797,13 @@
                 name="form[save_large_payload_to_file_domains]"
                 rows="3"
                 class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                placeholder={lines_placeholder(["api.google.com", "*.googleapis.com"])}
+                placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
               >{@form_data["save_large_payload_to_file_domains"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                One domain pattern per line. Supports wildcards (e.g., *.example.com) and base domains (e.g., google.com matches all subdomains)
+                One entry per line. <code>example.com</code>
+                matches that host only; <code>*.example.com</code>
+                matches every host below it at any depth, never <code>example.com</code>
+                itself; list both lines to cover the domain and all its hosts.
               </p>
             </div>
 

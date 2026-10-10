@@ -180,7 +180,7 @@ list and **Fetch token now** only.
 | Field                         | Notes                                                        |
 |-------------------------------|--------------------------------------------------------------|
 | **Name**                      | Display name                                                 |
-| **Host Pattern**              | An exact hostname or `*.suffix` wildcard, stored lowercased; no scheme, port or path — "must be an exact hostname or a *.suffix wildcard" |
+| **Host Pattern**              | An exact hostname or IP address, or a `*.suffix` wildcard (`*.ai` included), stored lowercased; no scheme, port, path, mid-name `*` or regular expression — "must be an exact hostname or a *.suffix wildcard" |
 | **Grant Type**                | **OAuth2 Client Credentials** (the default), **OAuth2 Password**, **OAuth2 Refresh Token** or **Static Token** |
 | **Token URL**, **Client ID**, **Client Secret**, **Scope** | For the three OAuth2 grants; the first two are required ("is required for this grant type"), scope is optional; URL, client ID and scope may contain `{{VARS}}` |
 | **Client Auth Method**        | **Send in request body** (the default) or **Basic auth header** |
@@ -213,7 +213,9 @@ profile goes out without an `Authorization` header from this feature.
 Among the enabled profiles that pass that test, the exact hostname wins
 over a wildcard, and among wildcards the longest suffix wins. A profile
 that fails the scheme or port test never hides one that passes.
-`*.example.com` matches `api.example.com` but not `example.com` itself.
+`*.example.com` matches every host below `example.com` at any depth
+(`api.example.com`, `a.b.example.com`) but not `example.com` itself.
+The host is compared without regard to case or a trailing dot.
 
 **Behaviour change for existing profiles.** A profile created before
 **Port** and **Allow plain http** existed has both empty, so it now

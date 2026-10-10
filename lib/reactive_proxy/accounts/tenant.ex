@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Settings.Defaults
@@ -680,6 +681,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
               [fun: &__MODULE__.validate_allowed_protocol_bridges/2]}
 
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
+
+    validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_host_lists/2]}
 
     validate {Ash.Resource.Validation.Function,
               [fun: &__MODULE__.validate_reverse_proxy_license/2]}
@@ -2021,6 +2024,52 @@ defmodule ReactiveProxy.Accounts.Tenant do
   end
 
   defp validate_pattern_list(_patterns, _field), do: :ok
+
+  # The four tenant host lists accept an exact host or a `*.domain`
+  # (`HostPattern`, tiers `[:exact, :suffix]`); a glob, a regex or `*` is
+  # refused here because the matchers that read these lists
+  # (`ProxyHelpers.host_in_list?/2`, the TLS skip list) would ignore it.
+  # Checked only for a list the action changes, so an entry stored before
+  # the rule existed does not block unrelated updates.
+  @host_list_fields [
+    :ignored_hosts,
+    :recorded_hosts,
+    :save_large_payload_to_file_domains,
+    :ssl_skip_verification_hostnames
+  ]
+
+  @doc false
+  def validate_host_lists(changeset, _context) do
+    Enum.reduce_while(@host_list_fields, :ok, fn field, :ok ->
+      if Ash.Changeset.changing_attribute?(changeset, field) do
+        case validate_host_list(Ash.Changeset.get_attribute(changeset, field), field) do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      else
+        {:cont, :ok}
+      end
+    end)
+  end
+
+  defp validate_host_list(entries, field) when is_list(entries) do
+    Enum.reduce_while(entries, :ok, fn entry, :ok ->
+      case HostPattern.validate(entry, tiers: [:exact, :suffix]) do
+        :ok when is_binary(entry) ->
+          {:cont, :ok}
+
+        _error ->
+          {:halt,
+           {:error,
+            field: field,
+            message:
+              "#{inspect(entry)} is not a host name or *.domain " <>
+                "(use example.com for that host, *.example.com for every host below it)"}}
+      end
+    end)
+  end
+
+  defp validate_host_list(_entries, _field), do: :ok
 
   # Feature 026: `reverse_proxy_enabled` transitioning false/nil -> true requires
   # the `:reverse_proxy` licensed feature. Turning it OFF, or changing

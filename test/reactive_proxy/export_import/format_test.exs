@@ -4,8 +4,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   alias ReactiveProxy.ExportImport.Format
 
   describe "current_version/0" do
-    test "returns 3" do
-      assert Format.current_version() == 3
+    test "returns 4" do
+      assert Format.current_version() == 4
     end
   end
 
@@ -17,7 +17,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
     test "returns false for version higher than current" do
       assert Format.supported?(2)
       assert Format.supported?(3)
-      refute Format.supported?(4)
+      assert Format.supported?(4)
+      refute Format.supported?(5)
     end
 
     test "returns false for version 0" do
@@ -33,6 +34,7 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   describe "migrate/2" do
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
+      assert {:ok, ^data} = Format.migrate(data, 4)
       assert {:ok, ^data} = Format.migrate(data, 3)
       # Nothing for the older migrations to change either.
       assert {:ok, ^data} = Format.migrate(data, 2)

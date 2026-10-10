@@ -1,12 +1,24 @@
 defmodule ReactiveProxy.SSL.HostnameMatcher do
   @moduledoc """
-  Hostname pattern matching with wildcard support.
+  Host matching for the TLS skip-verification list and upstream
+  client-certificate host patterns, on `ReactiveProxy.HostPattern`.
 
-  Supports exact hostname matching and wildcard patterns:
-  - Exact: "api.example.com" matches only "api.example.com"
-  - Wildcard: "*.example.com" matches "api.example.com", "www.example.com", etc.
-  - Does not match subdomains: "*.example.com" does NOT match "foo.api.example.com"
+  Two of `HostPattern`'s tiers apply here:
+
+    * Exact: `"api.example.com"` matches only `api.example.com`.
+    * Suffix: `"*.example.com"` matches every host below `example.com` at
+      any depth (`api.example.com`, `foo.api.example.com`), never
+      `example.com` itself.
+
+  Both sides are compared case-insensitively and without a trailing dot.
+  An entry of any other shape (`*`, a glob such as `api.*.com`, a
+  `^regex`, or text that does not parse) matches nothing; it is logged
+  with a warning.
   """
+
+  alias ReactiveProxy.HostPattern
+
+  @tiers [:exact, :suffix]
 
   @doc """
   Check if a hostname matches any pattern in the list.
@@ -20,7 +32,10 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
       true
 
       iex> HostnameMatcher.matches?("foo.api.example.com", ["*.example.com"])
-      false
+      true
+
+      iex> HostnameMatcher.matches?("API.Example.COM", ["*.example.com"])
+      true
 
       iex> HostnameMatcher.matches?("example.com", ["*.example.com"])
       false
@@ -31,7 +46,10 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
   """
   @spec matches?(String.t(), [String.t()]) :: boolean()
   def matches?(hostname, patterns) when is_binary(hostname) and is_list(patterns) do
-    Enum.any?(patterns, fn pattern -> matches_pattern?(hostname, pattern) end)
+    case HostPattern.split_host(hostname) do
+      {nil, _port} -> false
+      {host, _port} -> Enum.any?(patterns, &matches_normalized?(host, &1))
+    end
   end
 
   @doc """
@@ -46,42 +64,57 @@ defmodule ReactiveProxy.SSL.HostnameMatcher do
       true
 
       iex> HostnameMatcher.matches_pattern?("foo.api.example.com", "*.example.com")
+      true
+
+      iex> HostnameMatcher.matches_pattern?("example.com", "*.example.com")
       false
 
   """
   @spec matches_pattern?(String.t(), String.t()) :: boolean()
   def matches_pattern?(hostname, pattern) when is_binary(hostname) and is_binary(pattern) do
-    cond do
-      # Exact match
-      hostname == pattern ->
-        true
-
-      # Wildcard pattern: *.example.com
-      String.starts_with?(pattern, "*.") ->
-        wildcard_match?(hostname, pattern)
-
-      # No match
-      true ->
-        false
+    case HostPattern.split_host(hostname) do
+      {nil, _port} -> false
+      {host, _port} -> matches_normalized?(host, pattern)
     end
   end
 
-  # Match hostname against wildcard pattern
-  defp wildcard_match?(hostname, "*." <> domain_suffix) do
-    # Split hostname into parts
-    hostname_parts = String.split(hostname, ".")
-    suffix_parts = String.split(domain_suffix, ".")
-
-    # Wildcard can only replace ONE subdomain level
-    # hostname must have exactly one more part than the suffix
-    # Not enough parts (e.g., "example.com" vs "*.example.com")
-    if length(hostname_parts) != length(suffix_parts) + 1 do
-      false
+  @doc """
+  The parsed form of `pattern` when it is an exact or suffix pattern,
+  `:error` (logged) otherwise. `ClientIdentityStore` parses its entries
+  once with this at refresh time.
+  """
+  @spec parse(String.t()) :: {:ok, HostPattern.parsed()} | :error
+  def parse(pattern) when is_binary(pattern) do
+    with {:ok, parsed} <- HostPattern.parse(pattern),
+         true <- HostPattern.tier(parsed) in @tiers do
+      {:ok, parsed}
     else
-      # Domain suffix must match
-      # Drop the first part (wildcard replacement) and compare the rest
-      hostname_suffix = Enum.drop(hostname_parts, 1)
-      hostname_suffix == suffix_parts
+      {:error, reason} ->
+        HostPattern.report_unusable(
+          "[HostnameMatcher] host pattern",
+          pattern,
+          "does not parse (#{reason}); it matches nothing"
+        )
+
+        :error
+
+      false ->
+        HostPattern.report_unusable(
+          "[HostnameMatcher] host pattern",
+          pattern,
+          "is neither an exact host nor a *.suffix; it matches nothing"
+        )
+
+        :error
+    end
+  end
+
+  # The skip list and client-cert patterns carry no port, so the request
+  # port is not passed: a pattern written with one never matches here.
+  defp matches_normalized?(host, pattern) do
+    case parse(pattern) do
+      {:ok, parsed} -> HostPattern.match_normalized?(parsed, host, nil)
+      :error -> false
     end
   end
 end

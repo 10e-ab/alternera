@@ -27,6 +27,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
   """
   use Ash.Resource.Change
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.ReverseSite.Errors.HostnameTaken
   alias ReactiveProxy.Proxy.ReverseSite.MutationLock
   alias ReactiveProxy.Proxy.ReverseSiteHostname
@@ -52,13 +53,11 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Changes.ManageHostnames do
     end
   end
 
+  # `HostPattern.normalize/1`: trimmed, downcased, trailing dots stripped.
+  # `HostnameSyntax` has already refused a port or an address literal, the
+  # only other things it would rewrite.
   defp normalize(hostname) do
-    normalized =
-      hostname
-      |> to_string()
-      |> String.trim()
-      |> String.downcase()
-      |> String.trim_trailing(".")
+    normalized = HostPattern.normalize(to_string(hostname)) || ""
 
     {normalized, String.starts_with?(normalized, "*.")}
   end

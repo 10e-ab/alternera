@@ -24,9 +24,13 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
   and reproduce the upstream's "no required SSL certificate" rejection
   with a far more confusing symptom.
 
-  Selection precedence (FR-007): exact pattern > wildcard pattern >
-  newest `inserted_at` (id as final deterministic tiebreak). A tie at
-  the winning specificity logs a warning naming the host.
+  Selection precedence (FR-007): exact pattern > longer `*.suffix`
+  pattern (more labels, then more bytes) > shorter suffix > newest
+  `inserted_at` (id as final deterministic tiebreak). A tie at
+  the winning specificity logs a warning naming the host. Patterns are
+  `ReactiveProxy.HostPattern` exact and suffix patterns, parsed once at
+  refresh time: a suffix matches every host below it at any depth, never
+  the suffix itself, and both sides compare case-insensitively.
   """
 
   use GenServer
@@ -34,6 +38,7 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.SSL.HostnameMatcher
   alias ReactiveProxy.SSL.UpstreamClientCertificate
 
@@ -45,6 +50,7 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
           id: binary(),
           fingerprint_sha256: binary(),
           patterns: [binary()],
+          parsed_patterns: [HostPattern.parsed()],
           cert_ders: [binary()],
           key: {atom(), binary()} | :poisoned,
           inserted_at: DateTime.t()
@@ -110,9 +116,11 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
         [] -> []
       end
 
+    host = HostPattern.normalize(hostname)
+
     entries
-    |> Enum.map(&{specificity(&1, hostname), &1})
-    |> Enum.filter(fn {spec, _} -> spec > 0 end)
+    |> Enum.map(&{specificity(&1, host), &1})
+    |> Enum.filter(fn {spec, _} -> spec != nil end)
     |> case do
       [] ->
         :none
@@ -274,6 +282,7 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
       id: cert.id,
       fingerprint_sha256: cert.fingerprint_sha256,
       patterns: cert.host_patterns,
+      parsed_patterns: parse_patterns(cert),
       cert_ders: cert_ders(cert),
       key: decrypt_key(cert),
       inserted_at: cert.inserted_at
@@ -313,22 +322,42 @@ defmodule ReactiveProxy.SSL.ClientIdentityStore do
   defp poison_reason(list) when is_list(list), do: "decrypted material is not a private-key PEM"
   defp poison_reason(_other), do: "unrecognized stored key material"
 
-  ## ── matching ───────────────────────────────────────────────────────
-
-  # 2 = exact, 1 = wildcard, 0 = no match. Poisoned entries participate
-  # fully — they must WIN selection to fail closed, not vanish.
-  defp specificity(entry, hostname) do
-    cond do
-      hostname in entry.patterns -> 2
-      Enum.any?(entry.patterns, &wildcard_match?(&1, hostname)) -> 1
-      true -> 0
-    end
+  # A pattern that is not exact or suffix (only possible for a row written
+  # before validation was tightened) is logged by `HostnameMatcher.parse/1`
+  # and left out: it matches nothing, as it did before.
+  defp parse_patterns(%{host_patterns: patterns}) do
+    for pattern <- patterns || [],
+        {:ok, parsed} <- [HostnameMatcher.parse(pattern)],
+        do: parsed
   end
 
-  defp wildcard_match?("*." <> _ = pattern, hostname),
-    do: HostnameMatcher.matches_pattern?(hostname, pattern)
+  ## ── matching ───────────────────────────────────────────────────────
 
-  defp wildcard_match?(_exact, _hostname), do: false
+  # The entry's best matching pattern as a comparable tuple, or nil when
+  # none matches: `{2, 0, 0}` for an exact host, `{1, labels, bytes}` for a
+  # suffix, so exact beats every suffix and a longer suffix (more labels,
+  # then more bytes) beats a shorter one — the order `HostPattern.Index`
+  # and `AuthHostMatcher` use. Poisoned entries participate fully — they
+  # must WIN selection to fail closed, not vanish.
+  defp specificity(_entry, nil), do: nil
+
+  defp specificity(entry, host) do
+    entry
+    |> parsed_patterns()
+    |> Enum.filter(&HostPattern.match_normalized?(&1, host, nil))
+    |> Enum.map(&pattern_specificity/1)
+    |> Enum.max(fn -> nil end)
+  end
+
+  # An entry cached by code older than `parsed_patterns` (a hot reload
+  # before the next refresh) is parsed here rather than crashing the dial.
+  defp parsed_patterns(%{parsed_patterns: parsed}), do: parsed
+  defp parsed_patterns(entry), do: parse_patterns(%{host_patterns: entry.patterns})
+
+  defp pattern_specificity({:exact, _host, _port}), do: {2, 0, 0}
+
+  defp pattern_specificity({:suffix, suffix, _port}),
+    do: {1, length(:binary.matches(suffix, ".")) + 1, byte_size(suffix)}
 
   defp refresh_interval_ms do
     :reactive_proxy

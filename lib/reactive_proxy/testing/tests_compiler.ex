@@ -699,7 +699,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # SUFFICIENT are left out of the body (`covered`). The runtime slots the
   # head is compared against are derived in the generated match function the
   # way `Matching.Heads` documents: the path leading-slash-trimmed, the host
-  # downcased. url equals/equals_without_query/starts_with conditions are
+  # `HostPattern.normalize/1`d. url equals/equals_without_query/starts_with conditions are
   # proven in full against the per-request normalized URL; their host/path
   # also stay in the head as prefilters for decision-tree selectivity.
 
@@ -796,7 +796,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           {"", "nil", "nil"}
       end
 
-    # The heads compare the leading-slash-trimmed path and the downcased host
+    # The heads compare the leading-slash-trimmed path and the normalised host
     # (`ReactiveProxy.Matching.Heads`).
     """
     def #{function_name}(method, path, host, headers, query_params, body, scheme, request) do
@@ -1207,8 +1207,9 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # contribute a specific clause; any test that could match multiple hosts
   # (no host/url condition, or a non-equals operator) makes every host "true".
   #
-  # The scoped hosts are downcased (host equals is case-insensitive), so the
-  # argument is downcased the same way before it is looked up.
+  # The scoped hosts are `HostPattern.normalize/1`d (host equals compares
+  # normalised hosts), so the argument is normalised the same way before it
+  # is looked up.
   defp generate_has_tests_for_host_function(entries) do
     scopes = Enum.map(entries, fn {entry, _index} -> entry.host_scope end)
 
@@ -1229,7 +1230,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           end)
 
         """
-          def has_tests_for_host?(host) when is_binary(host), do: host_scoped?(String.downcase(host))
+          def has_tests_for_host?(host) when is_binary(host),
+            do: host_scoped?(ReactiveProxy.HostPattern.normalize(host) || "")
           def has_tests_for_host?(_host), do: false
 
         #{clauses}
@@ -1263,12 +1265,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
     # The head slots: the path with its leading slashes trimmed (a missing
     # path is "/", as the interpreted matcher reads it) and the host
-    # downcased.
+    # normalised (`HostPattern.normalize/1`: downcased, port, brackets and
+    # trailing dot stripped), as host equals compares it.
     defp head_path(path) when is_binary(path), do: String.trim_leading(path, "/")
     defp head_path(nil), do: ""
     defp head_path(path), do: path
 
-    defp head_host(host) when is_binary(host), do: String.downcase(host)
+    defp head_host(host) when is_binary(host), do: ReactiveProxy.HostPattern.normalize(host) || ""
     defp head_host(host), do: host
     '''
   end

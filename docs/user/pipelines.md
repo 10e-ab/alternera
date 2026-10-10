@@ -418,16 +418,28 @@ variables as they stood after it.
 
 ## Conditions
 
-Every pipeline has a **Host Pattern** (required) and any number of match
-conditions; all must hold. The host pattern is compared
-case-insensitively against the request host without its port:
+Every pipeline has a **Host Pattern** and any number of match
+conditions; all must hold. The host field offers **Any host** or
+**Specific hosts**. A specific host pattern is compared
+case-insensitively against the request host without its port or a
+trailing dot:
 
 | Pattern                   | Matches                                    |
 |---------------------------|--------------------------------------------|
-| `api.example.com`         | Exactly that host                          |
-| `*.example.com`           | `*` stands for any run of characters       |
-| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regex; one that does not compile is treated as a wildcard pattern |
-| `api.example.com:8443`    | The host, and only requests on port 8443; works with wildcard and regex patterns too |
+| `api.example.com`         | Exactly that host, not the hosts below it  |
+| `*.example.com`           | Every host below `example.com`, at any depth (`a.example.com`, `a.b.example.com`), never `example.com` itself |
+| `api-*.example.com`       | A `*` anywhere else is a wildcard for any run of characters (a pattern) |
+| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regular expression (a pattern) |
+| `api.example.com:8443`    | The host, and only requests on port 8443; works with every other shape too |
+
+A pattern the proxy cannot read (`**.example.com`, `example..com`, a
+regular expression that does not compile) is refused when you save.
+
+**Any host** runs the pipeline's conditions on every request to the
+tenant. The first two shapes are looked up directly; a wildcard pattern
+or a regular expression is tagged **pattern** in the editor and is
+checked against every request's host, so prefer `*.example.com` where it
+says what you mean.
 
 The [editor](app:/pipelines/new) offers eleven condition types under
 **Add condition...**:
@@ -516,8 +528,9 @@ hold for it.
 
 A negated body condition (`negate: true` through the API) holds when the
 body does not match. A pipeline whose only conditions are body conditions
-is refused unless its host pattern names one host: one under `*` or a
-regex host could match every request and have every body read.
+is refused unless its host pattern names one host: **Any host**, a
+`*.example.com` suffix or a pattern could match every request and have
+every body read.
 
 ## The Rewrite and Transform plugins
 
@@ -1660,7 +1673,8 @@ tool `match_test_pipelines` and the API route `POST
 `/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Linked
 Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
-(Optional)** (up to 1000), **Host Pattern** (up to 255), **Priority
+(Optional)** (up to 1000), **Host Pattern** (**Any host** or a pattern
+of up to 255 characters, [above](#conditions)), **Priority
 (lower = higher priority)** from 1 to 1000 (default 100), **Enabled**,
 **Continue Processing**, **Deadline (ms)** (1 to 600000, default 10000;
 [timeouts and the deadline](#timeouts-and-the-deadline)), **Labels**

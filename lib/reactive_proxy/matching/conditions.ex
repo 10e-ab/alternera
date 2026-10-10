@@ -51,8 +51,9 @@ defmodule ReactiveProxy.Matching.Conditions do
   | | | `starts_with`, `contains`, `regex` | on the normalised URLs |
   | | | `wildcard`, `matches` | glob, or a `^` regex — DIVERGENCE; `matches` ⇒ `wildcard` (decided row) |
   | | | any other | equality |
-  | `host` | `value` ‖ `pattern` (`host_pattern/1`) | `equals` | case-insensitive (decided row) |
-  | | | `starts_with`, `contains`, `regex`, `wildcard` (`matches`) | as `Operators.compare/3` (glob case-insensitive) |
+  | `host` | `value` ‖ `pattern` (`host_pattern/1`) | `equals` | `HostPattern.normalize/1` of both sides equal (case-insensitive, trailing dot ignored); a value with a `:port` never — DIVERGENCE (trailing dot) |
+  | | | `wildcard` (`matches`) | `HostPattern.match?/3` when the value parses to an exact, suffix or pattern tier (a `:port` never matches), else the glob — DIVERGENCE |
+  | | | `starts_with`, `contains`, `regex` | as `Operators.compare/3` |
   | | | any other | as `equals` |
   | `header` / `headers` | name: first non-blank of `pattern`, `name`, `key`, `field`; `value` | `equals` | blank value ⇒ header present; else a header of that name (a `*` name: any header with that prefix) has exactly the value |
   | | | `exists` | header present (value ignored) — DIVERGENCE |
@@ -82,6 +83,7 @@ defmodule ReactiveProxy.Matching.Conditions do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching.{Body, Operators, URL}
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpUtils
@@ -277,9 +279,16 @@ defmodule ReactiveProxy.Matching.Conditions do
     request_host = HttpUtils.get_host_from_request(request)
 
     matched =
-      if operator in ["starts_with", "contains", "regex", "wildcard"],
-        do: Operators.compare(request_host, value, operator),
-        else: host_equal?(request_host, value)
+      cond do
+        operator == "wildcard" ->
+          host_wildcard?(request_host, value)
+
+        operator in ["starts_with", "contains", "regex"] ->
+          Operators.compare(request_host, value, operator)
+
+        true ->
+          host_equal?(request_host, value)
+      end
 
     if matched do
       {:match, %{host: %{pattern: value, actual: request_host, operator: operator}}}
@@ -533,10 +542,42 @@ defmodule ReactiveProxy.Matching.Conditions do
   # against /api/x: tests false, pipelines true. The tolerant one.
   defp path_matches?(_other, path, pattern), do: Operators.paths_equal?(path, pattern)
 
-  defp host_equal?(host, value) when is_binary(host) and is_binary(value),
-    do: String.downcase(host) == String.downcase(value)
+  # DIVERGENCE: both sides are `HostPattern.normalize/1`d, so a trailing
+  # dot on either side no longer stops a match (`api.example.com.` equals
+  # `api.example.com`; it did not with a plain downcase) and IPv6 literals
+  # compare in canonical form. A value carrying a `:port` never equals the
+  # port-less request host, as before.
+  defp host_equal?(host, value) when is_binary(host) and is_binary(value) do
+    case HostPattern.split_host(value) do
+      {expected, nil} when is_binary(expected) -> HostPattern.normalize(host) == expected
+      {nil, nil} -> host == value
+      {_expected, _port} -> false
+    end
+  end
 
   defp host_equal?(host, value), do: host == value
+
+  # The glob reading goes through `HostPattern` when the value parses to an
+  # exact, suffix or pattern tier; the any tier and an unparseable value keep
+  # the plain glob. The request host carries no port, so a port-qualified
+  # value never matches (as with the glob). `*.example.com` does not match
+  # `example.com` either way.
+  #
+  # DIVERGENCE: the request host is normalised (`API.EXAMPLE.COM.` matches
+  # `*.example.com`; the glob refused the trailing dot), and a value
+  # starting with `^` is a regex (the glob read `^` literally and matched
+  # nothing).
+  defp host_wildcard?(host, value) when is_binary(host) and is_binary(value) do
+    case HostPattern.parse(value) do
+      {:ok, {tier, _host, _port} = parsed} when tier in [:exact, :suffix, :pattern] ->
+        HostPattern.match?(parsed, host, nil)
+
+      _any_or_error ->
+        Operators.compare(host, value, "wildcard")
+    end
+  end
+
+  defp host_wildcard?(host, value), do: Operators.compare(host, value, "wildcard")
 
   # Equality reading of a header condition: a blank value asks whether the
   # header is present; otherwise a header of that name has exactly that

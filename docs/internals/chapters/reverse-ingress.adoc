@@ -37,7 +37,8 @@ resources under `lib/reactive_proxy/proxy/` and `lib/reactive_proxy/ssl/`:
 
 | `ReverseProxy.SiteCache`
 | Per-node ETS tables mapping hostnames to sites and certificate ids to
-  materialised key files. Applies the four gate layers when loading.
+  materialised key files, the hostname rows built through
+  `HostPattern.Index`. Applies the four gate layers when loading.
 
 | `Proxy.ReverseSite`, `Proxy.ReverseSiteHostname`, `SSL.ServerCertificate`
 | The Ash resources: the site, its globally unique hostnames, and the
@@ -378,7 +379,12 @@ never resolved to one would be a fabricated attribution
 * `:reverse_proxy_vhosts`, rows `{hostname, entry}` for exact names and
   `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where the entry
   carries the site id, tenant id, upstream, header policies and the
-  certificate id;
+  certificate id. The loader builds them with `SiteCache.vhost_rows/1`,
+  which reads every stored hostname through `HostPattern.Index.build/1`
+  and writes out the index's exact and suffix tiers, one row per key
+  (hostnames are unique across the installation). A stored hostname that
+  reads as a pattern or as any host, which `HostnameSyntax` never admits,
+  is logged and left out;
 * `:reverse_proxy_cert_paths`, `cert_id` to `{certfile, keyfile}`, the PEM
   files materialised on local disk from the encrypted database row, in a
   directory locked to `0700` with the key file at `0600`.
@@ -422,8 +428,11 @@ and a trailing dot stripped, and an empty or absent name never matches),
 then tries the exact row. Only on a miss does it walk wildcards, dropping
 one leading label at a time, so the first hit is the longest suffix and the
 most specific pattern wins; the apex is never tried, so `*.example.com`
-does not serve `example.com` itself. The normalisation step is
-`SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI.
+does not serve `example.com` itself. That is `HostPattern.Index.lookup/3`'s
+order over the same two tiers, walked against the table so a lookup reads
+one row per step instead of copying the index. The normalisation step is
+`SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI;
+the port is stripped by the callers.
 
 === Write errors
 
@@ -448,7 +457,9 @@ JSON:API error with a stable `code`:
 
 | `invalid_hostname`
 | 422
-| `HostnameSyntax` rejects a hostname: not a DNS name, a wildcard that is
+| `HostnameSyntax` rejects a hostname: not a DNS name (it calls
+  `HostPattern.validate/2` with `tiers: [:exact, :suffix]` first, then
+  its own label checks), a wildcard that is
   not a single leading `*.` or has fewer than two labels after it, an
   address (a name whose last label is a number, such as `192.0.2.1`), or
   the hostname the application itself is served on (the endpoint's

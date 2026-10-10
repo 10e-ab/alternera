@@ -597,24 +597,39 @@ config :reactive_proxy,
     redact_query_params: [],
     redact_body_patterns: [],
     # Network settings
-    # Hosts with certificate pinning that should bypass SSL interception
+    # Hosts with certificate pinning that should bypass SSL interception.
+    # A bare entry matches only that host; each has its `*.` twin so the
+    # hosts below it are ignored too (the twins the 044 data migration gave
+    # existing tenants).
     ignored_hosts: [
       # Microsoft Authentication & Office 365
       "login.microsoftonline.com",
+      "*.login.microsoftonline.com",
       "login.live.com",
+      "*.login.live.com",
       "msauth.net",
+      "*.msauth.net",
       "msftauth.net",
+      "*.msftauth.net",
       "microsoftazuread-sso.com",
+      "*.microsoftazuread-sso.com",
       # Apple Services
       "appleid.apple.com",
+      "*.appleid.apple.com",
       "gsa.apple.com",
+      "*.gsa.apple.com",
       "itunes.apple.com",
+      "*.itunes.apple.com",
       # Google Services
       "accounts.google.com",
+      "*.accounts.google.com",
       "oauth2.googleapis.com",
+      "*.oauth2.googleapis.com",
       "googleapis.com",
+      "*.googleapis.com",
       # WebAuthn Testing
-      "webauthn.io"
+      "webauthn.io",
+      "*.webauthn.io"
     ],
     ssl_skip_verification_hostnames: [],
     # Recording settings

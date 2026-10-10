@@ -21,8 +21,8 @@ defmodule ReactiveProxy.Matching.Heads do
       (`Operators.paths_equal?/2` and `path_starts_with?/2` reduce to the
       trimmed form: raw equality implies trimmed equality, and a raw prefix
       implies a trimmed prefix).
-    * `host` — the request host, `String.downcase/1`d (host `equals` is
-      case-insensitive).
+    * `host` — the request host, `HostPattern.normalize/1`d (downcased,
+      trailing dot and brackets stripped; `""` when there is none).
     * `port` — the request port.
     * `header` — the normalised headers (downcased names).
     * `query` — the parsed query parameters.
@@ -43,9 +43,9 @@ defmodule ReactiveProxy.Matching.Heads do
   positions from the same list to get its residual conditions.
   """
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching.{Conditions, URL}
   alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.HttpUtils
 
   @type slot :: :method | :path | :host | :port | :header | :query | :url
 
@@ -78,10 +78,12 @@ defmodule ReactiveProxy.Matching.Heads do
   Options: `:slots` — the slots the caller renders (default: all). A slot
   not listed is never filled and its conditions are never covered.
 
-  `host_proven?` says whether the head alone proves `host_pattern`: true
-  for no pattern and for an exact ASCII host (with its `:port` when one is
-  given); false for `^` regexes, `*` wildcards and non-ASCII hosts, which
-  the clause body re-checks with the interpreted host matcher.
+  `host_pattern` is read with `ReactiveProxy.HostPattern.parse/1`.
+  `host_proven?` says whether the head alone proves it: true for no
+  pattern, the any-host tier and an exact host (with its `:port` when one
+  is given); false for the suffix and pattern tiers and for a pattern that
+  does not parse, which the clause body re-checks with the interpreted host
+  matcher.
   """
   @spec heads(term(), String.t() | nil, keyword()) :: head()
   def heads(conditions, host_pattern, opts \\ []) do
@@ -163,22 +165,32 @@ defmodule ReactiveProxy.Matching.Heads do
 
   # -- host_pattern (pipelines' column) ----------------------------------------
 
-  # Today's parsing until HostPattern (Phase B): an exact host pattern
-  # compiles to an anchored, case-insensitive regex in the interpreted
-  # matcher, so a downcased literal is equivalent — for ASCII hosts, where
-  # Regex "i" and String.downcase/1 agree. `^` regexes and `*` wildcards are
-  # left to the interpreted matcher.
+  # `HostPattern.parse/1` is the grammar the interpreted matcher
+  # (`Pipelines.Matcher.host_matches?/2`) reads. An exact host is already
+  # normalised (downcased, trailing dot stripped, IPv6 canonical), the form
+  # of the `HostPattern.normalize/1`d host slot, so the head literal proves
+  # it — with its `:port` on the port slot. `*.suffix` and pattern-tier
+  # hosts are left to the clause body (`Pipelines.Matcher.compiled_host_matches?/2`).
+  # A pattern that does not parse matches no host in the interpreted
+  # matcher; the head leaves it unproven, so the clause body's host check
+  # answers false (the pipelines compiler drops such an entry outright).
   defp host_pattern_head(nil, _slots), do: {:any, :any, true}
 
   defp host_pattern_head(pattern, slots) when is_binary(pattern) do
-    with false <- String.starts_with?(pattern, "^") or String.contains?(pattern, "*"),
-         {host, port} when is_binary(host) <- HttpUtils.parse_host_port(pattern),
-         true <- ascii_host?(host),
-         true <- :host in slots,
-         true <- port == nil or :port in slots do
-      {{:exact, String.downcase(host)}, port_head(port), true}
-    else
-      _ -> {:any, :any, false}
+    case HostPattern.parse(pattern) do
+      {:ok, :any} ->
+        {:any, :any, true}
+
+      {:ok, {:exact, host, port}} ->
+        if :host in slots and (port == nil or :port in slots),
+          do: {{:exact, host}, port_head(port), true},
+          else: {:any, :any, false}
+
+      {:ok, {tier, _value, _port}} when tier in [:suffix, :pattern] ->
+        {:any, :any, false}
+
+      {:error, _reason} ->
+        {:any, :any, false}
     end
   end
 
@@ -186,8 +198,6 @@ defmodule ReactiveProxy.Matching.Heads do
 
   defp port_head(nil), do: :any
   defp port_head(port) when is_integer(port), do: {:exact, port}
-
-  defp ascii_host?(host), do: Regex.match?(~r/^[A-Za-z0-9._\-]+$/, host)
 
   # -- method -----------------------------------------------------------------
 
@@ -230,15 +240,20 @@ defmodule ReactiveProxy.Matching.Heads do
 
   # -- host condition ---------------------------------------------------------
 
-  # Host equals is case-insensitive; the runtime slot is the downcased host.
+  # Host equals compares `HostPattern.normalize/1`d hosts
+  # (`Conditions.host_equal?/2`); the runtime slot is the normalised host, so
+  # the literal is the normalised value. A value that carries a port never
+  # equals the (port-less) request host and is left to the clause body.
   defp host_condition_head(indexed) do
     indexed
     |> of_type(["host"])
     |> Enum.find_value({:any, []}, fn {condition, index} ->
-      value = Conditions.host_pattern(condition)
-
-      if Conditions.canonical_operator("host", operator(condition)) == "equals" and value != "" do
-        {{:exact, String.downcase(value)}, [index]}
+      with "equals" <- Conditions.canonical_operator("host", operator(condition)),
+           {host, nil} when is_binary(host) <-
+             HostPattern.split_host(Conditions.host_pattern(condition)) do
+        {{:exact, host}, [index]}
+      else
+        _ -> nil
       end
     end)
   end
@@ -312,8 +327,12 @@ defmodule ReactiveProxy.Matching.Heads do
 
   # A url condition's host and path narrow the head only where no condition
   # already proved one, and only in a slot the compiler renders.
+  # The prefilter is normalised like the host slot.
   defp prefilter_host(:any, prefilter, slots) when is_binary(prefilter) and prefilter != "" do
-    if :host in slots, do: {:prefilter, String.downcase(prefilter)}, else: :any
+    case HostPattern.normalize(prefilter) do
+      host when is_binary(host) -> if :host in slots, do: {:prefilter, host}, else: :any
+      nil -> :any
+    end
   end
 
   defp prefilter_host(host, _prefilter, _slots), do: host

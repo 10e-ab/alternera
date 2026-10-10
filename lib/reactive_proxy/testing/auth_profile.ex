@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
   outbound test/probe/replay requests based on the target URL's host, scheme
   and port.
 
-  A profile binds a `host_pattern` (exact hostname or `*.suffix` wildcard) to
+  A profile binds a `host_pattern` (exact hostname or `*.suffix`, any depth) to
   a grant type (`:oauth2_client_credentials`, `:oauth2_password`,
   `:oauth2_refresh_token`, or `:static_token`). At send time, the host matcher
   (`ReactiveProxy.Testing.AuthHostMatcher`) looks up the best-matching enabled
@@ -36,7 +36,6 @@ defmodule ReactiveProxy.Testing.AuthProfile do
   alias ReactiveProxy.Testing.AuthTokenCache
 
   @masked_value "••••••••"
-  @host_pattern_regex ~r/^(\*\.)?([a-z0-9-]+\.)*[a-z0-9-]+$/
 
   postgres do
     table "auth_profiles"
@@ -341,18 +340,17 @@ defmodule ReactiveProxy.Testing.AuthProfile do
   end
 
   validations do
-    # host_pattern must be an exact hostname or a `*.suffix` wildcard —
-    # no scheme, no port, no path, and no mid-string wildcard. Checked
-    # against the downcased value regardless of whether the storage-side
-    # downcase change has already run, so this validation is correct
-    # irrespective of change/validation ordering.
+    # host_pattern must be a `HostPattern` exact host or `*.suffix` — no
+    # scheme, no path, no glob or regex, and no `:port` (the profile has its
+    # own `port`). `HostPattern.parse/1` downcases, so this holds whether or
+    # not the storage-side downcase change has already run.
     validate fn changeset, _context ->
       case Ash.Changeset.get_attribute(changeset, :host_pattern) do
         nil ->
           :ok
 
         host_pattern ->
-          if Regex.match?(@host_pattern_regex, String.downcase(host_pattern)) do
+          if valid_host_pattern?(host_pattern) do
             :ok
           else
             {:error,
@@ -435,7 +433,7 @@ defmodule ReactiveProxy.Testing.AuthProfile do
       allow_nil? false
       public? true
 
-      description "Exact hostname or *.suffix wildcard this profile applies to (stored lowercased)"
+      description "Exact hostname, or *.suffix for every host below the suffix at any depth (never the suffix itself), this profile applies to (stored lowercased)"
     end
 
     attribute :port, :integer do
@@ -599,6 +597,12 @@ defmodule ReactiveProxy.Testing.AuthProfile do
     AuthTokenCache.invalidate_profile(record.id)
     AuthHostMatcher.invalidate(record.tenant_id)
     :ok
+  end
+
+  # Exact host or `*.suffix`, without a port.
+  defp valid_host_pattern?(host_pattern) when is_binary(host_pattern) do
+    ReactiveProxy.HostPattern.validate(host_pattern, tiers: [:exact, :suffix]) == :ok and
+      match?({:ok, {_tier, _host, nil}}, ReactiveProxy.HostPattern.parse(host_pattern))
   end
 
   # Store host_pattern lowercased so matching (and the partial unique

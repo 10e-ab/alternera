@@ -878,16 +878,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if current_user && current_user.current_tenant_id do
       case Settings.add_domain_to_ignore_list(current_user.current_tenant_id, url, current_user) do
         {:ok, _tenant} ->
-          domain =
-            case URI.parse(url) do
-              %URI{host: host} when is_binary(host) -> Settings.extract_top_domain(host)
-              _ -> url
-            end
+          domain = Settings.extract_domain_from_input(url) || url
 
           {:noreply,
            notify_success(
              socket,
-             "Added domain #{domain} to ignore list. All subdomains will be passed through without interception."
+             "Added domain #{domain} to ignore list. It and every host below it will be passed through without interception."
            )}
 
         {:error, :already_ignored} ->
@@ -1017,7 +1013,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           {:noreply,
            notify_success(
              socket,
-             "Stopped recording domain #{removed_entry}. All subdomains will be passed through without recording."
+             "Stopped recording #{removed_entry}. The domain and every host below it will be passed through without recording."
            )}
 
         {:error, :not_recorded} ->

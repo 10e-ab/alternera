@@ -35,7 +35,7 @@ defmodule ReactiveProxyWeb.ExportControllerTest do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        %{tenant_id: tenant.id, name: "Exported Pipeline", host_pattern: "example\\.com"},
+        %{tenant_id: tenant.id, name: "Exported Pipeline", host_pattern: "^example\\.com$"},
         tenant: tenant.id,
         authorize?: false
       )

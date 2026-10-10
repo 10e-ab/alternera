@@ -34,7 +34,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         name: "From elsewhere",
-        host_pattern: "api\\.example\\.com",
+        host_pattern: "^api\\.example\\.com$",
         on_receive: [@request_rewrite]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)

@@ -186,7 +186,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to add this exact host to the ignore list? Future requests will be passed through without interception."
+            data-confirm="Add this exact host to the ignore list? Requests to this host only (not the hosts below it) will be passed through without interception."
           >
             <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
             <span>Ignore Host</span>
@@ -198,7 +198,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to add the entire domain to the ignore list? All subdomains will be passed through without interception."
+            data-confirm="Add this host's domain to the ignore list? The domain and every host below it will be passed through without interception (two entries: example.com and *.example.com)."
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
             <span>Ignore Domain</span>
@@ -212,7 +212,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to stop recording this host? Future requests will be passed through without recording."
+            data-confirm="Stop recording this host? Every recorded-hosts entry that matches it is removed, including a *.domain entry above it; future requests will be passed through without recording."
           >
             <.icon name="hero-stop" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
             <span>Stop Recording Host</span>
@@ -224,7 +224,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to stop recording this domain? All subdomains will be passed through without recording."
+            data-confirm="Stop recording this host's domain? Its entries are removed (the domain, *.domain and hosts below it); the domain and every host below it will be passed through without recording."
           >
             <.icon name="hero-stop-circle" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
             <span>Stop Recording Domain</span>
@@ -238,7 +238,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to add this host to file storage domains? Large payloads will be saved to files instead of being truncated."
+            data-confirm="Add this exact host to file storage domains? Large payloads from this host only will be saved to files instead of being truncated."
           >
             <.icon
               name="hero-document-arrow-down"
@@ -253,7 +253,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Are you sure you want to add this domain to file storage domains? Large payloads for all subdomains will be saved to files instead of being truncated."
+            data-confirm="Add this host's domain to file storage domains? Large payloads from the domain and every host below it will be saved to files instead of being truncated (two entries: example.com and *.example.com)."
           >
             <.icon
               name="hero-document-arrow-down"

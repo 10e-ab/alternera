@@ -440,6 +440,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     validate string_length(:name, min: 1, max: 255)
     validate string_length(:description, max: 1000)
     validate string_length(:host_pattern, min: 1, max: 255)
+    validate ReactiveProxy.Pipelines.Validations.HostPattern
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
   end
 

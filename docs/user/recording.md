@@ -442,10 +442,19 @@ the **Called By (Exchange ID)** field, which takes a full id.
 
 ### Ignoring a host or domain
 
-In **Record All** mode **Ignore Host** and **Ignore Domain** (the
-registrable domain, so every subdomain) add the host to the tenant's
-ignored hosts after a confirmation; in **Record Selected** mode the same
-entries read **Stop Recording Host** and **Stop Recording Domain**. An
+In **Record All** mode **Ignore Host** and **Ignore Domain** add to the
+tenant's ignored hosts after a confirmation. **Ignore Host** adds the
+exact host, which matches that host only. **Ignore Domain** takes the
+registrable domain (`example.com` for `api.example.com`) and adds two
+entries, `example.com` and `*.example.com`: the domain and every host
+below it. An IP address has no domain, so **Ignore Domain** adds the
+address itself. In **Record Selected** mode the same entries read
+**Stop Recording Host**, which removes every recorded-hosts entry that
+matches the host (a `*.` entry above it included), and **Stop Recording
+Domain**, which removes the domain, its `*.` entry and every entry for a
+host below it. **Store Large Payloads (Domain)** writes the same two
+entries to the file-storage domains. The host list syntax is on
+[tenant settings](tenant-settings.md#recording). An
 ignored HTTPS host is tunnelled without interception; a plain-HTTP
 request to one is still forwarded but no exchange is written. Both count
 on the [Passthrough tab](monitor-tabs.md#passthrough), whose own

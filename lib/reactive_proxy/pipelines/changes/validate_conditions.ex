@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
   """
   use Ash.Resource.Change
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Condition
 
@@ -72,8 +73,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
 
   defp body_only?(_conditions), do: false
 
-  defp single_host?(pattern) when is_binary(pattern),
-    do: not String.starts_with?(pattern, "^") and not String.contains?(pattern, "*")
+  # One host: `HostPattern`'s exact tier (a host, with or without a port).
+  defp single_host?(pattern) when is_binary(pattern) do
+    case HostPattern.parse(pattern) do
+      {:ok, parsed} -> HostPattern.tier(parsed) == :exact
+      {:error, _reason} -> false
+    end
+  end
 
   defp single_host?(_pattern), do: false
 

@@ -257,7 +257,7 @@
           value={@certificate_form["host_patterns"]}
           placeholder="eu1.ingest.example.com"
           class="font-mono text-xs"
-          help={"One per line: an exact hostname or a single-level \"*.example.com\" wildcard. The identity is presented to upstreams whose host matches."}
+          help={"One per line: an exact hostname, or \"*.example.com\" for every host below example.com at any depth (never example.com itself). Case does not matter. The identity is presented to upstreams whose host matches; an exact entry beats a *. entry."}
           required
         />
       </form>

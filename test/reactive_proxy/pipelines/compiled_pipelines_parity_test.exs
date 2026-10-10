@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.HostPattern.Index
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
@@ -206,6 +207,50 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       pipelines = [pipeline(%{"host_pattern" => nil})]
       assert_parity(pipelines, [{base_request(), :no_match}])
     end
+
+    # The dhost slot is normalised with HostPattern.normalize/1, as the
+    # interpreted matcher normalises the request host: a trailing dot on the
+    # request host matches in both modes.
+    test "a trailing-dot request host matches an exact pattern" do
+      pipelines = [pipeline(%{"host_pattern" => "api.example.com"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(), :match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "a trailing-dot request host matches a suffix pattern" do
+      pipelines = [pipeline(%{"host_pattern" => "*.example.com"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(), :match},
+        {base_request(%{host: "example.com.", headers: %{"host" => "example.com."}}), :no_match}
+      ])
+    end
+
+    test "a trailing-dot request host matches a port-qualified pattern on that port" do
+      pipelines = [pipeline(%{"host_pattern" => "api.example.com:8443"})]
+
+      assert_parity(pipelines, [
+        {trailing_dot_request(%{port: 8443}), :match},
+        {trailing_dot_request(), :no_match}
+      ])
+    end
+
+    test "an unparseable host pattern never matches" do
+      pipelines = [pipeline(%{"host_pattern" => "ex ample..com"})]
+      assert_parity(pipelines, [{base_request(), :no_match}])
+    end
+  end
+
+  defp trailing_dot_request(overrides \\ %{}) do
+    base_request(
+      Map.merge(
+        %{host: "api.example.com.", headers: %{"host" => "api.example.com."}},
+        overrides
+      )
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -1132,6 +1177,51 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [pipeline(%{})], version: 1)
 
       assert result.module_name.has_pipelines_for_host?("anything.at.all")
+    end
+
+    # The host check reads patterns with `HostPattern.parse/1`, as the
+    # interpreted matcher and its index do: suffix any depth, never the
+    # apex, a port ignored, a malformed pattern left out.
+    test "agrees with the interpreted index tier by tier" do
+      patterns = ["api.example.com:8443", "*.svc.example.com", "*.local:443", "api-*.ms.com"]
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(
+          Ecto.UUID.generate(),
+          Enum.map(patterns, &pipeline(%{"host_pattern" => &1})),
+          version: 1
+        )
+
+      index = Index.build(Enum.map(patterns, &{&1, &1}))
+
+      for host <- [
+            "api.example.com",
+            "API.example.com.",
+            "a.b.svc.example.com",
+            "svc.example.com",
+            "erp.local",
+            "local",
+            "api-1.ms.com",
+            "api.ms.com",
+            "other.org"
+          ] do
+        assert result.module_name.has_pipelines_for_host?(host) ==
+                 Index.any_for?(index, host),
+               host
+      end
+    end
+
+    test "every any-host spelling is a catch-all" do
+      for pattern <- ["*", ".*", "^.*$"] do
+        {:ok, result} =
+          Pipelines.Compiler.compile_pipelines(
+            Ecto.UUID.generate(),
+            [pipeline(%{"host_pattern" => pattern})],
+            version: 1
+          )
+
+        assert result.module_name.has_pipelines_for_host?("anything.at.all"), pattern
+      end
     end
   end
 

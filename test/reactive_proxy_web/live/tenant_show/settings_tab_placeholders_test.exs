@@ -25,15 +25,15 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabPlaceholdersTest do
     |> render_click()
 
     html = render(view)
-    assert html =~ "internal-api.com\ntrusted-service.com"
-    refute html =~ "internal-api.com\\ntrusted-service.com"
+    assert html =~ "internal-api.com\n*.trusted-service.com"
+    refute html =~ "internal-api.com\\n*.trusted-service.com"
 
     view
     |> element("button[phx-click='edit_section'][phx-value-section='file_storage']")
     |> render_click()
 
     html = render(view)
-    assert html =~ "api.google.com\n*.googleapis.com"
-    refute html =~ "api.google.com\\n*.googleapis.com"
+    assert html =~ "googleapis.com\n*.googleapis.com"
+    refute html =~ "googleapis.com\\n*.googleapis.com"
   end
 end

@@ -24,8 +24,9 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
         "priority" => 100,
         "continue" => false,
         # Exact host, so the head proves it and the pipeline with no residual
-        # condition really does compile to a bare `true ->` branch. A `*`
-        # pattern is delegated to the matcher and would leave a body check.
+        # condition really does compile to a bare `true ->` branch. A
+        # `*.suffix` pattern is delegated to the matcher and would leave a
+        # body check.
         "host_pattern" => "example.com",
         "conditions" => [],
         "request_transformations" => [],
@@ -93,20 +94,23 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
 
   # A catch-all pipeline that isn't the lowest-priority one. Its head constrains
   # nothing, so it matches every request at the head — and Elixir dispatches on
-  # heads alone, making every later clause unreachable. `Code.compile_string`
+  # heads alone, making every later clause unreachable. Its `*.com` host
+  # pattern (the suffix tier) is not proven by the head, so the clause keeps a
+  # body check that can fail and the later pipeline stays reachable through
+  # the resume walk (`"*"` is the any tier, which the head proves outright). `Code.compile_string`
   # said so twice per pipeline, on every compile, for a perfectly ordinary config.
   defp catch_all_first_pipelines do
     [
       pipeline(%{
         "name" => "catchall",
         "priority" => 10,
-        "host_pattern" => "*",
+        "host_pattern" => "*.com",
         "conditions" => []
       }),
       pipeline(%{
         "name" => "specific",
         "priority" => 20,
-        "host_pattern" => "*",
+        "host_pattern" => "*.com",
         "conditions" => [%{"type" => "path", "operator" => "equals", "value" => "/x"}]
       })
     ]
@@ -132,7 +136,7 @@ defmodule ReactiveProxy.Pipelines.MergedGroupDeadBranchTest do
   test "the later pipeline still matches when the catch-all's body check fails" do
     %{module_name: module} = compile(catch_all_first_pipelines())
 
-    # `host_pattern: "*"` always passes, so the catch-all wins on priority —
+    # `host_pattern: "*.com"` passes for example.com, so the catch-all wins on priority —
     # exactly what the interpreted matcher does with the same two pipelines.
     assert matched_names(module, %{
              method: "GET",

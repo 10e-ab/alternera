@@ -90,7 +90,10 @@
           Skip Verification for Specific Hostnames
         </h2>
         <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
-          Disable certificate verification for specific hostnames. Supports wildcards (e.g., *.example.com).
+          Disable certificate verification for specific hostnames. Each line is an exact hostname
+          (<code>dev.example.com</code>) or <code>*.example.com</code>, which covers every host below
+          example.com at any depth (<code>a.example.com</code>, <code>a.b.example.com</code>) but never
+          example.com itself. Case does not matter.
         </p>
 
         <form phx-submit="update_hostname_skip_list" phx-target={@myself} class="space-y-4">
@@ -109,7 +112,8 @@
               placeholder={lines_placeholder(["*.dev.example.com", "test.local"])}
             >{Enum.join(@tenant.ssl_skip_verification_hostnames || [], "\n")}</textarea>
             <p class="mt-2 text-sm text-gray-500 dark:text-gray-300">
-              Examples: localhost, *.internal.company.com, dev.example.com
+              Examples: localhost, *.internal.company.com, dev.example.com. Other wildcard shapes
+              (<code>*</code>, <code>api.*.com</code>) match nothing here.
             </p>
           </div>
 

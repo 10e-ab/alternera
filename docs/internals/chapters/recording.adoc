@@ -752,7 +752,40 @@ replace, which stored and showed the body as it was.
 Whether an exchange is recorded at all is decided per tenant and host by
 `ProxyHelpers.should_ignore_host?/2`: `recording_mode` is `record_all`
 (record everything except `ignored_hosts`) or `record_selected` (record
-only `recorded_hosts`). On the `CONNECT` path the verdict decides tunnel
+only `recorded_hosts`). Both lists, and the large-payload file-storage
+domains `BodyStorage` reads, are matched by one function,
+`ProxyHelpers.host_in_list?/2`, which runs `HostPattern.match?` semantics
+over each entry. The host is normalised by `HostPattern.split_host/1`
+(lowercased, one trailing dot and any port split off, IPv6 in
+`:inet.ntoa/1` form). Each entry is parsed with `HostPattern.parse/1` and
+must be of the two tiers a list accepts, `:exact` or `:suffix`: a bare
+`example.com` matches that host only, and `*.example.com` matches every
+host below `example.com` at any depth but never `example.com` itself. The
+suffix test includes the dot, so `*.ms.com` does not match `forms.com`.
+An entry that names a port matches only a request host carrying that
+port. An entry of another tier (a glob, a regex, `*`) or one that does
+not parse matches nothing and logs a warning on every check; the tenant
+refuses such entries on write (`Tenant.validate_host_lists/2`, every
+create and update action that accepts the four host lists, the TLS skip
+list included), so only rows stored before that rule can hold one.
+Entries are parsed on every call, without a cache: exact and suffix
+parsing is binary matching only.
+Until 044 a bare entry also matched the hosts below it. The data
+migration `20261009140000_twin_bare_host_entries.exs` kept the meaning
+of stored lists by writing a `*.x` twin beside each bare `x` with no
+`*` and no `:` that is not an IPv4 address, single labels such as
+`localhost` included. An entry with a port gets no twin: the old matcher
+compared entries with a port-free host, so it never matched, and a twin
+would widen it. Export format version 4 applies the
+same rule to an older document's `recording` section
+(`ExportImport.Format.twin_host_list/1`), and the default `ignored_hosts`
+in `config/config.exs` carry their twins. The "domain" buttons in the
+monitor (`Settings.add_domain_to_ignore_list/3`,
+`add_domain_to_file_storage_domains/3`, the Passthrough tab's record
+action) write both entries through `Settings.domain_entries/1`; the
+removal actions pick entries with `HostPattern` (`Settings.entries_matching_host/2`,
+`Settings.entries_for_domain/2`), so stopping a domain removes both
+twins. On the `CONNECT` path the verdict decides tunnel
 versus intercept; on plain HTTP/1.1 the request is proxied normally either
 way and a passthrough host simply writes aggregate `passthrough_stats`
 instead of an exchange row. A separate flag, `record_exchange` in the
