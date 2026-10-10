@@ -42,10 +42,20 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
           _ -> :pipeline_changed
         end
 
+      # The other nodes' caches first, so they are told whatever the local
+      # clear below does: `Pipelines.Engine` on every node receives this and
+      # clears its own cache, except on the node named here, which does it
+      # itself next.
+      Phoenix.PubSub.broadcast(
+        ReactiveProxy.PubSub,
+        "pipelines:changes",
+        {event_type, tenant_id, node()}
+      )
+
       # This node's cache, synchronously, so the caller observes the cleared
       # cache when the action returns. One clear: it used to run three
       # times per write (here, through an engine cast and again when the
-      # engine received the broadcast below), each a scan of the whole
+      # engine received the broadcast above), each a scan of the whole
       # `:pipelines_cache` table under its write lock.
       try do
         Pipelines.Cache.clear(tenant_id, event_type)
@@ -56,15 +66,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
           Logger.debug("ETS table not found, skipping ETS cache clear")
           :ok
       end
-
-      # The other nodes' caches: `Pipelines.Engine` on every node receives
-      # this and clears its own cache, except on the node named here, which
-      # has just done it.
-      Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "pipelines:changes",
-        {event_type, tenant_id, node()}
-      )
 
       # The tenant's own topic carries the same event for the pipelines page. A
       # page subscribed to the global topic above received every write of every

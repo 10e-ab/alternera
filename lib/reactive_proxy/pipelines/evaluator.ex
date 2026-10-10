@@ -897,7 +897,13 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   defp claim_host_verdict_slot(tenant_id) do
     key = {tenant_id, :host_has_pipelines, :count}
-    :ets.update_counter(:pipelines_cache, key, {2, 1}, {key, 0}) <= @max_host_verdicts
+
+    # A read first: past the bound every new host would otherwise still take
+    # the table's write lock to count itself.
+    case :ets.lookup(:pipelines_cache, key) do
+      [{^key, count}] when count >= @max_host_verdicts -> false
+      _under -> :ets.update_counter(:pipelines_cache, key, {2, 1}, {key, 0}) <= @max_host_verdicts
+    end
   end
 
   defp interpreted_host_check(tenant_id, host) do

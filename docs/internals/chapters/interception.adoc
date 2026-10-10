@@ -1438,7 +1438,9 @@ steps already prepared (host patterns are parsed by `HostPattern` and
 memoised per pattern text under `{:host_pattern, text}` by
 `Pipelines.Matcher.parse_host_pattern/1`); it is read only
 when the tenant's mode is interpreted, so a compiled tenant skips the
-fetch. The engine resolves the mode once per request and hands it to
+fetch. A miss reads and prepares inline; a read that fails is logged and
+not cached, so a database blip during a fill cannot stand as "no
+pipelines" until the tenant's next write. The engine resolves the mode once per request and hands it to
 `Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
 fetch and the evaluation agree on it.
 

@@ -364,31 +364,38 @@ defmodule ReactiveProxy.Pipelines.Engine do
         {pipelines, true}
 
       [] ->
-        # Cache miss - fetch and cache pipelines
-        # Use GenServer cast to avoid blocking, but do the fetch inline for this request
-        pipelines = fetch_pipelines_inline(tenant_id)
-        # Cache for future requests (this is safe - duplicate inserts just overwrite)
-        prepared = Enum.map(pipelines, &compile_pipeline/1)
-        :ets.insert(:pipelines_cache, {{tenant_id, :pipelines}, prepared})
-        {prepared, false}
+        # Cache miss: read and prepare inline for this request, and cache
+        # for the next ones (a concurrent fill overwrites with the same
+        # list). A read that failed is not cached: "could not read" is not
+        # "no pipelines", and an empty entry would stand until the tenant's
+        # next pipeline write.
+        case fetch_pipelines_inline(tenant_id) do
+          {:ok, pipelines} ->
+            prepared = Enum.map(pipelines, &compile_pipeline/1)
+            :ets.insert(:pipelines_cache, {{tenant_id, :pipelines}, prepared})
+            {prepared, false}
+
+          :error ->
+            {[], false}
+        end
     end
   end
 
-  # Fetch pipelines inline (called on cache miss)
+  # `{:ok, pipelines}` or `:error` (logged).
   defp fetch_pipelines_inline(tenant_id) do
     case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
            actor: ReactiveProxy.SystemActor.new(),
            tenant: tenant_id
          ) do
       {:ok, pipelines} ->
-        pipelines
+        {:ok, pipelines}
 
       {:error, error} ->
         Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
-        []
+        :error
 
       pipelines when is_list(pipelines) ->
-        pipelines
+        {:ok, pipelines}
     end
   end
 
