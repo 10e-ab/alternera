@@ -9,8 +9,8 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
   buttons send `set_host_mode` with `mode` `"any"` or `"pattern"` to
   `target`. Every DOM id starts with `id_prefix`: `<prefix>-field`,
   `<prefix>-any`, `<prefix>-specific`, `<prefix>-any-note`,
-  `<prefix>-suffix-note`, `<prefix>-pattern-note`, `<prefix>-pattern-tag`,
-  `<prefix>-invalid`, `<prefix>-help`.
+  `<prefix>-any-tag`, `<prefix>-suffix-note`, `<prefix>-pattern-note`,
+  `<prefix>-pattern-tag`, `<prefix>-invalid`, `<prefix>-help`.
   """
   use Phoenix.Component
 
@@ -54,7 +54,12 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
   attr :label, :string, default: "Host Pattern"
   attr :group_label, :string, required: true
   attr :required, :boolean, default: true
-  attr :any_note, :string, default: "Checked on every request to this tenant."
+
+  attr :any_note, :string,
+    default:
+      "Checked on every request to this tenant, which can slow the proxy down. " <>
+        "Use a specific host where you can."
+
   attr :class, :any, default: nil
 
   def field(assigns) do
@@ -115,6 +120,12 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
       <%= if @any_host do %>
         <input type="hidden" name={@name} value={@any_value} />
         <p id={"#{@id_prefix}-any-note"} class="text-sm text-gray-600 dark:text-gray-400">
+          <span
+            id={"#{@id_prefix}-any-tag"}
+            class="inline-flex items-center px-1.5 py-0.5 mr-1 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+          >
+            performance
+          </span>
           {@any_note}
         </p>
       <% else %>

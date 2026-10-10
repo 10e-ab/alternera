@@ -241,12 +241,24 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
   end
 
   describe "the host field" do
-    test "a new test matches any host, checked on every request", %{conn: conn} do
+    test "a new test opens on Specific hosts; Any host is a choice", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+
+      assert has_element?(view, "#test-host-specific[aria-checked='true']")
+      assert has_element?(view, "#test_host_pattern")
+
+      view |> element("#test-host-any") |> render_click()
 
       assert has_element?(view, "#test-host-any[aria-checked='true']")
       assert has_element?(view, "#test-host-any-note", "Checked on every request")
       refute has_element?(view, "#test_host_pattern")
+    end
+
+    test "a saved test without a host opens on Any host", ctx do
+      mock = create_test(ctx.tenant, %{})
+      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+
+      assert has_element?(view, "#test-host-any[aria-checked='true']")
     end
 
     test "a specific host is saved, and Any host saves nil", ctx do

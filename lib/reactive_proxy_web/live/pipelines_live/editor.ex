@@ -2011,6 +2011,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # is stored as `*`, never shown as one.
   attr :form, :any, required: true
   attr :myself, :any, required: true
+  attr :class, :any, default: nil
 
   defp host_pattern_field(assigns) do
     value = assigns.form[:host_pattern].value
@@ -2026,6 +2027,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       any_value="*"
       target={@myself}
       group_label="Hosts this pipeline matches"
+      class={@class}
     />
     """
   end
@@ -4264,8 +4266,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     >{@form[:description].value}</textarea>
                   </div>
 
-                  <.host_pattern_field form={@form} myself={@myself} />
-
                   <div>
                     <label
                       for="pipeline_priority"
@@ -4408,9 +4408,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     </div>
                   </div>
 
-                  <%!-- Conditions Section: the condition editor
-                       (`Components.ConditionEditor`), shared with the
-                       branches and catches. --%>
+                  <%!-- Conditions Section: the host the pipeline matches,
+                       then the condition editor (`Components.ConditionEditor`),
+                       shared with the branches and catches. The tests editor
+                       lays its Match Conditions out the same way. --%>
                   <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
                     <div class="flex items-center justify-between mb-3">
                       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -4423,6 +4424,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         aria_label="Add match condition"
                       />
                     </div>
+
+                    <.host_pattern_field form={@form} myself={@myself} class="mb-4" />
 
                     <ConditionEditor.rows
                       conditions={Map.get(@pipeline, :conditions) || %{}}

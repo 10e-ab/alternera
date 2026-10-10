@@ -5519,59 +5519,76 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   @doc """
-  Renders the priority field and the host field
-  (`Components.HostPatternField`) - not shown for probe tests. "Any host"
-  posts an empty `test[host_pattern]`, which saves as nil.
+  Renders the priority field - not shown for probe tests.
+  """
+  attr :test, :map, required: true
+
+  def priority_method_section(assigns) do
+    ~H"""
+    <div :if={to_string(Map.get(@test, :type)) != "probe"}>
+      <label
+        for="test_priority"
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Priority
+      </label>
+      <input
+        type="number"
+        id="test_priority"
+        name="test[priority]"
+        value={Map.get(@test, :priority, 100)}
+        min="1"
+        max="1000"
+        required
+        class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+        placeholder="100"
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the host field (`Components.HostPatternField`) at the top of the
+  Match Conditions section, where the pipeline editor has it too. "Any
+  host" posts an empty `test[host_pattern]`, which saves as nil.
+
+  A new test opens on "Specific hosts", as a new pipeline does: any host
+  is checked on every request, so it is a choice, not the default. A
+  saved test without a host opens on "Any host", which is what it matches.
   """
   attr :test, :map, required: true
   attr :host_mode, :atom, default: nil, doc: "`:any` or `:pattern` once chosen, else nil"
   attr :myself, :any, required: true
+  attr :class, :any, default: nil
 
-  def priority_method_section(assigns) do
+  def test_host_field(assigns) do
     value = Map.get(assigns.test, :host_pattern)
+
+    saved? = not is_nil(Map.get(assigns.test, :id))
 
     any_host =
       case assigns.host_mode do
         :any -> true
         :pattern -> false
-        nil -> blank_host?(value) or HostPatternField.any_host_pattern?(value)
+        nil when saved? -> blank_host?(value) or HostPatternField.any_host_pattern?(value)
+        nil -> HostPatternField.any_host_pattern?(value)
       end
 
     assigns = assign(assigns, host_value: value, any_host: any_host)
 
     ~H"""
-    <div :if={to_string(Map.get(@test, :type)) != "probe"} class="space-y-4">
-      <HostPatternField.field
-        id_prefix="test-host"
-        input_id="test_host_pattern"
-        name="test[host_pattern]"
-        value={@host_value}
-        any_host={@any_host}
-        any_value=""
-        target={@myself}
-        group_label="Hosts this test matches"
-        any_note="Checked on every request to this tenant: the conditions are evaluated for every request."
-      />
-      <div>
-        <label
-          for="test_priority"
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-        >
-          Priority
-        </label>
-        <input
-          type="number"
-          id="test_priority"
-          name="test[priority]"
-          value={Map.get(@test, :priority, 100)}
-          min="1"
-          max="1000"
-          required
-          class="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          placeholder="100"
-        />
-      </div>
-    </div>
+    <HostPatternField.field
+      id_prefix="test-host"
+      input_id="test_host_pattern"
+      name="test[host_pattern]"
+      value={@host_value}
+      any_host={@any_host}
+      any_value=""
+      target={@myself}
+      group_label="Hosts this test matches"
+      any_note="Checked on every request to this tenant: its conditions are evaluated for every request, which can slow the proxy down. Use a specific host where you can."
+      class={@class}
+    />
     """
   end
 

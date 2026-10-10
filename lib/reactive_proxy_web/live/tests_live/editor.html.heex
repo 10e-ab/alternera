@@ -122,12 +122,8 @@
           field_errors={@field_errors}
         />
 
-        <%!-- Priority and Method (not for probes) --%>
-        <.priority_method_section
-          test={@test}
-          host_mode={assigns[:host_mode]}
-          myself={@myself}
-        />
+        <%!-- Priority (not for probes) --%>
+        <.priority_method_section test={@test} />
 
         <%!-- Enabled checkbox --%>
         <.enabled_checkbox test={@test} />
@@ -135,7 +131,8 @@
         <%!-- Labels Section --%>
         <.labels_editor test={@test} myself={@myself} />
 
-        <%!-- Conditions Section (not shown for probe tests) --%>
+        <%!-- Conditions Section (not shown for probe tests): the host the
+             test matches, then the conditions, as in the pipeline editor. --%>
         <div
           :if={to_string(Map.get(@test, :type)) != "probe"}
           class="border-t border-gray-200 dark:border-gray-700 pt-4"
@@ -156,6 +153,13 @@
               aria_label="Add match condition"
             />
           </div>
+
+          <.test_host_field
+            test={@test}
+            host_mode={assigns[:host_mode]}
+            myself={@myself}
+            class="mb-4"
+          />
 
           <ConditionEditor.rows
             conditions={Map.get(@test, :conditions) || %{}}
