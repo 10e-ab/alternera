@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{Matcher, Runner, StepVars}
+  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, StepOutputs, StepVars}
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
@@ -162,6 +162,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # live traffic sends instead when the request side ended the steps
     # (`Streaming.LocalAnswer.for_stop/1`).
     source = response_source(request_result, request_body_result)
+
+    # The upstream call: the request as the request side leaves it, and
+    # what the response side runs on (`PreviewUpstream`): the recorded
+    # response, a played one, or one played now.
+    forwarded = forwarded_request(after_request, shared, request_body, request_body_result)
+
+    {source, upstream, upstream_played} =
+      upstream(pipeline, exchange, source, forwarded, request_body, request_result, opts)
+
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
 
@@ -191,9 +200,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
     {played, request_outcomes, response, bodies} =
       take_played(in_phase(request_outcomes), response, bodies)
 
+    played = upstream_played || played
+
     %{
       tenant_id: tenant_id,
       played: played,
+      upstream: upstream,
       match: match(pipeline, request),
       request: %{
         before: before_view,
@@ -351,6 +363,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     result
     |> Map.delete(:played)
+    |> Map.update(:upstream, nil, &mask_upstream(&1, tenant_id, scope))
     |> update_in([:request, :before], &mask_request(&1, tenant_id, scope))
     |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
     |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope))
@@ -475,6 +488,168 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp stop_of(%{status: status, answer: answer, error: error}),
     do: %{status: status, answer: answer, error: error}
 
+  # -- the upstream call ------------------------------------------------------
+
+  # The request the upstream would get: the head after the request phase,
+  # with what the body steps wrote, and the body as they left it.
+  defp forwarded_request(after_request, shared, request_body, request_body_result) do
+    headers =
+      shared.request
+      |> Map.get(:headers)
+      |> put_content_type(new_content_type(request_body_result))
+
+    body =
+      case request_body_result do
+        %{after: body} -> body
+        _none -> body_or_empty(request_body)
+      end
+
+    PreviewUpstream.forwarded(after_request.method, request_url(after_request), headers, body)
+  end
+
+  # `{source, upstream, played}`: what the response side runs on, the node
+  # the preview shows, and the played entry when the upstream was played now.
+  defp upstream(_pipeline, exchange, {kind, _answer} = source, forwarded, _body, _result, _opts)
+       when kind in [:respond, :fail_closed] do
+    {source, upstream_node("answered", forwarded, exchange), nil}
+  end
+
+  defp upstream(pipeline, exchange, :recorded, forwarded, request_body, request_result, opts) do
+    saved = pipeline |> Map.get(:step_outputs) |> saved_upstream()
+    node = upstream_node(nil, forwarded, exchange)
+
+    cond do
+      Keyword.get(opts, :play) == PreviewUpstream.key() ->
+        play_upstream(node, forwarded, exchange, request_result, saved)
+
+      saved != nil ->
+        played_upstream(node, saved, forwarded)
+
+      true ->
+        recorded_upstream(node, exchange, forwarded, request_body)
+    end
+  end
+
+  defp saved_upstream(%{} = outputs) do
+    case Map.get(outputs, PreviewUpstream.key()) do
+      %{} = entry -> if PreviewUpstream.saved_response(entry), do: entry
+      _none -> nil
+    end
+  end
+
+  defp saved_upstream(_outputs), do: nil
+
+  defp upstream_node(state, forwarded, exchange) do
+    {playable?, reason} =
+      case PreviewUpstream.playable(exchange) do
+        :ok -> {true, nil}
+        {:error, reason} -> {false, reason}
+      end
+
+    %{
+      state: state,
+      forwarded: %{method: forwarded.method, url: forwarded.url},
+      safe_method?: PreviewUpstream.safe_method?(forwarded.method),
+      playable?: playable? and state != "answered",
+      unplayable_reason: reason,
+      stale?: false,
+      changed: [],
+      call_then: nil,
+      call_now: nil,
+      saved_output: nil,
+      play_error: nil
+    }
+  end
+
+  defp play_upstream(node, forwarded, exchange, request_result, saved) do
+    with true <- node.playable?,
+         {:ok, played, response} <-
+           PreviewUpstream.play(
+             forwarded,
+             exchange,
+             Map.get(exchange, :tenant_id),
+             request_result.directives
+           ) do
+      source = {:played, %{response | body: {:ok, response.body}}}
+
+      {source, %{node | state: "called"}, %{step_id: PreviewUpstream.key(), played: played}}
+    else
+      false ->
+        {:recorded, %{node | state: "recorded", play_error: node.unplayable_reason}, nil}
+
+      {:error, message} ->
+        {source, node, nil} = fallback(node, saved, forwarded, exchange)
+        {source, %{node | play_error: message}, nil}
+    end
+  end
+
+  # A failed play leaves the response side on what it ran on before.
+  defp fallback(node, nil, _forwarded, _exchange),
+    do: {:recorded, %{node | state: "recorded"}, nil}
+
+  defp fallback(node, saved, forwarded, _exchange), do: played_upstream(node, saved, forwarded)
+
+  defp played_upstream(node, saved, forwarded) do
+    now = %{method: forwarded.method, url: forwarded.url}
+
+    shown =
+      StepOutputs.shown(saved, %{fingerprint: PreviewUpstream.fingerprint(forwarded), call: now})
+
+    changed =
+      if shown.stale? do
+        then = saved_forwarded(saved)
+        if then, do: PreviewUpstream.changed(then, forwarded), else: shown.changed
+      else
+        []
+      end
+
+    node = %{
+      node
+      | state: "called",
+        stale?: shown.stale?,
+        changed: changed,
+        call_then: shown.call_then,
+        call_now: now,
+        saved_output: shown
+    }
+
+    {{:played, PreviewUpstream.saved_response(saved)}, node, nil}
+  end
+
+  # The forwarded request a saved entry was played with, from its record.
+  defp saved_forwarded(%{"record" => %{"request" => request}}) do
+    body =
+      case Map.get(request, "body") do
+        %{"text" => text, "truncated" => false} -> text
+        _other -> nil
+      end
+
+    %{
+      method: Map.get(request, "method"),
+      url: Map.get(request, "url"),
+      headers: Enum.map(Map.get(request, "headers") || [], fn [n, v] -> {n, v} end),
+      body: body
+    }
+  end
+
+  defp saved_forwarded(_entry), do: nil
+
+  defp recorded_upstream(node, exchange, forwarded, request_body) do
+    recorded = PreviewUpstream.recorded(exchange, request_body)
+    changed = PreviewUpstream.changed(recorded, forwarded)
+
+    node = %{
+      node
+      | state: "recorded",
+        stale?: changed != [],
+        changed: changed,
+        call_then: %{method: recorded.method, url: recorded.url},
+        call_now: %{method: forwarded.method, url: forwarded.url}
+    }
+
+    {:recorded, node, nil}
+  end
+
   # -- the played step ---------------------------------------------------------
 
   # The played step's `played` summary entry lifted out of the outcomes, so
@@ -553,7 +728,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # The pipeline's sections as the editor holds them (`on_receive`,
   # `on_send`, `on_error`, stored form), prepared as the cache prepares
   # them. Calls run against the tenant's saved pipelines.
-  defp prepare(pipeline, tenant_id, play_step_id \\ nil) do
+  defp prepare(pipeline, tenant_id, run_step_id \\ nil) do
     sections = Map.take(pipeline, Sections.keys())
 
     Map.merge(
@@ -571,7 +746,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         # it would call, unless it is the step being played. A saved output
         # stands in for a step's dry run.
         dry_run?: true,
-        play_step_id: play_step_id,
+        run_step_id: run_step_id,
         step_outputs: Map.get(pipeline, :step_outputs) || %{}
       })
     )
@@ -606,6 +781,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
        changed: %{status: false, headers: []}
      }, shared}
   end
+
+  defp response(prepared, _exchange, shared, {:played, played}),
+    do:
+      run_response_head(
+        prepared,
+        %{status: played.status, headers: Map.new(played.headers)},
+        shared
+      )
 
   defp response(prepared, _exchange, shared, {:respond, answer}),
     do: run_response_head(prepared, Map.take(answer, [:status, :headers]), shared)
@@ -651,6 +834,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # (`answer_body/1`), since it is what the client gets.
   defp response_body(_prepared, _exchange, {:fail_closed, answer}, _type, _opts, shared),
     do: {answer_body(answer), shared}
+
+  defp response_body(prepared, _exchange, {:played, played}, type, opts, shared),
+    do: body(prepared, :response_body, played.body, type, opts, shared)
 
   defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, type, opts, shared) do
     stored = {:error, "the answer has no body"}
@@ -952,6 +1138,37 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_stop(stop, _tenant_id, _scope), do: stop
+
+  # The upstream node's URLs and the copy of a played response are shown
+  # as the exchange's would be.
+  defp mask_upstream(nil, _tenant_id, _scope), do: nil
+
+  defp mask_upstream(upstream, tenant_id, scope) do
+    saved =
+      case upstream.saved_output do
+        %{record: %{} = record} = shown ->
+          record =
+            Map.new(record, fn {side, message} ->
+              {side, mask_record(message, tenant_id, scope)}
+            end)
+
+          shown
+          |> Map.put(:record, record)
+          |> Map.update(:call_then, nil, &mask_call(&1, tenant_id, scope))
+          |> Map.update(:call_now, nil, &mask_call(&1, tenant_id, scope))
+
+        other ->
+          other
+      end
+
+    %{
+      upstream
+      | forwarded: mask_call(upstream.forwarded, tenant_id, scope),
+        call_then: mask_call(upstream.call_then, tenant_id, scope),
+        call_now: mask_call(upstream.call_now, tenant_id, scope),
+        saved_output: saved
+    }
+  end
 
   # A saved output's copy of the call is shown as the call's recorded
   # exchange would be.

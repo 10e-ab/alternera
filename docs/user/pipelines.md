@@ -1521,8 +1521,8 @@ pipeline calls do; the exchange that would go deeper fails with
 
 The [preview](#previewing-against-the-recorded-exchange) sends no call
 on its own: it shows the step as **would call** the method and URL **as**
-the proxy user. To preview the steps after it, [play the
-step](#playing-a-step-that-reaches-outside): its call is sent once and
+the proxy user. To preview the steps after it, [run the
+step](#running-a-step-that-reaches-outside): its call is sent once and
 its output kept for later previews.
 
 ## Order and continue
@@ -1835,8 +1835,8 @@ previews against the exchange it was made from, if any.
 The preview runs when the editor opens and again after every change to
 the form, the conditions or the steps, on the pipeline as it stands in
 the editor, saved or not. It uses the same code live traffic uses and
-sends, records and saves nothing, unless you [play a
-step](#playing-a-step-that-reaches-outside). It runs the phases in the order
+sends, records and saves nothing, unless you [run a
+step](#running-a-step-that-reaches-outside). It runs the phases in the order
 traffic does (the request head, the request body, the response head, the
 response body) and carries the exchange's
 [variables](#sources-targets-and-variables) from one to the next, so a
@@ -1914,7 +1914,7 @@ exchange and the last match. When retention has removed the exchange and
 the pipeline has no copy of it (the last match, or a link changed in the
 editor and not saved yet), the panel says it is no longer stored.
 
-#### Playing a step that reaches outside
+#### Running a step that reaches outside
 
 A step whose plugin reaches outside the proxy, a
 [Request](#the-request-plugin) step today, is marked with a small globe
@@ -1924,9 +1924,9 @@ own, so a step after it that reads what it wrote (`${var.response}`, a
 Transform, a Validate, a Respond) sees nothing.
 
 Such a step's card has a strip under its header, shown while the card
-is folded too. **Play** there runs that one step for real, with the
+is folded too. **Run** there runs that one step for real, with the
 inputs the preview has at that point: the request as the earlier steps
-left it, and the outputs of earlier steps you played. The call goes out
+left it, and the outputs of earlier steps you ran. The call goes out
 as on live traffic: as the step's proxy user, through the forward side
 and its pipelines, with the step's retries and redirects, and it is
 recorded as an exchange of its own, with the previewed exchange as its
@@ -1939,17 +1939,17 @@ preview says what the preview uses for the step:
 
 - **Dry run · writes nothing**: no output is kept; the step only says
   what it would call.
-- **Using played output**: the output of the last **Play**.
+- **Using output of a run**: the output of the last **Run**.
 - **Using recorded call**: the output of the call the step made on live
   traffic (**Use the recorded call**, below).
 - **… · stale**, in amber: the output was made by another call than the
   step makes now (below). It is still used.
 - **Output too large to keep**: the step wrote a value over 64 KB, which
-  is not kept; the steps after it see nothing from it, as without a play.
+  is not kept; the steps after it see nothing from it, as without a run.
 
 A row that uses a kept output has a coloured edge in the preview, blue,
 or amber when stale, so the steps that run on a real response stand out.
-Under the badge: the call's status, when the output was made (**played**
+Under the badge: the call's status, when the output was made (**ran**
 or **from live traffic**), **View exchange**, and on the preview's row
 **The call as saved**, a copy of the request as the step built it and of
 the response as it came, headers and bodies (cut at 64 KB), redacted and
@@ -1963,26 +1963,75 @@ you change the step, or an earlier step changes what it sends, the
 output is stale, and the card and the row say what changed: "The step
 now calls GET …?v=2; this output came from GET …", or that its headers,
 body or proxy user changed. Once an output exists the button reads
-**Play again**.
+**Run again**.
 
 **Use the recorded call** appears on the card when the previewed
 exchange went through the pipeline on live traffic and the step made its
 call then: it keeps that call's response as the step's output, without
 sending anything.
 
-Play, **Use the recorded call** and **Forget** need the right to edit
+**Run**, **Use the recorded call** and **Forget** need the right to edit
 the pipeline, and a saved pipeline to keep the output on; the step
 itself may be edited and not saved yet. Members who may only read the
 pipeline see the badge, the outputs and previews with them, and no
 buttons. The outputs are not part of the pipeline's definition: they
 are not in its versions and not in an export.
 
-The MCP tools `play_pipeline_step`, `forget_pipeline_step_output` and
+#### The upstream call
+
+Between **On receive** and **On send**, the step list shows the
+**Upstream** node, with a dashed rail in On receive's colour: the call
+the proxy makes to the upstream with the request as On receive leaves
+it, its method and URL taken from the last preview. It cannot be moved,
+removed or configured. The preview shows it in the same place, between
+the request and the response. One sentence on the node says what the
+response side of the preview runs on:
+
+- **On send runs on the recorded response**: the response the exchange
+  got, with its status, when it was recorded and **View exchange**.
+- **On send runs on the response from your call**: a response you got with
+  **Call upstream now** (below), with its status and when you called.
+- **No upstream call: a step answered locally**: a Respond step, or On
+  error, answered the request; live traffic would not call the upstream
+  either.
+- **…, but the request has changed**, in an amber box: the request the
+  pipeline sends now differs from the one that got the response, in its
+  method, URL, headers or body, and the box says which. For the recorded
+  response this means the request side was edited since the exchange
+  went through, so On send previews against an answer the upstream gave
+  another request. Headers the proxy owns on the way out (`Host`,
+  `Content-Length`, `Connection` and the other hop-by-hop ones) are not
+  compared, nor is the scheme's default port in the URL.
+
+**Call upstream now** sends the request as On receive leaves it to the
+upstream once, and the response side of every later preview runs on the
+answer: its status, headers and body (a body cut at 64 KB is reported as
+not previewed). The call goes straight to the upstream, as **Direct to
+upstream** in [Replay](replay.md) does: the checks against internal
+addresses and the tenant's TLS verification apply, but no pipeline runs
+on it and it is not recorded, so the node has no **View exchange**; **The
+call as saved** in the preview is its only copy. It waits as long as a
+[Configuration](#the-configuration-plugin) step's timeout allows, else 10
+seconds. A `POST`, `PUT`, `PATCH` or `DELETE` asks before it is sent, since
+it repeats a write on the upstream. **Call again** sends it anew, **Use
+the recording again** goes back to the recorded response.
+
+Only an exchange that came through the forward proxy can call its
+upstream from the preview. A reverse-proxy exchange's upstream is the one
+its [site](reverse-proxy.md) names, not the request's URL, so its node
+shows the sentence and a greyed-out **Call upstream now**. The same rights apply as for a step, and
+the called response is kept with the pipeline's other outputs, outside
+its versions and exports.
+
+The MCP tools `run_pipeline_step`, `forget_pipeline_step_output` and
 `use_recorded_pipeline_call`, and the API routes `POST
-/tenants/:tenant_id/pipelines/play-step`, `forget-step-output` and
+/tenants/:tenant_id/pipelines/run-step`, `forget-step-output` and
 `use-recorded-call`, do the same; `preview_pipeline` and the preview
 route use the saved outputs too, and a step outcome's `saved_output`
 carries the same state (`stale?`, `changed`, `call_then`, `call_now`).
+`run_pipeline_step` with `step_id` `__upstream__` calls the upstream,
+`forget_pipeline_step_output` with it forgets the called response,
+and the preview's `upstream` describes the node.
 
 ### Steps
 

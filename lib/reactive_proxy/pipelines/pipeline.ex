@@ -58,7 +58,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       post :create_from_exchange, route: "/from-exchange"
       route :post, "/validate", :validate
       route :post, "/preview", :preview
-      route :post, "/play-step", :play_step
+      route :post, "/run-step", :run_step
       route :post, "/forget-step-output", :forget_step_output
       route :post, "/use-recorded-call", :use_recorded_call
       route :post, "/match-test", :match_test
@@ -382,7 +382,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       end
     end
 
-    action :play_step, :map do
+    action :run_step, :map do
       description """
       Run one step that reaches outside (a Request step) for real, with the inputs the preview has at that point, and save its output on the pipeline so later previews feed it to the steps after it. Sends the call as the step's proxy user and records it. Needs the right to edit the pipeline. Returns the preview, masked, with played.
       """
@@ -394,7 +394,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       argument :step_id, :string do
         allow_nil? false
-        description "The id of the step to play."
+
+        description "The id of the step to play, or \"__upstream__\" for the upstream call (sent straight to the upstream of a forward-proxy exchange, not recorded)."
       end
 
       argument :exchange_id, :uuid do
@@ -402,7 +403,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       end
 
       run fn input, context ->
-        ApiActions.play_step(input.arguments, context)
+        ApiActions.run_step(input.arguments, context)
       end
     end
 

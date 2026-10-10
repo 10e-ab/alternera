@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
-    tool :play_pipeline_step, ReactiveProxy.Mcp.PipelinesTools, :play_pipeline_step do
+    tool :run_pipeline_step, ReactiveProxy.Mcp.PipelinesTools, :run_pipeline_step do
       description """
       Run one step that reaches outside (a Request step) for real against
       the pipeline's linked exchange and save its output, so previews of

@@ -530,8 +530,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Run a pipeline against a recorded HTTP exchange without sending
       anything: what the pipeline editor's preview shows. A step that
       reaches outside (Request) sends nothing; one whose output was saved
-      (play_pipeline_step) writes that output, and its outcome's summary
-      carries saved_output (played_at, played_from, status, stale?, the
+      (run_pipeline_step) writes that output, and its outcome's summary
+      carries saved_output (ran_at, source, status, stale?, the
       call's copy). Returns match
       (whether the host pattern and each condition hold), request and
       response (before and after the steps), request_outcomes and each
@@ -586,7 +586,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
     end
 
-    action :play_pipeline_step, :map do
+    action :run_pipeline_step, :map do
       description """
       Run one step that reaches outside the proxy (a Request step) for
       real, against the pipeline's linked exchange (or exchange_id), with
@@ -598,7 +598,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Needs the right to edit the pipeline. Returns the preview, masked,
       with played (step_id, exchange_id of the call, writes_kept); played
       is null when the step failed, and then nothing is saved. The same as
-      POST /tenants/:tenant_id/pipelines/play-step.
+      POST /tenants/:tenant_id/pipelines/run-step.
       """
 
       argument :pipeline_id, :uuid do
@@ -608,7 +608,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :step_id, :string do
         allow_nil? false
-        description "The step to play; its plugin must reach outside"
+
+        description "The step to play; its plugin must reach outside. \"__upstream__\" plays the upstream call: the request as On receive leaves it, sent straight to the upstream of a forward-proxy exchange, not recorded"
       end
 
       argument :exchange_id, :uuid do
@@ -616,7 +617,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       run fn input, context ->
-        ApiActions.play_step(input.arguments, context)
+        ApiActions.run_step(input.arguments, context)
       end
     end
 
@@ -634,7 +635,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :step_id, :string do
         allow_nil? false
-        description "The step whose saved output is dropped"
+
+        description "The step whose saved output is dropped, or \"__upstream__\" for the played upstream response"
       end
 
       run fn input, context ->
@@ -649,7 +651,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       sends nothing. Fails when that exchange has no execution of the
       pipeline with a call by the step, or the call is no longer stored.
       Needs the right to edit the pipeline. Returns the preview as
-      play_pipeline_step does. The same as POST
+      run_pipeline_step does. The same as POST
       /tenants/:tenant_id/pipelines/use-recorded-call.
       """
 
@@ -1031,7 +1033,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
              :compile_pipelines,
              :activate_compiled_pipelines,
              :deactivate_compiled_pipelines,
-             :play_pipeline_step,
+             :run_pipeline_step,
              :forget_pipeline_step_output,
              :use_recorded_pipeline_call
            ]) do

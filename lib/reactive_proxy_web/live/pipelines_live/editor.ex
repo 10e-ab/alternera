@@ -130,7 +130,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Under the header, a saved pipeline shows its linked exchange and its
   last match in the last hour (`PipelinesLive.ActivityLinks`).
 
-  ## Played steps
+  ## Steps that run for real
 
   A step whose plugin reaches outside the proxy (`side_effect?/0`,
   `Pipelines.Catalogue.side_effect?/1`: the Request step) is marked with a
@@ -140,12 +140,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   with the pipeline: a private attribute not selected by default), which
   its dry run then writes. Such a step's card has, under its header (shown
   while the card is collapsed too), the state badge
-  (`PipelineExecutionComponents.output_state_badge/1`: dry, played,
+  (`PipelineExecutionComponents.output_state_badge/1`: dry, ran,
   recorded, stale or dropped, the same badge the preview's row carries),
-  **Play** (**Play again** once an output exists; `play_step`:
-  `Pipelines.ApiActions.play_step/2` on the pipeline as the editor holds
+  **Run** (**Run again** once an output exists; `run_step`:
+  `Pipelines.ApiActions.run_step/2` on the pipeline as the editor holds
   it, run with `start_async/3` since the call can take up to the step's
-  timeout; `playing` names the step meanwhile) and, when the pipeline's
+  timeout; `running` names the step meanwhile) and, when the pipeline's
   execution for the preview's exchange recorded a call of the step
   (`recorded_calls`, read again when the preview's exchange changes),
   **Use the recorded call** (`use_recorded_call`, a text link). Under
@@ -153,11 +153,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   stale or not, and for a stale one what changed; before a run, the stored
   entry without a verdict) with **Forget** (`forget_step_output`). The
   preview's step row shows the same badge and output read-only, with a
-  coloured edge when it uses a saved output and a copy of the call. Play needs a saved pipeline, the
+  coloured edge when it uses a saved output and a copy of the call. Run needs a saved pipeline, the
   output being kept on it. The three events write, so a read-only editor
   refuses them and hides their buttons; it still shows the saved outputs.
   After each the editor reads `step_outputs` again and re-runs the
-  preview; a failure is logged and shown on the card (`play_error`).
+  preview; a failure is logged and shown on the card (`run_error`).
+
+  Between On receive and On send sits the upstream call
+  (`#pipeline-upstream-node`, `PreviewPanel.upstream_node/1`, as in the
+  preview): a fixed part of the flow, not a node of the tree, on a dashed
+  rail in On receive's colour. It names the request the steps forward and
+  says, as one sentence, what On send runs on (the preview's `upstream`,
+  `Pipelines.PreviewUpstream`: the recorded response, the response of a call, either
+  with the request changed since, or no call because a step answered).
+  For editors, Call upstream now (`run_step` with `PreviewUpstream.key/0`;
+  Call again once called; confirmed for a method that is not safe; not
+  offered when a step answers; disabled for an exchange that cannot be called)
+  and, once called, Use the recording again (`forget_step_output`). A
+  failed call saves nothing; the sender's error from the run that tried is
+  kept in `run_error`.
 
   Save writes `on_receive`, `on_send`, `on_error` and `deadline_ms`,
   building the update from the pipeline as the page handed it in
@@ -177,6 +191,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins
@@ -391,8 +406,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:linked_exchange_id, Map.get(pipeline, :source_exchange_id))
       |> assign(:exchange_id_input, "")
       |> assign_new(:preview_choice, fn -> nil end)
-      |> assign_new(:playing, fn -> nil end)
-      |> assign_new(:play_error, fn -> nil end)
+      |> assign_new(:running, fn -> nil end)
+      |> assign_new(:run_error, fn -> nil end)
       |> assign(:step_outputs, read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
       |> assign_last_match()
@@ -1336,38 +1351,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, socket}
   end
 
-  # Play: sends the step's call for real and keeps its output on the saved
-  # pipeline (`ApiActions.play_step/2`, which refuses a user who may not
+  # Run: sends the step's call for real and keeps its output on the saved
+  # pipeline (`ApiActions.run_step/2`, which refuses a user who may not
   # edit the pipeline before anything is sent). The call can take up to
   # the step's timeout, so it runs in a task; the button shows it running.
-  def handle_event("play_step", %{"step-id" => step_id}, socket) when is_binary(step_id) do
+  def handle_event("run_step", %{"step-id" => step_id}, socket) when is_binary(step_id) do
     cond do
-      socket.assigns.playing ->
+      socket.assigns.running ->
         Logger.info(
-          "PipelinesLive.Editor ignored play_step #{step_id}: step " <>
-            "#{socket.assigns.playing} of #{pipeline_label(socket)} is playing"
+          "PipelinesLive.Editor ignored run_step #{step_id}: step " <>
+            "#{socket.assigns.running} of #{pipeline_label(socket)} is running"
         )
 
         {:noreply, socket}
 
-      not can_play?(socket.assigns) ->
+      not can_run?(socket.assigns) ->
         Logger.warning(
-          "PipelinesLive.Editor refused play_step #{step_id} of #{pipeline_label(socket)}: " <>
+          "PipelinesLive.Editor refused run_step #{step_id} of #{pipeline_label(socket)}: " <>
             "the pipeline is not saved or has no exchange to preview against"
         )
 
-        {:noreply, assign(socket, :play_error, %{step_id: step_id, message: play_needs()})}
+        {:noreply, assign(socket, :run_error, %{step_id: step_id, message: run_needs()})}
 
       true ->
         %{current_user: user, tenant_id: tenant_id} = socket.assigns
-        arguments = play_arguments(socket, step_id)
+        arguments = run_arguments(socket, step_id)
 
         {:noreply,
          socket
-         |> assign(:playing, step_id)
-         |> assign(:play_error, nil)
-         |> start_async(:play_step, fn ->
-           ApiActions.play_step(arguments, %{actor: user, tenant: tenant_id})
+         |> assign(:running, step_id)
+         |> assign(:run_error, nil)
+         |> start_async(:run_step, fn ->
+           ApiActions.run_step(arguments, %{actor: user, tenant: tenant_id})
          end)}
     end
   end
@@ -1381,10 +1396,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
            %{actor: user, tenant: tenant_id}
          ) do
       {:ok, _forgotten} ->
-        {:noreply, socket |> assign(:play_error, nil) |> reload_step_outputs()}
+        {:noreply, socket |> assign(:run_error, nil) |> reload_step_outputs()}
 
       {:error, error} ->
-        {:noreply, played_step_failed(socket, step_id, "forget the output of", error)}
+        {:noreply, run_step_failed(socket, step_id, "forget the output of", error)}
     end
   end
 
@@ -1392,20 +1407,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       when is_binary(step_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    case ApiActions.use_recorded_call(play_arguments(socket, step_id), %{
+    case ApiActions.use_recorded_call(run_arguments(socket, step_id), %{
            actor: user,
            tenant: tenant_id
          }) do
       {:ok, _shown} ->
-        {:noreply, socket |> assign(:play_error, nil) |> reload_step_outputs()}
+        {:noreply, socket |> assign(:run_error, nil) |> reload_step_outputs()}
 
       {:error, error} ->
-        {:noreply, played_step_failed(socket, step_id, "use the recorded call of", error)}
+        {:noreply, run_step_failed(socket, step_id, "use the recorded call of", error)}
     end
   end
 
   def handle_event(event, params, socket)
-      when event in ["play_step", "forget_step_output", "use_recorded_call"] do
+      when event in ["run_step", "forget_step_output", "use_recorded_call"] do
     Logger.warning("PipelinesLive.Editor ignored #{event}: #{inspect(params)}")
     {:noreply, socket}
   end
@@ -1575,39 +1590,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   @impl true
-  def handle_async(:play_step, {:ok, {:ok, _shown}}, socket) do
-    {:noreply, socket |> assign(:playing, nil) |> reload_step_outputs()}
-  end
+  def handle_async(:run_step, {:ok, {:ok, shown}}, socket) do
+    step_id = socket.assigns.running
 
-  def handle_async(:play_step, {:ok, {:error, error}}, socket) do
-    step_id = socket.assigns.playing
+    # A failed upstream call saves nothing and answers the run that tried,
+    # whose node carries the sender's error; the refreshed preview would
+    # not, so it is kept for the node's error line.
+    run_error =
+      case shown do
+        %{run: nil, upstream: %{play_error: message}} when is_binary(message) ->
+          Logger.error(
+            "PipelinesLive.Editor: running step #{step_id} of #{pipeline_label(socket)} " <>
+              "failed: #{message}"
+          )
+
+          %{step_id: step_id, message: message}
+
+        _ran ->
+          nil
+      end
 
     {:noreply,
      socket
-     |> assign(:playing, nil)
-     |> played_step_failed(step_id, "play", error)}
+     |> assign(:running, nil)
+     |> assign(:run_error, run_error)
+     |> reload_step_outputs()}
   end
 
-  def handle_async(:play_step, {:exit, reason}, socket) do
-    step_id = socket.assigns.playing
+  def handle_async(:run_step, {:ok, {:error, error}}, socket) do
+    step_id = socket.assigns.running
+
+    {:noreply,
+     socket
+     |> assign(:running, nil)
+     |> run_step_failed(step_id, "run", error)}
+  end
+
+  def handle_async(:run_step, {:exit, reason}, socket) do
+    step_id = socket.assigns.running
 
     Logger.error(
-      "PipelinesLive.Editor: playing step #{step_id} of #{pipeline_label(socket)} exited: " <>
+      "PipelinesLive.Editor: running step #{step_id} of #{pipeline_label(socket)} exited: " <>
         inspect(reason)
     )
 
     {:noreply,
      socket
-     |> assign(:playing, nil)
-     |> assign(:play_error, %{step_id: step_id, message: "Playing the step failed."})}
+     |> assign(:running, nil)
+     |> assign(:run_error, %{step_id: step_id, message: "Running the step failed."})}
   end
 
-  # What the three played-step events hand `ApiActions`: the pipeline as
-  # the editor holds it, so the step plays as it stands, saved or not, and
+  # What the three run-step events hand `ApiActions`: the pipeline as
+  # the editor holds it, so the step runs as it stands, saved or not, and
   # the preview's exchange. Against the copy of a linked exchange no longer
   # stored, no exchange id: `ApiActions` then takes the pipeline's linked
   # exchange, and its copy.
-  defp play_arguments(socket, step_id) do
+  defp run_arguments(socket, step_id) do
     %{
       pipeline_id: socket.assigns.pipeline.id,
       step_id: step_id,
@@ -1617,27 +1655,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     }
   end
 
-  defp can_play?(assigns),
+  defp can_run?(assigns),
     do: is_binary(assigns.pipeline.id) and is_binary(assigns.preview_exchange_id)
 
-  defp play_needs,
+  defp run_needs,
     do:
-      "Save the pipeline first: a played step's output is kept on the saved pipeline, " <>
+      "Save the pipeline first: a step's run output is kept on the saved pipeline, " <>
         "and it needs an exchange to preview against."
 
-  defp played_step_failed(socket, step_id, what, error) do
+  defp run_step_failed(socket, step_id, what, error) do
     Logger.error(
       "PipelinesLive.Editor: failed to #{what} step #{step_id} of #{pipeline_label(socket)}: " <>
         inspect(error)
     )
 
-    assign(socket, :play_error, %{step_id: step_id, message: play_error_message(error)})
+    assign(socket, :run_error, %{step_id: step_id, message: run_error_message(error)})
   end
 
-  defp play_error_message(%Ash.Error.Forbidden{}),
-    do: "Only someone who may edit this pipeline can play its steps or change their outputs."
+  defp run_error_message(%Ash.Error.Forbidden{}),
+    do: "Only someone who may edit this pipeline can run its steps or change their outputs."
 
-  defp play_error_message(error), do: format_error(error)
+  defp run_error_message(error), do: format_error(error)
 
   defp reload_step_outputs(socket) do
     socket
@@ -1645,7 +1683,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> refresh_preview()
   end
 
-  # The outputs the pipeline saved of its played steps
+  # The outputs the pipeline saved of its steps' runs
   # (`Pipelines.StepOutputs`), a private attribute the page's read does not
   # select. A new pipeline has none.
   defp read_step_outputs(%{id: id}, assigns, socket) when is_binary(id) do
@@ -2515,10 +2553,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :collapsed_sections, :any, required: true
   attr :myself, :any, required: true
 
-  attr :play, :map,
+  attr :run, :map,
     required: true,
     doc:
-      "what a step that reaches outside shows on its card: Play's state and the step's saved output"
+      "what a step that reaches outside shows on its card: Run's state and the step's saved output"
 
   defp pipeline_sections(assigns) do
     sections = assigns.sections
@@ -2540,7 +2578,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
       granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,
-      play: assigns.play,
+      run: assigns.run,
       myself: assigns.myself
     }
 
@@ -2568,86 +2606,90 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
            own and the column header sits at 0). z-[5] keeps it over the
            cards and under the column header (z-10). --%>
       <div class="space-y-6">
-        <section
-          :for={name <- @names}
-          id={"pipeline-section-#{name}"}
-          data-section={name}
-          class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
-        >
-          <%!-- The whole header line folds the section on a click and
+        <%= for name <- @names do %>
+          <section
+            id={"pipeline-section-#{name}"}
+            data-section={name}
+            class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
+          >
+            <%!-- The whole header line folds the section on a click and
                darkens on hover; the chevron is the keyboard control, and
                the picker opts out (`add_row/1`'s empty command), since
                LiveView hands a click to the closest bound element only. --%>
-          <div
-            id={"pipeline-section-#{name}-header"}
-            phx-click="toggle_section_collapsed"
-            phx-value-name={name}
-            phx-target={@myself}
-            class={[
-              "sticky top-[5.75rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
-              section_style(name, :head)
-            ]}
-          >
-            <button
-              type="button"
-              id={"pipeline-section-#{name}-collapse"}
+            <div
+              id={"pipeline-section-#{name}-header"}
               phx-click="toggle_section_collapsed"
               phx-value-name={name}
               phx-target={@myself}
-              aria-controls={"pipeline-section-#{name}-body"}
-              aria-expanded={to_string(name not in @collapsed_sections)}
-              aria-label={"#{section_title(name)} steps"}
-              title={
-                if name in @collapsed_sections,
-                  do: "Expand this section",
-                  else: "Collapse this section"
-              }
-              class="mt-0.5 p-0.5 -ml-0.5 -mr-1.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+              class={[
+                "sticky top-[5.75rem] xl:top-11 z-[5] -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none hover:brightness-95 dark:hover:brightness-125",
+                section_style(name, :head)
+              ]}
             >
-              <.icon
-                name="hero-chevron-right"
-                class={[
-                  "w-3.5 h-3.5 transition-transform",
-                  name not in @collapsed_sections && "rotate-90"
-                ]}
-              />
-            </button>
-            <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
-              <h4 class={[
-                "text-sm font-semibold flex items-center gap-1.5",
-                section_style(name, :title)
-              ]}>
-                <span
-                  class={["inline-block w-2 h-2 rounded-full", section_style(name, :dot)]}
-                  aria-hidden="true"
-                ></span>
-                {section_title(name)}
-                <span
-                  :if={name in @collapsed_sections}
-                  id={"pipeline-section-#{name}-count"}
-                  class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
-                >
-                  {node_count(Map.get(@sections, name, []))}
-                </span>
-              </h4>
-              <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
-            </div>
-            <%!-- The section's picker lives here, in the header that stays
+              <button
+                type="button"
+                id={"pipeline-section-#{name}-collapse"}
+                phx-click="toggle_section_collapsed"
+                phx-value-name={name}
+                phx-target={@myself}
+                aria-controls={"pipeline-section-#{name}-body"}
+                aria-expanded={to_string(name not in @collapsed_sections)}
+                aria-label={"#{section_title(name)} steps"}
+                title={
+                  if name in @collapsed_sections,
+                    do: "Expand this section",
+                    else: "Collapse this section"
+                }
+                class="mt-0.5 p-0.5 -ml-0.5 -mr-1.5 text-gray-500 hover:text-gray-800 dark:text-gray-300 dark:hover:text-white"
+              >
+                <.icon
+                  name="hero-chevron-right"
+                  class={[
+                    "w-3.5 h-3.5 transition-transform",
+                    name not in @collapsed_sections && "rotate-90"
+                  ]}
+                />
+              </button>
+              <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
+                <h4 class={[
+                  "text-sm font-semibold flex items-center gap-1.5",
+                  section_style(name, :title)
+                ]}>
+                  <span
+                    class={["inline-block w-2 h-2 rounded-full", section_style(name, :dot)]}
+                    aria-hidden="true"
+                  ></span>
+                  {section_title(name)}
+                  <span
+                    :if={name in @collapsed_sections}
+                    id={"pipeline-section-#{name}-count"}
+                    class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+                  >
+                    {node_count(Map.get(@sections, name, []))}
+                  </span>
+                </h4>
+                <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
+              </div>
+              <%!-- The section's picker lives here, in the header that stays
                  in view, so a node can be added however far its list
                  scrolls; nested lists keep theirs at their foot. --%>
-            <.add_row list_key={name} dom={EditorTree.dom(name)} section={name} ctx={@ctx} />
-          </div>
-          <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
-            <.node_list
-              nodes={Map.get(@sections, name, [])}
-              list_key={name}
-              list_path={name}
-              section={name}
-              ctx={@ctx}
-              pickers={:none}
-            />
-          </div>
-        </section>
+              <.add_row list_key={name} dom={EditorTree.dom(name)} section={name} ctx={@ctx} />
+            </div>
+            <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
+              <.node_list
+                nodes={Map.get(@sections, name, [])}
+                list_key={name}
+                list_path={name}
+                section={name}
+                ctx={@ctx}
+                pickers={:none}
+              />
+            </div>
+          </section>
+          <%!-- The upstream call, fixed between the request side and the
+             response side: not a node of the tree. --%>
+          <.upstream_node :if={name == "on_receive"} run={@ctx.run} myself={@myself} />
+        <% end %>
       </div>
     </div>
     """
@@ -2953,10 +2995,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         }
       />
 
-      <.step_play
+      <.step_run
         :if={@node.kind == :step and side_effect?(@node.plugin) and is_binary(@effective_id)}
         step_id={@effective_id}
-        play={@ctx.play}
+        run={@ctx.run}
         myself={@ctx.myself}
       />
 
@@ -3000,27 +3042,151 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The upstream call between On receive and On send: a fixed part of the
+  # flow, not a node (no drag, no remove), drawn by
+  # `PreviewPanel.upstream_node/1` as in the preview. For editors, Call
+  # upstream now (Call again once called; not when a step answers
+  # locally; confirmed for a method that is not safe) and, once called,
+  # Use the recording again (Forget).
+  attr :run, :map, required: true
+  attr :myself, :any, required: true
+
+  defp upstream_node(assigns) do
+    %{run: run} = assigns
+    key = PreviewUpstream.key()
+    upstream = run.upstream
+
+    assigns =
+      assigns
+      |> assign(:upstream, upstream)
+      |> assign(:running?, run.running == key)
+      |> assign(:called?, is_map(upstream) and upstream.state == "called")
+      |> assign(:callable?, is_map(upstream) and upstream.playable? == true)
+      |> assign(
+        :error,
+        case run.run_error do
+          %{step_id: ^key, message: message} -> message
+          _other -> upstream && Map.get(upstream, :play_error)
+        end
+      )
+
+    ~H"""
+    <PreviewPanel.upstream_node
+      id="pipeline-upstream-node"
+      prefix="pipeline-upstream"
+      upstream={@upstream}
+      recorded={@run.recorded}
+      current_user={@run.current_user}
+      hint={
+        not @run.read_only &&
+          "Call upstream now sends this request to #{PreviewPanel.upstream_host(@upstream)} once and uses its answer instead of the recording."
+      }
+      stale_tail={not @run.read_only && "Call upstream now to get a fresh response."}
+    >
+      <:actions :if={not @run.read_only and (is_nil(@upstream) or @upstream.state != "answered")}>
+        <button
+          type="button"
+          id="pipeline-upstream-call"
+          phx-click="run_step"
+          phx-value-step-id={PreviewUpstream.key()}
+          phx-target={@myself}
+          disabled={not @run.can_run or not @callable? or not is_nil(@run.running)}
+          data-running={@running? && "true"}
+          data-confirm={
+            @upstream && not @upstream.safe_method? &&
+              "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
+          }
+          title={
+            cond do
+              not @run.can_run ->
+                "Save the pipeline first: the response of a call is kept on the saved pipeline"
+
+              not @callable? ->
+                upstream_uncallable(@upstream)
+
+              @running? ->
+                "Sending the request to the upstream"
+
+              true ->
+                "Send the request as On receive leaves it to the upstream, and run On send on its response"
+            end
+          }
+          class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+        >
+          <%= cond do %>
+            <% @running? -> %>
+              <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
+            <% @called? -> %>
+              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call again
+            <% true -> %>
+              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call upstream now
+          <% end %>
+        </button>
+        <button
+          :if={@called?}
+          type="button"
+          id="pipeline-upstream-forget"
+          phx-click="forget_step_output"
+          phx-value-step-id={PreviewUpstream.key()}
+          phx-target={@myself}
+          title="Forget the response of your call: On send runs on the recorded one again"
+          class="text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
+        >
+          Use the recording again
+        </button>
+      </:actions>
+      <p
+        :if={@error}
+        id="pipeline-upstream-call-error"
+        role="alert"
+        class="mt-1 ml-6 text-xs text-red-700 dark:text-red-400 break-words"
+      >
+        {@error}
+      </p>
+    </PreviewPanel.upstream_node>
+    """
+  end
+
+  defp upstream_uncallable(%{unplayable_reason: reason}) when is_binary(reason),
+    do: "Cannot call: " <> reason
+
+  defp upstream_uncallable(_upstream), do: "No exchange to call the upstream against"
+
+  # The recorded response the upstream node says is in use: its status (the
+  # response side's before) and when the exchange was recorded.
+  defp recorded_status({:ok, %{response: %{before: %{status: status}}}}), do: status
+  defp recorded_status(_preview), do: nil
+
+  defp recorded_at({:ok, exchange}),
+    do: Map.get(exchange, :requested_at) || Map.get(exchange, :inserted_at)
+
+  defp recorded_at(_exchange), do: nil
+
+  # The preview's upstream node, nil before a preview has run.
+  defp preview_upstream({:ok, %{upstream: %{} = upstream}}), do: upstream
+  defp preview_upstream(_preview), do: nil
+
   # A step that reaches outside: what its dry run uses
-  # (`PipelineExecutionComponents.output_state_badge/1`), Play (Play again
+  # (`PipelineExecutionComponents.output_state_badge/1`), Run (Run again
   # once it has an output) and Use the recorded call (editors only), the
   # error of the last try, then the output saved for it, as the preview
   # judges it (`card_outputs/2`), with why it is stale. Under the card's header, so a
   # collapsed card shows it too.
   attr :step_id, :string, required: true
-  attr :play, :map, required: true
+  attr :run, :map, required: true
   attr :myself, :any, required: true
 
-  defp step_play(assigns) do
-    %{play: play, step_id: step_id} = assigns
+  defp step_run(assigns) do
+    %{run: run, step_id: step_id} = assigns
 
     assigns =
       assigns
-      |> assign(:playing?, play.playing == step_id)
-      |> assign(:recorded?, Map.has_key?(play.recorded_calls, step_id))
-      |> assign(:saved, Map.get(play.outputs, step_id))
+      |> assign(:running?, run.running == step_id)
+      |> assign(:recorded?, Map.has_key?(run.recorded_calls, step_id))
+      |> assign(:saved, Map.get(run.outputs, step_id))
       |> assign(
         :error,
-        case play.play_error do
+        case run.run_error do
           %{step_id: ^step_id, message: message} -> message
           _other -> nil
         end
@@ -3028,7 +3194,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <div
-      id={"pipeline-step-play-row-#{@step_id}"}
+      id={"pipeline-step-run-row-#{@step_id}"}
       class="mb-2 space-y-1 rounded border border-gray-200 bg-gray-50 px-2 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center gap-2">
@@ -3037,20 +3203,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           saved={@saved}
         />
         <button
-          :if={not @play.read_only}
+          :if={not @run.read_only}
           type="button"
-          id={"pipeline-step-play-#{@step_id}"}
-          phx-click="play_step"
+          id={"pipeline-step-run-#{@step_id}"}
+          phx-click="run_step"
           phx-value-step-id={@step_id}
           phx-target={@myself}
-          disabled={not @play.can_play or not is_nil(@play.playing)}
-          data-playing={@playing? && "true"}
+          disabled={not @run.can_run or not is_nil(@run.running)}
+          data-running={@running? && "true"}
           title={
             cond do
-              not @play.can_play ->
-                "Save the pipeline first: a played step's output is kept on the saved pipeline"
+              not @run.can_run ->
+                "Save the pipeline first: a step's run output is kept on the saved pipeline"
 
-              @playing? ->
+              @running? ->
                 "Sending the step's call"
 
               true ->
@@ -3059,22 +3225,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           }
           class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
         >
-          <%= if @playing? do %>
-            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Playing…
+          <%= if @running? do %>
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…
           <% else %>
             <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> {if @saved,
-              do: "Play again",
-              else: "Play"}
+              do: "Run again",
+              else: "Run"}
           <% end %>
         </button>
         <button
-          :if={not @play.read_only and @recorded?}
+          :if={not @run.read_only and @recorded?}
           type="button"
-          id={"pipeline-step-play-use-recorded-#{@step_id}"}
+          id={"pipeline-step-run-use-recorded-#{@step_id}"}
           phx-click="use_recorded_call"
           phx-value-step-id={@step_id}
           phx-target={@myself}
-          disabled={not @play.can_play or not is_nil(@play.playing)}
+          disabled={not @run.can_run or not is_nil(@run.running)}
           title="Keep, as this step's output, the call it made when the preview's exchange went through the pipeline. Sends nothing."
           class="text-blue-600 hover:text-blue-800 hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline dark:text-blue-400 dark:hover:text-blue-300"
         >
@@ -3083,7 +3249,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       </div>
       <p
         :if={@error}
-        id={"pipeline-step-play-error-#{@step_id}"}
+        id={"pipeline-step-run-error-#{@step_id}"}
         role="alert"
         class="text-red-700 dark:text-red-400 break-words"
       >
@@ -3100,11 +3266,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           }
         }
         saved={@saved}
-        current_user={@play.current_user}
+        current_user={@run.current_user}
       >
         <:actions>
           <button
-            :if={not @play.read_only}
+            :if={not @run.read_only}
             type="button"
             id={"pipeline-step-output-forget-#{@step_id}"}
             phx-click="forget_step_output"
@@ -3121,7 +3287,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # Each played step's saved output for its card, `step id => shown output`
+  # Each run step's saved output for its card, `step id => shown output`
   # (`StepOutputs.shown/2`): as the last preview run judged it (stale or
   # not), across the request, response and body steps; a stored entry the
   # preview did not reach (or before it ran) without a stale verdict.
@@ -4894,14 +5060,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     pipeline_id={@pipeline.id}
                     collapsed_sections={@collapsed_sections}
                     myself={@myself}
-                    play={
+                    run={
                       %{
                         read_only: @read_only,
-                        can_play: is_binary(@pipeline.id) and is_binary(@preview_exchange_id),
-                        playing: @playing,
-                        play_error: @play_error,
+                        can_run: is_binary(@pipeline.id) and is_binary(@preview_exchange_id),
+                        running: @running,
+                        run_error: @run_error,
                         recorded_calls: @recorded_calls,
                         outputs: card_outputs(@preview, @step_outputs),
+                        upstream: preview_upstream(@preview),
+                        recorded: %{
+                          status: recorded_status(@preview),
+                          at: recorded_at(@preview_exchange),
+                          exchange_id: if(is_nil(@preview_copy_at), do: @preview_exchange_id)
+                        },
                         current_user: @current_user
                       }
                     }
@@ -4956,6 +5128,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               descriptions={step_descriptions(@sections, @previous)}
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
+              recorded_at={recorded_at(@preview_exchange)}
             />
           </div>
         </aside>

@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
           feature,
           sections_label(plugin),
           Enum.join(phases(plugin), ", "),
-          if(Catalogue.side_effect?(plugin), do: "yes, can be played", else: "no")
+          if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
         ]
       ]) <> settings_section(meta, documented_fields(plugin, meta))
   end

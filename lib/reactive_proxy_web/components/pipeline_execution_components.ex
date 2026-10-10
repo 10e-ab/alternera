@@ -1281,7 +1281,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   slot :step_controls,
     doc:
-      "rendered under the row of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: Play, the saved output)"
+      "rendered under the row of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: the saved output)"
 
   def step_outcomes(assigns) do
     assigns =
@@ -1543,7 +1543,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   `saved_output` (`Pipelines.StepOutputs.shown/2`, nil for none): `"dry"`
   (no output: its dry run writes nothing), `"dropped"` (the output's writes
   were too large to keep), `"stale"` (the call it resolves now differs),
-  `"recorded"` (an output from a call live traffic recorded) or `"played"`.
+  `"recorded"` (an output from a call live traffic recorded) or `"ran"` (an output
+  of a run from the editor).
   """
   @spec output_state(map() | nil) :: String.t()
   def output_state(nil), do: "dry"
@@ -1552,14 +1553,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     cond do
       detail(saved, :writes_kept?) == false -> "dropped"
       detail(saved, :stale?) == true -> "stale"
-      detail(saved, :played_from) == "recorded" -> "recorded"
-      true -> "played"
+      detail(saved, :source) == "recorded" -> "recorded"
+      true -> "ran"
     end
   end
 
   @doc """
   The badge saying what a step that reaches outside uses
-  (`output_state/1`): "Dry run · writes nothing", "Using played output",
+  (`output_state/1`): "Dry run · writes nothing", "Using output of a run",
   "Using recorded call", either "· stale", or "Output too large to keep".
   Shared by the preview's step row and the step's card in the editor; the
   row renders inside stream rows elsewhere, so the icons are literal
@@ -1590,7 +1591,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do:
       "border border-dashed border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300"
 
-  defp state_class("played"),
+  defp state_class("ran"),
     do: "bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
 
   defp state_class("recorded"),
@@ -1603,20 +1604,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
 
   defp state_icon("dry"), do: "hero-minus-circle"
-  defp state_icon("played"), do: "hero-play"
+  defp state_icon("ran"), do: "hero-play"
   defp state_icon("recorded"), do: "hero-clock"
   defp state_icon("stale"), do: "hero-exclamation-triangle"
   defp state_icon("dropped"), do: "hero-archive-box-x-mark"
 
   defp state_label("dry", _saved), do: "Dry run · writes nothing"
-  defp state_label("played", _saved), do: "Using played output"
+  defp state_label("ran", _saved), do: "Using output of a run"
   defp state_label("recorded", _saved), do: "Using recorded call"
   defp state_label("dropped", _saved), do: "Output too large to keep"
 
   defp state_label("stale", saved) do
-    if detail(saved, :played_from) == "recorded",
+    if detail(saved, :source) == "recorded",
       do: "Using recorded call · stale",
-      else: "Using played output · stale"
+      else: "Using output of a run · stale"
   end
 
   defp controls_for?(nil, _step_id), do: true

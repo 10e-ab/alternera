@@ -225,7 +225,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @typedoc """
   Whose steps these are; goes into every step's context. A preview adds
   `dry_run?` (steps that reach outside describe their effect instead),
-  `play_step_id` (the one step that runs for real all the same) and
+  `run_step_id` (the one step that runs for real all the same) and
   `step_outputs` (the outputs the pipeline saved of its played steps,
   `Pipelines.StepOutputs`, which their dry runs write).
   """
@@ -234,7 +234,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:pipeline_id) => String.t() | nil,
           optional(:pipeline_name) => String.t() | nil,
           optional(:dry_run?) => boolean(),
-          optional(:play_step_id) => String.t() | nil,
+          optional(:run_step_id) => String.t() | nil,
           optional(:step_outputs) => map() | nil
         }
 
@@ -673,7 +673,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp played_step?(identity, step_id),
-    do: is_binary(step_id) and Map.get(identity, :play_step_id) == step_id
+    do: is_binary(step_id) and Map.get(identity, :run_step_id) == step_id
 
   # An optional plugin callback answering yes or no for the prepared
   # settings; false when the plugin does not define it.

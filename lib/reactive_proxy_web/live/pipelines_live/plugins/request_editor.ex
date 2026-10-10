@@ -373,7 +373,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you play the step: Play, on this card, sends the call once and keeps its output for later previews.
+          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
         </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 items-end">

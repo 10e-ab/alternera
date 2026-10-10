@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
+defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
   @moduledoc """
-  Playing a pipeline step that reaches outside (`ApiActions.play_step/2`,
+  Running a pipeline step that reaches outside (`ApiActions.run_step/2`,
   `forget_step_output/2`, `use_recorded_call/2`), the MCP tool
-  `play_pipeline_step` and the JSON:API route `POST …/pipelines/play-step`:
+  `run_pipeline_step` and the JSON:API route `POST …/pipelines/run-step`:
   the one step runs for real against a recorded exchange, its output is
   saved on the pipeline (`step_outputs`), and later previews feed it to the
   steps after it.
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       {status, body} =
         Agent.get_and_update(__MODULE__, fn
           [next | rest] -> {next, rest}
-          [] -> {{200, ~s({"ok":"played"})}, []}
+          [] -> {{200, ~s({"ok":"ran"})}, []}
         end)
 
       {:ok,
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
         pipelines_may_act_as: true
       })
 
-    exchange = exchange(tenant, "https://play.example.test/orders/7", ~s({"ok":true}))
+    exchange = exchange(tenant, "https://runs.example.test/orders/7", ~s({"ok":true}))
     pipeline = create_pipeline(tenant, proxy_user, exchange)
 
     {:ok,
@@ -128,8 +128,8 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
     Pipeline
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
-      name: "play #{System.unique_integer([:positive])}",
-      host_pattern: "play.example.test",
+      name: "run #{System.unique_integer([:positive])}",
+      host_pattern: "runs.example.test",
       source_exchange_id: exchange.id,
       on_receive: [request_step(proxy_user), @rewrite]
     })
@@ -156,16 +156,16 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
 
   defp plain(value), do: value |> Jason.encode!() |> Jason.decode!()
 
-  describe "play_step/2" do
-    test "a tenant admin plays the step: one call, output saved, the preview reuses it",
+  describe "run_step/2" do
+    test "a tenant admin runs the step: one call, output saved, the preview reuses it",
          %{pipeline: pipeline, tenant: tenant, exchange: exchange, context: context} do
       assert {:ok, result} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       assert_received {:called, %{url: @url}}
       refute_received {:called, _}
 
-      assert result.played == %{
+      assert result.run == %{
                step_id: "call-1",
                writes_kept: true,
                exchange_id: "child-exchange-1"
@@ -176,20 +176,20 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
 
       saved = step_outcome(result, "call-1").summary.saved_output
       assert saved.stale? == false
-      assert saved.played_from == "play"
+      assert saved.source == "run"
       assert saved.status == 200
       assert saved.writes_kept? == true
 
       assert %{"call-1" => entry} = outputs(pipeline, tenant)
       assert "sha256:" <> _ = entry["fingerprint"]
-      assert entry["played_from"] == "play"
+      assert entry["source"] == "run"
       assert entry["plugin"] == "request"
       assert entry["exchange_id"] == "child-exchange-1"
       assert entry["preview_exchange_id"] == exchange.id
-      assert entry["played_by_user_id"] == to_string(context.actor.id)
+      assert entry["ran_by_user_id"] == to_string(context.actor.id)
       assert %{"request" => %{"url" => @url}, "response" => %{"status" => 200}} = entry["record"]
       assert [[%{"in" => "vars", "name" => "checked"}, value]] = entry["writes"]
-      assert plain(value) == %{"ok" => "played"}
+      assert plain(value) == %{"ok" => "ran"}
     end
 
     test "refused for a member who may not edit the pipeline, before anything is sent",
@@ -197,7 +197,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       viewer = TestHelpers.member_with_key(tenant, :log_viewer)
 
       assert {:error, error} =
-               ApiActions.play_step(
+               ApiActions.run_step(
                  %{pipeline_id: pipeline.id, step_id: "call-1"},
                  %{actor: viewer, tenant: tenant.id}
                )
@@ -211,10 +211,10 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
     test "a step the pipeline does not have, or one that does not reach outside",
          %{pipeline: pipeline, tenant: tenant, context: context} do
       assert {:error, %Ash.Error.Action.InvalidArgument{field: :step_id}} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "nope"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "nope"}, context)
 
       assert {:error, %Ash.Error.Action.InvalidArgument{field: :step_id} = error} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "rewrite-1"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "rewrite-1"}, context)
 
       assert Exception.message(error) =~ "does not reach outside"
       refute_received {:called, _}
@@ -223,30 +223,30 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
 
     test "without a stored pipeline: an invalid argument", %{context: context} do
       assert {:error, %Ash.Error.Action.InvalidArgument{field: :pipeline_id}} =
-               ApiActions.play_step(%{step_id: "call-1"}, context)
+               ApiActions.run_step(%{step_id: "call-1"}, context)
 
       refute_received {:called, _}
     end
 
-    test "a failed play saves nothing and answers played nil",
+    test "a failed run saves nothing and answers run nil",
          %{pipeline: pipeline, tenant: tenant, context: context} do
       script([{500, "boom"}])
 
       assert {:ok, result} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       assert_received {:called, _}
-      assert result.played == nil
+      assert result.run == nil
       assert step_outcome(result, "call-1").outcome == "failed"
       assert outputs(pipeline, tenant) == %{}
     end
   end
 
-  describe "preview/2 after a play" do
+  describe "preview/2 after a run" do
     test "reuses the saved output, and marks it stale once the call changes",
          %{pipeline: pipeline, tenant: tenant, proxy_user: proxy_user, context: context} do
-      assert {:ok, %{played: %{step_id: "call-1"}}} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
+      assert {:ok, %{run: %{step_id: "call-1"}}} =
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       assert_received {:called, _}
 
@@ -272,7 +272,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
     test "a step removed by an update loses its saved output",
          %{pipeline: pipeline, tenant: tenant, context: context} do
       assert {:ok, _} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       pipeline
       |> Ash.Changeset.for_update(:update, %{on_receive: [@rewrite]})
@@ -286,7 +286,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
     test "drops the entry; a second call has nothing to forget",
          %{pipeline: pipeline, tenant: tenant, context: context} do
       assert {:ok, _} =
-               ApiActions.play_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
+               ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       args = %{pipeline_id: pipeline.id, step_id: "call-1"}
 
@@ -340,11 +340,11 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
                )
 
       refute_received {:called, _}
-      assert %{step_id: "call-1", exchange_id: call_id} = result.played
+      assert %{step_id: "call-1", exchange_id: call_id} = result.run
       assert call_id == call.id
 
       assert %{"call-1" => entry} = outputs(pipeline, tenant)
-      assert entry["played_from"] == "recorded"
+      assert entry["source"] == "recorded"
       assert entry["exchange_id"] == call.id
       assert entry["writes_kept"] == true
       assert [[%{"in" => "vars", "name" => "checked"}, value]] = entry["writes"]
@@ -353,7 +353,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       # Saved under the fingerprint the preview resolves now: current.
       saved = step_outcome(result, "call-1").summary.saved_output
       assert saved.stale? == false
-      assert saved.played_from == "recorded"
+      assert saved.source == "recorded"
       assert saved.status == 201
     end
 
@@ -370,15 +370,15 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
     end
   end
 
-  describe "the MCP tool play_pipeline_step" do
-    test "plays the step for a tenant admin, refuses a log viewer",
+  describe "the MCP tool run_pipeline_step" do
+    test "runs the step for a tenant admin, refuses a log viewer",
          %{pipeline: pipeline, tenant: tenant} do
       run = fn role ->
         actor = TestHelpers.member_with_key(tenant, role)
 
         PipelinesTools
         |> Ash.ActionInput.for_action(
-          :play_pipeline_step,
+          :run_pipeline_step,
           %{pipeline_id: pipeline.id, step_id: "call-1"},
           actor: actor,
           tenant: tenant.id
@@ -390,7 +390,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       assert forbidden?(error)
       refute_received {:called, _}
 
-      assert {:ok, %{played: %{step_id: "call-1", writes_kept: true}}} = run.(:tenant_admin)
+      assert {:ok, %{run: %{step_id: "call-1", writes_kept: true}}} = run.(:tenant_admin)
       assert_received {:called, %{url: @url}}
       assert %{"call-1" => _} = outputs(pipeline, tenant)
     end
@@ -399,13 +399,13 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       names = ReactiveProxy.Mcp |> AshAi.Info.tools() |> Enum.map(& &1.name)
 
       for tool <-
-            ~w(play_pipeline_step forget_pipeline_step_output use_recorded_pipeline_call)a do
+            ~w(run_pipeline_step forget_pipeline_step_output use_recorded_pipeline_call)a do
         assert tool in names
       end
     end
   end
 
-  describe "POST /api/tenants/:tenant_id/pipelines/play-step" do
+  describe "POST /api/tenants/:tenant_id/pipelines/run-step" do
     defp key(tenant, role) do
       user = TestHelpers.create_user()
       TestHelpers.create_membership(user, tenant, Atom.to_string(role))
@@ -416,7 +416,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
           :create,
           %{
             user_id: user.id,
-            name: "play",
+            name: "run",
             role: role,
             expires_at: DateTime.add(DateTime.utc_now(), 1, :day)
           },
@@ -427,25 +427,25 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       key.__metadata__[:plaintext_api_key]
     end
 
-    defp post_play(conn, key, tenant_id, data) do
+    defp post_run(conn, key, tenant_id, data) do
       conn
       |> put_req_header("authorization", "Bearer #{key}")
       |> put_req_header("content-type", "application/vnd.api+json")
-      |> post("/api/tenants/#{tenant_id}/pipelines/play-step", Jason.encode!(%{data: data}))
+      |> post("/api/tenants/#{tenant_id}/pipelines/run-step", Jason.encode!(%{data: data}))
     end
 
-    test "plays the step and answers plain JSON", %{
+    test "runs the step and answers plain JSON", %{
       conn: conn,
       pipeline: pipeline,
       tenant: tenant
     } do
       conn =
-        post_play(conn, key(tenant, :tenant_admin), tenant.id, %{
+        post_run(conn, key(tenant, :tenant_admin), tenant.id, %{
           pipeline_id: pipeline.id,
           step_id: "call-1"
         })
 
-      assert %{"played" => %{"step_id" => "call-1", "writes_kept" => true}} =
+      assert %{"run" => %{"step_id" => "call-1", "writes_kept" => true}} =
                json_response(conn, 201)
 
       assert_received {:called, %{url: @url}}
@@ -458,7 +458,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPlayTest do
       tenant: tenant
     } do
       conn =
-        post_play(conn, key(tenant, :log_viewer), tenant.id, %{
+        post_run(conn, key(tenant, :log_viewer), tenant.id, %{
           pipeline_id: pipeline.id,
           step_id: "call-1"
         })

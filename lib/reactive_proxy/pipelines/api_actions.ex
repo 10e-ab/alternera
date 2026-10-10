@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
@@ -125,13 +126,18 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   and whether its writes were kept. A play whose step failed saves nothing
   and answers the playing run, with `played` nil.
 
+  `step_id` `"__upstream__"` (`PreviewUpstream.key/0`) plays the upstream
+  call instead: the request as the request side leaves it, sent straight
+  to the upstream of a forward-door exchange and not recorded; its response
+  is what later previews run the response side on.
+
   `pipeline` may be given (the editor's unsaved sections, atom keys as
   `Preview.run/3` takes them) to play the step as the editor holds it;
   the output still goes on the stored pipeline. Refused before anything is
   sent unless the actor may update the pipeline.
   """
-  @spec play_step(map(), map()) :: {:ok, map()} | {:error, term()}
-  def play_step(arguments, context) do
+  @spec run_step(map(), map()) :: {:ok, map()} | {:error, term()}
+  def run_step(arguments, context) do
     actor = Map.get(context, :actor)
     step_id = Map.get(arguments, :step_id)
 
@@ -140,7 +146,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
          :ok <- may_save(stored, step_id, actor, tenant_id),
          pipeline = Map.get(arguments, :pipeline) || preview_pipeline(stored, %{}, tenant_id),
          pipeline = Map.put(pipeline, :step_outputs, loaded_map(stored.step_outputs)),
-         {:ok, _module} <- outside_step(pipeline, step_id),
+         :ok <- playable_step(pipeline, step_id),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id),
          {:ok, result} <- run_play(pipeline, exchange, source, step_id, tenant_id) do
@@ -149,8 +155,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           entry =
             StepOutputs.entry(played, %{
               tenant_id: tenant_id,
-              played_from: "play",
-              played_by_user_id: actor_id(actor),
+              source: "run",
+              ran_by_user_id: actor_id(actor),
               preview_exchange_id: source.id
             })
 
@@ -159,7 +165,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
             with {:ok, shown} <- run_preview(pipeline, exchange, source, actor, tenant_id) do
               {:ok,
-               Map.put(shown, :played, %{
+               Map.put(shown, :run, %{
                  step_id: step_id,
                  writes_kept: entry["writes_kept"],
                  exchange_id: entry["exchange_id"]
@@ -169,7 +175,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
         nil ->
           Logger.info("Pipeline #{stored.id}: playing step #{step_id} saved nothing")
-          {:ok, result |> shown(source, actor, tenant_id) |> Map.put(:played, nil)}
+          {:ok, result |> shown(source, actor, tenant_id) |> Map.put(:run, nil)}
       end
     end
   end
@@ -216,8 +222,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   call recorded, and has the plugin build the output from it
   (`replay_recorded/2`). Sends nothing. The output is saved under the
   fingerprint the preview resolves now, so it reads as current until the
-  step changes. Answers the preview run on it, as `play_step/2` does,
-  `played_from` "recorded".
+  step changes. Answers the preview run on it, as `run_step/2` does,
+  `source` "recorded".
   """
   @spec use_recorded_call(map(), map()) :: {:ok, map()} | {:error, term()}
   def use_recorded_call(arguments, context) do
@@ -250,8 +256,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           },
           %{
             tenant_id: tenant_id,
-            played_from: "recorded",
-            played_by_user_id: actor_id(actor),
+            source: "recorded",
+            ran_by_user_id: actor_id(actor),
             preview_exchange_id: exchange_id
           }
         )
@@ -260,7 +266,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
            pipeline = Map.put(pipeline, :step_outputs, saved.step_outputs),
            {:ok, shown} <- run_preview(pipeline, exchange, source, actor, tenant_id) do
         {:ok,
-         Map.put(shown, :played, %{
+         Map.put(shown, :run, %{
            step_id: step_id,
            writes_kept: entry["writes_kept"],
            exchange_id: call_id
@@ -444,6 +450,16 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         )
 
         {:error, error}
+    end
+  end
+
+  # A step that can be played: the upstream call (`PreviewUpstream.key/0`),
+  # or a step whose plugin reaches outside.
+  defp playable_step(pipeline, step_id) do
+    if step_id == PreviewUpstream.key() do
+      :ok
+    else
+      with {:ok, _module} <- outside_step(pipeline, step_id), do: :ok
     end
   end
 

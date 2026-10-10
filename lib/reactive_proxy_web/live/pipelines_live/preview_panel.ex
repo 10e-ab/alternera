@@ -21,16 +21,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   the tests pages). A masked value a step replaced still reads as changed.
   Nothing is sent or written, which is why a member who may only read the
   pipeline can run it too. The exception is a step that reaches outside the
-  proxy (the Request step), played from its card in the editor: under its
+  proxy (the Request step), run from its card in the editor: under its
   row in the step lists (`PipelineExecutionComponents.step_outcomes/1`'s
   `step_state` and `step_controls`) the panel shows, read-only, what the
   step's dry run uses (`PipelineExecutionComponents.output_state_badge/1`:
-  dry, played output, recorded call, stale, too large to keep) and the
+  dry, output of a run, recorded call, stale, too large to keep) and the
   output saved for it: its status, when and how it was made, a link to the
   call's exchange, why it is stale (the call the step resolves now against
   the one that made it), a note when its writes were too large to keep, and
   a collapsed copy of the call as saved (masked by `Preview.mask/2`).
-  `saved_output/1` renders the line, for the card too. A step that shows in more than one list (a head list and a
+  `saved_output/1` renders the line, for the card too.
+
+  Between the request side and the response, the upstream call
+  (`result.upstream`, `Pipelines.PreviewUpstream`) shows as a node of its
+  own, read-only (`upstream_node/1`): the request the steps forward and, as
+  one sentence, what the response side runs on (the recorded response, the
+  response of a call made from the editor, either stale, or no call because a step answered), with its
+  status and time, why it is stale (`upstream_stale_reason/1`) and, for the
+  response of a call, a collapsed copy of the call. The editor's Pipeline
+  column shows the same block with its buttons. A step that shows in more than one list (a head list and a
   body list) shows it in the first one only.
 
   `panel/1` renders the header (exchange, View Exchange link, Refresh
@@ -198,8 +207,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   attr :target, :any, required: true
 
+  attr :recorded_at, :any,
+    default: nil,
+    doc: "when the previewed exchange was recorded, for the upstream node's recorded response"
+
   def panel(assigns) do
-    assigns = assign(assigns, :viewer, %{current_user: assigns.current_user})
+    assigns =
+      assign(assigns, :viewer, %{
+        current_user: assigns.current_user,
+        # The recorded response's exchange, for the upstream node's link:
+        # none when the preview runs on the copy of a deleted exchange.
+        exchange_id: if(is_nil(assigns.copy_at), do: assigns.exchange_id),
+        recorded_at: assigns.recorded_at
+      })
 
     ~H"""
     <section
@@ -242,7 +262,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </div>
 
       <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
-        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored, except when you play a step that reaches outside: that step's call is sent and recorded, and its output is kept for later previews.
+        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored, except when you run a step that reaches outside or call the upstream: that call is sent, and its output is kept for later previews.
       </p>
 
       <p
@@ -405,6 +425,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </:step_controls>
         </PipelineExecutionComponents.step_outcomes>
       </.section>
+
+      <.upstream
+        :if={Map.get(@result, :upstream)}
+        upstream={@result.upstream}
+        current_user={@viewer.current_user}
+        recorded={
+          %{
+            status: @result.response && @result.response.before.status,
+            at: @viewer.recorded_at,
+            exchange_id: @viewer.exchange_id
+          }
+        }
+      />
 
       <.section id="pipeline-preview-response-section" title="Response" remember="response">
         <:summary>
@@ -786,7 +819,271 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
-  # Which list shows a step's Play controls: the first that lists the step
+  # The upstream call between the request side and the response: read-only
+  # here; the editor's Pipeline column calls it.
+  attr :upstream, :map, required: true
+  attr :current_user, :any, default: nil
+  attr :recorded, :map, required: true
+
+  defp upstream(assigns) do
+    assigns = assign(assigns, :saved, Map.get(assigns.upstream, :saved_output))
+
+    ~H"""
+    <.upstream_node
+      id="pipeline-preview-upstream"
+      prefix="pipeline-preview-upstream"
+      upstream={@upstream}
+      recorded={@recorded}
+      current_user={@current_user}
+    >
+      <details
+        :if={@upstream.state == "called" and is_map(@saved) and is_map(saved(@saved, :record))}
+        id="pipeline-preview-upstream-copy"
+        class="mt-1 text-xs group"
+      >
+        <summary class="cursor-pointer select-none text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+          The call as saved
+        </summary>
+        <.saved_call id="pipeline-preview-upstream-copy" record={saved(@saved, :record)} />
+      </details>
+    </.upstream_node>
+    """
+  end
+
+  @doc """
+  What the response side runs on, from the preview's `upstream` node
+  (`Pipelines.PreviewUpstream`): `"answered"`, `"recorded"`, `"called"`,
+  `"stale"` (a recorded or called response for another request), or nil
+  without a node.
+  """
+  @spec upstream_state(map() | nil) :: String.t() | nil
+  def upstream_state(nil), do: nil
+  def upstream_state(%{state: "answered"}), do: "answered"
+  def upstream_state(%{stale?: true}), do: "stale"
+  def upstream_state(%{state: state}), do: state
+
+  @doc """
+  The upstream call as a block between the request side and the response,
+  for the preview and the editor's Pipeline column: a dashed rail in On
+  receive's colour (the same in every state), a title row (Upstream, the
+  forwarded call, `actions` on the right: the editor's buttons), and the
+  state as one sentence with a muted second line: the recorded response in
+  use ("<status> from the upstream on <time>", View exchange unless
+  `recorded` has no `exchange_id`), the response of a call ("<status>
+  when you called the upstream at <time>"), either one stale (an amber box: what differs, the
+  calls now and then when the method or URL changed, and `stale_tail`), or
+  no call because a step answered. `hint` is a muted line under a recorded
+  response; `inner_block` goes last (the error line, the call's copy).
+  Ids derive from `prefix`: `-outside`, `-forwarded`, `-summary` (with `data-state`),
+  `-output`, `-output-exchange`, `-stale-reason`.
+  """
+  attr :id, :string, required: true
+  attr :prefix, :string, required: true
+  attr :upstream, :map, default: nil
+  attr :recorded, :map, default: %{}
+  attr :current_user, :any, default: nil
+  attr :hint, :string, default: nil
+  attr :stale_tail, :string, default: nil
+  slot :actions
+  slot :inner_block
+
+  def upstream_node(assigns) do
+    assigns = assign(assigns, :state, upstream_state(assigns.upstream))
+
+    ~H"""
+    <div
+      id={@id}
+      data-state={@state}
+      class="border-l-[3px] border-dashed border-sky-400 dark:border-sky-600 pl-3 py-1"
+    >
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <.icon name="hero-server" class="w-4 h-4 text-gray-500 dark:text-gray-400" />
+        <span class="font-medium text-gray-800 dark:text-gray-200">Upstream</span>
+        <span
+          id={"#{@prefix}-outside"}
+          title="Reaches outside the proxy"
+          aria-label="Reaches outside the proxy"
+          role="img"
+        >
+          <.icon name="hero-globe-alt" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+        </span>
+        <span
+          id={"#{@prefix}-forwarded"}
+          class="min-w-0 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+        >
+          {upstream_call(@upstream && @upstream.forwarded)}
+        </span>
+        <span :if={@actions != []} class="ml-auto flex flex-wrap items-center gap-2 text-xs">
+          {render_slot(@actions)}
+        </span>
+      </div>
+
+      <div
+        :if={@state}
+        class={[
+          "mt-1.5 flex items-start gap-2 text-xs",
+          @state == "stale" && "rounded bg-amber-50 p-2 dark:bg-amber-900/30"
+        ]}
+      >
+        <.icon
+          name={
+            case @state do
+              "stale" -> "hero-exclamation-triangle"
+              "called" -> "hero-play"
+              "answered" -> "hero-arrow-uturn-left"
+              _recorded -> "hero-clock"
+            end
+          }
+          class={[
+            "w-4 h-4 mt-px flex-shrink-0",
+            case @state do
+              "stale" -> "text-amber-600 dark:text-amber-400"
+              "answered" -> "text-gray-500 dark:text-gray-400"
+              _in_use -> "text-blue-600 dark:text-blue-400"
+            end
+          ]}
+        />
+        <div class="min-w-0">
+          <p
+            id={"#{@prefix}-summary"}
+            data-state={@state}
+            class={[
+              "font-medium",
+              if(@state == "stale",
+                do: "text-amber-900 dark:text-amber-200",
+                else: "text-gray-800 dark:text-gray-200"
+              )
+            ]}
+          >
+            {upstream_summary(@upstream)}
+          </p>
+          <p
+            :if={@state == "stale"}
+            id={"#{@prefix}-stale-reason"}
+            class="text-amber-800 dark:text-amber-300 break-all"
+          >
+            {upstream_stale_reason(@upstream)}{if @stale_tail, do: " " <> @stale_tail}
+          </p>
+          <p
+            :if={@state in ["recorded", "called"]}
+            id={"#{@prefix}-output"}
+            data-source={@upstream.state}
+            class="text-gray-600 dark:text-gray-300"
+          >
+            <%= if @upstream.state == "called" do %>
+              {called_line(@upstream.saved_output, @current_user)}
+            <% else %>
+              {recorded_line(@recorded, @current_user)}
+              <.link
+                :if={@recorded[:exchange_id]}
+                id={"#{@prefix}-output-exchange"}
+                navigate={"/search?exchange_id=#{@recorded[:exchange_id]}"}
+                class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+              >
+                · View exchange
+              </.link>
+            <% end %>
+          </p>
+        </div>
+      </div>
+      <p
+        :if={@hint && @state == "recorded"}
+        id={"#{@prefix}-hint"}
+        class="mt-1 ml-6 text-xs text-gray-500 dark:text-gray-400"
+      >
+        {@hint}
+      </p>
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  defp upstream_summary(%{state: "answered"}), do: "No upstream call: a step answered locally"
+
+  defp upstream_summary(%{state: "called", stale?: true}),
+    do: "On send runs on the response from your call, but the request has changed"
+
+  defp upstream_summary(%{state: "called"}), do: "On send runs on the response from your call"
+
+  defp upstream_summary(%{stale?: true}),
+    do: "On send runs on the recorded response, but the request has changed"
+
+  defp upstream_summary(_recorded), do: "On send runs on the recorded response"
+
+  @doc """
+  What differs between the request the steps forward now and the one that
+  got the response in use (`changed`), with both calls when the method or
+  the URL changed and both are known.
+  """
+  @spec upstream_stale_reason(map()) :: String.t()
+  def upstream_stale_reason(upstream) do
+    parts = List.wrap(Map.get(upstream, :changed))
+    verb = if length(parts) > 1 or parts == ["headers"], do: "differ", else: "differs"
+
+    reason =
+      case parts do
+        [] -> "The request differs from the one that got it."
+        _parts -> "The #{join_parts(parts)} #{verb} from the request that got it."
+      end
+
+    now = call_line(Map.get(upstream, :call_now))
+    then = call_line(Map.get(upstream, :call_then))
+
+    if Enum.any?(parts, &(&1 in ["URL", "method"])) and now != nil and then != nil,
+      do: reason <> " Now: #{now} · then: #{then}.",
+      else: reason
+  end
+
+  defp join_parts([one]), do: one
+  defp join_parts(parts), do: Enum.join(Enum.drop(parts, -1), ", ") <> " and " <> List.last(parts)
+
+  @doc "The forwarded call as one line, `GET https://…`."
+  @spec upstream_call(map() | nil) :: String.t()
+  def upstream_call(call),
+    do: call_line(call) || "The request as On receive leaves it, sent to its URL"
+
+  @doc "The host the forwarded call goes to, for the editor's hint."
+  @spec upstream_host(map() | nil) :: String.t()
+  def upstream_host(%{forwarded: %{url: url}}) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host} when is_binary(host) and host != "" -> host
+      _other -> "the upstream"
+    end
+  end
+
+  def upstream_host(_upstream), do: "the upstream"
+
+  defp called_line(saved, current_user) when is_map(saved) do
+    status =
+      saved(saved, :status) ||
+        case saved(saved, :record) do
+          %{"response" => %{"status" => status}} -> status
+          _none -> nil
+        end
+
+    time = ran_at(saved(saved, :ran_at), current_user)
+
+    case status do
+      nil -> "Called at #{time}"
+      status -> "#{status} when you called the upstream at #{time}"
+    end
+  end
+
+  defp called_line(_saved, _current_user), do: "Called"
+
+  defp recorded_line(recorded, user) do
+    status = recorded[:status]
+
+    time =
+      case recorded[:at] do
+        %DateTime{} = at -> " on " <> LastMatch.absolute_time(at, user)
+        _unknown -> ""
+      end
+
+    if status, do: "#{status} from the upstream#{time}", else: "From the upstream#{time}"
+  end
+
+  # Which list shows a step's Run controls: the first that lists the step
   # (request steps, response steps, request body steps, response body
   # steps), so a step listed twice gets them, and their ids, once.
   defp controls_by_list(result) do
@@ -816,7 +1113,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp step_id_of(_outcome), do: nil
 
   # Under the row of a step that reaches outside: the output saved for it,
-  # read-only (the step's card in the editor plays it), and the call as
+  # read-only (the step's card in the editor runs it), and the call as
   # saved.
   attr :step_id, :string, required: true
   attr :saved, :map, default: nil
@@ -855,8 +1152,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   @doc """
-  The line of a played step's saved output (`Pipelines.StepOutputs.shown/2`,
-  as the preview hands it): "<status> · played <time>" or "<status> · from
+  The line of a step's saved output (`Pipelines.StepOutputs.shown/2`,
+  as the preview hands it): "<status> · ran <time>" or "<status> · from
   live traffic <time>", a link to the call's exchange, then, when it is
   stale, why (`changed`: the method or URL it calls now against the one
   that made the output, else its headers, body or proxy user), and a note
@@ -874,13 +1171,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <div
       id={@ids.line}
-      data-played-from={saved(@saved, :played_from)}
+      data-source={saved(@saved, :source)}
       class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600 dark:text-gray-300"
     >
       <span>
-        <span :if={saved(@saved, :status)}>{saved(@saved, :status)} · </span>{played_from(
-          saved(@saved, :played_from)
-        )} {played_at(saved(@saved, :played_at), @current_user)}
+        <span :if={saved(@saved, :status)}>{saved(@saved, :status)} · </span>{output_origin(
+          saved(@saved, :source)
+        )} {ran_at(saved(@saved, :ran_at), @current_user)}
       </span>
       <.link
         :if={saved(@saved, :exchange_id)}
@@ -920,10 +1217,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     if Enum.any?(changed, &(&1 in ["URL", "method"])) and call_line(call_then) != nil and
          call_line(call_now) != nil do
       "The step now calls #{call_line(call_now)}; this output came from " <>
-        "#{call_line(call_then)}. Play the step again to refresh it."
+        "#{call_line(call_then)}. Run the step again to refresh it."
     else
       "The step's headers, body or proxy user changed since this output was made. " <>
-        "Play the step again to refresh it."
+        "Run the step again to refresh it."
     end
   end
 
@@ -938,7 +1235,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :id, :string, required: true
   attr :record, :map, required: true
 
-  defp saved_call(assigns) do
+  @doc "A saved call's copy: the request and the response, headers and bodies."
+  def saved_call(assigns) do
     assigns =
       assigns
       |> assign(:request, record_side(assigns.record, "request"))
@@ -1023,18 +1321,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # after a JSON round trip.
   defp saved(saved, key), do: Map.get(saved, key, Map.get(saved, Atom.to_string(key)))
 
-  defp played_at(iso, user) when is_binary(iso) do
+  defp ran_at(iso, user) when is_binary(iso) do
     case DateTime.from_iso8601(iso) do
       {:ok, at, _offset} -> LastMatch.absolute_time(at, user)
       {:error, _reason} -> iso
     end
   end
 
-  defp played_at(%DateTime{} = at, user), do: LastMatch.absolute_time(at, user)
-  defp played_at(_at, _user), do: "an unknown time"
+  defp ran_at(%DateTime{} = at, user), do: LastMatch.absolute_time(at, user)
+  defp ran_at(_at, _user), do: "an unknown time"
 
-  defp played_from("recorded"), do: "from live traffic"
-  defp played_from(_play), do: "played"
+  defp output_origin("recorded"), do: "from live traffic"
+  defp output_origin(_run), do: "ran"
 
   defp body_shown?({:skipped, _reason}), do: true
   defp body_shown?(%{unheld: _reason}), do: true

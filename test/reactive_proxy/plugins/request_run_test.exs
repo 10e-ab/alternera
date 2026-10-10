@@ -1,8 +1,8 @@
-defmodule ReactiveProxy.Plugins.RequestPlayTest do
+defmodule ReactiveProxy.Plugins.RequestRunTest do
   @moduledoc """
   A Request step in the editor's preview: the fingerprint of the call it
-  resolves, the one step a preview plays (`play_step_id`), the record a
-  played call returns, the saved output a dry run writes
+  resolves, the one step a preview runs for real (`run_step_id`), the record
+  such a call returns, the saved output a dry run writes
   (`Pipelines.StepOutputs`), and a call live traffic recorded replayed.
 
   async: false — the forward side is stubbed through the application env.
@@ -143,14 +143,14 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
     end
   end
 
-  describe "playing a step" do
-    test "the played step runs for real, the others stay dry, and its writes reach the next step" do
+  describe "running a step" do
+    test "the step being run runs for real, the others stay dry, and its writes reach the next step" do
       steps = [
         step("a", settings()),
         step("b", settings(%{"target" => %{"in" => "vars", "name" => "second"}}))
       ]
 
-      result = run(steps, %{dry_run?: true, play_step_id: "a"})
+      result = run(steps, %{dry_run?: true, run_step_id: "a"})
 
       assert_received {:called, %{url: "https://api.example.com/v2/translate?lang=sv"}}
       refute_received {:called, _}
@@ -176,9 +176,9 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
       assert outcome(result, "b").summary.would_call =~ "POST"
     end
 
-    test "a played step that fails has no played entry" do
+    test "a run step that fails has no saved entry" do
       script([{500, "boom"}])
-      result = run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+      result = run([step("a", settings())], %{dry_run?: true, run_step_id: "a"})
       assert outcome(result, "a").outcome == :failed
       refute Map.has_key?(outcome(result, "a").summary, :played)
     end
@@ -186,7 +186,7 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
     test "a large body is cut in the record at 64 KB" do
       big = String.duplicate("x", 70_000)
       script([{200, big}])
-      result = run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+      result = run([step("a", settings())], %{dry_run?: true, run_step_id: "a"})
       body = outcome(result, "a").summary.played.record["response"]["body"]
       assert body["truncated"]
       assert byte_size(body["text"]) == 64 * 1024
@@ -197,12 +197,12 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
   describe "a saved output" do
     defp saved(overrides \\ %{}) do
       played =
-        run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+        run([step("a", settings())], %{dry_run?: true, run_step_id: "a"})
         |> outcome("a")
         |> get_in([:summary, :played])
 
       played
-      |> StepOutputs.entry(%{tenant_id: nil, played_from: "play"})
+      |> StepOutputs.entry(%{tenant_id: nil, source: "run"})
       |> Map.merge(overrides)
     end
 
@@ -217,7 +217,7 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
 
       shown = outcome(result, "a").summary.saved_output
       refute shown.stale?
-      assert shown.played_from == "play"
+      assert shown.source == "run"
       assert shown.status == 200
       assert shown.exchange_id == "call-exchange-1"
     end
@@ -288,7 +288,7 @@ defmodule ReactiveProxy.Plugins.RequestPlayTest do
       script([{200, big}])
 
       played =
-        run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+        run([step("a", settings())], %{dry_run?: true, run_step_id: "a"})
         |> outcome("a")
         |> get_in([:summary, :played])
 

@@ -10,9 +10,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       %{
         "plugin" => "request",
         "fingerprint" => "sha256:…",          # the call that produced it
-        "played_at" => "2026-10-10T12:00:00.000000Z",
-        "played_by_user_id" => uuid | nil,
-        "played_from" => "play" | "recorded",
+        "ran_at" => "2026-10-10T12:00:00.000000Z",
+        "ran_by_user_id" => uuid | nil,
+        "source" => "run" | "recorded",
         "preview_exchange_id" => uuid | nil,  # the exchange the preview ran on
         "exchange_id" => uuid | nil,          # the call's own recorded exchange
         "summary" => map,                     # the plugin's summary
@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   require Logger
 
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
@@ -56,8 +57,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
   @doc """
   The stored entry for `played`, the runner's result for a step that ran
-  for real. `meta`: `:tenant_id` (for the redaction), `:played_from`
-  (`"play"` or `"recorded"`), `:played_by_user_id`, `:preview_exchange_id`,
+  for real. `meta`: `:tenant_id` (for the redaction), `:source`
+  (`"run"` or `"recorded"`), `:ran_by_user_id`, `:preview_exchange_id`,
   and `:fingerprint` to use instead of the played one (a recorded call is
   saved under the fingerprint the preview resolves now).
   """
@@ -70,9 +71,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     %{
       "plugin" => played.plugin,
       "fingerprint" => Map.get(meta, :fingerprint) || played.fingerprint,
-      "played_at" => DateTime.to_iso8601(Map.get(meta, :played_at) || DateTime.utc_now()),
-      "played_by_user_id" => Map.get(meta, :played_by_user_id),
-      "played_from" => Map.get(meta, :played_from, "play"),
+      "ran_at" => DateTime.to_iso8601(Map.get(meta, :ran_at) || DateTime.utc_now()),
+      "ran_by_user_id" => Map.get(meta, :ran_by_user_id),
+      "source" => Map.get(meta, :source, "run"),
       "preview_exchange_id" => Map.get(meta, :preview_exchange_id),
       "exchange_id" => call_exchange_id(played),
       "summary" => Map.delete(summary, "fingerprint"),
@@ -170,8 +171,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     call_now = Map.get(summary, :call)
 
     %{
-      played_at: Map.get(entry, "played_at"),
-      played_from: Map.get(entry, "played_from"),
+      ran_at: Map.get(entry, "ran_at"),
+      source: Map.get(entry, "source"),
       exchange_id: Map.get(entry, "exchange_id"),
       status: get_in(entry, ["summary", "status"]),
       stale?: stale?,
@@ -210,10 +211,13 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
   @doc """
   `outputs` without the entries whose step id is not in `step_ids`; nil and
-  anything not a map count as none.
+  anything not a map count as none. The played upstream response
+  (`Pipelines.PreviewUpstream.key/0`) belongs to no step and is kept.
   """
   @spec prune(map() | nil, [String.t()]) :: map()
-  def prune(outputs, step_ids) when is_map(outputs), do: Map.take(outputs, step_ids)
+  def prune(outputs, step_ids) when is_map(outputs),
+    do: Map.take(outputs, [PreviewUpstream.key() | step_ids])
+
   def prune(_outputs, _step_ids), do: %{}
 
   # -- the record ------------------------------------------------------------

@@ -1,7 +1,7 @@
-defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
+defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
   @moduledoc """
-  Playing a step that reaches outside the proxy from its card in the
-  pipeline editor: the cue on the step card and in the picker, Play for an
+  Running a step that reaches outside the proxy from its card in the
+  pipeline editor: the cue on the step card and in the picker, Run for an
   editor of a saved pipeline (not for a read-only member, whose events are
   refused), the saved output with its status on the card and, read-only,
   in the preview, Stale once the step changes, Forget, and Use the
@@ -29,14 +29,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
 
     # Tells the test, whose pid the env holds, that a call went out.
     def request(call, _opts) do
-      send(Application.fetch_env!(:reactive_proxy, :editor_play_test_pid), {:called, call})
+      send(Application.fetch_env!(:reactive_proxy, :editor_run_test_pid), {:called, call})
 
       {:ok,
        %{
          status: 201,
          headers: [{"content-type", "application/json"}],
          body: ~s({"ok":true}),
-         exchange_id: Application.fetch_env!(:reactive_proxy, :editor_play_test_call_id)
+         exchange_id: Application.fetch_env!(:reactive_proxy, :editor_run_test_call_id)
        }}
     end
   end
@@ -46,19 +46,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
   setup %{conn: conn} do
     previous = Application.get_env(:reactive_proxy, :forward_call)
     Application.put_env(:reactive_proxy, :forward_call, StubCall)
-    Application.put_env(:reactive_proxy, :editor_play_test_pid, self())
-    Application.put_env(:reactive_proxy, :editor_play_test_call_id, Ecto.UUID.generate())
+    Application.put_env(:reactive_proxy, :editor_run_test_pid, self())
+    Application.put_env(:reactive_proxy, :editor_run_test_call_id, Ecto.UUID.generate())
 
     on_exit(fn ->
-      Application.delete_env(:reactive_proxy, :editor_play_test_pid)
-      Application.delete_env(:reactive_proxy, :editor_play_test_call_id)
+      Application.delete_env(:reactive_proxy, :editor_run_test_pid)
+      Application.delete_env(:reactive_proxy, :editor_run_test_call_id)
 
       if previous,
         do: Application.put_env(:reactive_proxy, :forward_call, previous),
         else: Application.delete_env(:reactive_proxy, :forward_call)
     end)
 
-    tenant = create_tenant(%{name: "Play Tenant #{System.unique_integer([:positive])}"})
+    tenant = create_tenant(%{name: "Run Tenant #{System.unique_integer([:positive])}"})
 
     bot =
       create_proxy_user(tenant, %{
@@ -120,7 +120,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
       Map.merge(
         %{
           tenant_id: tenant.id,
-          name: "Play #{System.unique_integer([:positive])}",
+          name: "Run #{System.unique_integer([:positive])}",
           host_pattern: "shop.example.test",
           priority: 50
         },
@@ -149,8 +149,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     |> Map.fetch!(:step_outputs)
   end
 
-  defp play(view) do
-    view |> element("#pipeline-step-play-lookup") |> render_click()
+  defp run(view) do
+    view |> element("#pipeline-step-run-lookup") |> render_click()
     render_async(view)
   end
 
@@ -186,19 +186,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
 
     assert has_element?(view, "#pipeline-step-on_receive-1[data-plugin='rewrite']")
     refute has_element?(view, "#pipeline-step-on_receive-1-outside")
-    refute has_element?(view, "#pipeline-step-on_receive-1 [id^='pipeline-step-play-']")
+    refute has_element?(view, "#pipeline-step-on_receive-1 [id^='pipeline-step-run-']")
   end
 
-  test "Play on the card sends the call and keeps the output; Forget drops it", %{
+  test "Run on the card sends the call and keeps the output; Forget drops it", %{
     conn: conn,
     pipeline: pipeline
   } do
     view = conn |> sign_in(pipeline_tenant(pipeline), "tenant_admin") |> edit(pipeline)
 
-    assert has_element?(view, "##{@card} #pipeline-step-play-lookup:not([disabled])", "Play")
-    refute has_element?(view, "#pipeline-step-play-lookup", "Play again")
+    assert has_element?(view, "##{@card} #pipeline-step-run-lookup:not([disabled])", "Run")
+    refute has_element?(view, "#pipeline-step-run-lookup", "Run again")
 
-    # Before Play the step runs dry, and both places say so.
+    # Before Run the step runs dry, and both places say so.
     assert has_element?(
              view,
              "##{@card} #pipeline-step-state-lookup[data-state='dry']",
@@ -213,12 +213,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     refute has_element?(view, "#pipeline-preview-request-steps [class*='border-l-2']")
     refute has_element?(view, "#pipeline-step-output-lookup")
     refute has_element?(view, "#pipeline-preview-output-lookup")
-    refute has_element?(view, "#pipeline-step-play-use-recorded-lookup")
+    refute has_element?(view, "#pipeline-step-run-use-recorded-lookup")
     # The preview row offers no buttons.
-    refute has_element?(view, "#pipeline-preview [phx-click='play_step']")
+    refute has_element?(view, "#pipeline-preview [phx-click='run_step']")
     refute_received {:called, _call}
 
-    play(view)
+    run(view)
 
     assert_received {:called, call}
     assert call.url == "https://api.example.test/lookup"
@@ -226,23 +226,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     # On the card: the line, its link and Forget.
     assert has_element?(
              view,
-             "##{@card} #pipeline-step-output-lookup[data-played-from='play']",
+             "##{@card} #pipeline-step-output-lookup[data-source='run']",
              "201"
            )
 
-    assert has_element?(view, "#pipeline-step-output-lookup", "played")
-    assert has_element?(view, "#pipeline-step-play-lookup", "Play again")
+    assert has_element?(view, "#pipeline-step-output-lookup", "ran")
+    assert has_element?(view, "#pipeline-step-run-lookup", "Run again")
 
     assert has_element?(
              view,
-             "#pipeline-step-state-lookup[data-state='played']",
-             "Using played output"
+             "#pipeline-step-state-lookup[data-state='ran']",
+             "Using output of a run"
            )
 
     assert has_element?(
              view,
-             "#pipeline-preview-state-lookup[data-state='played']",
-             "Using played output"
+             "#pipeline-preview-state-lookup[data-state='ran']",
+             "Using output of a run"
            )
 
     # The row on real data gets a blue edge.
@@ -294,7 +294,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     pipeline: pipeline
   } do
     view = conn |> sign_in(pipeline_tenant(pipeline), "tenant_admin") |> edit(pipeline)
-    play(view)
+    run(view)
     assert_received {:called, _call}
     refute has_element?(view, "#pipeline-step-stale-reason-lookup")
     refute has_element?(view, "#pipeline-preview-stale-reason-lookup")
@@ -310,7 +310,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
       assert has_element?(
                view,
                "##{prefix}-state-lookup[data-state='stale']",
-               "Using played output · stale"
+               "Using output of a run · stale"
              )
 
       assert has_element?(
@@ -326,7 +326,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     assert has_element?(view, "#pipeline-preview-output-lookup")
   end
 
-  test "Play is disabled on the card of an unsaved pipeline", %{
+  test "Run is disabled on the card of an unsaved pipeline", %{
     conn: conn,
     tenant: tenant,
     exchange: exchange
@@ -345,7 +345,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
 
     assert has_element?(
              view,
-             "##{@card} button[id^='pipeline-step-play-'][disabled][title^='Save the pipeline first']"
+             "##{@card} button[id^='pipeline-step-run-'][disabled][title^='Save the pipeline first']"
            )
   end
 
@@ -353,18 +353,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
        %{conn: conn, pipeline: pipeline} do
     tenant = pipeline_tenant(pipeline)
     admin_view = build_conn() |> sign_in(tenant, "tenant_admin") |> edit(pipeline)
-    play(admin_view)
+    run(admin_view)
     assert_received {:called, _call}
 
     view = conn |> sign_in(tenant, "log_viewer") |> edit(pipeline)
 
     assert has_element?(view, "#pipeline-preview-request-steps [data-outside]")
-    assert has_element?(view, "##{@card} #pipeline-step-output-lookup", "played")
-    assert has_element?(view, "##{@card} #pipeline-step-state-lookup[data-state='played']")
+    assert has_element?(view, "##{@card} #pipeline-step-output-lookup", "ran")
+    assert has_element?(view, "##{@card} #pipeline-step-state-lookup[data-state='ran']")
     assert has_element?(view, "#pipeline-preview-output-lookup")
-    refute has_element?(view, "#pipeline-step-play-lookup")
+    refute has_element?(view, "#pipeline-step-run-lookup")
     refute has_element?(view, "#pipeline-step-output-forget-lookup")
-    refute has_element?(view, "#pipeline-step-play-use-recorded-lookup")
+    refute has_element?(view, "#pipeline-step-run-use-recorded-lookup")
 
     editor = with_target(view, "#pipeline-editor")
 
@@ -374,14 +374,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
 
     log =
       capture_log(fn ->
-        for event <- ["play_step", "forget_step_output", "use_recorded_call"] do
+        for event <- ["run_step", "forget_step_output", "use_recorded_call"] do
           render_click(editor, event, %{"step-id" => "lookup"})
         end
 
         render_async(view)
       end)
 
-    assert log =~ "PipelinesLive.Editor play_step refused"
+    assert log =~ "PipelinesLive.Editor run_step refused"
     assert log =~ "PipelinesLive.Editor forget_step_output refused"
     assert log =~ "PipelinesLive.Editor use_recorded_call refused"
     refute_received {:called, _call}
@@ -395,7 +395,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     pipeline: pipeline
   } do
     view = conn |> sign_in(tenant, "tenant_admin") |> edit(pipeline)
-    refute has_element?(view, "#pipeline-step-play-use-recorded-lookup")
+    refute has_element?(view, "#pipeline-step-run-use-recorded-lookup")
 
     call =
       exchange(tenant, "https://api.example.test/lookup", %{
@@ -420,10 +420,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     view = edit(conn |> sign_in(tenant, "tenant_admin"), pipeline)
-    assert has_element?(view, "##{@card} #pipeline-step-play-use-recorded-lookup")
+    assert has_element?(view, "##{@card} #pipeline-step-run-use-recorded-lookup")
     refute has_element?(view, "#pipeline-preview [phx-click='use_recorded_call']")
 
-    view |> element("#pipeline-step-play-use-recorded-lookup") |> render_click()
+    view |> element("#pipeline-step-run-use-recorded-lookup") |> render_click()
 
     for prefix <- ["pipeline-step", "pipeline-preview"] do
       assert has_element?(
@@ -437,13 +437,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPlayTest do
 
     assert has_element?(
              view,
-             "#pipeline-step-output-lookup[data-played-from='recorded']",
+             "#pipeline-step-output-lookup[data-source='recorded']",
              "from live traffic"
            )
 
     assert has_element?(
              view,
-             "#pipeline-preview-output-lookup[data-played-from='recorded']",
+             "#pipeline-preview-output-lookup[data-source='recorded']",
              "from live traffic"
            )
   end
