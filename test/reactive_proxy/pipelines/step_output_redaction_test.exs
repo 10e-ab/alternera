@@ -155,6 +155,20 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert call["url"] =~ "page=2"
   end
 
+  test "redacting a copy adds no keys the message did not have", %{tenant: tenant} do
+    record = %{"response" => %{"status" => 204}}
+    assert StepOutputs.redact_record(record, tenant.id) == record
+  end
+
+  test "the fingerprint depends on the values and their boundaries only" do
+    assert StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil]) ==
+             StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil])
+
+    refute StepOutputs.fingerprint(["ab", "c"]) == StepOutputs.fingerprint(["a", "bc"])
+    refute StepOutputs.fingerprint([nil]) == StepOutputs.fingerprint([""])
+    refute StepOutputs.fingerprint([[{"a", "b"}]]) == StepOutputs.fingerprint([[{"ab", ""}]])
+  end
+
   test "a body kept as base64 is redacted by its bytes", %{tenant: tenant} do
     bytes = <<0xFF, 0xFE, "token secret=abc123 end">>
     refute String.valid?(bytes)

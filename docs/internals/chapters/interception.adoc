@@ -1144,7 +1144,8 @@ A plugin whose steps act outside the proxy says so with `side_effect?/0`
 editor handle such a step without knowing what it does. Its summary
 carries `fingerprint`, `"sha256:"` and a hash of the resolved call
 (Request: method, URL, headers with lowercased names sorted, body and
-proxy user, through `:erlang.term_to_binary/1`), in the dry run and the
+proxy user, written length-prefixed by `StepOutputs.fingerprint/1`, so
+the hash does not depend on the runtime's term encoding), in the dry run and the
 real run alike, both computed from the request map `resolve_call/3`
 builds. Its real run's extras carry `record`, a JSON-ready copy of what
 it did (Request: the request as built and the final response, bodies cut

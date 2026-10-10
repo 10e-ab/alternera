@@ -1212,7 +1212,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp mask_record(%{} = message, tenant_id, scope) do
     message
-    |> Map.update("headers", [], fn headers ->
+    |> update_present("headers", fn headers ->
       Enum.map(List.wrap(headers), fn
         [name, value] ->
           [name, %{name => value} |> DataMasker.shown_headers(tenant_id, scope) |> Map.get(name)]
@@ -1221,8 +1221,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
           other
       end)
     end)
-    |> Map.update("url", nil, &DataMasker.shown_url(&1, tenant_id, scope))
-    |> Map.update("body", nil, fn
+    |> update_present("url", &DataMasker.shown_url(&1, tenant_id, scope))
+    |> update_present("body", fn
       %{"text" => text} = body ->
         %{body | "text" => DataMasker.shown_body(text, tenant_id, scope)}
 
@@ -1232,6 +1232,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_record(message, _tenant_id, _scope), do: message
+
+  # Only the keys a saved message has are masked; none is added.
+  defp update_present(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> Map.put(map, key, fun.(value))
+      :error -> map
+    end
+  end
 
   defp mask_vars(%{vars: vars} = outcome, tenant_id, scope),
     do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope)}

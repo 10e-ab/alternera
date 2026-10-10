@@ -86,14 +86,12 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   @doc "The fingerprint of a forwarded request (see the module doc)."
   @spec fingerprint(map()) :: String.t()
   def fingerprint(forwarded) do
-    term = [
+    StepOutputs.fingerprint([
       forwarded.method,
       forwarded.url,
       comparable_headers(forwarded.headers),
       forwarded.body
-    ]
-
-    "sha256:" <> Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(term)), case: :lower)
+    ])
   end
 
   @doc """

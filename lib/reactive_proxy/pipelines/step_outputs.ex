@@ -56,6 +56,28 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
           required(:record) => map() | nil
         }
 
+  @doc """
+  A fingerprint of a resolved call from its parts, `"sha256:"` and hex:
+  each part a string, nil, or a list of `{name, value}` pairs, written
+  length-prefixed in order, so the hash depends only on the values and
+  never on the runtime's term encoding (a saved output stays current
+  across an OTP upgrade).
+  """
+  @spec fingerprint([String.t() | nil | [{String.t(), String.t()}]]) :: String.t()
+  def fingerprint(parts) do
+    data = parts |> Enum.map(&fingerprint_part/1) |> IO.iodata_to_binary()
+    "sha256:" <> Base.encode16(:crypto.hash(:sha256, data), case: :lower)
+  end
+
+  defp fingerprint_part(nil), do: <<0xFFFFFFFF::32>>
+  defp fingerprint_part(text) when is_binary(text), do: [<<byte_size(text)::32>>, text]
+
+  defp fingerprint_part(pairs) when is_list(pairs),
+    do: [
+      <<length(pairs)::32>>
+      | Enum.map(pairs, fn {name, value} -> [fingerprint_part(name), fingerprint_part(value)] end)
+    ]
+
   @doc "The most one saved value may take as JSON, in bytes."
   @spec max_value_bytes() :: pos_integer()
   def max_value_bytes, do: ExchangeSnapshot.max_body_size()
@@ -320,11 +342,12 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     end)
   end
 
+  # Only the keys a message has are redacted; none is added.
   defp redact_message(message, tenant_id) do
     message
-    |> Map.update("headers", [], &redact_headers(&1, tenant_id))
-    |> Map.update("url", nil, &DataRedactor.redact_url_query(&1, tenant_id))
-    |> Map.update("body", nil, fn
+    |> update_present("headers", &redact_headers(&1, tenant_id))
+    |> update_present("url", &DataRedactor.redact_url_query(&1, tenant_id))
+    |> update_present("body", fn
       %{"text" => text} = body when is_binary(text) ->
         %{body | "text" => DataRedactor.redact_body(text, tenant_id)}
 
@@ -348,6 +371,13 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       :error ->
         Logger.warning("Step output: a kept body is not valid base64; it is not kept")
         ""
+    end
+  end
+
+  defp update_present(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> Map.put(map, key, fun.(value))
+      :error -> map
     end
   end
 

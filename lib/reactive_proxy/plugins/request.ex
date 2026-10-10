@@ -88,6 +88,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
@@ -564,11 +565,16 @@ defmodule ReactiveProxy.Plugins.Request do
   def fingerprint(request) do
     headers =
       request.headers
-      |> Enum.map(fn {name, value} -> [String.downcase(name), value] end)
+      |> Enum.map(fn {name, value} -> {String.downcase(name), value} end)
       |> Enum.sort()
 
-    term = [request.method, request.url, headers, request.body, request.proxy_user_id]
-    "sha256:" <> Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(term)), case: :lower)
+    StepOutputs.fingerprint([
+      request.method,
+      request.url,
+      headers,
+      request.body,
+      request.proxy_user_id
+    ])
   end
 
   ## The call
