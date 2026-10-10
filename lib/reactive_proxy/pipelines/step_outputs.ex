@@ -239,6 +239,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     end
   end
 
+  # Only for a value that is not JSON (its writes are not kept): a rough
+  # size for the "too large or not JSON" note, not the JSON size the cap
+  # measures, and dependent on the runtime's term encoding.
   defp approx_bytes(value) when is_binary(value), do: byte_size(value)
   defp approx_bytes(value), do: value |> :erlang.term_to_binary() |> byte_size()
 
