@@ -1189,8 +1189,9 @@ so `mask/2` never shows the raw call: it drops `played` and masks a
 string keys, the locations as settings (`Location.to_settings/1`), the
 writes kept only when each value is at most 64 KB as JSON
 (`writes_kept`, `writes_bytes`), and the record's header values, URL
-query and text bodies redacted by `DataRedactor` as the recording would
-store them. The entries live in `pipelines.step_outputs`, a private jsonb
+query and bodies redacted by `DataRedactor` as the recording would
+store them (a body kept as base64 by its bytes, as a stored binary
+body). The entries live in `pipelines.step_outputs`, a private jsonb
 column not selected by default, ignored by paper_trail
 (`ignore_attributes`) and written only by `:save_step_output` and
 `:drop_step_output` (`Changes.UpdateStepOutput`, which re-reads the

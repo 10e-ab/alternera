@@ -35,7 +35,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
       create_tenant(%{
         redaction_enabled: true,
         redact_headers: ["authorization"],
-        redact_query_params: ["sig"]
+        redact_query_params: ["sig"],
+        redact_body_patterns: ["secret=[a-z0-9]+"]
       })
 
     %{tenant: tenant}
@@ -102,6 +103,27 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
 
     assert moved.upstream.stale?
     assert moved.upstream.changed == ["URL"]
+  end
+
+  test "a body kept as base64 is redacted by its bytes", %{tenant: tenant} do
+    bytes = <<0xFF, 0xFE, "token secret=abc123 end">>
+    refute String.valid?(bytes)
+
+    record = %{
+      "response" => %{
+        "status" => 200,
+        "headers" => [],
+        "body" => %{"base64" => Base.encode64(bytes)}
+      }
+    }
+
+    %{"response" => %{"body" => %{"base64" => kept}}} =
+      StepOutputs.redact_record(record, tenant.id)
+
+    decoded = Base.decode64!(kept)
+
+    refute decoded =~ "abc123"
+    assert decoded =~ "[REDACTED]"
   end
 
   test "a step's saved call compares URLs with the query redacted alike", %{tenant: tenant} do

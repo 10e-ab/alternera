@@ -29,8 +29,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   (`"writes_kept" => false`) and the preview reports the step as skipped.
   The writes are kept raw (they are what the step writes, as an execution's
   variables are) and masked where shown. The record's headers, URL and
-  bodies are redacted here as the tenant's recording redacts them
-  (`DataRedactor`), and masked where shown.
+  bodies, text or base64, are redacted here as the tenant's recording
+  redacts them (`DataRedactor`), and masked where shown.
   """
 
   require Logger
@@ -256,9 +256,27 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       %{"text" => text} = body when is_binary(text) ->
         %{body | "text" => DataRedactor.redact_body(text, tenant_id)}
 
+      %{"base64" => data} = body when is_binary(data) ->
+        %{body | "base64" => redact_base64(data, tenant_id)}
+
       body ->
         body
     end)
+  end
+
+  # A body that is not text is kept as base64; the tenant's body patterns
+  # apply to its bytes as the recording applies them to a stored binary
+  # body (`HttpExchangeRecorder`). Data that does not decode is dropped
+  # rather than kept unredacted.
+  defp redact_base64(data, tenant_id) do
+    case Base.decode64(data) do
+      {:ok, bytes} ->
+        bytes |> DataRedactor.redact_body(tenant_id) |> Base.encode64()
+
+      :error ->
+        Logger.warning("Step output: a kept body is not valid base64; it is not kept")
+        ""
+    end
   end
 
   defp redact_headers(headers, tenant_id) when is_list(headers) do
