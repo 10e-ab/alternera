@@ -25,6 +25,23 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # Process dictionary key for test isolation
   @pdict_server_key :pipelines_engine_server
 
+  # The engine's statistics live in a `:counters` array reached through
+  # `:persistent_term`, not in the GenServer's state: the request path used
+  # to send the GenServer two casts per request (a cache hit or miss, a
+  # request processed), which made one process's mailbox the serialisation
+  # point of every request with candidate pipelines. A `:counters.add/3` is
+  # a lock-free write from the request's own process. The array is created
+  # once (`Pipelines.Cache.start/0` at boot, `init/1` as a fallback) and
+  # shared by every engine instance, test instances included.
+  @stats_key {__MODULE__, :stats}
+  @stat_index %{
+    requests_processed: 1,
+    pipelines_applied: 2,
+    cache_hits: 3,
+    cache_misses: 4,
+    errors: 5
+  }
+
   # Client API
 
   @doc """
@@ -253,8 +270,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
           metadata
         )
 
-        # Update cache stats via cast (non-blocking)
-        GenServer.cast(server_name(), {:update_cache_stats, cache_hit?})
+        bump_stat(if(cache_hit?, do: :cache_hits, else: :cache_misses))
 
         pipelines
       end
@@ -276,10 +292,45 @@ defmodule ReactiveProxy.Pipelines.Engine do
           Map.put(metadata, :pipeline_ids, Enum.map(applied_pipelines, & &1.id))
         )
 
-        # Update stats via cast (non-blocking)
-        GenServer.cast(server_name(), {:update_request_stats, applied_pipelines != []})
+        bump_stat(:requests_processed)
+        if applied_pipelines != [], do: bump_stat(:pipelines_applied)
 
         {:ok, transformed_request, applied_pipelines}
+    end
+  end
+
+  # ── statistics ──────────────────────────────────────────────────────────
+
+  @doc false
+  # Creates the statistics counters when they do not exist yet. Called at
+  # boot by `Pipelines.Cache.start/0`, so the request path finds them;
+  # idempotent, so an `init/1` after a restart keeps the counts.
+  def ensure_stats do
+    case :persistent_term.get(@stats_key, nil) do
+      nil ->
+        :persistent_term.put(
+          @stats_key,
+          :counters.new(map_size(@stat_index), [:write_concurrency])
+        )
+
+        :ok
+
+      _ref ->
+        :ok
+    end
+  end
+
+  defp bump_stat(name) do
+    case :persistent_term.get(@stats_key, nil) do
+      nil -> :ok
+      ref -> :counters.add(ref, Map.fetch!(@stat_index, name), 1)
+    end
+  end
+
+  defp read_stats do
+    case :persistent_term.get(@stats_key, nil) do
+      nil -> Map.new(@stat_index, fn {name, _index} -> {name, 0} end)
+      ref -> Map.new(@stat_index, fn {name, index} -> {name, :counters.get(ref, index)} end)
     end
   end
 
@@ -368,7 +419,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
   end
 
   @doc """
-  Gets statistics about pipeline processing.
+  Gets statistics about pipeline processing: `requests_processed`,
+  `pipelines_applied`, `cache_hits`, `cache_misses` and `errors`, counted
+  since the node started. The counters are read by the engine process, so
+  the call also waits for every message the engine had queued before it.
   """
   def get_stats do
     GenServer.call(server_name(), :get_stats)
@@ -379,15 +433,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
   @impl true
   def init(opts) do
     test_mode = Keyword.get(opts, :test_mode, false)
+    ensure_stats()
 
     state = %{
-      stats: %{
-        requests_processed: 0,
-        pipelines_applied: 0,
-        cache_hits: 0,
-        cache_misses: 0,
-        errors: 0
-      },
       # Track test mode for conditional behavior
       test_mode: test_mode
     }
@@ -405,7 +453,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   @impl true
   def handle_call(:get_stats, _from, state) do
-    {:reply, state.stats, state}
+    {:reply, read_stats(), state}
   end
 
   @impl true
@@ -414,65 +462,34 @@ defmodule ReactiveProxy.Pipelines.Engine do
     {:noreply, state}
   end
 
-  # Non-blocking stats update for cache hits/misses
+  # A pipeline write on another node (`Pipelines.Changes.ClearCacheAfterChange`
+  # broadcasts on `pipelines:changes` with the node it ran on). The hook
+  # already cleared this node's cache synchronously when the write was
+  # local, so the message from this node is only acknowledged: clearing it
+  # again would be a second scan of `:pipelines_cache` under its write lock
+  # for nothing. A two-element message is one from a node running older code
+  # and is cleared as before.
   @impl true
-  def handle_cast({:update_cache_stats, cache_hit?}, state) do
-    new_state = update_cache_stats(state, cache_hit?)
-    {:noreply, new_state}
-  end
-
-  # Non-blocking stats update for request processing
-  @impl true
-  def handle_cast({:update_request_stats, pipelines_applied?}, state) do
-    state = update_in(state.stats.requests_processed, &(&1 + 1))
-
-    state =
-      if pipelines_applied?, do: update_in(state.stats.pipelines_applied, &(&1 + 1)), else: state
-
-    {:noreply, state}
-  end
-
-  @impl true
-  def handle_info({:pipeline_changed, tenant_id}, state) do
-    Logger.debug("Pipeline changed for tenant #{tenant_id}, invalidating cache")
-
-    # Clear ETS cache for this tenant (both key formats)
-    :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
-    :ets.delete(:pipelines_cache, tenant_id)
-
-    # The compiled host-pattern regexes (`Matcher.compile_pattern/1`) are
-    # keyed `{:pattern, pattern}` by the pattern text alone: the same text
-    # always compiles to the same regex, so they never go stale and are not
-    # cleared here.
-
-    # Invalidate host pipelines cache for this tenant
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
-
-    # Emit telemetry event for cache invalidation
-    :telemetry.execute(
-      [:reactive_proxy, :pipelines, :cache, :invalidated],
-      %{tenant_id: tenant_id},
-      %{reason: :pipeline_changed}
-    )
-
-    {:noreply, state}
+  def handle_info({event, tenant_id, origin}, state)
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    if origin == node() do
+      {:noreply, state}
+    else
+      handle_info({event, tenant_id}, state)
+    end
   end
 
   @impl true
-  def handle_info({:pipelines_deleted, tenant_id}, state) do
-    Logger.debug("All pipelines deleted for tenant #{tenant_id}, clearing cache")
+  def handle_info({event, tenant_id}, state)
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    Logger.debug("Pipelines changed for tenant #{tenant_id} (#{event}), invalidating cache")
 
-    # Clear everything for this tenant
-    :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
-
-    # Invalidate host pipelines cache for this tenant
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
-
-    :telemetry.execute(
-      [:reactive_proxy, :pipelines, :cache, :invalidated],
-      %{tenant_id: tenant_id},
-      %{reason: :pipelines_deleted}
-    )
+    # The tenant's prepared pipelines, the bare legacy key, its host index
+    # and its per-host verdicts. The compiled host-pattern regexes
+    # (`Matcher.compile_pattern/1`) are keyed `{:pattern, pattern}` by the
+    # pattern text alone: the same text always compiles to the same regex,
+    # so they never go stale and are not cleared here.
+    Pipelines.Cache.clear(tenant_id, event)
 
     {:noreply, state}
   end
@@ -639,13 +656,25 @@ defmodule ReactiveProxy.Pipelines.Engine do
     HttpUtils.build_url(request)
   end
 
-  defp update_cache_stats(state, true = _cache_hit?) do
-    update_in(state.stats.cache_hits, &(&1 + 1))
+  @doc """
+  What the recorder keeps of the applied pipelines for their execution
+  rows: each pipeline's `id` and `execution_data`, nothing else. An applied
+  pipeline carries its whole prepared form (the three sections with every
+  step's module, prepared settings and contexts), which the rows never
+  read; handing that to `ExchangeBuffer`, whose table copies the term in
+  and out, and to the writing task, which copies it again, cost each
+  exchange several copies of the tenant's pipeline definitions. A pipeline
+  without execution data (a preview, an older payload) is left out, as
+  `save_pipeline_executions/3` leaves it out. Idempotent.
+  """
+  @spec execution_rows([map()]) :: [%{id: term(), execution_data: map()}]
+  def execution_rows(applied_pipelines) when is_list(applied_pipelines) do
+    for %{execution_data: %{} = data} = pipeline <- applied_pipelines do
+      %{id: Map.get(pipeline, :id), execution_data: data}
+    end
   end
 
-  defp update_cache_stats(state, false = _cache_hit?) do
-    update_in(state.stats.cache_misses, &(&1 + 1))
-  end
+  def execution_rows(_other), do: []
 
   @doc """
   Saves pipeline executions after an exchange has been created, so they
@@ -657,8 +686,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # sleeping a guess at how long the unlinked Task needs.
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id)
       when is_list(matching_pipelines) do
+    # Only the rows cross into the task: the closure copies what it holds.
+    rows = execution_rows(matching_pipelines)
+
     RecordingTasks.start(fn ->
-      bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id)
+      bulk_create_pipeline_executions(rows, exchange_id, tenant_id)
     end)
   end
 

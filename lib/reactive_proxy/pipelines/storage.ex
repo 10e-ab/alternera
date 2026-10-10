@@ -184,6 +184,59 @@ defmodule ReactiveProxy.Pipelines.Storage do
   defp version_name_from_metadata(_metadata), do: nil
 
   @doc """
+  The compiler options one compiled version was built with (`record_execution`,
+  `record_exchanges`, `debug_mode`, `version_name`), as stored in its
+  metadata; `%{}` when the metadata carries none.
+
+  Reads `:version` and `:metadata` ONLY, like `list_version_names/1`: the
+  status bar's badges ask for the selected version's options, and
+  `get_module/2` would drag the version's `:beam_bytecode` out of the
+  database to print three badges.
+
+  ## Returns
+  - `{:ok, options}`
+  - `{:error, :not_found}` - No such version
+  - `{:error, reason}` - Query failed
+  """
+  @spec version_compiler_options(binary(), integer()) ::
+          {:ok, map()} | {:error, :not_found | term()}
+  def version_compiler_options(tenant_id, version) do
+    query =
+      CompiledModule
+      |> Ash.Query.for_read(:by_tenant_and_version, %{tenant_id: tenant_id, version: version},
+        actor: ReactiveProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+      |> Ash.Query.select([:version, :metadata])
+
+    case Ash.read(query) do
+      {:ok, [module]} ->
+        {:ok, compiler_options_from_metadata(module.metadata)}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read compiler options of version #{version} for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # Metadata written through JSON comes back with string keys, metadata set
+  # in-process with atoms; both spellings are read.
+  defp compiler_options_from_metadata(metadata) when is_map(metadata) do
+    options =
+      Map.get(metadata, :compiler_options) || Map.get(metadata, "compiler_options", %{})
+
+    if is_map(options), do: options, else: %{}
+  end
+
+  defp compiler_options_from_metadata(_metadata), do: %{}
+
+  @doc """
   Gets the latest version number for a tenant.
 
   ## Returns

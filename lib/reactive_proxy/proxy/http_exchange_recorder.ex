@@ -742,13 +742,20 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         opts
       end
 
-    # Add matching rules if present and recording is enabled
+    # The applied pipelines' execution rows, when recording is enabled. Only
+    # the rows (`Pipelines.Engine.execution_rows/1`): the buffer's table
+    # copies these options in and out once per exchange, and an applied
+    # pipeline carries its whole prepared definition, which the rows never
+    # read.
     should_record = Map.get(prepared_request, :record_execution, false)
 
     opts =
       if should_record && prepared_request[:matching_pipelines] &&
            prepared_request.matching_pipelines != [] do
-        Keyword.put(opts, :matching_pipelines, prepared_request.matching_pipelines)
+        case Pipelines.Engine.execution_rows(prepared_request.matching_pipelines) do
+          [] -> opts
+          rows -> Keyword.put(opts, :matching_pipelines, rows)
+        end
       else
         opts
       end

@@ -604,7 +604,11 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           "Error evaluating compiled pipelines for tenant #{tenant_id}: #{inspect(error)}"
         )
 
-        # Fall back to interpreted evaluation
+        # Fall back to interpreted evaluation. `pipelines` is nil for a
+        # compiled request (the engine skips the list), and
+        # `evaluate_interpreted/4` then reads the engine's cache, so a module
+        # that keeps raising costs one database read per cache fill, not one
+        # per request.
         evaluate_interpreted(request, tenant_id, pipelines, start_time)
     end
   end
@@ -755,28 +759,12 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     map[atom_key] || map[Atom.to_string(atom_key)] || default
   end
 
-  # Get tenant pipelines from database
-  defp get_tenant_pipelines(tenant_id) do
-    case fetch_tenant_pipelines(tenant_id) do
-      {:ok, pipelines} -> pipelines
-      :error -> []
-    end
-  end
-
-  # `{:ok, pipelines}` or `:error` (logged): "could not read" is not "no pipelines".
-  defp fetch_tenant_pipelines(tenant_id) do
-    case Pipelines.list_enabled_pipelines_by_tenant(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, pipelines} ->
-        {:ok, pipelines}
-
-      {:error, error} ->
-        Logger.error("Failed to read pipelines for tenant #{tenant_id}: #{inspect(error)}")
-        :error
-    end
-  end
+  # The tenant's enabled pipelines, prepared, from the engine's cache
+  # (`Pipelines.Engine.tenant_pipelines/1` fills it on a miss and logs a
+  # read that fails). A caller that hands no list in — a compiled request
+  # falling back to the interpreter, a test — used to read the database
+  # here on every call.
+  defp get_tenant_pipelines(tenant_id), do: Pipelines.Engine.tenant_pipelines(tenant_id)
 
   # Log evaluation metrics with detailed breakdown
   defp log_evaluation_detailed(mode, tenant_id, start_time, pipelines_matched, details) do
@@ -887,9 +875,29 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           interpreted_host_check(tenant_id, host)
       end
 
-    if cache?, do: :ets.insert(:pipelines_cache, {cache_key, result})
+    if cache? and claim_host_verdict_slot(tenant_id),
+      do: :ets.insert(:pipelines_cache, {cache_key, result})
 
     if result, do: :has_pipelines, else: :no_pipelines
+  end
+
+  # The per-host verdicts are keyed by the host the client asked for, and a
+  # forward proxy sees as many hosts as its clients visit: without a bound
+  # the entries grew with every new host until the tenant's next pipeline
+  # write, and every invalidation scanned them all. A tenant keeps at most
+  # @max_host_verdicts of them; past that the answer is still computed, and
+  # still right, it is just not written down. The count lives under the same
+  # `{tenant_id, :host_has_pipelines, _}` shape as the verdicts, so the one
+  # `select_delete` that drops them resets it. Two requests for the same new
+  # host both count: the counter bounds the writes, not the distinct hosts.
+  @max_host_verdicts 10_000
+
+  @doc false
+  def max_host_verdicts, do: @max_host_verdicts
+
+  defp claim_host_verdict_slot(tenant_id) do
+    key = {tenant_id, :host_has_pipelines, :count}
+    :ets.update_counter(:pipelines_cache, key, {2, 1}, {key, 0}) <= @max_host_verdicts
   end
 
   defp interpreted_host_check(tenant_id, host) do

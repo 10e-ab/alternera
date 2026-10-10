@@ -4,7 +4,6 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   host, protocol, path, query and header rewriting.
   """
 
-  require Logger
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
 
@@ -102,14 +101,18 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
 
   # Private Functions
 
+  # No rescue here: a rewrite that raises is the step's failure. The runner
+  # (`Pipelines.Runner`, the only caller of a plugin phase) catches it,
+  # records the step `crashed` with the pipeline, the step and the
+  # exchange, and hands it to the step's error policy, a `try` or On error.
+  # Rescuing it here returned the message unchanged and the step was then
+  # recorded as applied with every rewrite listed: a `rewrite_host` that
+  # crashed sent the request to the original host and the record said
+  # otherwise.
   defp apply_transformations(data, prepared, type) when is_list(prepared) do
     Enum.reduce(prepared, data, fn transformation, acc ->
       apply_prepared(acc, transformation, type)
     end)
-  rescue
-    error ->
-      Logger.error("Error applying transformations: #{inspect(error)}")
-      data
   end
 
   defp apply_transformations(data, _, _), do: data

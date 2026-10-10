@@ -427,6 +427,16 @@ defmodule ReactiveProxy.Plugins.Request do
 
   ## The record of a call, and a recorded call replayed
 
+  # The record is what a preview saves of the step it plays
+  # (`Pipelines.Runner` reads the `:record` extra under `play?` only); on
+  # live traffic nothing reads it, and building it walked both bodies
+  # (`String.valid?/1` over up to 16 MiB) and base64-encoded their copies
+  # on every call. A saved output from live traffic comes from the call's
+  # own recorded exchange instead (`replay_recorded/2`).
+  defp record_if_played(request, response, context) do
+    if Map.get(context, :play?) == true, do: record(request, response)
+  end
+
   # The request as the step built it and the response as it came, JSON-ready.
   defp record(request, response) do
     %{
@@ -613,7 +623,8 @@ defmodule ReactiveProxy.Plugins.Request do
       case result do
         {:ok, response} ->
           {:ok, [{opts.target, written_value(opts.target, response)}],
-           Map.put(summary, :status, response.status), record(request, response)}
+           Map.put(summary, :status, response.status),
+           record_if_played(request, response, context)}
 
         # The contract's failure carries a status only when there is one.
         {:error, type, message, nil} ->
