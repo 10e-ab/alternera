@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   @doc """
   What the preview shows of a stored entry on the step's outcome
   (`:saved_output` in its summary), given the summary of the step's dry run
-  now: when and how it was made, the call's exchange and status, whether it
+  now and the tenant whose redaction the kept copy went through: when and how it was made, the call's exchange and status, whether it
   is stale against the dry run's `:fingerprint`, whether the writes were
   kept, the record, and for a stale one what changed: `call_then` (the
   saved call's method and URL, from its record), `call_now` (the dry run's
@@ -164,8 +164,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   (`"method"`, `"URL"`), or `["headers, body or proxy user"]` when neither
   does.
   """
-  @spec shown(entry(), map()) :: map()
-  def shown(entry, summary) when is_map(summary) do
+  @spec shown(entry(), map(), String.t() | nil) :: map()
+  def shown(entry, summary, tenant_id \\ nil) when is_map(summary) do
     stale? = stale?(entry, Map.get(summary, :fingerprint))
     call_then = saved_call(entry)
     call_now = Map.get(summary, :call)
@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       stale?: stale?,
       call_then: call_then,
       call_now: call_now,
-      changed: if(stale?, do: changed(call_then, call_now), else: []),
+      changed: if(stale?, do: changed(call_then, redact_call(call_now, tenant_id)), else: []),
       writes_kept?: Map.get(entry, "writes_kept") == true,
       writes_bytes: Map.get(entry, "writes_bytes"),
       record: Map.get(entry, "record")
@@ -189,6 +189,14 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     do: %{method: method, url: url}
 
   defp saved_call(_entry), do: nil
+
+  # The saved call's URL was redacted when it was kept (`entry/2`); the one
+  # resolved now is redacted the same way before the two are compared, so a
+  # redacted query value does not read as a changed URL.
+  defp redact_call(%{url: url} = call, tenant_id),
+    do: %{call | url: DataRedactor.redact_url_query(url, tenant_id)}
+
+  defp redact_call(call, _tenant_id), do: call
 
   # The parts of the call that differ; neither method nor URL means the
   # headers, the body or the proxy user (the fingerprint's other parts).

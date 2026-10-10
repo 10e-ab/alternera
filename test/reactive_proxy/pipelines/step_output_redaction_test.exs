@@ -1,0 +1,129 @@
+defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
+  @moduledoc """
+  A kept output's copy is redacted for its tenant (`StepOutputs.entry/2`),
+  so the request a stale output is compared with is redacted the same way:
+  a redacted header or query value never reads as changed in the "what
+  differs" list, for the upstream call and for a step's call alike.
+
+  async: false — the upstream sender is stubbed through the application env.
+  """
+  use ReactiveProxy.DataCase, async: false
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.StepOutputs
+
+  defmodule StubSender do
+    @moduledoc false
+    def replay(_attrs, _opts),
+      do: {:ok, %{status: 200, headers: [{"content-type", "application/json"}], body: "{}"}}
+  end
+
+  setup do
+    previous = Application.get_env(:reactive_proxy, :upstream_play)
+    Application.put_env(:reactive_proxy, :upstream_play, StubSender)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:reactive_proxy, :upstream_play, previous),
+        else: Application.delete_env(:reactive_proxy, :upstream_play)
+    end)
+
+    tenant =
+      create_tenant(%{
+        redaction_enabled: true,
+        redact_headers: ["authorization"],
+        redact_query_params: ["sig"]
+      })
+
+    %{tenant: tenant}
+  end
+
+  defp exchange(tenant, attrs \\ %{}) do
+    Map.merge(
+      %{
+        id: "019a0000-0000-7000-8000-000000000001",
+        tenant_id: tenant.id,
+        direction: :forward,
+        method: "GET",
+        url: "https://api.example.com/orders?sig=s3cret",
+        request_headers: %{"authorization" => "Bearer t0ken", "accept" => "application/json"},
+        status_code: 200,
+        response_headers: %{"content-type" => "application/json"},
+        response_text_body: ~s({"ok":true})
+      },
+      attrs
+    )
+  end
+
+  defp pipeline(tenant, rewrites, attrs \\ %{}) do
+    Map.merge(
+      %{
+        id: "p",
+        name: "orders",
+        tenant_id: tenant.id,
+        host_pattern: "api.example.com",
+        conditions: []
+      },
+      rewrites
+      |> then(&PipelineFactory.side_steps("request", &1))
+      |> PipelineFactory.sections_from()
+    )
+    |> Map.merge(attrs)
+  end
+
+  defp run(pipeline, exchange, opts \\ []),
+    do:
+      Preview.run(
+        pipeline,
+        exchange,
+        Keyword.merge([body_transformations_enabled: true, body_cap: 100_000], opts)
+      )
+
+  test "a called upstream response compares a redacted request with a redacted copy", %{
+    tenant: tenant
+  } do
+    called = run(pipeline(tenant, []), exchange(tenant), play: PreviewUpstream.key())
+    entry = StepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
+
+    assert ["authorization", _] =
+             Enum.find(entry["record"]["request"]["headers"], &(hd(&1) == "authorization"))
+
+    # Only the path changes; the redacted Authorization and sig stay as sent.
+    moved =
+      run(
+        pipeline(tenant, [%{"type" => "path", "action" => "prefix", "value" => "/v2"}], %{
+          step_outputs: %{PreviewUpstream.key() => entry}
+        }),
+        exchange(tenant)
+      )
+
+    assert moved.upstream.stale?
+    assert moved.upstream.changed == ["URL"]
+  end
+
+  test "a step's saved call compares URLs with the query redacted alike", %{tenant: tenant} do
+    entry = %{
+      "fingerprint" => "sha256:old",
+      "source" => "run",
+      "record" => %{
+        "request" => %{"method" => "GET", "url" => "https://api.example.com/x?sig=[REDACTED]"}
+      }
+    }
+
+    shown =
+      StepOutputs.shown(
+        entry,
+        %{
+          fingerprint: "sha256:new",
+          call: %{method: "GET", url: "https://api.example.com/x?sig=s3cret"}
+        },
+        tenant.id
+      )
+
+    assert shown.stale?
+    assert shown.changed == ["headers, body or proxy user"]
+  end
+end

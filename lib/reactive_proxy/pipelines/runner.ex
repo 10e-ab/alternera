@@ -1788,8 +1788,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp outside(result, %{side_effect?: true} = step, %{play?: true}),
     do: played(result, step)
 
-  defp outside(result, %{side_effect?: true, saved: %{} = entry}, %{dry_run?: true}),
-    do: with_saved(result, entry)
+  defp outside(result, %{side_effect?: true, saved: %{} = entry}, %{dry_run?: true} = context),
+    do: with_saved(result, entry, Map.get(context, :tenant_id))
 
   defp outside(result, _step, _context), do: result
 
@@ -1821,22 +1821,22 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
   end
 
-  defp with_saved({:cont, message, %{} = extras}, entry) do
+  defp with_saved({:cont, message, %{} = extras}, entry, tenant_id) do
     summary = Map.get(extras, :summary, %{})
-    {writes, summary} = saved_writes(entry, summary)
+    {writes, summary} = saved_writes(entry, summary, tenant_id)
     extras = Map.put(extras, :summary, summary)
     {:cont, message, if(writes == [], do: extras, else: Map.put(extras, :writes, writes))}
   end
 
-  defp with_saved({:ok, body, %{} = summary}, entry) do
-    {writes, summary} = saved_writes(entry, summary)
+  defp with_saved({:ok, body, %{} = summary}, entry, tenant_id) do
+    {writes, summary} = saved_writes(entry, summary, tenant_id)
     if writes == [], do: {:ok, body, summary}, else: {:ok, body, summary, %{writes: writes}}
   end
 
-  defp with_saved(result, _entry), do: result
+  defp with_saved(result, _entry, _tenant_id), do: result
 
-  defp saved_writes(entry, summary) do
-    shown = StepOutputs.shown(entry, summary)
+  defp saved_writes(entry, summary, tenant_id) do
+    shown = StepOutputs.shown(entry, summary, tenant_id)
 
     case StepOutputs.writes(entry) do
       {:ok, writes} -> {writes, Map.put(summary, :saved_output, shown)}

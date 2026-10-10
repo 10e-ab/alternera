@@ -523,7 +523,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         play_upstream(node, forwarded, exchange, request_result, saved)
 
       saved != nil ->
-        played_upstream(node, saved, forwarded)
+        played_upstream(node, saved, forwarded, Map.get(exchange, :tenant_id))
 
       true ->
         recorded_upstream(node, exchange, forwarded, request_body)
@@ -587,9 +587,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp fallback(node, nil, _forwarded, _exchange),
     do: {:recorded, %{node | state: "recorded"}, nil}
 
-  defp fallback(node, saved, forwarded, _exchange), do: played_upstream(node, saved, forwarded)
+  defp fallback(node, saved, forwarded, exchange),
+    do: played_upstream(node, saved, forwarded, Map.get(exchange, :tenant_id))
 
-  defp played_upstream(node, saved, forwarded) do
+  defp played_upstream(node, saved, forwarded, tenant_id) do
     now = %{method: forwarded.method, url: forwarded.url}
 
     shown =
@@ -597,8 +598,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     changed =
       if shown.stale? do
+        # The kept copy was redacted; compare it with the request now
+        # redacted the same way, so a redacted value does not read as changed.
         then = saved_forwarded(saved)
-        if then, do: PreviewUpstream.changed(then, forwarded), else: shown.changed
+
+        if then,
+          do: PreviewUpstream.changed(then, PreviewUpstream.redacted(forwarded, tenant_id)),
+          else: shown.changed
       else
         []
       end

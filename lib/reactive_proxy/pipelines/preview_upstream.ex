@@ -113,6 +113,35 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   end
 
   @doc """
+  `forwarded` as a kept copy of it would read: header values, the URL's
+  query and a text body redacted for `tenant_id` (`StepOutputs.redact_record/2`),
+  so it can be compared with the request a kept response was called with.
+  """
+  @spec redacted(map(), String.t() | nil) :: map()
+  def redacted(forwarded, tenant_id) do
+    body = if String.valid?(forwarded.body), do: %{"text" => forwarded.body}, else: nil
+
+    %{"request" => request} =
+      StepOutputs.redact_record(
+        %{
+          "request" => %{
+            "url" => forwarded.url,
+            "headers" => Enum.map(forwarded.headers, fn {n, v} -> [n, v] end),
+            "body" => body
+          }
+        },
+        tenant_id
+      )
+
+    %{
+      forwarded
+      | url: request["url"],
+        headers: Enum.map(request["headers"], fn [n, v] -> {n, v} end),
+        body: get_in(request, ["body", "text"])
+    }
+  end
+
+  @doc """
   The request the exchange forwarded, as recorded: its method and headers
   (as forwarded), the URL it was sent to (`forwarded_url`, else its URL),
   the Host it was sent with, and the body as forwarded when the recording

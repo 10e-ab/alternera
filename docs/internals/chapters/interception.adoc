@@ -1167,10 +1167,10 @@ to the summary. For a dry-run step with a saved entry it adds the
 entry's writes (`StepOutputs.writes/1` parses the stored locations back)
 to the result, so they go through the ordinary writes path
 (`Location.allowed/3`, `write_all/3`) and a refused location fails the
-step; the summary gets `saved_output` (`StepOutputs.shown/2`), with
+step; the summary gets `saved_output` (`StepOutputs.shown/3`), with
 `stale?` true when the entry's fingerprint differs from the one the dry
 run resolved. A dry run that cannot resolve its call has no fingerprint
-and is not called stale. `StepOutputs.shown/2` takes the dry run's
+and is not called stale. `StepOutputs.shown/3` takes the dry run's
 summary: a Request dry run also returns `call`, `%{method, url}`, and
 for a stale entry `shown/2` compares it with the method and URL of the
 saved record's request (`call_then`, `call_now`) and lists what differs
@@ -1236,7 +1236,10 @@ through `canonical_url/1`, which drops the scheme's default port the
 recording writes (`https://h:443/p`), and the header comparison leaves
 out the names the proxy owns on the way out (`ignored_headers/0`), so an
 unchanged pipeline is never stale against its own exchange. `changed`
-names the parts that differ.
+names the parts that differ; a kept copy was redacted when it was saved,
+so the request it is compared with is redacted the same way first
+(`PreviewUpstream.redacted/2`, and for a step's call the URL query in
+`StepOutputs.shown/3`), and a redacted value never reads as changed.
 
 `play: "__upstream__"` sends the forwarded request through the
 `:upstream_play` seam, `Proxy.ReplayExecutor.replay/2` in `:direct` mode

@@ -3293,7 +3293,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # preview did not reach (or before it ran) without a stale verdict.
   defp card_outputs(preview, step_outputs) do
     stored =
-      Map.new(step_outputs || %{}, fn {step_id, entry} ->
+      (step_outputs || %{})
+      |> Map.delete(PreviewUpstream.key())
+      |> Map.new(fn {step_id, entry} ->
         {step_id, entry |> StepOutputs.shown(%{}) |> Map.put(:stale?, nil)}
       end)
 
