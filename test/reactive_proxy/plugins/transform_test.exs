@@ -307,6 +307,42 @@ defmodule ReactiveProxy.Plugins.TransformTest do
     end
   end
 
+  describe "a Transform step's content type" do
+    defp typed(settings, type), do: Map.put(settings, "content_type", type)
+
+    test "is prepared when it is one header value, nil when empty, refused otherwise" do
+      assert {:ok, %{content_type: "application/json"}} =
+               Transform.init(typed(response_actions([@response_body]), "application/json"))
+
+      assert {:ok, %{content_type: nil}} = Transform.init(typed(request_actions([]), ""))
+      assert {:ok, %{content_type: nil}} = Transform.init(request_actions([]))
+
+      assert {:error, ["Transform content_type: the content type holds a control" <> _]} =
+               Transform.init(typed(request_actions([]), "text/plain\r\n"))
+
+      # A stored step with a bad one is refused too: the codec cannot send it.
+      assert {:error, ["Transform content_type: " <> _]} =
+               Transform.load(typed(request_actions([]), " text/plain"))
+    end
+
+    test "goes with the body the step writes" do
+      {:ok, opts} = Transform.init(typed(response_actions([@response_body]), "text/plain"))
+
+      assert {:ok, "new", %{skipped: []}, %{content_type: "text/plain"}} =
+               Transform.response_body("old", opts, %{@context | phase: :response_body})
+
+      {:ok, plain} = Transform.init(response_actions([@response_body]))
+
+      assert {:ok, "new", %{skipped: []}} =
+               Transform.response_body("old", plain, %{@context | phase: :response_body})
+    end
+
+    test "describe/1 names it" do
+      assert Transform.describe(typed(response_actions([@response_body]), "text/csv")) ==
+               "Transform (response): 1 action, as text/csv"
+    end
+  end
+
   test "describe/1 names the plugin, the direction and the count" do
     assert Rewrite.describe(request([@header])) == "Rewrite (request): 1 rewrite"
 
@@ -393,7 +429,7 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
     test "Transform: lists every body action init/1 takes" do
       assert Enum.map(Transform.settings_schema(), & &1.key) ==
-               ["direction", "source", "target", "actions"]
+               ["direction", "source", "target", "actions", "content_type"]
 
       variants = check_list_schema(Transform, "actions")
 

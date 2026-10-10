@@ -43,6 +43,18 @@ defmodule ReactiveProxy.Plugins.Transform do
   step that reads the request body has it kept until the response
   (`keeps_request_body?/1`). A step that changes nothing (its source is
   its target and it has no actions) runs in no phase.
+
+  ## Content type
+
+  `content_type` names the `Content-Type` the message goes on with once
+  the step has written its direction's body, for a step whose actions
+  change the body's format (a `replace` that puts JSON in place of XML).
+  It is handed to the runner as the Script's second return value is
+  (`Runner`'s `extra_content_type/2`), checked the same way
+  (`ReactiveProxy.Plugin.check_content_type/1`), and the codec writes it
+  into the head (`Proxy.Streaming.BodyRewrite.put_content_type/2`). A
+  step whose target is not its direction's body ignores it, as the Script
+  does for any other target. Without one the header stays as it was.
   """
 
   use ReactiveProxy.Plugin,
@@ -60,14 +72,15 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   @shape %{name: "Transform", key: :actions, noun: "action"}
   @location_keys ["source", "target"]
+  @own_keys @location_keys ++ ["content_type"]
 
   @impl true
   def init(settings) when is_map(settings) do
-    {locations, rest} = split_locations(settings)
+    {own, rest} = split_own(settings)
 
     case Settings.init(rest, @shape, &problem/2) do
       {:ok, opts} ->
-        case put_locations(opts, locations) do
+        case put_own(opts, own) do
           {:ok, opts} -> {:ok, opts}
           {:error, message} -> {:error, [message]}
         end
@@ -80,14 +93,16 @@ defmodule ReactiveProxy.Plugins.Transform do
   def init(settings), do: Settings.init(settings, @shape, &problem/2)
 
   # A stored step: the actions `init/1` would refuse are skipped and named.
-  # A source or target it cannot use refuses the step: reading or writing
-  # elsewhere than its settings say would be worse than not running.
+  # A source or target it cannot use, or a content type that is not one
+  # header value, refuses the step: reading or writing elsewhere than its
+  # settings say, or sending a header the codec cannot, would be worse
+  # than not running.
   @impl true
   def load(settings) when is_map(settings) do
-    {locations, rest} = split_locations(settings)
+    {own, rest} = split_own(settings)
 
     with {:ok, opts, skipped} <- Settings.load(rest, @shape, &problem/2) do
-      case put_locations(opts, locations) do
+      case put_own(opts, own) do
         {:ok, opts} -> {:ok, opts, skipped}
         {:error, message} -> {:error, [message]}
       end
@@ -96,8 +111,27 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   def load(settings), do: Settings.load(settings, @shape, &problem/2)
 
-  defp split_locations(settings) do
-    {Map.take(settings, @location_keys), Map.drop(settings, @location_keys)}
+  # The settings this plugin reads itself, beside the shared shape: the
+  # locations and the content type.
+  defp split_own(settings) do
+    {Map.take(settings, @own_keys), Map.drop(settings, @own_keys)}
+  end
+
+  defp put_own(opts, own) do
+    with {:ok, opts} <- put_locations(opts, Map.take(own, @location_keys)),
+         {:ok, content_type} <- content_type(Map.get(own, "content_type")) do
+      {:ok, Map.put(opts, :content_type, content_type)}
+    end
+  end
+
+  defp content_type(nil), do: {:ok, nil}
+  defp content_type(""), do: {:ok, nil}
+
+  defp content_type(value) do
+    case ReactiveProxy.Plugin.check_content_type(value) do
+      :ok -> {:ok, value}
+      {:error, reason} -> {:error, "Transform content_type: #{reason}"}
+    end
   end
 
   defp put_locations(%{direction: direction} = opts, locations) do
@@ -182,14 +216,33 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   defp body(body, %{actions: actions} = opts, context) do
     if in_place?(opts) do
-      run(body, actions)
+      {:ok, new_body, summary} = run(body, actions)
+
+      case extras(opts, %{}) do
+        extras when extras == %{} -> {:ok, new_body, summary}
+        extras -> {:ok, new_body, summary, extras}
+      end
     else
       case transform_source(opts, context) do
-        {:ok, value, summary} -> {:ok, body, summary, %{writes: [{opts.target, value}]}}
-        {:skip, reason} -> {:skip, reason}
+        {:ok, value, summary} ->
+          {:ok, body, summary, extras(opts, %{writes: [{opts.target, value}]})}
+
+        {:skip, reason} ->
+          {:skip, reason}
       end
     end
   end
+
+  # The content type goes with a write of the direction's body, whole or at
+  # a path in it; a step pointed elsewhere ignores it.
+  defp extras(%{content_type: content_type, target: target, direction: direction}, extras)
+       when is_binary(content_type) do
+    if Location.body(target) == own_body(direction),
+      do: Map.put(extras, :content_type, content_type),
+      else: extras
+  end
+
+  defp extras(_opts, extras), do: extras
 
   defp head(message, opts, context) do
     case transform_source(opts, context) do
@@ -245,9 +298,15 @@ defmodule ReactiveProxy.Plugins.Transform do
   def describe(settings) do
     base = Settings.describe(settings, @shape)
 
-    case {settings_location(settings, "source"), settings_location(settings, "target")} do
-      {nil, nil} -> base
-      {source, target} -> "#{base}, #{source || "its body"} to #{target || "its body"}"
+    described =
+      case {settings_location(settings, "source"), settings_location(settings, "target")} do
+        {nil, nil} -> base
+        {source, target} -> "#{base}, #{source || "its body"} to #{target || "its body"}"
+      end
+
+    case Map.get(settings, "content_type") do
+      type when is_binary(type) and type != "" -> "#{described}, as #{type}"
+      _none -> described
     end
   end
 
@@ -281,6 +340,13 @@ defmodule ReactiveProxy.Plugins.Transform do
         description:
           "The body actions, applied in order to the decoded body. They run only while the tenant has `body_transformations_enabled` on, on a body within `body_inspect_max_bytes`; otherwise the body is forwarded untouched and the execution records the action as skipped.",
         item: %{tag: "action", variants: Enum.map(Body.actions(), &variant/1)}
+      },
+      %{
+        key: "content_type",
+        type: :string,
+        required: false,
+        description:
+          "The `Content-Type` the message goes on with after a step that writes its direction's body, for actions that change the body's format. One header value; the header stays as it was without one. Ignored for any other target."
       }
     ]
   end

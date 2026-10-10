@@ -671,8 +671,15 @@ documents one.
   it runs in its side's body phase when the source or the target is that
   body, in its side's head phase (`request/3`, `response/3`) otherwise,
   and `keeps_request_body?/1` is true for a response step whose source is
-  the request body. A source with nothing there is `{:skip, reason}`. `describe/1` reads `Rewrite (request): 1
-  rewrite`, `Transform (response): 2 actions`. The ids
+  the request body. A source with nothing there is `{:skip, reason}`. A
+  third optional key, `content_type`, is the `Content-Type` the message
+  goes on with once the step has written its direction's body: checked by
+  `Plugin.check_content_type/1` on `init/1` and `load/1` (a bad one
+  refuses the step), handed to the runner in the body phase's extras as
+  the Script's second return value is, and ignored when the target is not
+  that body. `describe/1` reads `Rewrite (request): 1
+  rewrite`, `Transform (response): 2 actions`, `, as text/csv` appended
+  for a content type. The ids
   `request_transform` and `response_transform` of the two direction-split
   plugins Rewrite and Transform replaced are not registered: a stored or
   imported step naming one is an unknown plugin. Migration
@@ -2204,6 +2211,14 @@ fields, the same mapping takes a Script about twice as long as a Map,
 and a Map little more than decoding and encoding the JSON; most of a
 Script's time is moving the data into Lua and back, which is why Map
 exists as a separate, code-free plugin.
+
+The editor prefills a new Transform or Respond step's `content_type` from
+the same place (`PipelinesLive.Editor`'s `with_starter/3`,
+`Preview.step_content_type/4`): the side's head after the head phase, or
+the content type the last enabled body step before it set, run on the
+preview exchange like the starter; a Transform's is its side's, a
+Respond's the response's, which its answer replaces. Nothing is
+prefilled without an exchange.
 
 `Plugins.Script.Starter.from_body/2` writes the starter script the editor
 offers for a side, reading `req` on the request and `res` on the

@@ -27,8 +27,9 @@ defmodule ReactiveProxy.Plugins.Map do
   out (`"omit"`). Settings are checked and compiled by
   `Plugins.Map.Settings`; `Plugins.Map.Mapper` runs them.
 
-  JSON only, and the output has the input's format: a body phase cannot
-  change `Content-Type`. The body is the decoded one the codec holds within
+  JSON only, and the output has the input's format, so the step sets no
+  `Content-Type` (a Transform's `content_type` or a Script's second
+  return value does). The body is the decoded one the codec holds within
   the tenant's `body_inspect_max_bytes`, like the Transform plugin's.
   """
 

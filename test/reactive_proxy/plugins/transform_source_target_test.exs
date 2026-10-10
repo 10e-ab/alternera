@@ -122,6 +122,44 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
            } = Runner.run_request(p, @request)
   end
 
+  test "a content type goes with a write of the step's own body, not of a variable" do
+    to_var =
+      pipeline(:on_receive, [
+        %{
+          "source" => %{"in" => "request_body"},
+          "target" => %{"in" => "vars", "name" => "copy"},
+          "content_type" => "text/csv"
+        }
+      ])
+
+    assert %Result{content_type: "application/json", exchange: %{vars: %{"copy" => "{}"}}} =
+             Runner.run_body(
+               [to_var],
+               :request_body,
+               "{}",
+               "application/json",
+               Runner.exchange(@request)
+             )
+
+    at_path =
+      pipeline(:on_receive, [
+        %{
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "request_body", "path" => "user"},
+          "content_type" => "application/json"
+        }
+      ])
+
+    assert %Result{body: ~s({"user":"42"}), content_type: "application/json"} =
+             Runner.run_body(
+               [at_path],
+               :request_body,
+               "{}",
+               "text/plain",
+               Runner.exchange(@request)
+             )
+  end
+
   test "a JSON value goes through the actions as JSON and comes back as JSON" do
     p =
       pipeline(:on_send, [

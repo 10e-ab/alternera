@@ -242,6 +242,57 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
   defp result_body(result), do: result.bodies.response
 
+  test "a Transform's content type goes into the head after the body phase" do
+    replace = %{
+      "plugin" => "transform",
+      "settings" => %{
+        "actions" => [%{"action" => "replace", "value" => "<ok/>"}],
+        "content_type" => "application/xml"
+      }
+    }
+
+    result = run(pipeline([], %{on_send: [replace]}), exchange())
+
+    assert result.response.after.headers["content-type"] == "application/xml"
+    assert "content-type" in result.response.changed.headers
+    assert %{after: "<ok/>", content_type_after: "application/xml"} = result.bodies.response
+  end
+
+  test "step_content_type/4 is the side's head's, or the last body step's" do
+    opts = [body_transformations_enabled: true, body_cap: 1_000]
+
+    assert Preview.step_content_type(pipeline([]), exchange(), :request, opts) ==
+             "application/json"
+
+    assert Preview.step_content_type(pipeline([]), exchange(), :response, opts) ==
+             "application/json"
+
+    csv = %{
+      "plugin" => "transform",
+      "settings" => %{
+        "actions" => [%{"action" => "replace", "value" => "a,b"}],
+        "content_type" => "text/csv"
+      }
+    }
+
+    assert Preview.step_content_type(pipeline([], %{on_send: [csv]}), exchange(), :response, opts) ==
+             "text/csv"
+
+    # The step does not run on traffic with body transformations off, so
+    # the head's content type stands.
+    assert Preview.step_content_type(pipeline([], %{on_send: [csv]}), exchange(), :response,
+             body_transformations_enabled: false
+           ) == "application/json"
+
+    assert Preview.step_content_type(
+             pipeline([]),
+             exchange(%{response_headers: %{}}),
+             :response,
+             opts
+           ) ==
+             nil
+  end
+
   describe "a response step that answers or fails" do
     @answer %{
       "plugin" => "respond",

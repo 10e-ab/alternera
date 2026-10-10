@@ -139,6 +139,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     end
   end
 
+  # A Transform step's Content type, trimmed; empty drops the setting.
+  def handle_event("change", %{"_target" => [name]} = params, socket)
+      when is_map_key(params, name) and name == socket.assigns.prefix <> "-content-type" do
+    value = params |> Map.fetch!(name) |> String.trim()
+    settings = socket.assigns.settings || %{}
+
+    settings =
+      if value == "",
+        do: Map.delete(settings, "content_type"),
+        else: Map.put(settings, "content_type", value)
+
+    Editor.notify_step_settings_changed(socket.assigns, settings)
+    {:noreply, assign(socket, :settings, settings)}
+  end
+
   # A text field's change, as it is typed. The payload carries the whole
   # pipeline form; `_target` names the field that changed.
   def handle_event("change", params, socket) do
@@ -499,6 +514,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   defp transformations(_settings), do: []
 
+  defp content_type(%{"content_type" => value}) when is_binary(value), do: value
+  defp content_type(_settings), do: ""
+
   # Whether a row is one the step's side does not take: a Rewrite on the
   # response changes headers only (`Plugins.Rewrite.types/1`). A type
   # neither side takes is left to the save's own message. Every Transform
@@ -683,6 +701,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
               input_class={@input_class}
             />
           </LocationPicker.grid>
+
+          <div :if={@plugin == "transform"} class="mb-3">
+            <label
+              for={"#{@prefix}-content-type"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              Content type
+            </label>
+            <input
+              type="text"
+              id={"#{@prefix}-content-type"}
+              name={"#{@prefix}-content-type"}
+              value={content_type(@settings)}
+              placeholder="unchanged"
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Sent with the body when the step writes it, for actions that change its format. Leave empty to keep the header as it is.
+            </p>
+          </div>
 
           <div
             :if={MapSet.size(@disallowed) > 0}

@@ -688,6 +688,22 @@ which the proxy then holds; any other step runs on the head and holds
 none. A response step whose source is the request body has the request
 body kept until the response.
 
+### Content type
+
+A Transform step whose actions change the body's format (a **Replace**
+that puts JSON in place of XML) names the new `Content-Type` in
+**Content type**, stored as `content_type`: one header value, checked as
+the [Script's second return value](#the-script-plugin) is and written
+into the head the same way, where the header stood, or added when the
+message had none. Left empty, the header stays as it was. It goes with a
+write of the step's own body, whole or at a path in it; a step pointed
+at a header, a query parameter or a variable ignores it. When you add a
+Transform step, the field starts with the content type the step would
+see at its place: its side's header on the exchange the
+[preview](#previewing-against-the-recorded-exchange) runs on, as the
+enabled steps before it leave it (a Transform or Script before it that
+set one). It is empty without an exchange.
+
 ### Body transformations
 
 A Transform step's **Add action...** lists the body actions below, on
@@ -1315,7 +1331,10 @@ template that resolves to one (`${error.status}`); **Headers** are name
 and value pairs whose values are templates; **Body** is a template, or
 **Body from** reads a [location](#sources-targets-and-variables) instead
 (a value that is not text is sent as its JSON); **Content type** adds a
-`Content-Type` header when the headers have none. Templates resolve like
+`Content-Type` header when the headers have none, and starts, on a new
+step, as the response's content type on the exchange the
+[preview](#previewing-against-the-recorded-exchange) runs on, which the
+answer replaces; change or clear it. Templates resolve like
 a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
 `${error.<name>}`, `${method}`, `${path}`, `${client_ip}`,
 `${request_id}`, `${timestamp}`. `Content-Length` and
@@ -2058,7 +2077,9 @@ it holds. A section with
 no steps starts folded; adding a step to a folded section unfolds it. A new Script step starts with a
 script that returns the body as it is ([generated from its
 input](#the-script-plugin) when it has one), a Respond step with status
-200, a [Request](#the-request-plugin) step with a `GET` to `https://`
+200 and the preview exchange's response content type, a Transform step
+with its side's ([Content type](#content-type)), a
+[Request](#the-request-plugin) step with a `GET` to `https://`
 whose response goes to the variable `response`. An empty list says "No
 steps."
 

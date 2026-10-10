@@ -251,13 +251,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @spec step_input(map(), map(), :request | :response, keyword()) ::
           {:ok, binary(), String.t() | nil} | {:error, String.t()}
   def step_input(pipeline, exchange, side, opts \\ []) when side in [:request, :response] do
-    tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
-    prepared = prepare(pipeline, tenant_id)
-    phase = if side == :request, do: :request_body, else: :response_body
-    stored = stored_body(exchange, side)
-    content_type = side_content_type(prepared, exchange, tenant_id, side)
+    {stored, content_type, result} = step_phase(pipeline, exchange, side, opts)
 
-    case body(prepared, phase, stored, content_type, body_options(tenant_id, opts)) do
+    case result do
       nil ->
         with {:ok, body} <- stored, do: {:ok, body, content_type}
 
@@ -270,6 +266,32 @@ defmodule ReactiveProxy.Pipelines.Preview do
       %{after: body} = result ->
         {:ok, body, new_content_type(result) || content_type}
     end
+  end
+
+  @doc """
+  The content type a step on `side` would carry in its context, run as
+  `step_input/4` runs it: the side's head after the head phase, or the one
+  the last body step before it set, when the body phase ran. nil when the
+  side has none (the editor prefills a new step's content type with it).
+  """
+  @spec step_content_type(map(), map(), :request | :response, keyword()) :: String.t() | nil
+  def step_content_type(pipeline, exchange, side, opts \\ [])
+      when side in [:request, :response] do
+    {_stored, content_type, result} = step_phase(pipeline, exchange, side, opts)
+    new_content_type(result) || content_type
+  end
+
+  # One side's body phase as `run/3` runs it: the stored body, the content
+  # type the phase starts from and the phase's result (nil without a body
+  # step).
+  defp step_phase(pipeline, exchange, side, opts) do
+    tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
+    prepared = prepare(pipeline, tenant_id)
+    phase = if side == :request, do: :request_body, else: :response_body
+    stored = stored_body(exchange, side)
+    content_type = side_content_type(prepared, exchange, tenant_id, side)
+    result = body(prepared, phase, stored, content_type, body_options(tenant_id, opts))
+    {stored, content_type, result}
   end
 
   # The content type a side's body phase starts from: the head after the

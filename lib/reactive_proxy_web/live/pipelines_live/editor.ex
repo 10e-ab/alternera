@@ -641,8 +641,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     section = EditorTree.section_of(sections, key)
     side = if side(section) == "response", do: :response, else: :request
 
+    case step_input_pipeline(socket, sections, key) do
+      {:ok, pipeline, exchange} ->
+        with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
+             {:ok, source} <- Starter.from_body(body, side) do
+          {:ok, source}
+        else
+          {:error, reason} -> {:none, reason}
+          :error -> {:none, "the #{side} body is empty"}
+        end
+
+      {:none, why} ->
+        {:none, why}
+    end
+  end
+
+  # The content type a new step's field starts with: the one the step
+  # would see at its place on `side` of the preview exchange, as the
+  # enabled steps before it leave it (`Pipelines.Preview.step_content_type/4`).
+  # nil without an exchange or a content type.
+  defp step_content_type(socket, sections, key, side) do
+    case step_input_pipeline(socket, sections, key) do
+      {:ok, pipeline, exchange} ->
+        Pipelines.Preview.step_content_type(pipeline, exchange, side)
+
+      {:none, why} ->
+        Logger.info("PipelinesLive.Editor: no content type for step #{key}: #{why}")
+        nil
+    end
+  end
+
+  # The pipeline a step's input is run on: the editor's, cut to the
+  # enabled steps the walk visits before the step `key`, with the preview
+  # exchange. `{:none, why}` without an exchange.
+  defp step_input_pipeline(socket, sections, key) do
     case socket.assigns.preview_exchange do
       {:ok, exchange} ->
+        section = EditorTree.section_of(sections, key)
         before = EditorTree.steps_before(sections, section, key)
 
         truncated =
@@ -656,15 +691,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               else: truncated
           end)
 
-        pipeline = preview_pipeline(socket, truncated)
-
-        with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
-             {:ok, source} <- Starter.from_body(body, side) do
-          {:ok, source}
-        else
-          {:error, reason} -> {:none, reason}
-          :error -> {:none, "the #{side} body is empty"}
-        end
+        {:ok, preview_pipeline(socket, truncated), exchange}
 
       _no_exchange ->
         {:none, "no exchange to preview against"}
@@ -2072,6 +2099,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       {:none, why} ->
         Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
+        sections
+    end
+  end
+
+  # A Transform or Respond step just added starts with the content type
+  # its place on the exchange carries, when there is one: a Transform's
+  # its side's, a Respond's the response's, which its answer replaces.
+  defp with_starter(socket, sections, %{plugin: plugin, key: key} = step)
+       when plugin in ["transform", "respond"] do
+    side =
+      if plugin == "respond" or side(EditorTree.section_of(sections, key)) == "response",
+        do: :response,
+        else: :request
+
+    case step_content_type(socket, sections, key, side) do
+      type when is_binary(type) ->
+        EditorTree.update_node(sections, key, fn node ->
+          Map.put(node, :settings, Map.put(step.settings, "content_type", type))
+        end)
+
+      nil ->
         sections
     end
   end
