@@ -1157,14 +1157,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answer: answer,
       error: error,
       pipeline_id: pipeline && pipeline_id(pipeline),
-      step_id: answering_step(result),
+      step_id: answering_step(List.flatten(result.outcomes)),
       handled_by: nil
     }
   end
 
-  defp answering_step(%Result{outcomes: per}) do
-    per
-    |> List.flatten()
+  # The step that answered: the last Respond among `outcomes`, in order.
+  defp answering_step(outcomes) do
+    outcomes
     |> Enum.reverse()
     |> Enum.find_value(fn
       %{outcome: :responded, id: id} -> id
@@ -1233,13 +1233,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     summary =
       case status do
+        # `step_id` is On error's step that answered, not the step that
+        # failed: that one is the error's own (`error.step_id`).
         :respond ->
           %{
             status: :respond,
             answer: value,
             error: error,
             pipeline_id: error.pipeline_id,
-            step_id: error.step_id,
+            step_id: answering_step(outcomes),
             handled_by: handler_id
           }
 

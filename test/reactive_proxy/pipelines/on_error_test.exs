@@ -89,6 +89,22 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
            )
   end
 
+  test "the stop names On error's answering step, the error the failing one" do
+    p =
+      pipeline("route", %{
+        on_receive: [Map.put(fail("not_found", %{"status" => 404}), "id", "not-found")],
+        on_error: [Map.put(respond("${error.status}"), "id", "answer-error")]
+      })
+
+    {request, _applied} = cascade([p])
+
+    assert %{
+             status: :respond,
+             step_id: "answer-error",
+             error: %Error{step_id: "not-found"}
+           } = request.pipeline_result
+  end
+
   test "without one, the nearest earlier applied pipeline's On error runs (middleware)" do
     middleware =
       pipeline(
@@ -243,6 +259,21 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
 
       assert answer.status == 502
       assert answer.body == "connection 502"
+    end
+
+    test "the stop names On error's answering step; an upstream failure has none of its own" do
+      p = pipeline("p", %{on_error: [Map.put(respond("${error.status}"), "id", "answer-down")]})
+
+      assert {:respond, _answer, %{summary: %{step_id: "answer-down", error: error}}} =
+               Runner.upstream_failure(
+                 [p],
+                 "connection",
+                 "DNS resolution failed",
+                 502,
+                 Runner.exchange(@request)
+               )
+
+      assert error.step_id == nil
     end
 
     test "nothing to run: the proxy's own answer stands" do
