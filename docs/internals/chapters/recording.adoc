@@ -104,7 +104,16 @@ the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*: on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
-copies the whole table. Each buffer also has a `terminate/2` that drains
+copies the whole table. Each pass schedules the next (`:flush_tick`), and a
+chain that stops leaves every row parked in the table for good, never
+dropped and never written; a dev node once showed exactly that, with the
+process alive, no restart and nothing logged. So an independent interval
+(`:watchdog`, every 5 seconds) checks when the last pass ran: after
+`ExchangeBuffer.stall_after_ms/1` without one (3 seconds by default, the
+retry back-off three times over) it logs the stall at error level and
+restarts the chain. Each pass cancels any other pending tick, so a
+restarted chain never runs beside a surviving one, and an unexpected
+message is logged rather than crashing the flusher. Each buffer also has a `terminate/2` that drains
 one last time, `ExchangeBuffer` and `WebSocketMessageBuffer` until a pass
 makes no progress and the other two a single pass. All four trap exits,
 which is what lets a supervisor `:shutdown` reach that callback at all,

@@ -21,6 +21,20 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   - `flush_batch_size`: rows per `insert_all` round-trip (default: 100)
   - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
+  - `watchdog_interval`: ms between checks that the drain passes still run
+    (default: 5000)
+
+  ## The watchdog
+
+  Every drain pass schedules the next (`:flush_tick`), so a pass that never
+  comes stops the chain, and with it every row's way to the database: the
+  rows wait in the table, never dropped and never written, and the monitor
+  shows them pending for good. That happened once on a dev node with the
+  process alive, no restart and nothing logged. An independent interval
+  (`:watchdog`) checks the last pass; when none ran for `stall_after_ms/1`
+  it logs the stall at error level and starts the chain again. Each pass
+  cancels any other pending tick, so a restarted chain never runs beside a
+  surviving one.
   """
 
   use GenServer
@@ -48,6 +62,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   # Upper bound on rows drained per pass, so a huge backlog is drained
   # incrementally (the GenServer stays responsive) instead of in one giant call.
   defp default_max_rows_per_tick, do: Defaults.exchange_buffer(:max_rows_per_tick, 5_000)
+
+  @default_watchdog_interval_ms 5_000
 
   # Client API
 
@@ -137,7 +153,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
       flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
       flush_concurrency: Keyword.get(opts, :flush_concurrency, default_flush_concurrency()),
-      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, default_max_rows_per_tick())
+      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, default_max_rows_per_tick()),
+      watchdog_interval: Keyword.get(opts, :watchdog_interval, @default_watchdog_interval_ms)
     }
 
     Logger.info(
@@ -146,7 +163,15 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
         "max_rows_per_tick=#{config.max_rows_per_tick}"
     )
 
-    state = %{config: config, flush_timer: schedule_flush(0), flushes: 0}
+    {:ok, _ref} = :timer.send_interval(config.watchdog_interval, :watchdog)
+
+    state = %{
+      config: config,
+      flush_timer: schedule_flush(0),
+      flushes: 0,
+      last_tick_mono: System.monotonic_time(:millisecond)
+    }
+
     {:ok, state}
   end
 
@@ -194,7 +219,31 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
         true -> state.config.flush_interval
       end
 
-    {:noreply, %{state | flush_timer: schedule_flush(delay)}}
+    {:noreply, reschedule(state, delay)}
+  end
+
+  def handle_info(:watchdog, state) do
+    quiet_ms = System.monotonic_time(:millisecond) - Map.get(state, :last_tick_mono, 0)
+
+    if quiet_ms > stall_after_ms(state.config) do
+      Logger.error(
+        "[ExchangeBuffer] no drain pass for #{quiet_ms}ms (#{buffered_count()} rows buffered, " <>
+          "flush timer #{inspect(timer_left(state.flush_timer))}) — the flush chain had " <>
+          "stopped; restarting it"
+      )
+
+      emit_error_telemetry(:flush_chain_stalled)
+      {:noreply, reschedule(state, 0)}
+    else
+      {:noreply, state}
+    end
+  end
+
+  # A message nobody sends this process on purpose (a stray exit from a
+  # linked process, a late reply): logged rather than crashing the flusher.
+  def handle_info(message, state) do
+    Logger.warning("[ExchangeBuffer] unexpected message ignored: #{inspect(message, limit: 20)}")
+    {:noreply, state}
   end
 
   @impl true
@@ -485,6 +534,33 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
   defp schedule_flush(interval) do
     Process.send_after(self(), :flush_tick, interval)
+  end
+
+  # The next pass, with any other pending tick cancelled: one chain only.
+  # `Map.put`, not the update syntax: a flusher whose state predates
+  # `last_tick_mono` (a code reload under a running node) must not crash.
+  defp reschedule(state, delay) do
+    if state.flush_timer, do: Process.cancel_timer(state.flush_timer)
+
+    state
+    |> Map.put(:flush_timer, schedule_flush(delay))
+    |> Map.put(:last_tick_mono, System.monotonic_time(:millisecond))
+  end
+
+  # How long without a pass counts as stopped: well past the slowest normal
+  # cadence (the retry back-off), and never under one watchdog interval.
+  @doc false
+  def stall_after_ms(config),
+    do: Enum.max([config.watchdog_interval, 3 * @retry_interval_ms, 10 * config.flush_interval])
+
+  defp timer_left(nil), do: nil
+  defp timer_left(ref), do: Process.read_timer(ref)
+
+  defp buffered_count do
+    case :ets.info(@buffer_table, :size) do
+      n when is_integer(n) -> n
+      _ -> 0
+    end
   end
 
   defp emit_insert_telemetry(mode, count, duration_us) do
