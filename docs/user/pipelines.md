@@ -1895,7 +1895,8 @@ copies the headers after the steps, as shown.
   without the body, it reads **No body to run on** with the reason and the
   steps' outcomes. The body of an answer (a Respond, On error, the 502 of
   a failure) shows in **Response body**, marked **answer**, even when no
-  On send step works on it.
+  On send step works on it: in full and open, as there is no body before
+  it to compare with.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'

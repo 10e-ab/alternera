@@ -690,6 +690,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # An answer the pipeline gave has no body before it to compare with, so
+  # it is shown whole and open rather than as "Unchanged" behind a toggle.
+  defp body_preview(%{body: %{answer?: true}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-2 text-xs">
+      <BeforeAfterComponents.body_pane
+        id={"#{@id}-answer"}
+        side={@side}
+        caption="Answer"
+        body={@body.after}
+        content_type={@body.content_type}
+      />
+    </div>
+    """
+  end
+
   defp body_preview(assigns) do
     ~H"""
     <BeforeAfterComponents.body_change

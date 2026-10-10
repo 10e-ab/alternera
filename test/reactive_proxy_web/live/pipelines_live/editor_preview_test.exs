@@ -988,6 +988,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
              )
 
       assert render(element(view, "#pipeline-preview-body-response")) =~ "short and stout"
+      # Shown open, not as "Unchanged" behind the full-bodies toggle.
+      assert has_element?(view, "#pipeline-preview-body-response-answer-container")
+      refute has_element?(view, "#pipeline-preview-body-response-unchanged")
+      refute has_element?(view, "#pipeline-preview-body-response-toggle")
 
       assert has_element?(
                view,

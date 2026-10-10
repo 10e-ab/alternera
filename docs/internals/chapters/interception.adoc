@@ -1531,7 +1531,8 @@ hold runs the phase without it when `runs_unheld?/3` says so, and the
 result is `%{unheld: reason, outcomes, stop}`, whose stop answers the
 request as a head step's would. The body of an answer the request side
 gave (a Respond, the fail-closed 502) that no response body step runs on
-is shown as it is, marked `answer?`.
+is shown as it is, marked `answer?`; the panel renders it whole and open
+in one pane, not as an "Unchanged" before/after behind a toggle.
 
 `JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
 regexes inside `JsonXema`, which compiles them with `Regex` itself: they
