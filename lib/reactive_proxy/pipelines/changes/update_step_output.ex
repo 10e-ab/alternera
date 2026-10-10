@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
   require Ash.Query
   require Logger
 
+  alias Ash.Error.Query.NotFound
   alias ReactiveProxy.Pipelines.Pipeline
 
   @impl true
@@ -82,7 +83,7 @@ defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
           "Pipeline #{inspect(id)} is no longer stored; its step outputs were not read"
         )
 
-        {:error, Ash.Error.Query.NotFound.exception(resource: Pipeline, primary_key: id)}
+        {:error, NotFound.exception(resource: Pipeline, primary_key: id)}
 
       {:error, _} = error ->
         error

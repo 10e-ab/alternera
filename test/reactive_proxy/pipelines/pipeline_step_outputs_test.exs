@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Pipelines.PipelineStepOutputsTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias ReactiveProxy.Pipelines.Changes.UpdateStepOutput
   alias ReactiveProxy.Pipelines.Pipeline
 
   require Ash.Query
@@ -108,7 +109,7 @@ defmodule ReactiveProxy.Pipelines.PipelineStepOutputsTest do
     Ash.destroy!(pipeline, tenant: pipeline.tenant_id, actor: admin)
 
     assert {:error, %Ash.Error.Query.NotFound{}} =
-             ReactiveProxy.Pipelines.Changes.UpdateStepOutput.current(changeset)
+             UpdateStepOutput.current(changeset)
   end
 
   test "save merges entries under their step ids", %{pipeline: pipeline, admin: admin} do
