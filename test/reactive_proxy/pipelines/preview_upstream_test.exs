@@ -212,6 +212,21 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
       assert changed.response.before.status == 201
     end
 
+    test "a kept body that is not valid base64 is reported, not raised" do
+      entry = %{
+        "record" => %{
+          "response" => %{
+            "status" => 200,
+            "headers" => [],
+            "body" => %{"base64" => "%%not base64%%"}
+          }
+        }
+      }
+
+      assert %{status: 200, body: {:error, "the kept response's body could not be read"}} =
+               PreviewUpstream.saved_response(entry)
+    end
+
     test "the prune keeps it" do
       assert %{"__upstream__" => _} =
                StepOutputs.prune(%{"__upstream__" => %{}, "gone" => %{}}, [])

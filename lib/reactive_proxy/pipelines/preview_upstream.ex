@@ -277,7 +277,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
           {:ok, text}
 
         %{"base64" => data} ->
-          {:ok, Base.decode64!(data)}
+          decode_saved_body(data)
 
         _none ->
           {:ok, <<>>}
@@ -287,6 +287,19 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   end
 
   def saved_response(_entry), do: nil
+
+  # A kept binary body is base64; one that does not decode (a hand-edited or
+  # damaged entry) is reported as not previewed, never raised.
+  defp decode_saved_body(data) do
+    case Base.decode64(data) do
+      {:ok, body} ->
+        {:ok, body}
+
+      :error ->
+        Logger.warning("Pipeline preview: the kept upstream response body is not valid base64")
+        {:error, "the kept response's body could not be read"}
+    end
+  end
 
   # The copy of the call, in the shape of a Request step's record.
   defp record(forwarded, response) do

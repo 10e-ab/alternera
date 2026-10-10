@@ -1198,7 +1198,9 @@ column `FOR UPDATE` inside the transaction so two saves do not lose each
 other's entry); both actions are in paper_trail's `ignore_actions`, so a
 save writes no version row, and neither clears the engine's caches.
 `Changes.PruneStepOutputs` on `:update` drops the entries whose step id
-no longer exists (`Node.ids/1`) when a section changes. The exporter and
+no longer exists (`Node.ids/1`) when a section changes, reading the
+column `FOR UPDATE` too, so an output saved during the edit waits for it
+instead of being overwritten by the copy read before it. The exporter and
 importer list their fields, so the column travels with neither.
 
 `Pipelines.ApiActions` runs the three entry points the editor, the

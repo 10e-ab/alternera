@@ -6,7 +6,11 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
   A write that leaves the sections alone leaves the outputs alone.
 
   `step_outputs` is not selected by default, so the current map is read in
-  a `before_action` only when the sections changed. A failure to read it
+  a `before_action` only when the sections changed, `FOR UPDATE` inside the
+  action's transaction as `Changes.UpdateStepOutput` reads it: a step run
+  that saves its output while the sections are being edited waits for this
+  update instead of having its entry overwritten by the pruned copy read
+  before it. A failure to read it
   never fails the update: it is logged and the outputs stay (a stale entry
   is harmless, the runner only uses entries of steps that exist).
   """
@@ -69,6 +73,7 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
     Pipeline
     |> Ash.Query.filter(id == ^id)
     |> Ash.Query.select([:id, :step_outputs])
+    |> Ash.Query.lock(:for_update)
     |> Ash.read_one(authorize?: false, tenant: changeset.tenant || changeset.data.tenant_id)
     |> case do
       {:ok, %{step_outputs: outputs}} when is_map(outputs) -> {:ok, outputs}
