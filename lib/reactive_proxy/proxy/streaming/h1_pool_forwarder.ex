@@ -3165,8 +3165,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Names the upstream sent get its casing back; names it did not send (a
   # step's new header, the spy's `reactive-proxy-test-*` lines) keep their own.
-  # `recv_phase/4` sets the map for every response; a head built without it
-  # is a bug, so the access is assertive.
+  # `recv_phase/4` sets the map for every response, and the H1→H2 bridge an
+  # empty one (`emit_bridge_recording/4`); a head built without it is a bug,
+  # so the access is assertive.
   defp restore_response_header_case(parsed, headers) do
     case parsed.response_header_case do
       case_map when case_map == %{} ->
@@ -5796,6 +5797,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
+    # The upstream spoke HTTP/2, whose header names are lowercase by spec:
+    # there is no wire casing to restore (`restore_response_header_case/2`,
+    # which `recv_phase/4` feeds on the H1 path and this path never reaches).
+    parsed = Map.put(parsed, :response_header_case, %{})
+
     # The translator applied the rules' response body transformations in its
     # own process; what became of them rides home on the summary.
     parsed =

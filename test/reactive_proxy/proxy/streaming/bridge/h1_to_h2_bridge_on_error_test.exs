@@ -233,6 +233,42 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     assert fetch_row(tenant.id).answered_by == "pipeline"
   end
 
+  # A response step that changes the headers keeps the upstream's head as
+  # `original_response`; the bridge has no wire casing to restore (HTTP/2
+  # names are lowercase) and used to crash looking for one, losing the row.
+  test "a response header step on a bridged exchange is recorded" do
+    tenant = tenant()
+
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "adds a response header",
+      host_pattern: "^127\\.0\\.0\\.1.*$",
+      enabled: true,
+      on_send: [
+        %{
+          "plugin" => "rewrite",
+          "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}]}
+        }
+      ]
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {_sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, plug}, 5_000
+    send(plug, :respond)
+
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 200"
+    assert response =~ ~r/x-seen: 1/i
+    assert %{status: 200, upstream: "called"} = fetch_row(tenant.id)
+  end
+
   test "with no On error the client gets the translator's 502" do
     tenant = tenant()
     {sup, port} = start_bandit(HeldPlug)
