@@ -234,146 +234,149 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
       )
 
     ~H"""
-    <div id={@id} data-step-editor="respond" class="space-y-3">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Answers the exchange. In On receive the upstream is not contacted; in On send the answer replaces the upstream's response; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.
-      </p>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
-          <input
-            type="text"
-            id={"#{@prefix}-status"}
-            name={"#{@prefix}-status"}
-            value={text(@values["status"])}
-            placeholder="200"
-            autocomplete="off"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            class={[@input_class, "font-mono"]}
-          />
+    <div id={@id} data-step-editor="respond" class="group/code">
+      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Answers the exchange. In On receive the upstream is not contacted; in On send the answer replaces the upstream's response; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
+            <input
+              type="text"
+              id={"#{@prefix}-status"}
+              name={"#{@prefix}-status"}
+              value={text(@values["status"])}
+              placeholder="200"
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+          </div>
+          <div>
+            <label for={"#{@prefix}-content-type"} class={label_class()}>Content type</label>
+            <input
+              type="text"
+              id={"#{@prefix}-content-type"}
+              name={"#{@prefix}-content-type"}
+              value={text(@values["content_type"])}
+              placeholder="application/json"
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+          </div>
         </div>
-        <div>
-          <label for={"#{@prefix}-content-type"} class={label_class()}>Content type</label>
-          <input
-            type="text"
-            id={"#{@prefix}-content-type"}
-            name={"#{@prefix}-content-type"}
-            value={text(@values["content_type"])}
-            placeholder="application/json"
-            autocomplete="off"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            class={[@input_class, "font-mono"]}
-          />
-        </div>
-      </div>
 
-      <div id={"#{@prefix}-headers"}>
-        <div class="flex items-center justify-between">
-          <span class={label_class()}>Headers</span>
-          <button
-            type="button"
-            id={"#{@prefix}-header-add"}
-            phx-click="add_header"
-            phx-target={@myself}
-            class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+        <div id={"#{@prefix}-headers"}>
+          <div class="flex items-center justify-between">
+            <span class={label_class()}>Headers</span>
+            <button
+              type="button"
+              id={"#{@prefix}-header-add"}
+              phx-click="add_header"
+              phx-target={@myself}
+              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-plus" class="w-3 h-3" /> Add header
+            </button>
+          </div>
+          <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
+          <div
+            :for={{header, row} <- Enum.with_index(@headers)}
+            id={"#{@prefix}-header-#{row}"}
+            class="mt-1 flex items-center gap-2"
           >
-            <.icon name="hero-plus" class="w-3 h-3" /> Add header
-          </button>
+            <input
+              type="text"
+              id={"#{@prefix}-header-#{row}-name"}
+              name={"#{@prefix}-header-#{row}-name"}
+              value={text(header["name"])}
+              placeholder="Name"
+              aria-label={"Header #{row + 1} name"}
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+            <input
+              type="text"
+              id={"#{@prefix}-header-#{row}-value"}
+              name={"#{@prefix}-header-#{row}-value"}
+              value={text(header["value"])}
+              placeholder="Value"
+              aria-label={"Header #{row + 1} value"}
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+            <button
+              type="button"
+              id={"#{@prefix}-header-#{row}-remove"}
+              phx-click="remove_header"
+              phx-value-row={row}
+              phx-target={@myself}
+              aria-label={"Remove header #{row + 1}"}
+              class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
         </div>
-        <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
-        <div
-          :for={{header, row} <- Enum.with_index(@headers)}
-          id={"#{@prefix}-header-#{row}"}
-          class="mt-1 flex items-center gap-2"
-        >
+
+        <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-2 items-end">
+          <div>
+            <label for={"#{@prefix}-body-from-in"} class={label_class()}>Body from</label>
+            <select
+              id={"#{@prefix}-body-from-in"}
+              name={"#{@prefix}-body-from-in"}
+              phx-change="change"
+              phx-target={@myself}
+              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
+                {label}
+              </option>
+            </select>
+          </div>
           <input
+            :if={@kind not in ["", "response_status"]}
             type="text"
-            id={"#{@prefix}-header-#{row}-name"}
-            name={"#{@prefix}-header-#{row}-name"}
-            value={text(header["name"])}
-            placeholder="Name"
-            aria-label={"Header #{row + 1} name"}
+            id={"#{@prefix}-body-from-address"}
+            name={"#{@prefix}-body-from-address"}
+            value={@address}
+            placeholder={address_placeholder(@kind)}
+            aria-label="Body from: name or path"
             autocomplete="off"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
             class={[@input_class, "font-mono"]}
           />
-          <input
-            type="text"
-            id={"#{@prefix}-header-#{row}-value"}
-            name={"#{@prefix}-header-#{row}-value"}
-            value={text(header["value"])}
-            placeholder="Value"
-            aria-label={"Header #{row + 1} value"}
-            autocomplete="off"
+        </div>
+
+        <div :if={@kind == ""}>
+          <label for={"#{@prefix}-body"} class={label_class()}>Body</label>
+          <textarea
+            id={"#{@prefix}-body"}
+            name={"#{@prefix}-body"}
+            rows="4"
+            spellcheck="false"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
-            class={[@input_class, "font-mono"]}
-          />
-          <button
-            type="button"
-            id={"#{@prefix}-header-#{row}-remove"}
-            phx-click="remove_header"
-            phx-value-row={row}
-            phx-target={@myself}
-            aria-label={"Remove header #{row + 1}"}
-            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
+            placeholder={body_placeholder()}
+            class={[@input_class, "font-mono text-xs"]}
+          >{Phoenix.HTML.Form.normalize_value("textarea", text(@values["body"]))}</textarea>
         </div>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-2 items-end">
-        <div>
-          <label for={"#{@prefix}-body-from-in"} class={label_class()}>Body from</label>
-          <select
-            id={"#{@prefix}-body-from-in"}
-            name={"#{@prefix}-body-from-in"}
-            phx-change="change"
-            phx-target={@myself}
-            class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          >
-            <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
-              {label}
-            </option>
-          </select>
-        </div>
-        <input
-          :if={@kind not in ["", "response_status"]}
-          type="text"
-          id={"#{@prefix}-body-from-address"}
-          name={"#{@prefix}-body-from-address"}
-          value={@address}
-          placeholder={address_placeholder(@kind)}
-          aria-label="Body from: name or path"
-          autocomplete="off"
-          phx-change="change"
-          phx-debounce="300"
-          phx-target={@myself}
-          class={[@input_class, "font-mono"]}
-        />
-      </div>
-
-      <div :if={@kind == ""}>
-        <label for={"#{@prefix}-body"} class={label_class()}>Body</label>
-        <textarea
-          id={"#{@prefix}-body"}
-          name={"#{@prefix}-body"}
-          rows="4"
-          spellcheck="false"
-          phx-change="change"
-          phx-debounce="300"
-          phx-target={@myself}
-          placeholder={body_placeholder()}
-          class={[@input_class, "font-mono text-xs"]}
-        >{Phoenix.HTML.Form.normalize_value("textarea", text(@values["body"]))}</textarea>
       </div>
     </div>
     """

@@ -109,58 +109,61 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor do
       assign(assigns, values: settings(assigns.settings), input_class: @input_class)
 
     ~H"""
-    <div id={@id} data-step-editor="fail" class="space-y-3">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Raises an error on purpose: the nearest try whose catch matches takes it, else On error, else the exchange fails.
-      </p>
-      <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
-        <div>
-          <label for={"#{@prefix}-type"} class={label_class()}>Error type</label>
-          <input
-            type="text"
-            id={"#{@prefix}-type"}
-            name={"#{@prefix}-type"}
-            value={text(@values["type"])}
-            placeholder="failed"
-            autocomplete="off"
-            spellcheck="false"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            class={[@input_class, "font-mono"]}
-          />
+    <div id={@id} data-step-editor="fail" class="group/code">
+      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Raises an error on purpose: the nearest try whose catch matches takes it, else On error, else the exchange fails.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
+          <div>
+            <label for={"#{@prefix}-type"} class={label_class()}>Error type</label>
+            <input
+              type="text"
+              id={"#{@prefix}-type"}
+              name={"#{@prefix}-type"}
+              value={text(@values["type"])}
+              placeholder="failed"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "font-mono"]}
+            />
+          </div>
+          <div>
+            <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
+            <input
+              type="number"
+              id={"#{@prefix}-status"}
+              name={"#{@prefix}-status"}
+              value={text(@values["status"])}
+              min="100"
+              max="599"
+              placeholder="(none)"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={@input_class}
+            />
+          </div>
         </div>
         <div>
-          <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
+          <label for={"#{@prefix}-message"} class={label_class()}>Message</label>
           <input
-            type="number"
-            id={"#{@prefix}-status"}
-            name={"#{@prefix}-status"}
-            value={text(@values["status"])}
-            min="100"
-            max="599"
-            placeholder="(none)"
+            type="text"
+            id={"#{@prefix}-message"}
+            name={"#{@prefix}-message"}
+            value={text(@values["message"])}
+            placeholder={message_placeholder()}
+            autocomplete="off"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
             class={@input_class}
           />
         </div>
-      </div>
-      <div>
-        <label for={"#{@prefix}-message"} class={label_class()}>Message</label>
-        <input
-          type="text"
-          id={"#{@prefix}-message"}
-          name={"#{@prefix}-message"}
-          value={text(@values["message"])}
-          placeholder={message_placeholder()}
-          autocomplete="off"
-          phx-change="change"
-          phx-debounce="300"
-          phx-target={@myself}
-          class={@input_class}
-        />
       </div>
     </div>
     """

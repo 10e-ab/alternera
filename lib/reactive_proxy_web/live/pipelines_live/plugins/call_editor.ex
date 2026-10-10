@@ -100,66 +100,69 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
       )
 
     ~H"""
-    <div id={@id} data-step-editor="call" class="space-y-2">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Runs the chosen pipeline's section for the current side on this exchange: its On receive from the receive side, its On send from the send side. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
-      </p>
-      <div>
-        <label
-          for={"#{@prefix}-pipeline"}
-          class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+    <div id={@id} data-step-editor="call" class="group/code">
+      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Runs the chosen pipeline's section for the current side on this exchange: its On receive from the receive side, its On send from the send side. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
+        </p>
+        <div>
+          <label
+            for={"#{@prefix}-pipeline"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Pipeline
+          </label>
+          <select
+            id={"#{@prefix}-pipeline"}
+            name={"#{@prefix}-pipeline"}
+            phx-change="change"
+            phx-target={@myself}
+            class="mt-1 w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            <option value="" selected={is_nil(@selected)}>Choose a pipeline...</option>
+            <option
+              :for={pipeline <- @pipelines}
+              value={pipeline.id}
+              selected={pipeline.id == @selected}
+            >
+              {pipeline.name}
+            </option>
+            <option
+              :if={@selected && not @known? && @selected == @pipeline_id}
+              value={@selected}
+              selected
+            >
+              This pipeline
+            </option>
+            <option
+              :if={@selected && not @known? && @selected != @pipeline_id}
+              value={@selected}
+              selected
+            >
+              Unknown pipeline {@selected}
+            </option>
+          </select>
+        </div>
+        <p
+          :if={@pipelines == [] and is_nil(@selected)}
+          id={"#{@prefix}-no-pipelines"}
+          class="text-xs text-gray-500 dark:text-gray-300"
         >
-          Pipeline
-        </label>
-        <select
-          id={"#{@prefix}-pipeline"}
-          name={"#{@prefix}-pipeline"}
-          phx-change="change"
-          phx-target={@myself}
-          class="mt-1 w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          The tenant has no other pipeline to call.
+        </p>
+        <p
+          :if={@cycle?}
+          id={"#{@prefix}-cycle"}
+          role="note"
+          class="flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
         >
-          <option value="" selected={is_nil(@selected)}>Choose a pipeline...</option>
-          <option
-            :for={pipeline <- @pipelines}
-            value={pipeline.id}
-            selected={pipeline.id == @selected}
-          >
-            {pipeline.name}
-          </option>
-          <option
-            :if={@selected && not @known? && @selected == @pipeline_id}
-            value={@selected}
-            selected
-          >
-            This pipeline
-          </option>
-          <option
-            :if={@selected && not @known? && @selected != @pipeline_id}
-            value={@selected}
-            selected
-          >
-            Unknown pipeline {@selected}
-          </option>
-        </select>
+          <.icon name="hero-arrow-path-rounded-square" class="mt-px h-3.5 w-3.5 shrink-0" />
+          <span>
+            Calls back into this pipeline, directly or through the pipelines it calls. Cycles are allowed; a request that keeps looping fails with depth_exceeded once calls nest {@max_depth} deep.
+          </span>
+        </p>
       </div>
-      <p
-        :if={@pipelines == [] and is_nil(@selected)}
-        id={"#{@prefix}-no-pipelines"}
-        class="text-xs text-gray-500 dark:text-gray-300"
-      >
-        The tenant has no other pipeline to call.
-      </p>
-      <p
-        :if={@cycle?}
-        id={"#{@prefix}-cycle"}
-        role="note"
-        class="flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
-      >
-        <.icon name="hero-arrow-path-rounded-square" class="mt-px h-3.5 w-3.5 shrink-0" />
-        <span>
-          Calls back into this pipeline, directly or through the pipelines it calls. Cycles are allowed; a request that keeps looping fails with depth_exceeded once calls nest {@max_depth} deep.
-        </span>
-      </p>
     </div>
     """
   end

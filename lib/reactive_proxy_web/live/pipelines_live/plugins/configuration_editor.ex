@@ -108,7 +108,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         <Editor.section_toggle id={"#{@prefix}-settings"}>Configuration</Editor.section_toggle>
         <div
           id={"#{@prefix}-settings-content"}
-          class="mt-2 space-y-4 group-data-[collapsed]/code:hidden"
+          class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
           <p class="text-xs text-gray-500 dark:text-gray-300">
             Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this pipeline.
@@ -124,11 +124,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
               &Overrides.describe_invalid/1
             )}. Pick a value to replace them.
           </p>
-          <div class="grid grid-cols-1 gap-4">
+          <div class="grid grid-cols-1 gap-3">
             <div>
               <label
                 for={"#{@prefix}-retry-policy"}
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
               >
                 Retry Policy
               </label>
@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-retry-policy"}
                 phx-change="change"
                 phx-target={@myself}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
@@ -158,7 +158,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
             <div>
               <label
                 for={"#{@prefix}-timeout-ms"}
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
               >
                 Timeout (milliseconds)
               </label>
@@ -173,14 +173,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 min={@timeout_min}
                 max={@timeout_max}
                 placeholder="Leave empty for tenant default"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               />
             </div>
 
             <div>
               <label
                 for={"#{@prefix}-protocol-preference"}
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
               >
                 Protocol Preference
               </label>
@@ -189,7 +189,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-protocol-preference"}
                 phx-change="change"
                 phx-target={@myself}
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="http1" selected={@overrides[:protocol_preference] == :http1}>

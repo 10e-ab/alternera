@@ -1941,14 +1941,19 @@ pipeline has, is flagged under the field as you type; so is a
 description that is not valid. The preview shows each step's description
 under the step in its step lists.
 
-A plugin step then shows its plugin's own form: the [Rewrite or
+A plugin step then shows its plugin's own form under **Configuration**,
+open at first; its chevron folds the form to that line while you work on
+the rest of the card. The form is the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) list, the
 [Script](#the-script-plugin) source, the
 [Configuration](#the-configuration-plugin) fields, or the
 [Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
 from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
 **Message**, **Status**), [Validate](#the-validate-plugin) (**JSON
-Schema**, a problem parsing it shown under the field) or [Call pipeline](#the-call-pipeline-plugin)
+Schema**, a problem parsing it shown under the field), [Request](#the-request-plugin)
+(**Method**, **URL**, **Headers**, **Send a body** with **From**, **To**,
+**Proxy user**, **Success statuses**, **Follow redirects** and a
+**Retry** group) or [Call pipeline](#the-call-pipeline-plugin)
 fields. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
 this one back ("Calls back into this pipeline …"). No step has a
@@ -1956,8 +1961,8 @@ direction field: its section sets it.
 
 Under the form, an **Advanced** toggle that opens like **Id &
 description** holds **On failure**, **Fail** (the default) or
-**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script
-or Call pipeline step, **Timeout (ms)**; the card's header says
+**Continue** ([when a step fails](#when-a-step-fails)), and, on a Script,
+Call pipeline or Request step, **Timeout (ms)**; the card's header says
 **Continue on failure** whenever that is set, so the policy is visible
 with the toggle closed.
 

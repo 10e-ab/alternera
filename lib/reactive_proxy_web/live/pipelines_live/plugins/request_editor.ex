@@ -369,70 +369,74 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       )
 
     ~H"""
-    <div id={@id} data-step-editor="request" data-side={@side} class="space-y-3">
-      <p class="text-xs text-gray-500 dark:text-gray-300">
-        Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview never sends the call.
-      </p>
+    <div id={@id} data-step-editor="request" data-side={@side} class="group/code">
+      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview never sends the call.
+        </p>
 
-      <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 items-start">
-        <.input
-          type="select"
-          id={"#{@prefix}-method"}
-          name={"#{@prefix}-method"}
-          label="Method"
-          options={@methods}
-          value={Map.get(@values, "method", "GET")}
-          phx-change="change"
-          phx-target={@myself}
-          class={@select_class}
-        />
-        <.input
-          type="text"
-          id={"#{@prefix}-url"}
-          name={"#{@prefix}-url"}
-          label="URL"
-          value={text(@values["url"])}
-          placeholder="https://api.example.com/v2/items/${var.id}"
-          autocomplete="off"
-          phx-change="change"
-          phx-debounce="300"
-          phx-target={@myself}
-          aria-invalid={@url_error && "true"}
-          aria-describedby={@url_error && "#{@prefix}-url-error"}
-          class={"#{@input_class} font-mono"}
-        />
-      </div>
-      <p
-        :if={@url_error}
-        id={"#{@prefix}-url-error"}
-        role="alert"
-        class="-mt-2 flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
-      >
-        <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
-        {@url_error}
-      </p>
-
-      <div id={"#{@prefix}-headers"}>
-        <div class="flex items-center justify-between">
-          <span class={label_class()}>Headers</span>
-          <button
-            type="button"
-            id={"#{@prefix}-header-add"}
-            phx-click="add_header"
-            phx-target={@myself}
-            class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
-          >
-            <.icon name="hero-plus" class="w-3 h-3" /> Add header
-          </button>
+        <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 items-end">
+          <div>
+            <label for={"#{@prefix}-method"} class={label_class()}>Method</label>
+            <select
+              id={"#{@prefix}-method"}
+              name={"#{@prefix}-method"}
+              phx-change="change"
+              phx-target={@myself}
+              class={@select_class}
+            >
+              {Phoenix.HTML.Form.options_for_select(@methods, Map.get(@values, "method", "GET"))}
+            </select>
+          </div>
+          <div class="min-w-0">
+            <label for={"#{@prefix}-url"} class={label_class()}>URL</label>
+            <input
+              type="text"
+              id={"#{@prefix}-url"}
+              name={"#{@prefix}-url"}
+              value={text(@values["url"])}
+              placeholder="https://api.example.com/v2/items/${var.id}"
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              aria-invalid={@url_error && "true"}
+              aria-describedby={@url_error && "#{@prefix}-url-error"}
+              class={[@input_class, "font-mono", @url_error && "border-red-500 dark:border-red-400"]}
+            />
+          </div>
         </div>
-        <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
-        <div
-          :for={{header, row} <- Enum.with_index(@headers)}
-          id={"#{@prefix}-header-#{row}"}
-          class="mt-1 flex items-center gap-2"
+        <p
+          :if={@url_error}
+          id={"#{@prefix}-url-error"}
+          role="alert"
+          class="-mt-2 flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
         >
-          <div class="flex-1 min-w-0">
-            <.input
+          <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+          {@url_error}
+        </p>
+
+        <div id={"#{@prefix}-headers"}>
+          <div class="flex items-center justify-between">
+            <span class={label_class()}>Headers</span>
+            <button
+              type="button"
+              id={"#{@prefix}-header-add"}
+              phx-click="add_header"
+              phx-target={@myself}
+              class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              <.icon name="hero-plus" class="w-3 h-3" /> Add header
+            </button>
+          </div>
+          <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
+          <div
+            :for={{header, row} <- Enum.with_index(@headers)}
+            id={"#{@prefix}-header-#{row}"}
+            class="mt-1 flex items-center gap-2"
+          >
+            <input
               type="text"
               id={"#{@prefix}-header-#{row}-name"}
               name={"#{@prefix}-header-#{row}-name"}
@@ -443,11 +447,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={"#{@input_class} font-mono"}
+              class={[@input_class, "flex-1 min-w-0 font-mono"]}
             />
-          </div>
-          <div class="flex-1 min-w-0">
-            <.input
+            <input
               type="text"
               id={"#{@prefix}-header-#{row}-value"}
               name={"#{@prefix}-header-#{row}-value"}
@@ -458,178 +460,198 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={"#{@input_class} font-mono"}
+              class={[@input_class, "flex-1 min-w-0 font-mono"]}
             />
-          </div>
-          <button
-            type="button"
-            id={"#{@prefix}-header-#{row}-remove"}
-            phx-click="remove_header"
-            phx-value-row={row}
-            phx-target={@myself}
-            aria-label={"Remove header #{row + 1}"}
-            class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-          >
-            <.icon name="hero-trash" class="h-3 w-3" />
-          </button>
-        </div>
-      </div>
-
-      <div>
-        <.input
-          type="checkbox"
-          id={"#{@prefix}-send-body"}
-          name={"#{@prefix}-send-body"}
-          label="Send a body"
-          checked={@send_body?}
-          phx-change="change"
-          phx-target={@myself}
-          class="checkbox checkbox-xs mr-1"
-        />
-        <LocationPicker.grid id={"#{@prefix}-locations"}>
-          <LocationPicker.picker
-            :if={@send_body?}
-            prefix={@prefix}
-            role="source"
-            label="From"
-            error={LocationPicker.error_for(@errors, "source")}
-            side={@side}
-            settings={@values}
-            hints={@location_hints}
-            target={@myself}
-            input_class={@input_class}
-          />
-          <LocationPicker.picker
-            prefix={@prefix}
-            role="target"
-            label="To"
-            error={LocationPicker.error_for(@errors, "target")}
-            side={@side}
-            settings={@values}
-            hints={@location_hints}
-            target={@myself}
-            input_class={@input_class}
-          />
-        </LocationPicker.grid>
-      </div>
-
-      <div>
-        <.input
-          type="select"
-          id={"#{@prefix}-proxy-user"}
-          name={"#{@prefix}-proxy-user"}
-          label="Proxy user"
-          prompt="Choose a proxy user..."
-          options={@proxy_users}
-          value={@selected_user}
-          phx-change="change"
-          phx-target={@myself}
-          class={"#{@select_class} w-full"}
-        />
-        <p
-          :if={@granted_proxy_users == []}
-          id={"#{@prefix}-no-proxy-users"}
-          role="note"
-          class="-mt-1 text-xs text-amber-700 dark:text-amber-300"
-        >
-          No proxy user may be acted as yet: a tenant admin grants "Pipelines may act as this user" on a proxy user (Tenant → Proxy users).
-        </p>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-x-3 items-end">
-        <.input
-          type="text"
-          id={"#{@prefix}-success"}
-          name={"#{@prefix}-success"}
-          label="Success statuses"
-          value={@statuses}
-          placeholder="2xx"
-          autocomplete="off"
-          phx-change="change"
-          phx-debounce="300"
-          phx-target={@myself}
-          class={"#{@input_class} font-mono"}
-        />
-        <.input
-          type="checkbox"
-          id={"#{@prefix}-follow-redirects"}
-          name={"#{@prefix}-follow-redirects"}
-          label="Follow redirects"
-          checked={@values["follow_redirects"] == true}
-          phx-change="change"
-          phx-target={@myself}
-          class="checkbox checkbox-xs mr-1"
-        />
-      </div>
-      <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
-        Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
-      </p>
-
-      <Editor.disclosure id={"#{@prefix}-retry"} label="Retry">
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-3">
-          <.input
-            type="number"
-            id={"#{@prefix}-retry-max"}
-            name={"#{@prefix}-retry-max"}
-            label="Max attempts"
-            value={text(@retry["max_attempts"])}
-            min="1"
-            max="5"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            class={@input_class}
-          />
-          <.input
-            type="number"
-            id={"#{@prefix}-retry-delay"}
-            name={"#{@prefix}-retry-delay"}
-            label="Delay (ms)"
-            value={text(@retry["delay_ms"])}
-            min="0"
-            max="10000"
-            phx-change="change"
-            phx-debounce="300"
-            phx-target={@myself}
-            class={@input_class}
-          />
-          <.input
-            type="select"
-            id={"#{@prefix}-retry-backoff"}
-            name={"#{@prefix}-retry-backoff"}
-            label="Backoff"
-            options={@backoffs}
-            value={@retry["backoff"]}
-            phx-change="change"
-            phx-target={@myself}
-            class={"#{@select_class} w-full"}
-          />
-        </div>
-        <div id={"#{@prefix}-retry-on"}>
-          <span class={label_class()}>Retry on</span>
-          <div class="flex flex-wrap gap-x-3">
-            <.input
-              :for={{kind, label} <- @retry_on}
-              type="checkbox"
-              id={"#{@prefix}-retry-on-#{kind}"}
-              name={"#{@prefix}-retry-on-#{kind}"}
-              label={label}
-              checked={kind in List.wrap(@retry["on"])}
-              phx-change="change"
+            <button
+              type="button"
+              id={"#{@prefix}-header-#{row}-remove"}
+              phx-click="remove_header"
+              phx-value-row={row}
               phx-target={@myself}
-              class="checkbox checkbox-xs mr-1"
-            />
+              aria-label={"Remove header #{row + 1}"}
+              class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
           </div>
         </div>
-        <p class="text-xs text-gray-500 dark:text-gray-300">
-          Every attempt and delay counts against the step's timeout (Advanced).
-        </p>
-      </Editor.disclosure>
+
+        <div class="space-y-2">
+          <.check
+            id={"#{@prefix}-send-body"}
+            label="Send a body"
+            checked={@send_body?}
+            target={@myself}
+          />
+          <LocationPicker.grid id={"#{@prefix}-locations"}>
+            <LocationPicker.picker
+              :if={@send_body?}
+              prefix={@prefix}
+              role="source"
+              label="From"
+              error={LocationPicker.error_for(@errors, "source")}
+              side={@side}
+              settings={@values}
+              hints={@location_hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+            <LocationPicker.picker
+              prefix={@prefix}
+              role="target"
+              label="To"
+              error={LocationPicker.error_for(@errors, "target")}
+              side={@side}
+              settings={@values}
+              hints={@location_hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </LocationPicker.grid>
+        </div>
+
+        <div>
+          <label for={"#{@prefix}-proxy-user"} class={label_class()}>Proxy user</label>
+          <select
+            id={"#{@prefix}-proxy-user"}
+            name={"#{@prefix}-proxy-user"}
+            phx-change="change"
+            phx-target={@myself}
+            class={[@select_class, "w-full"]}
+          >
+            <option value="">Choose a proxy user...</option>
+            {Phoenix.HTML.Form.options_for_select(@proxy_users, @selected_user)}
+          </select>
+          <p
+            :if={@granted_proxy_users == []}
+            id={"#{@prefix}-no-proxy-users"}
+            role="note"
+            class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+          >
+            No proxy user may be acted as yet: a tenant admin grants "Pipelines may act as this user" on a proxy user (Tenant → Proxy users).
+          </p>
+        </div>
+
+        <div>
+          <label for={"#{@prefix}-success"} class={label_class()}>Success statuses</label>
+          <div class="flex items-center gap-3">
+            <input
+              type="text"
+              id={"#{@prefix}-success"}
+              name={"#{@prefix}-success"}
+              value={@statuses}
+              placeholder="2xx"
+              autocomplete="off"
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "flex-1 min-w-0 font-mono"]}
+            />
+            <.check
+              id={"#{@prefix}-follow-redirects"}
+              label="Follow redirects"
+              checked={@values["follow_redirects"] == true}
+              target={@myself}
+            />
+          </div>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
+          </p>
+        </div>
+
+        <Editor.disclosure id={"#{@prefix}-retry"} label="Retry">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-3 gap-y-2">
+            <div>
+              <label for={"#{@prefix}-retry-max"} class={label_class()}>Max attempts</label>
+              <input
+                type="number"
+                id={"#{@prefix}-retry-max"}
+                name={"#{@prefix}-retry-max"}
+                value={text(@retry["max_attempts"])}
+                min="1"
+                max="5"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={@input_class}
+              />
+            </div>
+            <div>
+              <label for={"#{@prefix}-retry-delay"} class={label_class()}>Delay (ms)</label>
+              <input
+                type="number"
+                id={"#{@prefix}-retry-delay"}
+                name={"#{@prefix}-retry-delay"}
+                value={text(@retry["delay_ms"])}
+                min="0"
+                max="10000"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={@input_class}
+              />
+            </div>
+            <div>
+              <label for={"#{@prefix}-retry-backoff"} class={label_class()}>Backoff</label>
+              <select
+                id={"#{@prefix}-retry-backoff"}
+                name={"#{@prefix}-retry-backoff"}
+                phx-change="change"
+                phx-target={@myself}
+                class={[@select_class, "w-full"]}
+              >
+                {Phoenix.HTML.Form.options_for_select(@backoffs, @retry["backoff"])}
+              </select>
+            </div>
+          </div>
+          <div id={"#{@prefix}-retry-on"} class="mt-2">
+            <span class={label_class()}>Retry on</span>
+            <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              <.check
+                :for={{kind, label} <- @retry_on}
+                id={"#{@prefix}-retry-on-#{kind}"}
+                label={label}
+                checked={kind in List.wrap(@retry["on"])}
+                target={@myself}
+              />
+            </div>
+          </div>
+          <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+            Every attempt and delay counts against the step's timeout (Advanced).
+          </p>
+        </Editor.disclosure>
+      </div>
     </div>
     """
   end
 
   defp template_example, do: "${var.name}"
+
+  # A checkbox the change handler reads by name: the hidden `false` goes
+  # first so an unchecked box still sends its name.
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :checked, :boolean, default: false
+  attr :target, :any, required: true
+
+  defp check(assigns) do
+    ~H"""
+    <label for={@id} class="inline-flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-200">
+      <input type="hidden" name={@id} value="false" />
+      <input
+        type="checkbox"
+        id={@id}
+        name={@id}
+        value="true"
+        checked={@checked}
+        phx-change="change"
+        phx-target={@target}
+        class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+      />
+      {@label}
+    </label>
+    """
+  end
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
 end
