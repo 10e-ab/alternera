@@ -181,7 +181,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       assert saved.writes_kept? == true
 
       assert %{"call-1" => entry} = outputs(pipeline, tenant)
-      assert "sha256:" <> _ = entry["fingerprint"]
+      assert "hmac-sha256:" <> _ = entry["fingerprint"]
       assert entry["source"] == "run"
       assert entry["plugin"] == "request"
       assert entry["exchange_id"] == "child-exchange-1"

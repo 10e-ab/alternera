@@ -117,7 +117,10 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   """
   @spec redacted(map(), String.t() | nil) :: map()
   def redacted(forwarded, tenant_id) do
-    body = if String.valid?(forwarded.body), do: %{"text" => forwarded.body}, else: nil
+    body =
+      if String.valid?(forwarded.body),
+        do: %{"text" => forwarded.body},
+        else: %{"base64" => Base.encode64(forwarded.body)}
 
     %{"request" => request} =
       StepOutputs.redact_record(
@@ -135,9 +138,20 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
       forwarded
       | url: request["url"],
         headers: Enum.map(request["headers"], fn [n, v] -> {n, v} end),
-        body: get_in(request, ["body", "text"])
+        body: redacted_body(request["body"])
     }
   end
+
+  defp redacted_body(%{"text" => text}), do: text
+
+  defp redacted_body(%{"base64" => data}) do
+    case Base.decode64(data) do
+      {:ok, bytes} -> bytes
+      :error -> nil
+    end
+  end
+
+  defp redacted_body(_body), do: nil
 
   @doc """
   The request the exchange forwarded, as recorded: its method and headers

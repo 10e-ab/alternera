@@ -1142,10 +1142,12 @@ A plugin whose steps act outside the proxy says so with `side_effect?/0`
 (`Plugin`; Request answers true, `Pipelines.Catalogue` reports it as
 `side_effect`). Three conventions let the runner, the storage and the
 editor handle such a step without knowing what it does. Its summary
-carries `fingerprint`, `"sha256:"` and a hash of the resolved call
-(Request: method, URL, headers with lowercased names sorted, body and
-proxy user, written length-prefixed by `StepOutputs.fingerprint/1`, so
-the hash does not depend on the runtime's term encoding), in the dry run and the
+carries `fingerprint`, `"hmac-sha256:"` and an HMAC of the resolved
+call (Request: method, URL, headers with lowercased names sorted, body
+and proxy user), written length-prefixed by `StepOutputs.fingerprint/1`
+so it does not depend on the runtime's term encoding, and keyed from the
+endpoint's `secret_key_base` so a stored fingerprint cannot confirm a
+guessed secret in a header without that key; in the dry run and the
 real run alike, both computed from the request map `resolve_call/3`
 builds. Its real run's extras carry `record`, a JSON-ready copy of what
 it did (Request: the request as built and the final response, bodies cut
@@ -1244,7 +1246,8 @@ through `canonical_url/1`, which drops the scheme's default port the
 recording writes (`https://h:443/p`), and the header comparison leaves
 out the names the proxy owns on the way out (`ignored_headers/0`), so an
 unchanged pipeline is never stale against its own exchange. `changed`
-names the parts that differ; a kept copy was redacted when it was saved,
+names the parts that differ (a binary body by its bytes, when the copy
+kept it whole); a kept copy was redacted when it was saved,
 so the request it is compared with is redacted the same way first
 (`PreviewUpstream.redacted/2`, and for a step's call the URL query in
 `StepOutputs.shown/3`), and a redacted value never reads as changed.

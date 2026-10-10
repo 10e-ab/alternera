@@ -624,10 +624,20 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # The forwarded request a saved entry was played with, from its record.
   defp saved_forwarded(%{"record" => %{"request" => request}}) do
+    # A body the copy cut cannot be compared; a binary one by its bytes.
     body =
       case Map.get(request, "body") do
-        %{"text" => text, "truncated" => false} -> text
-        _other -> nil
+        %{"text" => text, "truncated" => false} ->
+          text
+
+        %{"base64" => data, "truncated" => false} ->
+          case Base.decode64(data) do
+            {:ok, bytes} -> bytes
+            :error -> nil
+          end
+
+        _other ->
+          nil
       end
 
     %{

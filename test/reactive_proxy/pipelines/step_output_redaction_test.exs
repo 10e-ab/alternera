@@ -173,6 +173,33 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert StepOutputs.redact_record(record, tenant.id) == record
   end
 
+  test "a binary request body that changed is named as the change", %{tenant: tenant} do
+    upstream = fn body ->
+      exchange(tenant, %{
+        method: "POST",
+        request_storage_type: "inline_binary",
+        request_binary_body: body,
+        request_body_size: byte_size(body)
+      })
+    end
+
+    called = run(pipeline(tenant, []), upstream.(<<0xFF, 1, 2>>), play: PreviewUpstream.key())
+    entry = StepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
+
+    later =
+      run(
+        pipeline(tenant, [], %{step_outputs: %{PreviewUpstream.key() => entry}}),
+        upstream.(<<0xFF, 9, 9>>)
+      )
+
+    assert later.upstream.stale?
+    assert later.upstream.changed == ["body"]
+  end
+
+  test "the fingerprint is keyed" do
+    assert "hmac-sha256:" <> _ = StepOutputs.fingerprint(["GET"])
+  end
+
   test "the fingerprint depends on the values and their boundaries only" do
     assert StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil]) ==
              StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil])

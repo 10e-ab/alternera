@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   The step reaches outside (`side_effect?/0`). In the editor's preview
   (`dry_run?`) it sends nothing and says what it would call, as whom, and
-  the call's `fingerprint`: a SHA-256 of the method, the URL, the
+  the call's `fingerprint`: a keyed HMAC of the method, the URL, the
   resolved headers (names lowercased, sorted), the body and the proxy
   user, the values a real run sends. Played (the preview's Play) it runs
   for real and also returns `record`, a copy of the request as built and
@@ -556,9 +556,9 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   @doc """
-  The fingerprint of a resolved call: `"sha256:"` and the hex SHA-256 of
-  its method, URL, headers (names lowercased, sorted with their values),
-  body and proxy user. The dry run and the real run compute it from the
+  The fingerprint of a resolved call (`StepOutputs.fingerprint/1`, a keyed
+  HMAC) of its method, URL, headers (names lowercased, sorted with their
+  values), body and proxy user. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call.
   """
   @spec fingerprint(map()) :: String.t()

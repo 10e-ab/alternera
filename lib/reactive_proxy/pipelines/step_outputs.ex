@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
       %{
         "plugin" => "request",
-        "fingerprint" => "sha256:…",          # the call that produced it
+        "fingerprint" => "hmac-sha256:…",     # the call that produced it
         "ran_at" => "2026-10-10T12:00:00.000000Z",
         "ran_by_user_id" => uuid | nil,
         "source" => "run" | "recorded",
@@ -57,16 +57,28 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
         }
 
   @doc """
-  A fingerprint of a resolved call from its parts, `"sha256:"` and hex:
-  each part a string, nil, or a list of `{name, value}` pairs, written
-  length-prefixed in order, so the hash depends only on the values and
-  never on the runtime's term encoding (a saved output stays current
-  across an OTP upgrade).
+  A fingerprint of a resolved call from its parts, `"hmac-sha256:"` and
+  hex: each part a string, nil, or a list of `{name, value}` pairs, written
+  length-prefixed in order, so it depends only on the values and never on
+  the runtime's term encoding (a saved output stays current across an OTP
+  upgrade). The parts can hold secrets (a resolved header value), so it is
+  an HMAC keyed from the endpoint's `secret_key_base`: a stored fingerprint
+  cannot confirm a guessed secret without that key. Changing the key makes
+  every saved output read as stale once.
   """
   @spec fingerprint([String.t() | nil | [{String.t(), String.t()}]]) :: String.t()
   def fingerprint(parts) do
     data = parts |> Enum.map(&fingerprint_part/1) |> IO.iodata_to_binary()
-    "sha256:" <> Base.encode16(:crypto.hash(:sha256, data), case: :lower)
+
+    "hmac-sha256:" <>
+      Base.encode16(:crypto.mac(:hmac, :sha256, fingerprint_key(), data), case: :lower)
+  end
+
+  defp fingerprint_key do
+    secret =
+      Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])[:secret_key_base] || ""
+
+    :crypto.hash(:sha256, "#{secret}:step-output-fingerprint")
   end
 
   defp fingerprint_part(nil), do: <<0xFFFFFFFF::32>>

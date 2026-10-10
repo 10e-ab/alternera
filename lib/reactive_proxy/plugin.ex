@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Plugin do
   runner reads without knowing what the step does:
 
     * its summary carries `:fingerprint`, a string naming the resolved
-      call (`"sha256:" <> hex`), in the dry run and in the real run alike
+      call (`"hmac-sha256:" <> hex`, `Pipelines.StepOutputs.fingerprint/1`), in the dry run and in the real run alike
       and computed from the same values, so a saved output whose call no
       longer resolves the same is marked stale. A dry run may add `:call`,
       `%{method, url}`, which the preview compares with the saved call's

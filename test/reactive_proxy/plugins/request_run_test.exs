@@ -110,7 +110,7 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
       assert_received {:called, _}
 
       fingerprint = outcome(dry, "a").summary.fingerprint
-      assert "sha256:" <> _ = fingerprint
+      assert "hmac-sha256:" <> _ = fingerprint
       assert outcome(real, "a").summary.fingerprint == fingerprint
     end
 
