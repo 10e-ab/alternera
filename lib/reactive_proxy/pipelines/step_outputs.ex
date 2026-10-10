@@ -76,9 +76,24 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
   defp fingerprint_key do
     secret =
-      Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])[:secret_key_base] || ""
+      case Application.get_env(:reactive_proxy, ReactiveProxyWeb.Endpoint, [])[:secret_key_base] do
+        secret when is_binary(secret) and secret != "" ->
+          secret
+
+        _missing ->
+          warn_missing_secret()
+          ""
+      end
 
     :crypto.hash(:sha256, "#{secret}:step-output-fingerprint")
+  end
+
+  # Logged once per node: without the secret the fingerprints are unkeyed.
+  defp warn_missing_secret do
+    unless :persistent_term.get({__MODULE__, :missing_secret_warned}, false) do
+      :persistent_term.put({__MODULE__, :missing_secret_warned}, true)
+      Logger.warning("Step output fingerprints are unkeyed: the endpoint has no secret_key_base")
+    end
   end
 
   defp fingerprint_part(nil), do: <<0xFFFFFFFF::32>>

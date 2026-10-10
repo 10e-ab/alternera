@@ -95,6 +95,22 @@ defmodule ReactiveProxy.Pipelines.PipelineStepOutputsTest do
     assert stored_outputs(pipeline) == %{}
   end
 
+  test "a pipeline deleted before the save is refused, not written as empty", %{
+    pipeline: pipeline,
+    admin: admin
+  } do
+    changeset =
+      Ash.Changeset.for_update(pipeline, :save_step_output, %{step_id: "rewrite-1", entry: %{}},
+        tenant: pipeline.tenant_id,
+        actor: admin
+      )
+
+    Ash.destroy!(pipeline, tenant: pipeline.tenant_id, actor: admin)
+
+    assert {:error, %Ash.Error.Query.NotFound{}} =
+             ReactiveProxy.Pipelines.Changes.UpdateStepOutput.current(changeset)
+  end
+
   test "save merges entries under their step ids", %{pipeline: pipeline, admin: admin} do
     assert {:ok, _} = save(pipeline, admin, "rewrite-1", %{"plugin" => "request", "n" => 1})
     assert {:ok, _} = save(pipeline, admin, "rewrite-2", %{"plugin" => "request", "n" => 2})

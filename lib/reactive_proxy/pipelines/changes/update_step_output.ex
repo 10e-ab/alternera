@@ -54,7 +54,8 @@ defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
 
   @doc """
   The pipeline's `step_outputs` as stored, read `FOR UPDATE` inside the
-  action's transaction (`{:ok, map}` or `{:error, error}`): every change
+  action's transaction (`{:ok, map}`, or `{:error, error}`, a not-found
+  error when the row went away under the action): every change
   that rewrites the column reads it here, so concurrent writers wait for
   each other instead of writing back a copy read before the other's save.
   """
@@ -68,9 +69,23 @@ defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
     |> Ash.Query.lock(:for_update)
     |> Ash.read_one(authorize?: false, tenant: changeset.tenant || changeset.data.tenant_id)
     |> case do
-      {:ok, %{step_outputs: outputs}} when is_map(outputs) -> {:ok, outputs}
-      {:ok, _none_or_nil} -> {:ok, %{}}
-      {:error, _} = error -> error
+      {:ok, %{step_outputs: outputs}} when is_map(outputs) ->
+        {:ok, outputs}
+
+      {:ok, %Pipeline{}} ->
+        {:ok, %{}}
+
+      # The row went away under the action (a delete in between): refused,
+      # never written as if it had no outputs.
+      {:ok, nil} ->
+        Logger.warning(
+          "Pipeline #{inspect(id)} is no longer stored; its step outputs were not read"
+        )
+
+        {:error, Ash.Error.Query.NotFound.exception(resource: Pipeline, primary_key: id)}
+
+      {:error, _} = error ->
+        error
     end
   end
 end
