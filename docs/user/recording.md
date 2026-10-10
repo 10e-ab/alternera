@@ -393,8 +393,9 @@ starts from it. The response headers are the ones returned to the
 client, including the `Content-Length` or `Transfer-Encoding` and the
 `Connection` the proxy wrote when it built the head itself (a mock, a
 pipeline's answer, a body a pipeline rewrote or held for a spy, a failure
-of its own); an HTTP/2 response carries neither a length, unless the
-upstream sent one, nor a `Connection`. When a pipeline changed them, the exchange also keeps the headers
+of its own); on HTTP/2 a mock or an answer carries a length too, an
+upstream's response only when the upstream sent one, and no response
+carries a `Connection`. When a pipeline changed them, the exchange also keeps the headers
 as the upstream (or the mock that answered) sent them
 (`original_response`), redacted and masked the same way, and the preview
 starts its response from those. **Create Mock** builds the mock from

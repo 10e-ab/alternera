@@ -1589,9 +1589,11 @@ own `Connection` (keep-alive or close, from the request) and
 `Content-Length`, or `Transfer-Encoding: chunked` for a body over the
 inline threshold, and the recording gets those headers named as written;
 the bridge's `answer_in_place/4` does the same with a lower-case
-`content-length` and `connection: close`. The H2 door sends DATA frames,
-no length and no `Connection`, and records none. Mocks are recorded the
-same way, by the same code, and a synthesized failure row
+`content-length` and `connection: close`. The H2 door frames the body by
+DATA and END_STREAM and writes no `Connection`, but puts a
+`content-length` on a head with content (`answer_length/2`, none for
+HEAD, 1xx, 204 and 304), and records the list it sends. Mocks are
+recorded the same way, by the same code, and a synthesized failure row
 (`emit_failure_recording/6`) carries the `connection: close` that
 `send_error/3` writes.
 
@@ -2913,7 +2915,8 @@ then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
 runs the steps and encodes the result with the same coding, so a mock
 served gzip-compressed is rewritten and compressed again. The H1 door
 frames the result from its own length (`build_mock_response_bytes/4`);
-the H2 door sends DATA frames and no `content-length`. The status and
+the H2 door sends DATA frames, with a `content-length` for the result on
+a head with content (`answer_length/2`). The status and
 the response delay are the mock's.
 
 The returned pipeline meta carries what an upstream exchange records: the

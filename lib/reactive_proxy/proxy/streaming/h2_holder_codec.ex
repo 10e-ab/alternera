@@ -2664,12 +2664,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     entry = Map.fetch!(state.streams, sid)
     status_string = Integer.to_string(answer.status)
 
-    body =
-      if response_without_content?(entry, status_string) or answer.status in 100..199,
-        do: <<>>,
-        else: answer.body
+    with_body? =
+      not (response_without_content?(entry, status_string) or answer.status in 100..199)
 
-    headers = [{":status", status_string} | normalize_mock_headers(answer.headers)]
+    body = if with_body?, do: answer.body, else: <<>>
+
+    headers =
+      [{":status", status_string} | normalize_mock_headers(answer.headers)] ++
+        answer_length(with_body?, body)
 
     state =
       if upstream_open?, do: abort_upstream_side(state, sid, @h2_cancel), else: state
@@ -3898,12 +3900,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         stop
       )
 
-    served_body =
-      if answer_body?(h2_header_value(request_headers, ":method"), status),
-        do: served_body,
-        else: <<>>
+    with_body? = answer_body?(h2_header_value(request_headers, ":method"), status)
+    served_body = if with_body?, do: served_body, else: <<>>
 
-    h2_response_headers = [{":status", Integer.to_string(status)} | regular_headers]
+    h2_response_headers =
+      [{":status", Integer.to_string(status)} | regular_headers] ++
+        answer_length(with_body?, served_body)
 
     case H2HpackCodecPair.encode(state.hpack, h2_response_headers) do
       {:ok, header_block, hpack} ->
@@ -4053,6 +4055,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp answer_body?("HEAD", _status), do: false
   defp answer_body?(_method, status) when status in 100..199 or status in [204, 304], do: false
   defp answer_body?(_method, _status), do: true
+
+  # The `content-length` of a head the door builds for a mock or an answer:
+  # HTTP/2 frames the body by DATA and END_STREAM and needs none, but a
+  # head with content carries its length as most origins' do, so the
+  # client and the row see it (RFC 9113 §8.2.2: it must match the DATA
+  # sent, which it does). None on a head without content (HEAD, 1xx, 204,
+  # 304). Any `content-length` the mock's author or a step put on the
+  # list went in `normalize_mock_headers/1`.
+  defp answer_length(true, body), do: [{"content-length", Integer.to_string(byte_size(body))}]
+  defp answer_length(false, _body), do: []
 
   # A pipeline answered the request or failed it with nothing to answer
   # (`Streaming.LocalAnswer`): served on the inbound stream as a mock is,

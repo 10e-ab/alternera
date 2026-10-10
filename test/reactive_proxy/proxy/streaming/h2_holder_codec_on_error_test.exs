@@ -123,6 +123,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   # The response on `sid`: `{:answer, status, body}` or `{:rst, code}`.
   defp await_outcome(conn, sid) do
+    case await_outcome_with_headers(conn, sid) do
+      {:answer, status, body, _headers} -> {:answer, status, body}
+      other -> other
+    end
+  end
+
+  defp await_outcome_with_headers(conn, sid) do
     case recv_content_frame(conn) do
       {{:rst_stream, ^sid, code}, _conn} ->
         {:rst, code}
@@ -132,27 +139,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
         conn = %{conn | hpack: hpack}
         status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
         {body, _conn} = if end_stream?, do: {"", conn}, else: drain_body(conn, sid, "")
-        {:answer, status, body}
+        {:answer, status, body, decoded}
 
       {_other, conn} ->
-        await_outcome(conn, sid)
+        await_outcome_with_headers(conn, sid)
     end
   end
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
-             "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error, " <>
+             "response_headers FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error, headers]]}} ->
         %{
           status: status,
           termination: termination,
           reason: reason,
           answered_by: answered_by,
           upstream: upstream,
-          on_error: on_error
+          on_error: on_error,
+          response_headers: headers
         }
 
       _ when attempts > 0 ->
@@ -175,7 +183,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert_receive {:upstream_has_request, _plug}, 5_000
       Supervisor.stop(sup, :normal, 1_000)
 
-      assert {:answer, "502", "connection"} = await_outcome(conn, 1)
+      assert {:answer, "502", "connection", headers} = await_outcome_with_headers(conn, 1)
+      # The head carries the answer's length, and no Connection (HTTP/2).
+      assert {"content-length", "10"} in headers
+      refute Enum.any?(headers, fn {k, _v} -> k == "connection" end)
 
       row = fetch_row(tenant.id)
       assert row.status == 502
@@ -184,6 +195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert row.reason == "upstream_closed"
       assert row.upstream == "failed"
       assert row.on_error == "answered"
+      assert row.response_headers["content-length"] == "10"
     end
 
     test "before the head, with no On error: the stream is reset as before" do

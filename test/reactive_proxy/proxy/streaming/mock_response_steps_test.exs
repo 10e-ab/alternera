@@ -450,8 +450,8 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
       {"200", headers, body} = h2_fetch(ctx)
       assert body == ~s({"a":1,"b":2})
-      # An H2 mock is framed by its DATA frames and carries no length.
-      assert header(headers, "content-length") == nil
+      # The head carries the length of the body sent, the rewritten one.
+      assert header(headers, "content-length") == Integer.to_string(byte_size(body))
 
       recorded = await_exchange(ctx.tenant.id)
       assert recorded.body == ~s({"a":1})
