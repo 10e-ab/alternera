@@ -55,6 +55,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
 
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.RewrittenBodies
@@ -138,6 +139,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       enabled: boolean_opt(opts, :enabled, true),
       type: type,
       priority: opts[:priority] || @default_priority,
+      host_pattern: host_pattern(exchange, type),
       labels: default_labels(exchange, adopted_test_id(exchange, test_id)),
       conditions: conditions(exchange, type, test_id),
       assertions: assertions(exchange, type),
@@ -279,6 +281,12 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   defp name(exchange, _custom) do
     "#{exchange.method} #{strip_query(exchange.url || "/")}"
   end
+
+  # The exchange's host, with its port unless that is the scheme's default,
+  # so the test is indexed by host rather than checked on every request.
+  # Probes are not matched against requests and get none.
+  defp host_pattern(_exchange, :probe), do: nil
+  defp host_pattern(exchange, _type), do: HostPattern.exact_for_url(exchange.url)
 
   # Routing conditions, indexed sequentially from "0" so no condition can land on
   # another's slot.

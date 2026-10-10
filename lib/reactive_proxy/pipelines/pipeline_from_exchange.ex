@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.OriginalRequest
 
@@ -47,7 +48,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
            tenant_id: tenant_id,
            source_exchange_id: Map.get(exchange, :id),
            name: name(method, host, path),
-           host_pattern: host,
+           host_pattern: HostPattern.exact_for_url(url),
            priority: 100,
            enabled: true,
            continue: false,

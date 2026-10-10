@@ -4,9 +4,9 @@ defmodule ReactiveProxy.Repo.Migrations.BackfillTestHostPatternTest do
   conditions, replacing any legacy value
   (`priv/repo/migrations/20261009150000_backfill_test_host_pattern.exs`):
   a `host` condition (`equals`, `wildcard`, `regex`) gives its pattern, else
-  a `url` condition with a literal operator gives its host, else the test is
-  left as any host; disabled conditions are not read; `down` clears the
-  column.
+  a `url` condition with a literal operator gives its host (with a port that
+  is not the default), else the test is left as any host; disabled
+  conditions are not read; `down` clears the column.
 
   Conditions are written with raw SQL, as the migration found them.
   """
@@ -108,7 +108,11 @@ defmodule ReactiveProxy.Repo.Migrations.BackfillTestHostPatternTest do
       assert backfilled(tenant, [url("equals", "https://api.example.com/users?id=1")]) ==
                "api.example.com"
 
+      # A port other than the scheme's default is kept: the condition pins it.
       assert backfilled(tenant, [url("equals_without_query", "http://API.example.com:8080/x")]) ==
+               "api.example.com:8080"
+
+      assert backfilled(tenant, [url("equals", "https://api.example.com:443/x")]) ==
                "api.example.com"
 
       assert backfilled(tenant, [url("starts_with", "https://api.example.com/v1/")]) ==

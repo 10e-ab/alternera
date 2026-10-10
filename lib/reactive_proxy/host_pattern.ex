@@ -373,6 +373,42 @@ defmodule ReactiveProxy.HostPattern do
 
   defp decode_glob_body(_, _acc), do: :error
 
+  # ── from a URL ───────────────────────────────────────────────────────
+
+  @doc """
+  The exact pattern for the host of `url`, as a pipeline or test made from
+  an exchange is seeded: the host lowercased, with `:port` when the URL
+  names a port other than its scheme's default. An IPv6 literal is written
+  in brackets. `nil` when the URL has no host.
+
+      iex> ReactiveProxy.HostPattern.exact_for_url("https://API.example.com/x")
+      "api.example.com"
+      iex> ReactiveProxy.HostPattern.exact_for_url("http://localhost:8082/")
+      "localhost:8082"
+      iex> ReactiveProxy.HostPattern.exact_for_url("https://example.com:443/")
+      "example.com"
+  """
+  @spec exact_for_url(String.t() | nil) :: String.t() | nil
+  def exact_for_url(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{host: host, port: port, scheme: scheme} when is_binary(host) and host != "" ->
+        host = host |> String.downcase() |> bracket_ipv6()
+
+        if is_nil(port) or port == URI.default_port(Kernel.to_string(scheme)),
+          do: host,
+          else: "#{host}:#{port}"
+
+      _ ->
+        nil
+    end
+  end
+
+  def exact_for_url(_url), do: nil
+
+  defp bracket_ipv6(host) do
+    if String.contains?(host, ":"), do: "[#{host}]", else: host
+  end
+
   # ── normalize / match ────────────────────────────────────────────────
 
   @doc """

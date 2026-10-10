@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   @auto_request_body_assertion_id "auto-request-body-presence"
   require Ash.Query
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.SystemActor
@@ -1312,6 +1313,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       enabled: true,
       type: type,
       priority: 100,
+      host_pattern: HostPattern.exact_for_url(exchange.url),
       labels: labels,
       conditions: conditions,
       request_headers: request_headers,

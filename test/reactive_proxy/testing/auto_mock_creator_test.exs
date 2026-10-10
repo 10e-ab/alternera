@@ -193,6 +193,18 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert test.labels["method"] == "GET"
     end
 
+    test "matches the exchange's host, with a port that is not the default", %{tenant: tenant} do
+      {:ok, mock} =
+        AutoMockCreator.create_test(create_exchange(tenant).id, "session-1", tenant.id)
+
+      assert mock.host_pattern == "api.example.com"
+
+      exchange = create_exchange(tenant, %{url: "http://localhost:8082/users/123"})
+      {:ok, mock} = AutoMockCreator.create_test(exchange.id, "session-2", tenant.id)
+
+      assert mock.host_pattern == "localhost:8082"
+    end
+
     test "auto-generates test-id label", %{tenant: tenant} do
       exchange = create_exchange(tenant)
 

@@ -60,6 +60,25 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
     )
   end
 
+  describe "host_pattern" do
+    test "a mock or spy gets the exchange's host, with a port that is not the default" do
+      for type <- [:mock, :spy],
+          {url, host} <- [
+            {"https://API.example.com/users/1", "api.example.com"},
+            {"https://api.example.com:443/users/1", "api.example.com"},
+            {"https://api.example.com:8443/users/1", "api.example.com:8443"},
+            {"http://localhost:8082/users/1", "localhost:8082"}
+          ] do
+        params = TestFromExchange.params(full_exchange(%{url: url}), type, "tenant-1")
+        assert params.host_pattern == host, "#{type} #{url}"
+      end
+    end
+
+    test "a probe gets no host" do
+      assert TestFromExchange.params(full_exchange(), :probe, "tenant-1").host_pattern == nil
+    end
+  end
+
   describe "reserved_header?/1" do
     test "covers the headers the proxy owns on the wire, case-insensitively" do
       for name <- ~w(content-length transfer-encoding date connection keep-alive

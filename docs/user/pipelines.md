@@ -1673,13 +1673,15 @@ tool `match_test_pipelines` and the API route `POST
 `/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Linked
 Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
-(Optional)** (up to 1000), **Host Pattern** (**Any host** or a pattern
-of up to 255 characters, [above](#conditions)), **Priority
-(lower = higher priority)** from 1 to 1000 (default 100), **Enabled**,
-**Continue Processing**, **Deadline (ms)** (1 to 600000, default 10000;
-[timeouts and the deadline](#timeouts-and-the-deadline)), **Labels**
+(Optional)** (up to 1000), **Priority
+(lower = higher priority)** from 1 to 1000 (default 100), **Deadline
+(ms)** (1 to 600000, default 10000;
+[timeouts and the deadline](#timeouts-and-the-deadline)), **Enabled**,
+**Continue Processing**, **Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label)
-and **Match Conditions**, added from **Add condition...**. On the right:
+and **Match Conditions**: first the **Host Pattern** (**Any host** or a
+pattern of up to 255 characters, [above](#conditions)), then the
+conditions, added from **Add condition...**. On the right:
 the three [sections](#sections), **On receive**, **On send** and
 **On error**.
 
@@ -1705,7 +1707,8 @@ under them scrolls.
 **Create Pipeline** in an exchange's **Actions** menu, on the
 [HTTP](app:/monitor?monitor_tab=http) tab and in [Search](app:/search),
 opens the editor on a pipeline that matches requests like that one: the
-request's host as the **Host Pattern** (an exact match), a method and a
+request's host as the **Host Pattern** (an exact match, with the port
+when it is not the scheme's default), a method and a
 path condition (the query string is left out), the method and URL as
 the **Name**, and no steps: add the ones it should run; nothing is created
 until you save, and **Cancel** goes back to where you came from. These

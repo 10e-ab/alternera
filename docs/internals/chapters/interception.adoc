@@ -2573,9 +2573,20 @@ its host as empty. A bare
 `https://api.ex` prefix pins nothing either, since it is also a prefix of
 `https://api.example.com`, and neither does a pattern still carrying a
 `{{VARIABLE}}`, which is substituted only during the full match. A pinned
-url host is downcased, so the host check is never narrower than the match
-it guards. The conditions stay; a lifted host condition is a duplicate the
-editor's next save drops.
+url host is downcased and keeps a port other than the scheme's default
+(`HostPattern.exact_for_url/1`), which the url condition pins anyway, so
+the host check is never narrower than the match it guards. The conditions
+stay; a lifted host condition is a duplicate the editor's next save drops.
+
+A test made from an exchange is seeded with the same exact host
+(`TestFromExchange.params/4` and `AutoMockCreator` call
+`HostPattern.exact_for_url/1` on the exchange URL; a probe gets none), as a
+pipeline is (`PipelineFromExchange.seed/2`). Tests made from exchanges
+between the first backfill and that seed had none; a second backfill
+(`priv/repo/migrations/20261010090000_backfill_hostless_test_hosts.exs`)
+writes `TestHost.derived_pattern/1` into every row whose `host_pattern` is
+still `NULL`. It changes no match: the host index already filed those tests
+under that pattern (below). Its `down` does nothing.
 
 The cache of the enabled tests, `:test_list_cache`, holds one row per
 tenant, `{tenant_id, tests, host_index}`: the list in priority order and a

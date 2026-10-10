@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.{Matcher, PipelineFromExchange}
 
@@ -25,7 +26,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
   test "matches the recorded request's host, method and path" do
     {:ok, pipeline} = PipelineFromExchange.seed(exchange(%{}), @tenant)
 
-    assert pipeline.host_pattern == "api.example.com"
+    assert pipeline.host_pattern == "api.example.com:8443"
     assert pipeline.name == "POST api.example.com/orders/42"
 
     assert pipeline.conditions == [
@@ -70,7 +71,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         @tenant
       )
 
-    assert pipeline.host_pattern == "api.example.com"
+    assert pipeline.host_pattern == "api.example.com:8443"
     assert pipeline.name == "POST api.example.com/orders/42"
 
     assert pipeline.conditions == [
@@ -79,12 +80,30 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
            ]
   end
 
+  test "the host pattern names the port only when it is not the scheme's default" do
+    for {url, host} <- [
+          {"https://api.example.com/x", "api.example.com"},
+          {"https://api.example.com:443/x", "api.example.com"},
+          {"http://api.example.com:80/x", "api.example.com"},
+          {"http://api.example.com:443/x", "api.example.com:443"},
+          {"http://localhost:8082/x", "localhost:8082"},
+          {"http://[::1]:8080/x", "[::1]:8080"}
+        ] do
+      {:ok, pipeline} = PipelineFromExchange.seed(exchange(%{url: url}), @tenant)
+      assert pipeline.host_pattern == host, url
+
+      # It matches the request it was made from.
+      %URI{host: request_host, port: port} = URI.parse(url)
+      assert HostPattern.match?(pipeline.host_pattern, request_host, port), url
+    end
+  end
+
   test "without an original request the recorded url and method are the seed" do
     for original <- [nil, %{}] do
       {:ok, pipeline} =
         PipelineFromExchange.seed(exchange(%{original_request: original}), @tenant)
 
-      assert pipeline.host_pattern == "api.example.com"
+      assert pipeline.host_pattern == "api.example.com:8443"
       assert pipeline.name == "POST api.example.com/orders/42"
     end
   end
@@ -96,7 +115,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         @tenant
       )
 
-    assert pipeline.host_pattern == "api.example.com"
+    assert pipeline.host_pattern == "api.example.com:8443"
     assert pipeline.name == "POST api.example.com/orders/42"
   end
 

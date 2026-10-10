@@ -193,6 +193,10 @@ exchange without a recorded response, or one that did not complete, is
 refused with a message saying there is nothing to build a test from.
 The editor opens pre-filled:
 
+- **Host** — the request's host as an exact match, with its port when
+  that is not the scheme's default (`localhost:8082`, but
+  `api.example.com` for `https://api.example.com:443`). A test that the
+  proxy creates from a `REACTIVE-PROXY-TEST-CREATE` header gets the same.
 - **Conditions** — the request method, the URL compared without its
   query string, a `REACTIVE-PROXY-TEST-ID` header and every other
   `reactive-proxy-*` header the request carried, except the creation
@@ -422,7 +426,7 @@ The left column holds the identity and matching fields:
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
 | **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
-| **Host**               | Next to **Priority**: the host the test answers for. **Any host**, or an exact host (`api.example.com`), `*.example.com` for every host below `example.com` at any depth (never `example.com` itself), or a pattern: a glob such as `api-*.example.com`, or a regular expression starting with `^`. Each may end in `:port`, and then answers only requests to that port. Compared without regard to case, before any condition. A host the proxy cannot read is refused on save |
+| **Host**               | At the top of **Match Conditions**, as in the pipeline editor: the host the test answers for. A new test starts on **Specific hosts**. **Any host**, or an exact host (`api.example.com`), `*.example.com` for every host below `example.com` at any depth (never `example.com` itself), or a pattern: a glob such as `api-*.example.com`, or a regular expression starting with `^`. Each may end in `:port`, and then answers only requests to that port. Compared without regard to case, before any condition. A host the proxy cannot read is refused on save |
 | **Enabled**            | Disabled tests never match and never run                                                |
 | Labels                 | **Key** / **Value** pairs; **Add** or Enter adds one, × removes it. The list groups and filters by them |
 
@@ -441,8 +445,11 @@ never reaches them. A test saved before tests had a **Host** got one from
 its conditions when the proxy was upgraded: from its first **Host
 Pattern** condition that names a host, else from the host of its first
 **URL Pattern** condition with **Equals**, **Equals without query
-params**, or **Starts with** and a path after the host. Anything else
-left it at **Any host**. The conditions themselves were kept, so the
+params**, or **Starts with** and a path after the host, keeping a port
+that is not the scheme's default. Anything else left it at **Any host**.
+A test made from an exchange shortly after that upgrade, before the
+proxy filled the host in itself, got its host the same way at the next
+upgrade; that changed nothing it matches. The conditions themselves were kept, so the
 test matches exactly what it did before. The picker no longer offers a
 **Host Pattern** condition; one already on a test, or sent through the
 API or an import, is still shown and still matches the same way.

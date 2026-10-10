@@ -18,7 +18,10 @@ defmodule ReactiveProxy.Testing.TestHost do
        `equals_without_query`, or `starts_with` with a pattern that has a
        path after its host (`https://api.example.com/` — without the `/`,
        `https://api.example.com` is also a prefix of
-       `https://api.example.com.evil/`): the host of its URL;
+       `https://api.example.com.evil/`): the host of its URL, with its port
+       when that is not the scheme's default (`HostPattern.exact_for_url/1`,
+       the rule a test made from an exchange is seeded by). The condition
+       pins that port, so naming it is never narrower;
     3. else `nil` (any host).
 
   A negated condition, or one carrying a `{{VARIABLE}}`, is never read.
@@ -133,7 +136,8 @@ defmodule ReactiveProxy.Testing.TestHost do
     with true <- operator in @url_operators,
          %URI{host: host} = uri when is_binary(host) and host != "" <- URI.parse(pattern),
          true <- operator != "starts_with" or has_path?(uri),
-         {:ok, {:exact, _host, _port} = parsed} <- HostPattern.parse(bracket(host)) do
+         text when is_binary(text) <- HostPattern.exact_for_url(pattern),
+         {:ok, {:exact, _host, _port} = parsed} <- HostPattern.parse(text) do
       HostPattern.to_string(parsed)
     else
       _ -> nil
@@ -143,11 +147,6 @@ defmodule ReactiveProxy.Testing.TestHost do
   defp url_condition_host(_condition), do: nil
 
   defp has_path?(%URI{path: path}), do: is_binary(path) and String.starts_with?(path, "/")
-
-  # `URI.parse/1` strips an IPv6 literal's brackets.
-  defp bracket(host) do
-    if String.contains?(host, ":"), do: "[" <> host <> "]", else: host
-  end
 
   defp field(test, key) when is_map(test) do
     case Map.fetch(test, key) do
