@@ -641,8 +641,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     case TestsRuntime.execute_match(tenant_id, request, version_overrides) do
       {:ok, test, %{match_type: :conditions} = match_info} ->
         # An interpreted mock that outranked the compiled spy: already the
-        # full record, exactly what the interpreted scan returns.
-        {:ok, test, match_info}
+        # full record, exactly what the interpreted scan returns, and found by
+        # that scan, so the recorded mode is :interpreted.
+        {{:ok, test, match_info}, :interpreted}
 
       {:ok, test_data, match_info} when is_map(test_data) ->
         # Serve straight from the compiled module when it baked everything
