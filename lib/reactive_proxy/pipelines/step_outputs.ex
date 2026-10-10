@@ -163,17 +163,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
   # The plugin's summary may name URLs (a Request step's `calls`): each
   # `"url"` value anywhere in it has its query redacted as the record's URL.
-  defp redact_urls(%{} = map, tenant_id) do
-    Map.new(map, fn
-      {"url", url} when is_binary(url) -> {"url", DataRedactor.redact_url_query(url, tenant_id)}
-      {key, value} -> {key, redact_urls(value, tenant_id)}
-    end)
-  end
-
-  defp redact_urls(list, tenant_id) when is_list(list),
-    do: Enum.map(list, &redact_urls(&1, tenant_id))
-
-  defp redact_urls(value, _tenant_id), do: value
+  defp redact_urls(summary, tenant_id), do: DataRedactor.redact_url_queries(summary, tenant_id)
 
   # A write as the tenant's recording would store it (see the module doc).
   defp redact_writes(writes, tenant_id),

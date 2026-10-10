@@ -8,6 +8,10 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   the pipeline execution is recorded (`redact_summary/2`), and its header
   masking when it is shown (`shown/3`), the whole value either way, not
   fields inside it.
+
+  `redact_summary/2` also redacts the query of every URL a step's summary
+  names (a Request step's `calls`, `DataRedactor.redact_url_queries/2`),
+  as the recording redacts the exchange's own URL.
   """
 
   alias ReactiveProxy.DataMasker
@@ -17,7 +21,8 @@ defmodule ReactiveProxy.Pipelines.StepVars do
 
   @doc """
   An execution summary with the variables of every step entry, and of each
-  later phase's entry under it, redacted for `tenant_id`.
+  later phase's entry under it, redacted for `tenant_id`, and the query of
+  every URL in a step's summary.
   """
   @spec redact_summary(map(), String.t() | nil) :: map()
   def redact_summary(%{steps: steps} = summary, tenant_id) when is_list(steps),
@@ -28,7 +33,11 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   # A call step's entry holds the called pipeline's entries (`calls`), and a
   # later phase's entry may too: their variables are redacted alike.
   defp redact_entry(%{} = entry, tenant_id) do
-    entry = entry |> redact_vars(tenant_id) |> redact_calls(tenant_id)
+    entry =
+      entry
+      |> redact_vars(tenant_id)
+      |> redact_calls(tenant_id)
+      |> redact_summary_urls(tenant_id)
 
     Enum.reduce(@phases, entry, fn phase, acc ->
       case Map.get(acc, phase) do
@@ -52,6 +61,11 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     do: %{entry | vars: DataRedactor.redact_headers(vars, tenant_id)}
 
   defp redact_vars(entry, _tenant_id), do: entry
+
+  # The whole entry is walked: its own summary and those of its later
+  # phases and called pipelines (a URL appears under `url` only there).
+  defp redact_summary_urls(entry, tenant_id),
+    do: DataRedactor.redact_url_queries(entry, tenant_id)
 
   @doc """
   Variables as a viewer is shown them: each value as text (a string as it

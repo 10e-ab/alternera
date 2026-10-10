@@ -1380,7 +1380,12 @@ step entry and phase entry with the tenant's header redaction
 (`redact_summary/2`), and `PipelineExecutionComponents.step_outcomes/1`
 shows the variables after a step's last phase that wrote them, masked by
 the tenant's header masking (`shown/3`, under `vars_scope`) or as the
-preview already masked them (`Preview.mask/2`).
+preview already masked them (`Preview.mask/2`). The same record redacts
+the query of every URL the entries name, a Request step's `calls` in its
+own, its later phases' and its called pipelines' entries
+(`DataRedactor.redact_url_queries/2`, the walk `StepOutputs` uses for a
+kept summary), and the executions views show those URLs masked as the
+exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
 
 ==== Evaluation
 

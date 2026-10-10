@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.RangeSelect
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
+  alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Sections
@@ -1330,7 +1332,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             step_id: step_id(detail(step, :id)),
             description: step_description(assigns.descriptions, detail(step, :id)),
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
-            summary: shown_summary(without_internal(without_would_call(summary))),
+            summary:
+              summary
+              |> without_would_call()
+              |> without_internal()
+              |> shown_summary()
+              |> shown_urls(assigns.vars_scope),
             outside?: is_nil(type) and outside_plugin?(plugin),
             saved_output: saved_output([summary | body_summaries]),
             would_call: would_call(summary, assigns.proxy_user_names),
@@ -1720,6 +1727,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         tenant_id = if is_binary(scope), do: scope
         vars |> StepVars.shown(tenant_id, scope) |> Enum.sort()
     end
+  end
+
+  # The URLs a summary names (a Request step's `calls`) are shown as the
+  # exchange's URL is: masked under the scope the variables are, when one
+  # is given (the executions views); the editor's preview masked them
+  # already.
+  defp shown_urls(summary, nil), do: summary
+
+  defp shown_urls(summary, scope) do
+    tenant_id = if is_binary(scope), do: scope
+    DataRedactor.map_urls(summary, &DataMasker.shown_url(&1, tenant_id, scope))
   end
 
   # What a plugin recorded, without empty entries: a body step that skipped
