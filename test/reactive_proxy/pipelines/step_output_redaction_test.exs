@@ -136,6 +136,25 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert entry["writes_bytes"] > 0
   end
 
+  test "the URLs in the kept summary have their query redacted", %{tenant: tenant} do
+    played = %{
+      plugin: "request",
+      fingerprint: "sha256:x",
+      writes: [],
+      record: nil,
+      summary: %{
+        status: 200,
+        calls: [%{url: "https://api.example.com/x?sig=s3cret&page=2", status: 200, attempt: 1}]
+      }
+    }
+
+    entry = StepOutputs.entry(played, %{tenant_id: tenant.id})
+    [call] = entry["summary"]["calls"]
+
+    refute call["url"] =~ "s3cret"
+    assert call["url"] =~ "page=2"
+  end
+
   test "a body kept as base64 is redacted by its bytes", %{tenant: tenant} do
     bytes = <<0xFF, 0xFE, "token secret=abc123 end">>
     refute String.valid?(bytes)

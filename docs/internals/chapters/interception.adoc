@@ -1193,7 +1193,8 @@ redacted as the recording redacts first (a variable or header by name,
 the whole value, as `StepVars.redact_summary/2` does; a query parameter
 by name; a body or a JSON value at a path in one by the body patterns,
 through its JSON text), so a later preview writes the redaction marker
-where the step wrote a redacted value, and the record's header values, URL
+where the step wrote a redacted value, the query of every `url` in the
+plugin's summary (a Request step's `calls`), and the record's header values, URL
 query and bodies redacted by `DataRedactor` as the recording would
 store them (a body kept as base64 by its bytes, as a stored binary
 body). The entries live in `pipelines.step_outputs`, a private jsonb

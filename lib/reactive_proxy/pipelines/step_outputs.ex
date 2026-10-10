@@ -33,8 +33,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   parameter by its name; a body or a value at a JSON path in it by the body
   patterns), so a later preview writes the redaction marker where the step
   wrote a redacted value, as the recording would show it. The record's
-  headers, URL and bodies, text or base64, are redacted the same way. Both
-  are masked where shown.
+  headers, URL and bodies, text or base64, are redacted the same way, and
+  so is the query of every URL in the plugin's summary (a Request step's
+  `calls`). All of it is masked where shown.
   """
 
   require Logger
@@ -80,7 +81,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       "source" => Map.get(meta, :source, "run"),
       "preview_exchange_id" => Map.get(meta, :preview_exchange_id),
       "exchange_id" => call_exchange_id(played),
-      "summary" => Map.delete(summary, "fingerprint"),
+      "summary" => summary |> Map.delete("fingerprint") |> redact_urls(tenant_id),
       "writes" => writes,
       "writes_kept" => kept?,
       "writes_bytes" => bytes,
@@ -125,6 +126,20 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
         {nil, false, writes |> Enum.map(fn {_l, v} -> approx_bytes(v) end) |> Enum.sum()}
     end
   end
+
+  # The plugin's summary may name URLs (a Request step's `calls`): each
+  # `"url"` value anywhere in it has its query redacted as the record's URL.
+  defp redact_urls(%{} = map, tenant_id) do
+    Map.new(map, fn
+      {"url", url} when is_binary(url) -> {"url", DataRedactor.redact_url_query(url, tenant_id)}
+      {key, value} -> {key, redact_urls(value, tenant_id)}
+    end)
+  end
+
+  defp redact_urls(list, tenant_id) when is_list(list),
+    do: Enum.map(list, &redact_urls(&1, tenant_id))
+
+  defp redact_urls(value, _tenant_id), do: value
 
   # A write as the tenant's recording would store it (see the module doc).
   defp redact_writes(writes, tenant_id),
