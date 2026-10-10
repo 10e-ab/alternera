@@ -50,8 +50,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
   of one side as the pipeline's steps leave it (the pipeline editor's
   Script starter, `Plugins.Script.Starter`, is built from it).
 
-  Nothing is forwarded, recorded or written; a step that raises is caught
-  by the runner as on live traffic. The result holds raw values, and what
+  Nothing is forwarded, recorded or written, with one exception: a step
+  that reaches outside (`ReactiveProxy.Plugin`'s `side_effect?/0`, the
+  Request step) runs for real when `run/3` is asked to play it (`:play`,
+  its step id). Its call is sent and recorded as on traffic, its writes
+  reach the steps after it, and the result carries `played`: the step id
+  and what `Pipelines.StepOutputs.entry/2` saves. Every other such step
+  runs dry; one with a saved output (the pipeline map's `:step_outputs`)
+  writes the saved writes, so the steps after it can be previewed, and its
+  outcome's summary carries `saved_output` (when, from where, stale or
+  not). A step that raises is caught by the runner as on live traffic. The result holds raw values, and what
   changed is judged on them (`:changed` on the request and response,
   `:changed?` on a body). `mask/2` then prepares it for display with the
   shared masking code (`DataMasker.shown_headers/3`, `shown_url/3`,
@@ -92,6 +100,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   @type result :: %{
           tenant_id: String.t() | nil,
+          played: nil | %{step_id: String.t() | nil, played: map()},
           match: %{matched?: boolean(), host?: boolean(), conditions: [map()]},
           request: %{
             before: map(),
@@ -119,13 +128,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
   `:name` and `:tenant_id` go into the step contexts. The request and the
   response results carry `stop` (`request_stop`): the answer a step gave,
   or the failure that ended the phase's steps.
-  Options: `:body_transformations_enabled` and `:body_cap` replace the
-  tenant's settings (tests use them).
+  Options: `:play`, the id of the step to run for real (see the module
+  doc); `:body_transformations_enabled` and `:body_cap` replace the
+  tenant's settings (tests use them). The pipeline's `:step_outputs`, when
+  given, are the outputs saved of its played steps.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
-    prepared = prepare(pipeline, tenant_id)
+    prepared = prepare(pipeline, tenant_id, Keyword.get(opts, :play))
 
     request_body = stored_body(exchange, :request)
     request = request_from_exchange(exchange, tenant_id, request_body)
@@ -177,8 +188,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
     before_view = request_view(request)
     after_view = request_view(after_request)
 
+    {played, request_outcomes, response, bodies} =
+      take_played(in_phase(request_outcomes), response, bodies)
+
     %{
       tenant_id: tenant_id,
+      played: played,
       match: match(pipeline, request),
       request: %{
         before: before_view,
@@ -190,7 +205,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         }
       },
       directives: directives,
-      request_outcomes: in_phase(request_outcomes),
+      request_outcomes: request_outcomes,
       request_stop: stop_of(request_result) || body_stop(request_body_result),
       response: with_response_content_type(response, new_content_type(bodies.response)),
       bodies: bodies
@@ -335,6 +350,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     tenant_id = Map.get(result, :tenant_id) || if(is_binary(scope), do: scope)
 
     result
+    |> Map.delete(:played)
     |> update_in([:request, :before], &mask_request(&1, tenant_id, scope))
     |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
     |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope))
@@ -459,6 +475,55 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp stop_of(%{status: status, answer: answer, error: error}),
     do: %{status: status, answer: answer, error: error}
 
+  # -- the played step ---------------------------------------------------------
+
+  # The played step's `played` summary entry lifted out of the outcomes, so
+  # the raw call it holds is never shown: `{%{step_id, played} | nil,
+  # request_outcomes, response, bodies}`.
+  defp take_played(request_outcomes, response, bodies) do
+    {found, request_outcomes} = strip_played(request_outcomes, nil)
+
+    {found, response} =
+      case response do
+        %{outcomes: outcomes} ->
+          {found, outcomes} = strip_played(outcomes, found)
+          {found, %{response | outcomes: outcomes}}
+
+        nil ->
+          {found, nil}
+      end
+
+    {found, bodies} =
+      Enum.reduce(bodies, {found, bodies}, fn
+        {side, %{outcomes: outcomes} = body}, {found, acc} ->
+          {found, outcomes} = strip_played(outcomes, found)
+          {found, Map.put(acc, side, %{body | outcomes: outcomes})}
+
+        _other, acc ->
+          acc
+      end)
+
+    {found, request_outcomes, response, bodies}
+  end
+
+  # `{found, outcomes}`, as `take_played/3` reads it (`Enum.map_reduce/3`
+  # answers the other way round).
+  defp strip_played(outcomes, found) when is_list(outcomes) do
+    {outcomes, found} =
+      Enum.map_reduce(outcomes, found, fn
+        %{summary: %{played: played} = summary} = outcome, found ->
+          {%{outcome | summary: Map.delete(summary, :played)},
+           found || %{step_id: Map.get(outcome, :id), played: played}}
+
+        outcome, found ->
+          {outcome, found}
+      end)
+
+    {found, outcomes}
+  end
+
+  defp strip_played(outcomes, found), do: {found, outcomes}
+
   # -- the match ---------------------------------------------------------------
 
   defp match(pipeline, request) do
@@ -488,7 +553,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # The pipeline's sections as the editor holds them (`on_receive`,
   # `on_send`, `on_error`, stored form), prepared as the cache prepares
   # them. Calls run against the tenant's saved pipelines.
-  defp prepare(pipeline, tenant_id) do
+  defp prepare(pipeline, tenant_id, play_step_id \\ nil) do
     sections = Map.take(pipeline, Sections.keys())
 
     Map.merge(
@@ -503,8 +568,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
         pipeline_id: Map.get(pipeline, :id),
         pipeline_name: Map.get(pipeline, :name),
         # Nothing leaves the proxy from a preview: a Request step says what
-        # it would call.
-        dry_run?: true
+        # it would call, unless it is the step being played. A saved output
+        # stands in for a step's dry run.
+        dry_run?: true,
+        play_step_id: play_step_id,
+        step_outputs: Map.get(pipeline, :step_outputs) || %{}
       })
     )
   end
@@ -836,6 +904,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp mask_outcomes(outcomes, tenant_id, scope) when is_list(outcomes) do
     outcomes
     |> Enum.map(&mask_vars(&1, tenant_id, scope))
+    |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
     |> Enum.map(fn
       # A called pipeline's outcomes are masked like the caller's.
       %{calls: calls} = outcome when is_list(calls) ->
@@ -883,6 +952,63 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_stop(stop, _tenant_id, _scope), do: stop
+
+  # A saved output's copy of the call is shown as the call's recorded
+  # exchange would be.
+  defp mask_saved_output(
+         %{summary: %{saved_output: %{record: %{} = record} = saved} = summary} = outcome,
+         tenant_id,
+         scope
+       ) do
+    record =
+      Map.new(record, fn {side, message} -> {side, mask_record(message, tenant_id, scope)} end)
+
+    saved =
+      saved
+      |> Map.put(:record, record)
+      |> Map.update(:call_then, nil, &mask_call(&1, tenant_id, scope))
+      |> Map.update(:call_now, nil, &mask_call(&1, tenant_id, scope))
+
+    summary = mask_summary_call(%{summary | saved_output: saved}, tenant_id, scope)
+    %{outcome | summary: summary}
+  end
+
+  defp mask_saved_output(%{summary: %{call: %{}}} = outcome, tenant_id, scope),
+    do: %{outcome | summary: mask_summary_call(outcome.summary, tenant_id, scope)}
+
+  defp mask_saved_output(outcome, _tenant_id, _scope), do: outcome
+
+  # A dry run's resolved call (`:call`) shows its URL as the exchange's is.
+  defp mask_summary_call(summary, tenant_id, scope),
+    do: Map.update(summary, :call, nil, &mask_call(&1, tenant_id, scope))
+
+  defp mask_call(%{url: url} = call, tenant_id, scope),
+    do: %{call | url: DataMasker.shown_url(url, tenant_id, scope)}
+
+  defp mask_call(call, _tenant_id, _scope), do: call
+
+  defp mask_record(%{} = message, tenant_id, scope) do
+    message
+    |> Map.update("headers", [], fn headers ->
+      Enum.map(List.wrap(headers), fn
+        [name, value] ->
+          [name, %{name => value} |> DataMasker.shown_headers(tenant_id, scope) |> Map.get(name)]
+
+        other ->
+          other
+      end)
+    end)
+    |> Map.update("url", nil, &DataMasker.shown_url(&1, tenant_id, scope))
+    |> Map.update("body", nil, fn
+      %{"text" => text} = body ->
+        %{body | "text" => DataMasker.shown_body(text, tenant_id, scope)}
+
+      body ->
+        body
+    end)
+  end
+
+  defp mask_record(message, _tenant_id, _scope), do: message
 
   defp mask_vars(%{vars: vars} = outcome, tenant_id, scope),
     do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope)}

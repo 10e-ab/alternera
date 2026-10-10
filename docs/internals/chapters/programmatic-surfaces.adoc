@@ -132,6 +132,19 @@ which the editor's Test tab uses too; `describe` is
 names it in `fields[pipeline]`, since it reads the tenant's pipelines
 once per record.
 
+Three more generic actions write: `play_step`, `forget_step_output` and
+`use_recorded_call` (routes `play-step`, `forget-step-output`,
+`use-recorded-call`; MCP tools `play_pipeline_step`,
+`forget_pipeline_step_output`, `use_recorded_pipeline_call`) keep and
+drop the outputs of played steps
+(<<played-steps>>).
+They stay generic actions, under the membership policy, so a reader
+gets an answer rather than a missing route; `ApiActions` asks
+`Ash.can/3` for the pipeline's `:save_step_output` (tenant admin)
+before it sends anything, because the save comes after the call. The
+MCP policy lists the three tools with the write tools (`tenant_admin`
+keys only).
+
 Version history for resources that record it is exposed as sibling
 version routes only when the `version_history` feature is on. Only the
 multitenant version resources are wired this way; the global
@@ -151,7 +164,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ProxyTools` | Searching HTTP exchanges and fetching bodies.
 | `ObservabilityTools` | WebSocket sessions and messages, pipeline executions, certificate errors, passthrough statistics, connections, notifications.
 | `TestingTools` | Mocks, spies, probes and scenarios, including creating a test from an exchange.
-| `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines.
+| `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines; playing a step and keeping or dropping its output.
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
 | `AdminTools` | Proxy users, memberships, users, variables and authorization profiles.

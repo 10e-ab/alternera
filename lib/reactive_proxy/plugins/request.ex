@@ -55,6 +55,19 @@ defmodule ReactiveProxy.Plugins.Request do
   The summary carries `calls` (each call's exchange id, method, URL,
   status, time and attempt) and `attempts` (FR-050).
 
+  ## In the preview
+
+  The step reaches outside (`side_effect?/0`). In the editor's preview
+  (`dry_run?`) it sends nothing and says what it would call, as whom, and
+  the call's `fingerprint`: a SHA-256 of the method, the URL, the
+  resolved headers (names lowercased, sorted), the body and the proxy
+  user, the values a real run sends. Played (the preview's Play) it runs
+  for real and also returns `record`, a copy of the request as built and
+  of the response as it came, bodies cut at 64 KB
+  (`Testing.ExchangeSnapshot.max_body_size/0`).
+  `replay_recorded/2` builds the same from the exchange a live run
+  recorded.
+
   ## Running
 
   The step waits on the network, so it runs in a task of its own
@@ -70,7 +83,7 @@ defmodule ReactiveProxy.Plugins.Request do
     directional: true,
     name: "Request",
     description:
-      "Calls an HTTP or HTTPS service as a proxy user and writes its response into the exchange.",
+      "Calls an HTTP or HTTPS service as a proxy user and writes its response into the exchange. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews.",
     feature: nil
 
   require Logger
@@ -79,6 +92,8 @@ defmodule ReactiveProxy.Plugins.Request do
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
   alias ReactiveProxy.Proxy.ForwardCall
+  alias ReactiveProxy.Proxy.RecordedBody
+  alias ReactiveProxy.Testing.ExchangeSnapshot
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs ~w(none linear exponential)
@@ -365,6 +380,9 @@ defmodule ReactiveProxy.Plugins.Request do
   def calls(_opts), do: []
 
   @impl true
+  def side_effect?, do: true
+
+  @impl true
   def request(request, opts, context), do: head(request, opts, context)
 
   @impl true
@@ -386,8 +404,11 @@ defmodule ReactiveProxy.Plugins.Request do
 
       true ->
         case call(opts, context) do
-          {:ok, writes, summary} -> {:cont, message, %{summary: summary, writes: writes}}
-          error -> error
+          {:ok, writes, summary, record} ->
+            {:cont, message, %{summary: summary, writes: writes, record: record}}
+
+          error ->
+            error
         end
     end
   end
@@ -397,55 +418,196 @@ defmodule ReactiveProxy.Plugins.Request do
       {:ok, body, would_call(opts, context)}
     else
       case call(opts, context) do
-        {:ok, writes, summary} -> {:ok, body, summary, %{writes: writes}}
+        {:ok, writes, summary, record} -> {:ok, body, summary, %{writes: writes, record: record}}
         error -> error
       end
     end
   end
 
-  # A preview sends nothing: the step says what it would call, and as whom.
+  ## The record of a call, and a recorded call replayed
+
+  # The request as the step built it and the response as it came, JSON-ready.
+  defp record(request, response) do
+    %{
+      "request" => %{
+        "method" => request.method,
+        "url" => request.url,
+        "headers" => header_pairs(request.headers),
+        "body" => copy_body(request.body)
+      },
+      "response" => %{
+        "status" => response.status,
+        "headers" => header_pairs(response.headers),
+        "body" => copy_body(response.body),
+        "exchange_id" => response.exchange_id
+      }
+    }
+  end
+
+  defp header_pairs(headers), do: Enum.map(headers, fn {name, value} -> [name, value] end)
+
+  # A body as text, cut at the copy's cap on a whole UTF-8 character, or as
+  # base64 when it is not text; with its size and whether it was cut.
+  defp copy_body(nil), do: copy_body(<<>>)
+
+  defp copy_body(body) when is_binary(body) do
+    max = ExchangeSnapshot.max_body_size()
+    cut? = byte_size(body) > max
+
+    if String.valid?(body) do
+      %{"text" => ExchangeSnapshot.cut_body(body), "size" => byte_size(body), "truncated" => cut?}
+    else
+      %{
+        "base64" => Base.encode64(binary_part(body, 0, min(byte_size(body), max))),
+        "size" => byte_size(body),
+        "truncated" => cut?
+      }
+    end
+  end
+
+  @impl true
+  def replay_recorded(opts, exchange) do
+    with {:ok, response_body} <- recorded_body(exchange, :response) do
+      request_body =
+        case recorded_body(exchange, :request) do
+          {:ok, body} -> body
+          {:error, _reason} -> <<>>
+        end
+
+      status = Map.get(exchange, :status_code)
+      response_headers = header_list(Map.get(exchange, :response_headers))
+
+      response = %{
+        status: status,
+        headers: response_headers,
+        body: response_body,
+        exchange_id: exchange |> Map.get(:id) |> to_string()
+      }
+
+      request = %{
+        method: exchange |> Map.get(:method) |> to_string() |> String.upcase(),
+        url: Map.get(exchange, :url),
+        headers: header_list(Map.get(exchange, :request_headers)),
+        body: request_body
+      }
+
+      summary = %{
+        calls: [
+          %{
+            exchange_id: response.exchange_id,
+            method: request.method,
+            url: request.url,
+            status: status,
+            attempt: 1
+          }
+        ],
+        attempts: 1,
+        status: status
+      }
+
+      {:ok, [{opts.target, written_value(opts.target, response)}], summary,
+       record(request, response)}
+    end
+  end
+
+  defp recorded_body(exchange, side) do
+    case RecordedBody.read(exchange, side) do
+      {:ok, body} -> {:ok, body}
+      {:error, :none} -> {:ok, <<>>}
+      {:error, reason} -> {:error, "the recorded #{side} body " <> RecordedBody.describe(reason)}
+    end
+  end
+
+  defp header_list(headers) when is_map(headers),
+    do: Enum.flat_map(headers, fn {name, value} -> header_values(name, value) end)
+
+  defp header_list(headers) when is_list(headers),
+    do: Enum.flat_map(headers, fn {name, value} -> header_values(name, value) end)
+
+  defp header_list(_headers), do: []
+
+  defp header_values(name, values) when is_list(values),
+    do: Enum.map(values, &{to_string(name), to_string(&1)})
+
+  defp header_values(name, value), do: [{to_string(name), to_string(value)}]
+
+  # A preview sends nothing: the step says what it would call, as whom, and
+  # the call's fingerprint, so a saved output can be told stale.
   defp would_call(opts, context) do
     view = Map.get(context, :view) || Location.empty_view()
 
-    url =
-      case resolve_path(opts.path, view) do
-        {:ok, path} -> opts.origin <> path
-        {:error, _type, message} -> "(#{message})"
+    {url, fingerprint, call} =
+      case resolve_call(opts, context, view) do
+        {:ok, request} ->
+          {request.url, fingerprint(request), %{method: request.method, url: request.url}}
+
+        {:error, _type, message} ->
+          {"(#{message})", nil, nil}
       end
 
     %{
       would_call: "#{opts.method} #{url}",
       as_proxy_user_id: opts.proxy_user_id,
-      target: Location.describe(opts.target)
+      target: Location.describe(opts.target),
+      fingerprint: fingerprint,
+      call: call
     }
   end
 
+  @doc """
+  The fingerprint of a resolved call: `"sha256:"` and the hex SHA-256 of
+  its method, URL, headers (names lowercased, sorted with their values),
+  body and proxy user. The dry run and the real run compute it from the
+  same request, so equal fingerprints mean the same call.
+  """
+  @spec fingerprint(map()) :: String.t()
+  def fingerprint(request) do
+    headers =
+      request.headers
+      |> Enum.map(fn {name, value} -> [String.downcase(name), value] end)
+      |> Enum.sort()
+
+    term = [request.method, request.url, headers, request.body, request.proxy_user_id]
+    "sha256:" <> Base.encode16(:crypto.hash(:sha256, :erlang.term_to_binary(term)), case: :lower)
+  end
+
   ## The call
+
+  # The call as the step sends it, resolved against the exchange.
+  defp resolve_call(opts, context, view) do
+    with {:ok, path} <- resolve_path(opts.path, view),
+         {:ok, body, content_type} <- outgoing_body(opts.source, view) do
+      {:ok,
+       %{
+         method: opts.method,
+         url: opts.origin <> path,
+         headers: outgoing_headers(opts.headers, content_type, view),
+         body: body,
+         tenant_id: Map.get(context, :tenant_id),
+         proxy_user_id: opts.proxy_user_id,
+         parent_exchange_id: exchange_id(view),
+         depth: Map.get(context, :call_depth, 0) + 1
+       }}
+    end
+  end
 
   defp call(opts, context) do
     view = Map.get(context, :view) || Location.empty_view()
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
-    with {:ok, path} <- resolve_path(opts.path, view),
-         {:ok, body, content_type} <- outgoing_body(opts.source, view) do
-      request = %{
-        method: opts.method,
-        url: opts.origin <> path,
-        headers: outgoing_headers(opts.headers, content_type, view),
-        body: body,
-        tenant_id: Map.get(context, :tenant_id),
-        proxy_user_id: opts.proxy_user_id,
-        parent_exchange_id: exchange_id(view),
-        depth: Map.get(context, :call_depth, 0) + 1
-      }
-
+    with {:ok, request} <- resolve_call(opts, context, view) do
       {result, calls} = attempts(request, opts, deadline, 1, [])
-      summary = %{calls: Enum.reverse(calls), attempts: length(calls)}
+
+      summary = %{
+        calls: Enum.reverse(calls),
+        attempts: length(calls),
+        fingerprint: fingerprint(request)
+      }
 
       case result do
         {:ok, response} ->
           {:ok, [{opts.target, written_value(opts.target, response)}],
-           Map.put(summary, :status, response.status)}
+           Map.put(summary, :status, response.status), record(request, response)}
 
         # The contract's failure carries a status only when there is one.
         {:error, type, message, nil} ->

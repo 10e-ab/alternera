@@ -244,10 +244,19 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
   # the cut continues a character (10xxxxxx), the cut moves back to where
   # that character starts, at most three bytes. The migration's SQL makes
   # the same cut.
-  defp cut_body(nil), do: nil
-  defp cut_body(body) when byte_size(body) <= @max_body_size, do: body
+  @doc "The most a copy keeps of a body, in bytes."
+  @spec max_body_size() :: pos_integer()
+  def max_body_size, do: @max_body_size
 
-  defp cut_body(body) do
+  @doc """
+  `body` cut at `max_body_size/0` bytes on a whole UTF-8 character, unmarked;
+  nil for nil.
+  """
+  @spec cut_body(binary() | nil) :: binary() | nil
+  def cut_body(nil), do: nil
+  def cut_body(body) when byte_size(body) <= @max_body_size, do: body
+
+  def cut_body(body) do
     length =
       Enum.find(
         [@max_body_size, @max_body_size - 1, @max_body_size - 2],

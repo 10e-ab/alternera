@@ -1,0 +1,286 @@
+defmodule ReactiveProxy.Pipelines.StepOutputs do
+  @moduledoc """
+  The outputs a pipeline keeps of its played steps (`pipelines.step_outputs`):
+  what a step that reaches outside (`ReactiveProxy.Plugin`'s `side_effect?/0`)
+  wrote when it ran for real in the editor's preview, or when it ran on the
+  linked exchange's live traffic ("Use the recorded call").
+
+  One entry per step id, JSON-ready (string keys), as stored:
+
+      %{
+        "plugin" => "request",
+        "fingerprint" => "sha256:…",          # the call that produced it
+        "played_at" => "2026-10-10T12:00:00.000000Z",
+        "played_by_user_id" => uuid | nil,
+        "played_from" => "play" | "recorded",
+        "preview_exchange_id" => uuid | nil,  # the exchange the preview ran on
+        "exchange_id" => uuid | nil,          # the call's own recorded exchange
+        "summary" => map,                     # the plugin's summary
+        "writes" => [[location settings, value], …] | nil,
+        "writes_kept" => boolean,
+        "writes_bytes" => integer,
+        "record" => map                       # the plugin's copy, redacted
+      }
+
+  The writes are what a later preview feeds into the step
+  (`Pipelines.Runner`). They are kept only when every value is JSON and at
+  most 64 KB as JSON (`max_value_bytes/0`), the cap of the
+  pipeline's copy of its linked exchange; otherwise the entry says so
+  (`"writes_kept" => false`) and the preview reports the step as skipped.
+  The writes are kept raw (they are what the step writes, as an execution's
+  variables are) and masked where shown. The record's headers, URL and
+  bodies are redacted here as the tenant's recording redacts them
+  (`DataRedactor`), and masked where shown.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Testing.ExchangeSnapshot
+
+  @type entry :: %{String.t() => term()}
+
+  @typedoc "What the runner hands back for a played step."
+  @type played :: %{
+          required(:plugin) => String.t(),
+          required(:fingerprint) => String.t() | nil,
+          required(:writes) => [{map(), term()}],
+          required(:summary) => map(),
+          required(:record) => map() | nil
+        }
+
+  @doc "The most one saved value may take as JSON, in bytes."
+  @spec max_value_bytes() :: pos_integer()
+  def max_value_bytes, do: ExchangeSnapshot.max_body_size()
+
+  @doc """
+  The stored entry for `played`, the runner's result for a step that ran
+  for real. `meta`: `:tenant_id` (for the redaction), `:played_from`
+  (`"play"` or `"recorded"`), `:played_by_user_id`, `:preview_exchange_id`,
+  and `:fingerprint` to use instead of the played one (a recorded call is
+  saved under the fingerprint the preview resolves now).
+  """
+  @spec entry(played(), map()) :: entry()
+  def entry(played, meta) do
+    tenant_id = Map.get(meta, :tenant_id)
+    {writes, kept?, bytes} = stored_writes(played.writes)
+    summary = jsonable(played.summary)
+
+    %{
+      "plugin" => played.plugin,
+      "fingerprint" => Map.get(meta, :fingerprint) || played.fingerprint,
+      "played_at" => DateTime.to_iso8601(Map.get(meta, :played_at) || DateTime.utc_now()),
+      "played_by_user_id" => Map.get(meta, :played_by_user_id),
+      "played_from" => Map.get(meta, :played_from, "play"),
+      "preview_exchange_id" => Map.get(meta, :preview_exchange_id),
+      "exchange_id" => call_exchange_id(played),
+      "summary" => Map.delete(summary, "fingerprint"),
+      "writes" => writes,
+      "writes_kept" => kept?,
+      "writes_bytes" => bytes,
+      "record" => redact_record(played.record, tenant_id)
+    }
+  end
+
+  # The exchange the step's call was recorded under: the record's, else the
+  # summary's last call.
+  defp call_exchange_id(%{record: %{"response" => %{"exchange_id" => id}}}) when is_binary(id),
+    do: id
+
+  defp call_exchange_id(%{summary: summary}) do
+    summary
+    |> Map.get(:calls, Map.get(summary, "calls", []))
+    |> List.wrap()
+    |> List.last()
+    |> case do
+      %{} = call -> to_string_or_nil(Map.get(call, :exchange_id) || Map.get(call, "exchange_id"))
+      _none -> nil
+    end
+  end
+
+  defp stored_writes(writes) do
+    stored = Enum.map(writes, fn {location, value} -> [Location.to_settings(location), value] end)
+
+    case Jason.encode(stored) do
+      {:ok, json} ->
+        sizes = Enum.map(stored, fn [_location, value] -> value_bytes(value) end)
+        bytes = byte_size(json)
+
+        if Enum.all?(sizes, &(&1 <= max_value_bytes())),
+          do: {stored, true, bytes},
+          else: {nil, false, bytes}
+
+      {:error, error} ->
+        Logger.info("Step output not kept: its value is not JSON (#{Exception.message(error)})")
+        {nil, false, writes |> Enum.map(fn {_l, v} -> approx_bytes(v) end) |> Enum.sum()}
+    end
+  end
+
+  defp value_bytes(value), do: value |> Jason.encode!() |> byte_size()
+
+  defp approx_bytes(value) when is_binary(value), do: byte_size(value)
+  defp approx_bytes(value), do: value |> :erlang.term_to_binary() |> byte_size()
+
+  @doc """
+  The writes of a stored entry for the runner, `{:ok, [{location, value}]}`,
+  `{:not_kept, bytes}` when the entry did not keep them, or `:error` (logged)
+  when a stored location no longer parses.
+  """
+  @spec writes(entry()) :: {:ok, [{map(), term()}]} | {:not_kept, integer()} | :error
+  def writes(%{"writes_kept" => true, "writes" => writes}) when is_list(writes) do
+    Enum.reduce_while(writes, {:ok, []}, fn
+      [settings, value], {:ok, acc} ->
+        case Location.parse(settings) do
+          {:ok, location} ->
+            {:cont, {:ok, [{location, value} | acc]}}
+
+          {:error, reason} ->
+            Logger.warning("Saved step output has an unusable location: #{reason}")
+            {:halt, :error}
+        end
+
+      other, _acc ->
+        Logger.warning("Saved step output has an unusable write: #{inspect(other, limit: 3)}")
+        {:halt, :error}
+    end)
+    |> case do
+      {:ok, list} -> {:ok, Enum.reverse(list)}
+      :error -> :error
+    end
+  end
+
+  def writes(entry) when is_map(entry), do: {:not_kept, Map.get(entry, "writes_bytes") || 0}
+
+  @doc """
+  What the preview shows of a stored entry on the step's outcome
+  (`:saved_output` in its summary), given the summary of the step's dry run
+  now: when and how it was made, the call's exchange and status, whether it
+  is stale against the dry run's `:fingerprint`, whether the writes were
+  kept, the record, and for a stale one what changed: `call_then` (the
+  saved call's method and URL, from its record), `call_now` (the dry run's
+  `:call`, when the plugin gives one) and `changed`, the parts that differ
+  (`"method"`, `"URL"`), or `["headers, body or proxy user"]` when neither
+  does.
+  """
+  @spec shown(entry(), map()) :: map()
+  def shown(entry, summary) when is_map(summary) do
+    stale? = stale?(entry, Map.get(summary, :fingerprint))
+    call_then = saved_call(entry)
+    call_now = Map.get(summary, :call)
+
+    %{
+      played_at: Map.get(entry, "played_at"),
+      played_from: Map.get(entry, "played_from"),
+      exchange_id: Map.get(entry, "exchange_id"),
+      status: get_in(entry, ["summary", "status"]),
+      stale?: stale?,
+      call_then: call_then,
+      call_now: call_now,
+      changed: if(stale?, do: changed(call_then, call_now), else: []),
+      writes_kept?: Map.get(entry, "writes_kept") == true,
+      writes_bytes: Map.get(entry, "writes_bytes"),
+      record: Map.get(entry, "record")
+    }
+  end
+
+  defp saved_call(%{"record" => %{"request" => %{"method" => method, "url" => url}}}),
+    do: %{method: method, url: url}
+
+  defp saved_call(_entry), do: nil
+
+  # The parts of the call that differ; neither method nor URL means the
+  # headers, the body or the proxy user (the fingerprint's other parts).
+  defp changed(%{method: m1, url: u1}, %{method: m2, url: u2}) do
+    case for({true, part} <- [{m1 != m2, "method"}, {u1 != u2, "URL"}], do: part) do
+      [] -> ["headers, body or proxy user"]
+      parts -> parts
+    end
+  end
+
+  defp changed(_then, _now), do: []
+
+  @doc """
+  Whether a saved entry was made by another call than `fingerprint` names.
+  A dry run that could not resolve its call (nil) cannot tell: not stale.
+  """
+  @spec stale?(entry(), String.t() | nil) :: boolean()
+  def stale?(_entry, nil), do: false
+  def stale?(entry, fingerprint), do: Map.get(entry, "fingerprint") != fingerprint
+
+  @doc """
+  `outputs` without the entries whose step id is not in `step_ids`; nil and
+  anything not a map count as none.
+  """
+  @spec prune(map() | nil, [String.t()]) :: map()
+  def prune(outputs, step_ids) when is_map(outputs), do: Map.take(outputs, step_ids)
+  def prune(_outputs, _step_ids), do: %{}
+
+  # -- the record ------------------------------------------------------------
+
+  @doc """
+  A record (the plugin's copy of a call) redacted for `tenant_id`: header
+  values by name, the URL's query and text bodies by the tenant's lists.
+  Exported for the masking of a record that is shown.
+  """
+  @spec redact_record(map() | nil, String.t() | nil) :: map() | nil
+  def redact_record(nil, _tenant_id), do: nil
+
+  def redact_record(record, tenant_id) when is_map(record) do
+    Map.new(record, fn
+      {side, %{} = message} when side in ["request", "response"] ->
+        {side, redact_message(message, tenant_id)}
+
+      other ->
+        other
+    end)
+  end
+
+  defp redact_message(message, tenant_id) do
+    message
+    |> Map.update("headers", [], &redact_headers(&1, tenant_id))
+    |> Map.update("url", nil, &DataRedactor.redact_url_query(&1, tenant_id))
+    |> Map.update("body", nil, fn
+      %{"text" => text} = body when is_binary(text) ->
+        %{body | "text" => DataRedactor.redact_body(text, tenant_id)}
+
+      body ->
+        body
+    end)
+  end
+
+  defp redact_headers(headers, tenant_id) when is_list(headers) do
+    Enum.map(headers, fn
+      [name, value] ->
+        [name, %{name => value} |> DataRedactor.redact_headers(tenant_id) |> Map.fetch!(name)]
+
+      other ->
+        other
+    end)
+  end
+
+  defp redact_headers(headers, _tenant_id), do: headers
+
+  # -- JSON ------------------------------------------------------------------
+
+  @doc "A summary or value as JSON-ready data: string keys, atoms as strings."
+  @spec jsonable(term()) :: term()
+  def jsonable(%DateTime{} = value), do: DateTime.to_iso8601(value)
+
+  def jsonable(%_{} = struct),
+    do: struct |> Map.from_struct() |> Map.drop([:__meta__, :__metadata__]) |> jsonable()
+
+  def jsonable(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {to_string(key), jsonable(value)} end)
+
+  def jsonable(list) when is_list(list), do: Enum.map(list, &jsonable/1)
+  def jsonable(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> jsonable()
+
+  def jsonable(value) when is_atom(value) and not is_boolean(value) and not is_nil(value),
+    do: Atom.to_string(value)
+
+  def jsonable(value), do: value
+
+  defp to_string_or_nil(nil), do: nil
+  defp to_string_or_nil(value), do: to_string(value)
+end

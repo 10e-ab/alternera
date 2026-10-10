@@ -235,6 +235,31 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :play_pipeline_step, ReactiveProxy.Mcp.PipelinesTools, :play_pipeline_step do
+      description """
+      Run one step that reaches outside (a Request step) for real against
+      the pipeline's linked exchange and save its output, so previews of
+      the steps after it work. Sends and records the call. Needs edit rights.
+      """
+    end
+
+    tool :forget_pipeline_step_output,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :forget_pipeline_step_output do
+      description """
+      Drop the saved output of a played pipeline step.
+      """
+    end
+
+    tool :use_recorded_pipeline_call,
+         ReactiveProxy.Mcp.PipelinesTools,
+         :use_recorded_pipeline_call do
+      description """
+      Save, as a step's output, the call the step made when the linked
+      exchange went through the pipeline on live traffic. Sends nothing.
+      """
+    end
+
     tool :describe_pipelines, ReactiveProxy.Mcp.PipelinesTools, :describe_pipelines do
       description """
       Describe the plugins (settings, sections, phases) and the pipeline

@@ -122,6 +122,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
@@ -221,11 +222,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:stop) => map() | nil
         }
 
-  @typedoc "Whose steps these are; goes into every step's context."
+  @typedoc """
+  Whose steps these are; goes into every step's context. A preview adds
+  `dry_run?` (steps that reach outside describe their effect instead),
+  `play_step_id` (the one step that runs for real all the same) and
+  `step_outputs` (the outputs the pipeline saved of its played steps,
+  `Pipelines.StepOutputs`, which their dry runs write).
+  """
   @type identity :: %{
           optional(:tenant_id) => String.t() | nil,
           optional(:pipeline_id) => String.t() | nil,
-          optional(:pipeline_name) => String.t() | nil
+          optional(:pipeline_name) => String.t() | nil,
+          optional(:dry_run?) => boolean(),
+          optional(:play_step_id) => String.t() | nil,
+          optional(:step_outputs) => map() | nil
         }
 
   @doc "The deepest a pipeline call may nest."
@@ -585,6 +595,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             run_in_task?: optional_flag(module, :run_in_task?, opts),
             call?: id == "call"
           }
+          |> with_saved_output(module, step_id, identity)
 
         {:error, messages} ->
           Logger.warning(
@@ -637,6 +648,32 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp direction_phases("response"), do: {:response, :response_body}
   defp direction_phases(_request), do: {:request, :request_body}
+
+  # A step that reaches outside (`side_effect?/0`) is marked so; in a
+  # preview, unless it is the step being played, it carries the output the
+  # pipeline saved for it (`Pipelines.StepOutputs`), which its dry run then
+  # writes.
+  defp with_saved_output(step, module, step_id, identity) do
+    if function_exported?(module, :side_effect?, 0) and module.side_effect?() == true do
+      saved =
+        case Map.get(identity, :step_outputs) do
+          %{} = outputs when is_binary(step_id) and step_id != "" ->
+            if played_step?(identity, step_id), do: nil, else: Map.get(outputs, step_id)
+
+          _none ->
+            nil
+        end
+
+      step
+      |> Map.put(:side_effect?, true)
+      |> then(&if(is_map(saved), do: Map.put(&1, :saved, saved), else: &1))
+    else
+      step
+    end
+  end
+
+  defp played_step?(identity, step_id),
+    do: is_binary(step_id) and Map.get(identity, :play_step_id) == step_id
 
   # An optional plugin callback answering yes or no for the prepared
   # settings; false when the plugin does not define it.
@@ -698,10 +735,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
 
     # A preview runs the steps on a recorded exchange (`Pipelines.Preview`):
-    # a step with effects outside the exchange describes them instead.
-    if Map.get(identity, :dry_run?) == true,
-      do: Map.put(context, :dry_run?, true),
-      else: context
+    # a step with effects outside the exchange describes them instead, but
+    # for the one step the preview plays, which runs for real.
+    cond do
+      Map.get(identity, :dry_run?) != true -> context
+      played_step?(identity, step_id) -> Map.put(context, :play?, true)
+      true -> Map.put(context, :dry_run?, true)
+    end
   end
 
   # ── reading prepared pipelines ─────────────────────────────────────────
@@ -1580,7 +1620,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       time_left_ms = min(timeout_ms, max(div(budget_us, 1000), 1))
 
       # A dry run reaches the pipelines a step calls through the exchange.
-      dry_run? = Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true
+      # The step a preview plays runs for real all the same.
+      dry_run? =
+        Map.get(context, :play?) != true and
+          (Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true)
+
       frame = if dry_run?, do: %{frame | ex: Map.put(frame.ex, :dry_run?, true)}, else: frame
 
       context =
@@ -1734,11 +1778,82 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp invoke(step, phase, args, _context), do: apply(step.module, phase, args)
 
+  # ── steps that reach outside, in a preview ─────────────────────────────
+
+  # The step a preview plays ran for real: its summary carries `played`,
+  # what the preview saves (`Pipelines.StepOutputs.entry/2`), and the
+  # plugin's `record` leaves the extras. A dry-run step with a saved output
+  # writes the saved writes, and its summary carries `saved_output`, what
+  # the preview shows of it, stale when the call it resolves now differs.
+  defp outside(result, %{side_effect?: true} = step, %{play?: true}),
+    do: played(result, step)
+
+  defp outside(result, %{side_effect?: true, saved: %{} = entry}, %{dry_run?: true}),
+    do: with_saved(result, entry)
+
+  defp outside(result, _step, _context), do: result
+
+  defp played({:cont, message, %{} = extras}, step) do
+    {record, extras} = Map.pop(extras, :record)
+    summary = Map.get(extras, :summary, %{})
+
+    {:cont, message,
+     Map.put(extras, :summary, Map.put(summary, :played, played_entry(step, extras, record)))}
+  end
+
+  defp played({:ok, body, %{} = summary, %{} = extras}, step) do
+    {record, extras} = Map.pop(extras, :record)
+    entry = played_entry(step, Map.put(extras, :summary, summary), record)
+    {:ok, body, Map.put(summary, :played, entry), extras}
+  end
+
+  defp played(result, _step), do: result
+
+  defp played_entry(step, extras, record) do
+    summary = Map.get(extras, :summary, %{})
+
+    %{
+      plugin: step.plugin,
+      fingerprint: Map.get(summary, :fingerprint),
+      writes: Map.get(extras, :writes, []),
+      summary: summary,
+      record: record
+    }
+  end
+
+  defp with_saved({:cont, message, %{} = extras}, entry) do
+    summary = Map.get(extras, :summary, %{})
+    {writes, summary} = saved_writes(entry, summary)
+    extras = Map.put(extras, :summary, summary)
+    {:cont, message, if(writes == [], do: extras, else: Map.put(extras, :writes, writes))}
+  end
+
+  defp with_saved({:ok, body, %{} = summary}, entry) do
+    {writes, summary} = saved_writes(entry, summary)
+    if writes == [], do: {:ok, body, summary}, else: {:ok, body, summary, %{writes: writes}}
+  end
+
+  defp with_saved(result, _entry), do: result
+
+  defp saved_writes(entry, summary) do
+    shown = StepOutputs.shown(entry, summary)
+
+    case StepOutputs.writes(entry) do
+      {:ok, writes} -> {writes, Map.put(summary, :saved_output, shown)}
+      _not_kept -> {[], Map.put(summary, :saved_output, shown)}
+    end
+  end
+
   defp call_head(step, context, frame) do
     message = frame.msg
     context = with_view(context, step, fn -> head_view(frame, message) end)
 
-    case invoke(step, frame.phase, [message, step.opts, context], context) do
+    result =
+      step
+      |> invoke(frame.phase, [message, step.opts, context], context)
+      |> outside(step, context)
+
+    case result do
       {:cont, %{} = new_message} ->
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, %{}, nil)}
 
@@ -1951,7 +2066,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.put(:content_type, frame.content_type)
       |> with_view(step, fn -> body_view(frame, body) end)
 
-    case invoke(step, frame.phase, [body, step.opts, context], context) do
+    result =
+      step |> invoke(frame.phase, [body, step.opts, context], context) |> outside(step, context)
+
+    case result do
       {:ok, new_body, %{} = summary} when is_binary(new_body) ->
         {:applied, %{frame | body: new_body}, outcome(step, frame, :applied, summary, nil)}
 

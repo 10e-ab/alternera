@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.RangeSelect
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
+  alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.StepVars
@@ -1234,10 +1235,23 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   run (the editor's preview, which sends nothing) shows as "would call
   <method> <url> as <proxy user>", the name from `proxy_user_names`.
 
+  A step whose plugin reaches outside the proxy (`side_effect?/0`,
+  `Pipelines.Catalogue.side_effect?/1`) carries a muted globe beside its
+  plugin's name. In the editor's preview such a step may have a saved
+  output (`saved_output` in its summary, `Pipelines.StepOutputs.shown/2`),
+  which is never listed as a summary entry, nor is the call's
+  `fingerprint`; the caller renders it in `step_controls`, a slot rendered
+  under each such row that has a step id (`controls_for` narrows it to
+  some step ids), and `step_state`, at the right of the row's header line
+  (the preview's `output_state_badge/1`); both are given `%{step_id,
+  saved_output}`. With `step_state`, a row using a saved output gets a
+  coloured left edge (blue; amber when stale), so the steps on real data
+  stand out. Callers that pass neither slot get the cue alone.
+
   `steps` are the `summary.steps` entries of a pipeline execution, or a
   tester's step outcomes. Keys and the outcome are atoms on a live record and
   strings after the JSONB round trip; both render. Used inside stream rows,
-  so it carries no icon.
+  so its one icon, the cue, is a literal span.
   """
   attr :id, :string, required: true
   attr :steps, :list, required: true
@@ -1255,6 +1269,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: %{},
     doc:
       "proxy user id => display name: a Request step's dry run (the editor's preview) says what it would call as whom"
+
+  attr :controls_for, :any,
+    default: nil,
+    doc:
+      "the step ids whose rows render `step_controls` (a list or MapSet), or nil for every step that reaches outside"
+
+  slot :step_state,
+    doc:
+      "rendered at the right of the header line of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: what the step's dry run uses)"
+
+  slot :step_controls,
+    doc:
+      "rendered under the row of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: Play, the saved output)"
 
   def step_outcomes(assigns) do
     assigns =
@@ -1286,6 +1313,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           type = detail(step, :type)
           summary = detail(step, :summary)
 
+          body_summaries =
+            for side <- [:request, :response],
+                recorded = ExchangeChanges.step_body_outcome(step, side),
+                is_map(recorded),
+                do: detail(recorded, :summary)
+
           %{
             position: position,
             name: if(type, do: container_name(type), else: step_plugin_name(plugin)),
@@ -1297,7 +1330,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             step_id: step_id(detail(step, :id)),
             description: step_description(assigns.descriptions, detail(step, :id)),
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
-            summary: shown_summary(without_would_call(summary)),
+            summary: shown_summary(without_internal(without_would_call(summary))),
+            outside?: is_nil(type) and outside_plugin?(plugin),
+            saved_output: saved_output([summary | body_summaries]),
             would_call: would_call(summary, assigns.proxy_user_names),
             error: detail(step, :error),
             skipped: List.wrap(detail(step, :skipped_entries)),
@@ -1319,12 +1354,25 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         class={[
           "py-2 first:pt-0",
           depth_class(row.depth),
-          row.outcome == "disabled" && "opacity-60"
+          row.outcome == "disabled" && "opacity-60",
+          @step_state != [] and stated?(row, @controls_for) and
+            saved_edge(row.saved_output)
         ]}
       >
         <div class="flex flex-wrap items-center gap-2 text-sm">
           <span class="font-medium text-gray-800 dark:text-gray-200">
             {row.position}. <span :if={row.step_id} data-step-id>{row.step_id} · </span>{row.name}
+            <%!-- A literal span rather than <.icon>: this renders inside
+                 stream rows (CLAUDE.md's stream carve-out). --%>
+            <span
+              :if={row.outside?}
+              id={"#{@id}-#{row.position}-outside"}
+              data-outside
+              role="img"
+              title="Reaches outside the proxy"
+              aria-label="Reaches outside the proxy"
+              class="hero-globe-alt w-3.5 h-3.5 ml-0.5 align-middle text-amber-600 dark:text-amber-400"
+            />
           </span>
           <span class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
@@ -1344,6 +1392,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             class="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
           >
             On error
+          </span>
+          <span
+            :if={@step_state != [] and stated?(row, @controls_for)}
+            id={"#{@id}-#{row.position}-state"}
+            class="ml-auto"
+          >
+            {render_slot(@step_state, %{step_id: row.step_id, saved_output: row.saved_output})}
           </span>
         </div>
         <p
@@ -1456,10 +1511,155 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             {body.error}
           </p>
         </div>
+        <div
+          :if={
+            @step_controls != [] and row.outside? and row.step_id != nil and
+              controls_for?(@controls_for, row.step_id)
+          }
+          id={"#{@id}-#{row.position}-controls"}
+          class="mt-1 ml-4"
+        >
+          {render_slot(@step_controls, %{step_id: row.step_id, saved_output: row.saved_output})}
+        </div>
       </div>
     </div>
     """
   end
+
+  defp stated?(row, controls_for),
+    do: row.outside? and row.step_id != nil and controls_for?(controls_for, row.step_id)
+
+  # The left edge of a row whose step uses a saved output.
+  defp saved_edge(%{} = saved) do
+    if output_state(saved) == "stale",
+      do: "border-l-2 pl-2 border-amber-400 dark:border-amber-500",
+      else: "border-l-2 pl-2 border-blue-400 dark:border-blue-500"
+  end
+
+  defp saved_edge(_none), do: nil
+
+  @doc """
+  What a step that reaches outside uses in the editor's preview, from its
+  `saved_output` (`Pipelines.StepOutputs.shown/2`, nil for none): `"dry"`
+  (no output: its dry run writes nothing), `"dropped"` (the output's writes
+  were too large to keep), `"stale"` (the call it resolves now differs),
+  `"recorded"` (an output from a call live traffic recorded) or `"played"`.
+  """
+  @spec output_state(map() | nil) :: String.t()
+  def output_state(nil), do: "dry"
+
+  def output_state(%{} = saved) do
+    cond do
+      detail(saved, :writes_kept?) == false -> "dropped"
+      detail(saved, :stale?) == true -> "stale"
+      detail(saved, :played_from) == "recorded" -> "recorded"
+      true -> "played"
+    end
+  end
+
+  @doc """
+  The badge saying what a step that reaches outside uses
+  (`output_state/1`): "Dry run · writes nothing", "Using played output",
+  "Using recorded call", either "· stale", or "Output too large to keep".
+  Shared by the preview's step row and the step's card in the editor; the
+  row renders inside stream rows elsewhere, so the icons are literal
+  spans rather than <.icon> (CLAUDE.md's stream carve-out).
+  """
+  attr :id, :string, required: true
+  attr :saved, :map, default: nil
+
+  def output_state_badge(assigns) do
+    assigns = assign(assigns, :state, output_state(assigns.saved))
+
+    ~H"""
+    <span
+      id={@id}
+      data-state={@state}
+      class={[
+        "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium whitespace-nowrap",
+        state_class(@state)
+      ]}
+    >
+      <span class={[state_icon(@state), "w-3.5 h-3.5"]} aria-hidden="true" />
+      {state_label(@state, @saved)}
+    </span>
+    """
+  end
+
+  defp state_class("dry"),
+    do:
+      "border border-dashed border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300"
+
+  defp state_class("played"),
+    do: "bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+
+  defp state_class("recorded"),
+    do: "bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+
+  defp state_class("stale"),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+
+  defp state_class("dropped"),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+
+  defp state_icon("dry"), do: "hero-minus-circle"
+  defp state_icon("played"), do: "hero-play"
+  defp state_icon("recorded"), do: "hero-clock"
+  defp state_icon("stale"), do: "hero-exclamation-triangle"
+  defp state_icon("dropped"), do: "hero-archive-box-x-mark"
+
+  defp state_label("dry", _saved), do: "Dry run · writes nothing"
+  defp state_label("played", _saved), do: "Using played output"
+  defp state_label("recorded", _saved), do: "Using recorded call"
+  defp state_label("dropped", _saved), do: "Output too large to keep"
+
+  defp state_label("stale", saved) do
+    if detail(saved, :played_from) == "recorded",
+      do: "Using recorded call · stale",
+      else: "Using played output · stale"
+  end
+
+  defp controls_for?(nil, _step_id), do: true
+  defp controls_for?(ids, step_id), do: step_id in ids
+
+  defp outside_plugin?(nil), do: false
+
+  defp outside_plugin?(id) do
+    case ReactiveProxy.Plugins.fetch(to_string(id)) do
+      {:ok, plugin} -> Catalogue.side_effect?(plugin)
+      :error -> false
+    end
+  end
+
+  # A saved output a dry-run step wrote (`Pipelines.StepOutputs.shown/2`),
+  # from the head's summary or a body phase's.
+  defp saved_output(summaries) do
+    Enum.find_value(summaries, fn
+      %{} = summary ->
+        case detail(summary, :saved_output) do
+          %{} = saved -> saved
+          _ -> nil
+        end
+
+      _other ->
+        nil
+    end)
+  end
+
+  # What a step that reaches outside records for the preview's own use: the
+  # call's fingerprint and resolved call (the row already says "would call"),
+  # and the saved output, which the caller shows.
+  @internal_summary_keys [
+    :fingerprint,
+    :saved_output,
+    :call,
+    "fingerprint",
+    "saved_output",
+    "call"
+  ]
+
+  defp without_internal(%{} = summary), do: Map.drop(summary, @internal_summary_keys)
+  defp without_internal(summary), do: summary
 
   @doc """
   How many of `steps` ended in each outcome, one badge per outcome with
@@ -1581,7 +1781,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       summary
       |> Enum.map(fn {key, value} -> {to_string(key), value} end)
       |> Enum.reject(fn {key, value} ->
-        key in ["reason", "would_call", "as_proxy_user_id"] or value in [[], %{}, nil]
+        key in ["reason", "would_call", "as_proxy_user_id", "fingerprint", "saved_output", "call"] or
+          value in [[], %{}, nil]
       end)
       |> Enum.sort()
       |> Enum.map(fn {key, value} -> {key, body_summary_value(key, value)} end)

@@ -436,6 +436,40 @@ key/value box: its copy button (`CopyContent` with `data-copy-kv`)
 copies the rows that carry `data-kv-key`, the values after the change
 as shown (masked); the struck-through values before carry none.
 
+A step whose plugin reaches outside (`Catalogue.side_effect?/1`) is
+marked with a globe on its card and in the preview's step list, and with
+a `↗` and `data-outside` on its option in the plugin `<select>`, which
+cannot hold an icon. In `step_outcomes/1` the globe is a literal
+`<span class="hero-globe-alt …">`, since the component also renders in
+stream rows. What the preview uses for such a step is one state,
+`PipelineExecutionComponents.output_state/1` over the outcome's
+`saved_output`: `dry` without one, then `dropped` (writes not kept),
+`stale`, `recorded` (`played_from` "recorded") or `played`, in that
+order; `output_state_badge/1` draws it with `data-state`, its icons
+literal spans for the same stream reason. `step_outcomes/1`'s optional
+`step_state` slot puts the badge at the right of such a row's header,
+and the row gets a left edge (blue, amber when stale) only when the slot
+is given and the state uses an output, so the executions views, which
+pass no slot, show neither; the `step_controls` slot under the row
+carries the output's line (`PreviewPanel.saved_output/1`, shared with
+the card), the stale reason built from `changed`, `call_then` and
+`call_now`, and a closed copy of the call. Both slots render once per
+step even when the step appears in a head and a body list. The card
+carries the controls: under its header, shown while it is folded, the
+same badge, **Play** (**Play again** once an output exists), **Use the
+recorded call** as a text link, the same output line with **Forget**,
+and the stale reason; the card's outputs come from the last preview run
+(`card_outputs/2`), so its badge agrees with the row's. The editor reads the pipeline's `step_outputs`
+itself (one select by id on each full update; the list page's stream
+rows never carry it), puts them in the map it previews, and reads
+`recorded_calls` (`ApiActions.recorded_calls/4`) whenever the preview's
+exchange changes. Play runs `ApiActions.play_step/2` under
+`start_async(:play_step, …)`, with the editor's pipeline map so an
+unsaved step plays as shown; a second Play waits for the first. The
+three events are not read-only events, so a read-only editor refuses
+them on the existing path
+(<<played-steps>>).
+
 [[web-new-deploys]]
 === New deploys
 

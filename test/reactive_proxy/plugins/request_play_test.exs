@@ -1,0 +1,359 @@
+defmodule ReactiveProxy.Plugins.RequestPlayTest do
+  @moduledoc """
+  A Request step in the editor's preview: the fingerprint of the call it
+  resolves, the one step a preview plays (`play_step_id`), the record a
+  played call returns, the saved output a dry run writes
+  (`Pipelines.StepOutputs`), and a call live traffic recorded replayed.
+
+  async: false — the forward side is stubbed through the application env.
+  """
+  use ExUnit.Case, async: false
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Plugins.Request
+  alias ReactiveProxy.Plugins.Transform
+
+  defmodule StubCall do
+    @moduledoc false
+    @behaviour ReactiveProxy.Proxy.ForwardCall
+
+    @impl true
+    def request(call, _opts) do
+      [test | _] = Process.get(:"$callers")
+      send(test, {:called, call})
+
+      {status, body} =
+        Agent.get_and_update(__MODULE__, fn
+          [next | rest] -> {next, rest}
+          [] -> {{200, ~s({"text":"hej"})}, []}
+        end)
+
+      {:ok,
+       %{
+         status: status,
+         headers: [{"content-type", "application/json"}, {"x-trace", "t1"}],
+         body: body,
+         exchange_id: "call-exchange-1"
+       }}
+    end
+  end
+
+  @user "0192f0c4-0000-7000-8000-000000000001"
+
+  @request %{
+    id: "exchange-1",
+    method: "GET",
+    url: "http://h/orders",
+    path: "/orders",
+    headers: %{},
+    pipeline_vars: %{"lang" => "sv"}
+  }
+
+  setup do
+    previous = Application.get_env(:reactive_proxy, :forward_call)
+    Application.put_env(:reactive_proxy, :forward_call, StubCall)
+
+    start_supervised!(%{
+      id: StubCall,
+      start: {Agent, :start_link, [fn -> [] end, [name: StubCall]]}
+    })
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:reactive_proxy, :forward_call, previous),
+        else: Application.delete_env(:reactive_proxy, :forward_call)
+    end)
+
+    :ok
+  end
+
+  defp script(entries), do: Agent.update(StubCall, fn _ -> entries end)
+
+  defp settings(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "method" => "POST",
+        "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
+        "headers" => [%{"name" => "Accept", "value" => "application/json"}],
+        "target" => %{"in" => "vars", "name" => "result"},
+        "proxy_user_id" => @user
+      },
+      overrides
+    )
+  end
+
+  defp step(id, settings), do: %{"plugin" => "request", "id" => id, "settings" => settings}
+
+  defp run(steps, identity, request \\ @request) do
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "t", tenant_id: "tenant-1"},
+        Runner.prepare(%{on_receive: steps}, Map.merge(%{tenant_id: "tenant-1"}, identity))
+      )
+
+    Runner.run_request(pipeline, request)
+  end
+
+  defp outcome(result, id), do: Enum.find(result.outcomes, &(Map.get(&1, :id) == id))
+
+  # A JSON value as plain maps (`JsonPath.decode/1` keeps key order).
+  defp plain(value), do: value |> Jason.encode!() |> Jason.decode!()
+
+  defp var(result, name), do: plain(result.exchange.vars[name])
+
+  describe "the fingerprint" do
+    test "the dry run and the real run name the same call alike" do
+      dry = run([step("a", settings())], %{dry_run?: true})
+      refute_received {:called, _}
+      real = run([step("a", settings())], %{})
+      assert_received {:called, _}
+
+      fingerprint = outcome(dry, "a").summary.fingerprint
+      assert "sha256:" <> _ = fingerprint
+      assert outcome(real, "a").summary.fingerprint == fingerprint
+    end
+
+    test "it changes with the URL, a header, the body and the proxy user" do
+      base = outcome(run([step("a", settings())], %{dry_run?: true}), "a").summary.fingerprint
+
+      variants = [
+        settings(%{"url" => "https://api.example.com/v3/translate?lang=${var.lang}"}),
+        settings(%{"headers" => [%{"name" => "Accept", "value" => "text/plain"}]}),
+        settings(%{"source" => %{"in" => "vars", "name" => "lang"}}),
+        settings(%{"proxy_user_id" => "0192f0c4-0000-7000-8000-000000000002"}),
+        settings(%{"method" => "PUT"})
+      ]
+
+      for variant <- variants do
+        fingerprint =
+          outcome(run([step("a", variant)], %{dry_run?: true}), "a").summary.fingerprint
+
+        assert fingerprint != base, "expected #{inspect(variant)} to change the fingerprint"
+      end
+
+      changed_var =
+        run(
+          [step("a", settings())],
+          %{dry_run?: true},
+          put_in(@request.pipeline_vars["lang"], "en")
+        )
+
+      assert outcome(changed_var, "a").summary.fingerprint != base
+    end
+  end
+
+  describe "playing a step" do
+    test "the played step runs for real, the others stay dry, and its writes reach the next step" do
+      steps = [
+        step("a", settings()),
+        step("b", settings(%{"target" => %{"in" => "vars", "name" => "second"}}))
+      ]
+
+      result = run(steps, %{dry_run?: true, play_step_id: "a"})
+
+      assert_received {:called, %{url: "https://api.example.com/v2/translate?lang=sv"}}
+      refute_received {:called, _}
+
+      assert var(result, "result") == %{"text" => "hej"}
+      refute Map.has_key?(result.exchange.vars, "second")
+
+      played = outcome(result, "a").summary.played
+      assert played.plugin == "request"
+      assert played.fingerprint == outcome(result, "a").summary.fingerprint
+      assert [{%{in: :vars, name: "result"}, value}] = played.writes
+      assert plain(value) == %{"text" => "hej"}
+
+      assert %{
+               "request" => %{"method" => "POST", "headers" => [["Accept", _]]},
+               "response" => %{
+                 "status" => 200,
+                 "exchange_id" => "call-exchange-1",
+                 "body" => %{"text" => ~s({"text":"hej"}), "truncated" => false}
+               }
+             } = played.record
+
+      assert outcome(result, "b").summary.would_call =~ "POST"
+    end
+
+    test "a played step that fails has no played entry" do
+      script([{500, "boom"}])
+      result = run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+      assert outcome(result, "a").outcome == :failed
+      refute Map.has_key?(outcome(result, "a").summary, :played)
+    end
+
+    test "a large body is cut in the record at 64 KB" do
+      big = String.duplicate("x", 70_000)
+      script([{200, big}])
+      result = run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+      body = outcome(result, "a").summary.played.record["response"]["body"]
+      assert body["truncated"]
+      assert byte_size(body["text"]) == 64 * 1024
+      assert body["size"] == 70_000
+    end
+  end
+
+  describe "a saved output" do
+    defp saved(overrides \\ %{}) do
+      played =
+        run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+        |> outcome("a")
+        |> get_in([:summary, :played])
+
+      played
+      |> StepOutputs.entry(%{tenant_id: nil, played_from: "play"})
+      |> Map.merge(overrides)
+    end
+
+    test "a dry run writes it, so the steps after it see the value" do
+      entry = saved()
+      flush_calls()
+
+      result = run([step("a", settings())], %{dry_run?: true, step_outputs: %{"a" => entry}})
+
+      refute_received {:called, _}
+      assert var(result, "result") == %{"text" => "hej"}
+
+      shown = outcome(result, "a").summary.saved_output
+      refute shown.stale?
+      assert shown.played_from == "play"
+      assert shown.status == 200
+      assert shown.exchange_id == "call-exchange-1"
+    end
+
+    test "it is stale once the call resolves otherwise, and is still used" do
+      entry = saved()
+
+      result =
+        run([step("a", settings(%{"method" => "PUT"}))], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      assert outcome(result, "a").summary.saved_output.stale?
+      assert var(result, "result") == %{"text" => "hej"}
+    end
+
+    test "a stale output says what changed" do
+      entry = saved()
+
+      url_changed =
+        run([step("a", settings(%{"method" => "PUT"}))], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      shown = outcome(url_changed, "a").summary.saved_output
+      assert shown.changed == ["method"]
+
+      assert shown.call_then == %{
+               method: "POST",
+               url: "https://api.example.com/v2/translate?lang=sv"
+             }
+
+      assert shown.call_now.method == "PUT"
+
+      header_changed =
+        run(
+          [step("a", settings(%{"headers" => [%{"name" => "Accept", "value" => "text/plain"}]}))],
+          %{dry_run?: true, step_outputs: %{"a" => entry}}
+        )
+
+      assert outcome(header_changed, "a").summary.saved_output.changed ==
+               ["headers, body or proxy user"]
+
+      current = run([step("a", settings())], %{dry_run?: true, step_outputs: %{"a" => entry}})
+      assert outcome(current, "a").summary.saved_output.changed == []
+    end
+
+    test "writes that were not kept write nothing" do
+      entry = saved(%{"writes" => nil, "writes_kept" => false, "writes_bytes" => 70_000})
+      result = run([step("a", settings())], %{dry_run?: true, step_outputs: %{"a" => entry}})
+
+      refute Map.has_key?(result.exchange.vars, "result")
+      refute outcome(result, "a").summary.saved_output.writes_kept?
+    end
+
+    test "live traffic ignores saved outputs" do
+      entry = saved()
+      flush_calls()
+      result = run([step("a", settings())], %{step_outputs: %{"a" => entry}})
+      assert_received {:called, _}
+      refute Map.has_key?(outcome(result, "a").summary, :saved_output)
+    end
+
+    test "a value over 64 KB is not kept" do
+      big = String.duplicate("y", 70_000)
+      script([{200, big}])
+
+      played =
+        run([step("a", settings())], %{dry_run?: true, play_step_id: "a"})
+        |> outcome("a")
+        |> get_in([:summary, :played])
+
+      entry = StepOutputs.entry(played, %{tenant_id: nil})
+      refute entry["writes_kept"]
+      assert entry["writes"] == nil
+      assert entry["writes_bytes"] > 64 * 1024
+    end
+  end
+
+  describe "replay_recorded/2" do
+    test "builds the writes, summary and record from a recorded call" do
+      {:ok, opts} = Request.init(Map.put(settings(), "direction", "request"))
+
+      exchange = %{
+        id: "rec-1",
+        method: "POST",
+        url: "https://api.example.com/v2/translate?lang=sv",
+        status_code: 201,
+        request_headers: %{"accept" => "application/json"},
+        response_headers: %{"content-type" => "application/json"},
+        request_storage_type: "inline_text",
+        request_text_body: "",
+        response_storage_type: "inline_text",
+        response_text_body: ~s({"text":"recorded"})
+      }
+
+      assert {:ok, [{%{in: :vars, name: "result"}, value}], summary, record} =
+               Request.replay_recorded(opts, exchange)
+
+      assert plain(value) == %{"text" => "recorded"}
+
+      assert summary.status == 201
+      assert [%{exchange_id: "rec-1"}] = summary.calls
+      assert record["response"]["exchange_id"] == "rec-1"
+      assert record["response"]["headers"] == [["content-type", "application/json"]]
+    end
+
+    test "a body that cannot be read is refused" do
+      {:ok, opts} = Request.init(Map.put(settings(), "direction", "request"))
+
+      exchange = %{
+        id: "rec-2",
+        method: "GET",
+        url: "https://api.example.com/x",
+        status_code: 200,
+        response_storage_type: "inline_text",
+        response_text_body: "{}",
+        response_is_truncated: true
+      }
+
+      assert {:error, "the recorded response body" <> _} = Request.replay_recorded(opts, exchange)
+    end
+  end
+
+  test "Request reaches outside the proxy" do
+    assert Request.side_effect?()
+    refute Transform.side_effect?()
+  end
+
+  defp flush_calls do
+    receive do
+      {:called, _} -> flush_calls()
+    after
+      0 -> :ok
+    end
+  end
+end

@@ -276,6 +276,9 @@ defmodule ReactiveProxyWeb.Router do
         :list_pipeline_executions,
         :validate_pipeline,
         :preview_pipeline,
+        :play_pipeline_step,
+        :forget_pipeline_step_output,
+        :use_recorded_pipeline_call,
         :match_test_pipelines,
         :describe_pipelines,
         # Pipeline compilation tools

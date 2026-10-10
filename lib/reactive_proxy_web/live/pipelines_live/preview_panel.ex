@@ -20,7 +20,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   tenant's lists, or none for a viewer who may see unmasked values, as on
   the tests pages). A masked value a step replaced still reads as changed.
   Nothing is sent or written, which is why a member who may only read the
-  pipeline can run it too.
+  pipeline can run it too. The exception is a step that reaches outside the
+  proxy (the Request step), played from its card in the editor: under its
+  row in the step lists (`PipelineExecutionComponents.step_outcomes/1`'s
+  `step_state` and `step_controls`) the panel shows, read-only, what the
+  step's dry run uses (`PipelineExecutionComponents.output_state_badge/1`:
+  dry, played output, recorded call, stale, too large to keep) and the
+  output saved for it: its status, when and how it was made, a link to the
+  call's exchange, why it is stale (the call the step resolves now against
+  the one that made it), a note when its writes were too large to keep, and
+  a collapsed copy of the call as saved (masked by `Preview.mask/2`).
+  `saved_output/1` renders the line, for the card too. A step that shows in more than one list (a head list and a
+  body list) shows it in the first one only.
 
   `panel/1` renders the header (exchange, View Exchange link, Refresh
   button, which reads the exchange again) and, once run, the result: the match with each condition, the
@@ -188,6 +199,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :target, :any, required: true
 
   def panel(assigns) do
+    assigns = assign(assigns, :viewer, %{current_user: assigns.current_user})
+
     ~H"""
     <section
       id="pipeline-preview"
@@ -229,7 +242,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </div>
 
       <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
-        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored.
+        Runs this pipeline as it stands in the editor, saved or not, against the exchange as it was before any pipeline changed it, and again after every change. Nothing is sent or stored, except when you play a step that reaches outside: that step's call is sent and recorded, and its output is kept for later previews.
       </p>
 
       <p
@@ -265,6 +278,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         result={elem(@preview, 1)}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        viewer={@viewer}
       />
     </section>
     """
@@ -273,8 +287,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :viewer, :map, required: true
 
   defp result(assigns) do
+    assigns = assign(assigns, :controls, controls_by_list(assigns.result))
+
     ~H"""
     <div id="pipeline-preview-result" class="mt-3 space-y-4">
       <.match match={@result.match} host_pattern={@result.host_pattern} />
@@ -334,6 +351,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           body={@result.bodies.request}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
+          viewer={@viewer}
+          controls_for={@controls.request_body}
         />
       </.section>
 
@@ -373,7 +392,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           steps={@result.request_outcomes}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
-        />
+          controls_for={@controls.request}
+        >
+          <:step_state :let={step}>
+            <PipelineExecutionComponents.output_state_badge
+              id={"pipeline-preview-state-#{step.step_id}"}
+              saved={step.saved_output}
+            />
+          </:step_state>
+          <:step_controls :let={step}>
+            <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+          </:step_controls>
+        </PipelineExecutionComponents.step_outcomes>
       </.section>
 
       <.section id="pipeline-preview-response-section" title="Response" remember="response">
@@ -409,7 +439,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               steps={@result.response.outcomes}
               descriptions={@descriptions}
               proxy_user_names={@proxy_user_names}
-            />
+              controls_for={@controls.response}
+            >
+              <:step_state :let={step}>
+                <PipelineExecutionComponents.output_state_badge
+                  id={"pipeline-preview-state-#{step.step_id}"}
+                  saved={step.saved_output}
+                />
+              </:step_state>
+              <:step_controls :let={step}>
+                <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+              </:step_controls>
+            </PipelineExecutionComponents.step_outcomes>
           <% else %>
             <p class="text-xs text-gray-500 dark:text-gray-300">
               The exchange has no recorded response.
@@ -423,6 +464,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           body={@result.bodies.response}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
+          viewer={@viewer}
+          controls_for={@controls.response_body}
         />
       </.section>
     </div>
@@ -628,6 +671,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :viewer, :map, required: true
+  attr :controls_for, :any, default: []
 
   defp body_section(assigns) do
     ~H"""
@@ -653,6 +698,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         body={@body}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        viewer={@viewer}
+        controls_for={@controls_for}
       />
     </.section>
     """
@@ -664,6 +711,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :viewer, :map, required: true
+  attr :controls_for, :any, default: []
 
   defp body_preview(%{body: {:skipped, _reason}} = assigns) do
     ~H"""
@@ -721,10 +770,271 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
-      />
+        controls_for={@controls_for}
+      >
+        <:step_state :let={step}>
+          <PipelineExecutionComponents.output_state_badge
+            id={"pipeline-preview-state-#{step.step_id}"}
+            saved={step.saved_output}
+          />
+        </:step_state>
+        <:step_controls :let={step}>
+          <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+        </:step_controls>
+      </PipelineExecutionComponents.step_outcomes>
     </BeforeAfterComponents.body_change>
     """
   end
+
+  # Which list shows a step's Play controls: the first that lists the step
+  # (request steps, response steps, request body steps, response body
+  # steps), so a step listed twice gets them, and their ids, once.
+  defp controls_by_list(result) do
+    lists = [
+      request: result.request_outcomes,
+      response: response_outcomes(result.response),
+      request_body: body_outcomes(result.bodies.request),
+      response_body: body_outcomes(result.bodies.response)
+    ]
+
+    {controls, _seen} =
+      Enum.reduce(lists, {%{}, MapSet.new()}, fn {list, outcomes}, {acc, seen} ->
+        ids = MapSet.new(outcomes, &step_id_of/1) |> MapSet.delete(nil)
+        {Map.put(acc, list, MapSet.difference(ids, seen)), MapSet.union(seen, ids)}
+      end)
+
+    controls
+  end
+
+  defp step_id_of(%{} = outcome) do
+    case Map.get(outcome, :id) || Map.get(outcome, "id") do
+      id when is_binary(id) and id != "" -> id
+      _none -> nil
+    end
+  end
+
+  defp step_id_of(_outcome), do: nil
+
+  # Under the row of a step that reaches outside: the output saved for it,
+  # read-only (the step's card in the editor plays it), and the call as
+  # saved.
+  attr :step_id, :string, required: true
+  attr :saved, :map, default: nil
+  attr :viewer, :map, required: true
+
+  defp step_output(assigns) do
+    ~H"""
+    <div :if={@saved} id={"pipeline-preview-step-output-#{@step_id}"} class="space-y-1 text-xs">
+      <.saved_output
+        ids={
+          %{
+            line: "pipeline-preview-output-#{@step_id}",
+            stale_reason: "pipeline-preview-stale-reason-#{@step_id}",
+            exchange: "pipeline-preview-output-exchange-#{@step_id}",
+            dropped: "pipeline-preview-output-dropped-#{@step_id}"
+          }
+        }
+        saved={@saved}
+        current_user={@viewer.current_user}
+      />
+      <details
+        :if={is_map(saved(@saved, :record))}
+        id={"pipeline-preview-output-copy-#{@step_id}"}
+        class="group"
+      >
+        <summary class="cursor-pointer select-none text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+          The call as saved
+        </summary>
+        <.saved_call
+          id={"pipeline-preview-output-copy-#{@step_id}"}
+          record={saved(@saved, :record)}
+        />
+      </details>
+    </div>
+    """
+  end
+
+  @doc """
+  The line of a played step's saved output (`Pipelines.StepOutputs.shown/2`,
+  as the preview hands it): "<status> · played <time>" or "<status> · from
+  live traffic <time>", a link to the call's exchange, then, when it is
+  stale, why (`changed`: the method or URL it calls now against the one
+  that made the output, else its headers, body or proxy user), and a note
+  when the writes were too large to keep. `ids` names the line (`line`),
+  the link (`exchange`), the reason (`stale_reason`) and the note
+  (`dropped`), so the preview row and the step's card each have their own.
+  `actions` goes after the link (the card's Forget).
+  """
+  attr :ids, :map, required: true
+  attr :saved, :map, required: true
+  attr :current_user, :any, default: nil
+  slot :actions
+
+  def saved_output(assigns) do
+    ~H"""
+    <div
+      id={@ids.line}
+      data-played-from={saved(@saved, :played_from)}
+      class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600 dark:text-gray-300"
+    >
+      <span>
+        <span :if={saved(@saved, :status)}>{saved(@saved, :status)} · </span>{played_from(
+          saved(@saved, :played_from)
+        )} {played_at(saved(@saved, :played_at), @current_user)}
+      </span>
+      <.link
+        :if={saved(@saved, :exchange_id)}
+        id={@ids.exchange}
+        navigate={"/search?exchange_id=#{saved(@saved, :exchange_id)}"}
+        class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+      >
+        View exchange
+      </.link>
+      {render_slot(@actions)}
+    </div>
+    <p
+      :if={saved(@saved, :stale?) == true}
+      id={@ids.stale_reason}
+      class="text-xs text-amber-700 dark:text-amber-400 break-all"
+    >
+      {stale_reason(@saved)}
+    </p>
+    <p
+      :if={saved(@saved, :writes_kept?) == false}
+      id={@ids.dropped}
+      class="text-xs text-amber-700 dark:text-amber-400"
+    >
+      The output was too large to keep ({saved(@saved, :writes_bytes) || 0} bytes, over 64 KB); the steps after this one see nothing from it.
+    </p>
+    """
+  end
+
+  # Why a saved output is stale: the call the step makes now against the
+  # one that made it, when the method or the URL changed and both are
+  # known; otherwise the fingerprint's other parts.
+  defp stale_reason(saved) do
+    changed = List.wrap(saved(saved, :changed))
+    call_then = saved(saved, :call_then)
+    call_now = saved(saved, :call_now)
+
+    if Enum.any?(changed, &(&1 in ["URL", "method"])) and call_line(call_then) != nil and
+         call_line(call_now) != nil do
+      "The step now calls #{call_line(call_now)}; this output came from " <>
+        "#{call_line(call_then)}. Play the step again to refresh it."
+    else
+      "The step's headers, body or proxy user changed since this output was made. " <>
+        "Play the step again to refresh it."
+    end
+  end
+
+  defp call_line(%{} = call) do
+    method = Map.get(call, :method, Map.get(call, "method"))
+    url = Map.get(call, :url, Map.get(call, "url"))
+    if is_binary(method) and is_binary(url), do: "#{method} #{url}"
+  end
+
+  defp call_line(_call), do: nil
+
+  attr :id, :string, required: true
+  attr :record, :map, required: true
+
+  defp saved_call(assigns) do
+    assigns =
+      assigns
+      |> assign(:request, record_side(assigns.record, "request"))
+      |> assign(:response, record_side(assigns.record, "response"))
+
+    ~H"""
+    <div class="mt-1 ml-3 space-y-2">
+      <div :if={@request} id={"#{@id}-request"} class="space-y-1">
+        <p class="font-mono text-gray-800 dark:text-gray-200 break-all">
+          {@request["method"]} {@request["url"]}
+        </p>
+        <.saved_headers id={"#{@id}-request-headers"} headers={@request["headers"]} />
+        <.saved_body id={"#{@id}-request-body"} body={@request["body"]} />
+      </div>
+      <div :if={@response} id={"#{@id}-response"} class="space-y-1">
+        <p class="font-medium text-gray-800 dark:text-gray-200">
+          Response {@response["status"]}
+        </p>
+        <.saved_headers id={"#{@id}-response-headers"} headers={@response["headers"]} />
+        <.saved_body id={"#{@id}-response-body"} body={@response["body"]} />
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :headers, :any, default: []
+
+  defp saved_headers(assigns) do
+    assigns = assign(assigns, :pairs, header_pairs(assigns.headers))
+
+    ~H"""
+    <ul :if={@pairs != []} id={@id} class="font-mono text-gray-600 dark:text-gray-300 space-y-0.5">
+      <li :for={{name, value} <- @pairs} class="break-all">{name}: {value}</li>
+    </ul>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :body, :any, default: nil
+
+  defp saved_body(assigns) do
+    ~H"""
+    <%= case @body do %>
+      <% %{"text" => text} when is_binary(text) and text != "" -> %>
+        <pre
+          id={@id}
+          class="max-h-64 overflow-auto p-2 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all"
+        >{text}</pre>
+        <p :if={@body["truncated"] == true} class="text-gray-500 dark:text-gray-400">
+          Cut at 64 KB of {@body["size"]} bytes.
+        </p>
+      <% %{"base64" => _} -> %>
+        <p id={@id} class="text-gray-500 dark:text-gray-400">
+          Binary, {@body["size"] || 0} bytes{if @body["truncated"] == true, do: ", cut at 64 KB"}.
+        </p>
+      <% _empty -> %>
+        <p id={@id} class="text-gray-500 dark:text-gray-400">No body.</p>
+    <% end %>
+    """
+  end
+
+  defp record_side(%{} = record, side) do
+    case Map.get(record, side) do
+      %{} = message -> message
+      _none -> nil
+    end
+  end
+
+  defp header_pairs(headers) when is_list(headers) do
+    for header <- headers, pair = header_pair(header), pair != nil, do: pair
+  end
+
+  defp header_pairs(%{} = headers), do: Enum.sort(headers)
+  defp header_pairs(_headers), do: []
+
+  defp header_pair([name, value]), do: {name, value}
+  defp header_pair({name, value}), do: {name, value}
+  defp header_pair(_other), do: nil
+
+  # A saved output's field: atom keys as the preview hands it, string keys
+  # after a JSON round trip.
+  defp saved(saved, key), do: Map.get(saved, key, Map.get(saved, Atom.to_string(key)))
+
+  defp played_at(iso, user) when is_binary(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, at, _offset} -> LastMatch.absolute_time(at, user)
+      {:error, _reason} -> iso
+    end
+  end
+
+  defp played_at(%DateTime{} = at, user), do: LastMatch.absolute_time(at, user)
+  defp played_at(_at, _user), do: "an unknown time"
+
+  defp played_from("recorded"), do: "from live traffic"
+  defp played_from(_play), do: "played"
 
   defp body_shown?({:skipped, _reason}), do: true
   defp body_shown?(%{unheld: _reason}), do: true
