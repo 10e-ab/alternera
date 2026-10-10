@@ -1409,7 +1409,8 @@ puts the stop on the applied pipelines' executions
 (`StepOutcomes.record_stop/2`) and `answered_by: "pipeline"` on the meta
 for an answer, which `Streaming.Recording` writes to the new
 `http_exchanges.answered_by` column (nil otherwise; mock-served rows keep
-their own flag). A HEAD request, a 1xx, a 204 and a 304 get no body.
+their own flag). The row's `upstream` and `on_error` columns follow from
+the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body.
 
 * *Request phase.* The cascade's stop rides on the request as
   `:pipeline_result` and in the codec's meta as `result`
@@ -1455,7 +1456,9 @@ in the response phase on an empty response, with an error of type
 status the proxy would send. When it answers, the codec sends the answer
 (with `Connection: close` on HTTP/1.1, the request body possibly still on
 the socket) and records it, the handler's outcomes on its execution;
-otherwise the proxy's own failure path runs unchanged. The answered row
+otherwise the proxy's own failure path runs unchanged, and an On error
+that ran without answering still puts its outcomes and the stop on the
+executions, so the row records `on_error: "ran"`. The answered row
 keeps the failure as its termination beside the pipeline's answer
 (`answered_by`), the termination the failure path would have recorded,
 so the monitor shows both and the row always lands. The H1 forwarder

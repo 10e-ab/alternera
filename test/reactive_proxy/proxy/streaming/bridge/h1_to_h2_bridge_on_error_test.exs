@@ -70,23 +70,27 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
         Map.merge(%{allowed_outbound_protocols: [:h2c, :h2]}, attrs)
       )
 
-  defp on_error_pipeline!(tenant) do
+  defp on_error_pipeline!(tenant, on_error \\ nil) do
+    on_error =
+      on_error ||
+        [
+          %{
+            "plugin" => "respond",
+            "settings" => %{
+              "status" => "${error.status}",
+              "body" => "${error.type}",
+              "content_type" => "text/plain"
+            }
+          }
+        ]
+
     Pipeline
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "answers upstream failures",
       host_pattern: "^127\\.0\\.0\\.1.*$",
       enabled: true,
-      on_error: [
-        %{
-          "plugin" => "respond",
-          "settings" => %{
-            "status" => "${error.status}",
-            "body" => "${error.type}",
-            "content_type" => "text/plain"
-          }
-        }
-      ]
+      on_error: on_error
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -166,12 +170,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by " <>
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by]]}} ->
-        %{status: status, termination: termination, reason: reason, answered_by: answered_by}
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+        %{
+          status: status,
+          termination: termination,
+          reason: reason,
+          answered_by: answered_by,
+          upstream: upstream,
+          on_error: on_error
+        }
 
       _ when attempts > 0 ->
         Process.sleep(30)
@@ -202,6 +213,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     assert row.status == 502
     assert row.answered_by == "pipeline"
     assert row.termination == "upstream_aborted"
+    assert row.upstream == "failed"
+    assert row.on_error == "answered"
   end
 
   test "no head within the read timeout: On error answers 504 timeout" do
@@ -233,6 +246,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     Task.shutdown(task, :brutal_kill)
 
     assert response =~ "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0"
-    assert fetch_row(tenant.id).answered_by == nil
+    assert %{answered_by: nil, upstream: "failed", on_error: nil} = fetch_row(tenant.id)
+  end
+
+  test "an On error that runs and does not answer: the 502 stands, the row says it ran" do
+    tenant = tenant()
+
+    on_error_pipeline!(tenant, [
+      %{
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}]}
+      }
+    ])
+
+    {sup, port} = start_bandit(HeldPlug)
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+    :ok = :gen_tcp.send(client, get_request(port, "/held"))
+
+    assert_receive {:upstream_has_request, _plug}, 5_000
+    kill(sup)
+
+    response = drain(client)
+    Task.shutdown(task, :brutal_kill)
+
+    assert response =~ "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0"
+    assert %{answered_by: nil, upstream: "failed", on_error: "ran"} = fetch_row(tenant.id)
   end
 end

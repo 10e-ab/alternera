@@ -361,6 +361,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # upstream's response (`Streaming.LocalAnswer`), with the
               # upstream's status, for the owner's recording.
               pipeline_stop: nil,
+              # The stop of an On error that ran on an upstream failure and
+              # did not answer, for the owner's recording.
+              on_error_stop: nil,
               upstream_status: nil
             }
 
@@ -2382,6 +2385,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # A pipeline's answer or failure in place of the upstream's response
       # (`answer_in_place/4`), and the upstream's status; nil otherwise.
       pipeline_stop: state.pipeline_stop,
+      on_error_stop: state.on_error_stop,
       upstream_status: state.upstream_status
     }
 
@@ -2432,7 +2436,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       |> Map.update!(:response_step_outcomes, &Map.merge(&1, handler_outcomes(applied, handled)))
       |> answer_in_place(nil, nil, stop)
     else
-      _no_answer -> state
+      # On error ran and did not answer: the fallback 502 goes out, and the
+      # owner records the stop and the handler's outcomes.
+      {:none, %{handled_by: handler} = handled} when not is_nil(handler) ->
+        state
+        |> Map.update!(
+          :response_step_outcomes,
+          &Map.merge(&1, handler_outcomes(state.applied_pipelines, handled))
+        )
+        |> Map.put(:on_error_stop, handled.summary)
+
+      _no_answer ->
+        state
     end
   end
 

@@ -330,12 +330,13 @@ reaches On error like any other error and gets the shared answer. A
 Respond step in that branch replaces the response without going through
 On error.
 
-A pipeline's answer, from On error or a Respond step, is recorded with
-the exchange marked **Answered by pipeline** in the monitor's
-[HTTP](app:/monitor?monitor_tab=http) tab, where the **Answered by**
-filter set to **Pipeline** lists only those exchanges. Its execution
-names the pipeline and the step that answered and, when On error
-handled an error, the pipeline whose On error did.
+In the monitor's [HTTP](app:/monitor?monitor_tab=http) tab an exchange
+whose On error ran carries an **On error** badge (**On error ran** when
+it did not answer), and the **On error** filter lists them; whether the
+upstream failed, was not called or had its response replaced is a
+[badge and filter of its own](recording.md#what-happened-to-the-upstream).
+The execution names the pipeline and the step that answered and, when On
+error handled an error, the pipeline whose On error did.
 
 ## Timeouts and the deadline
 
@@ -1322,8 +1323,9 @@ a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
 that resolves to a line break fails the step, and a `Connection` header
 is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
 fails the step with `invalid_result`. A `HEAD` request, a 1xx, a 204 and
-a 304 get no body. The exchange is recorded with **Answered by
-pipeline**, and its execution names the step.
+a 304 get no body. The exchange is recorded with the upstream **Not
+called** (on the request) or **Replaced** (in On send), and its execution
+names the step.
 
 ## The Fail plugin
 

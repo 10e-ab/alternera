@@ -431,6 +431,10 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       test_assertion_failed: Map.get(exchange, :test_assertion_failed, false),
       # A pipeline's own answer: the monitor's badge and filter.
       answered_by: Map.get(exchange, :answered_by),
+      # What happened to the upstream and whether On error ran: the
+      # monitor's badge and filters.
+      upstream: Map.get(exchange, :upstream),
+      on_error: Map.get(exchange, :on_error),
       # The monitor's "called by" link and the child-call filter.
       parent_exchange_id: Map.get(exchange, :parent_exchange_id),
       # Traffic direction (feature 026): lets the monitor's live-stream

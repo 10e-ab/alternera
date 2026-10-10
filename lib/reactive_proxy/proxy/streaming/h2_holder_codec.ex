@@ -6131,9 +6131,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                   |> put_pending_response_outcomes(inbound_sid, outcomes)
                   |> serve_pipeline_answer(inbound_sid, decoded_headers, end_stream?, stop)
 
-                :none ->
-                  refuse_unreachable(
-                    state,
+                not_answered ->
+                  state
+                  |> record_pending_handler(inbound_sid, not_answered)
+                  |> refuse_unreachable(
                     inbound_sid,
                     decoded_headers,
                     {host, port, scheme},
@@ -6177,8 +6178,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `type` is `connection`, `tls`, `timeout` or `unavailable`, `status` the
   # status the proxy would answer with. `{:answered, stop, outcomes}` when
   # an On error answered (the stop marked `upstream_failure`, so no On
-  # response runs on the answer; the handler's outcomes keyed by pipeline),
-  # else `:none` and the caller answers as it would without pipelines.
+  # response runs on the answer; the handler's outcomes keyed by pipeline).
+  # `{:ran, stop, outcomes}` when an On error ran and did not answer: the
+  # caller answers as it would without pipelines and records the stop and
+  # the outcomes (`record_handler/3`). Else `:none`.
   # `termination` is the upstream failure: the stop carries it as
   # `upstream_termination`, and `release_stream/3` records it on the row
   # beside the pipeline's answer, however the stream ends.
@@ -6201,8 +6204,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:answered, stop, handler_outcomes(applied, handled)}
     else
-      _ -> :none
+      {:none, %{handled_by: handler} = handled} when not is_nil(handler) ->
+        {:ran, handled.summary, handler_outcomes(applied, handled)}
+
+      _ ->
+        :none
     end
+  end
+
+  # An On error that ran and did not answer: its outcomes and the stop on
+  # the executions, so the row says it ran (`Recording`'s `on_error`).
+  defp record_pending_handler(state, sid, {:ran, stop, outcomes}),
+    do: update_pending_pipeline_meta(state, sid, &record_handler(&1, stop, outcomes))
+
+  defp record_pending_handler(state, _sid, :none), do: state
+
+  defp record_handler(nil, _stop, _outcomes), do: nil
+
+  defp record_handler(pipeline_meta, stop, outcomes) do
+    pipeline_meta
+    |> record_response_outcomes(outcomes)
+    |> LocalAnswer.put_recording(stop)
   end
 
   # FR-097 after promotion: the upstream failed (reset the stream, closed
@@ -6230,7 +6252,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       end)
       |> answer_response_stream(sid, nil, stop, upstream_open?)
     else
-      _no_answer -> fallback.(state)
+      {:ran, stop, outcomes} ->
+        state
+        |> update_stream_entry(sid, fn entry ->
+          Map.update(entry, :pipeline_meta, nil, &record_handler(&1, stop, outcomes))
+        end)
+        |> fallback.()
+
+      _no_answer ->
+        fallback.(state)
     end
   end
 
@@ -6265,10 +6295,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, :response, outcomes))
   end
 
-  defp put_pending_response_outcomes(state, sid, outcomes) do
+  defp put_pending_response_outcomes(state, sid, outcomes),
+    do: update_pending_pipeline_meta(state, sid, &record_response_outcomes(&1, outcomes))
+
+  defp update_pending_pipeline_meta(state, sid, fun) do
     case pending_meta_for(state, sid) do
       %{pipeline_meta: %{} = meta} = entry ->
-        entry = %{entry | pipeline_meta: record_response_outcomes(meta, outcomes)}
+        entry = %{entry | pipeline_meta: fun.(meta)}
         %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
 
       _ ->
@@ -6737,6 +6770,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         },
         state
       )
+
+    # The pipelines that ran on the request, and an On error that ran on
+    # the failure, as the H1 door's failure rows carry them.
+    ctx =
+      case pending_meta_for(state, inbound_sid) do
+        %{pipeline_meta: %{} = pipeline_meta} -> Map.put(ctx, :pipeline_meta, pipeline_meta)
+        _ -> ctx
+      end
 
     Recording.emit(acc, ctx)
   end
@@ -7783,6 +7824,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           Map.update(entry, :pipeline_meta, nil, &record_response_outcomes(&1, outcomes))
         end)
         |> answer_response_stream(sid, nil, stop, false)
+
+      {:ran, stop, outcomes} ->
+        state
+        |> update_stream_entry(sid, fn entry ->
+          Map.update(entry, :pipeline_meta, nil, &record_handler(&1, stop, outcomes))
+        end)
+        |> refuse_bridge_capacity(sid, body)
 
       :none ->
         refuse_bridge_capacity(state, sid, body)
@@ -9045,6 +9093,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Map.put(:upstream_protocol, nil)
           |> Map.put(:alpn_protocol, nil)
           |> Map.put(:outbound_connection_id, nil)
+          # A mock or a pipeline's answer on the request: no dial
+          # (`Recording`'s `upstream`).
+          |> Map.put(:upstream_called, false)
           |> Map.put(:executed_test_id, Map.get(mock_meta, :test_id))
           |> Map.put(:test_execution_id, Map.get(mock_meta, :test_execution_id))
           |> Map.put(:test_assertion_failed, Map.get(mock_meta, :assertion_failed, false))

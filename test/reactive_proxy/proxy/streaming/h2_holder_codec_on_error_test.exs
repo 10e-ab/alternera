@@ -141,12 +141,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
 
   defp fetch_row(tenant_id, attempts \\ 100) do
     case TrafficRepo.query(
-           "SELECT status_code, termination, termination_reason, answered_by " <>
+           "SELECT status_code, termination, termination_reason, answered_by, upstream, on_error " <>
              "FROM http_exchanges WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[status, termination, reason, answered_by]]}} ->
-        %{status: status, termination: termination, reason: reason, answered_by: answered_by}
+      {:ok, %{rows: [[status, termination, reason, answered_by, upstream, on_error]]}} ->
+        %{
+          status: status,
+          termination: termination,
+          reason: reason,
+          answered_by: answered_by,
+          upstream: upstream,
+          on_error: on_error
+        }
 
       _ when attempts > 0 ->
         Process.sleep(30)
@@ -175,6 +182,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert row.answered_by == "pipeline"
       assert row.termination == "upstream_aborted"
       assert row.reason == "upstream_closed"
+      assert row.upstream == "failed"
+      assert row.on_error == "answered"
     end
 
     test "before the head, with no On error: the stream is reset as before" do
@@ -269,6 +278,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert row.status == 504
       assert row.answered_by == nil
       assert row.reason == "upstream_timeout"
+      assert row.upstream == "failed"
+      assert row.on_error == nil
     end
 
     test "a head within the timeout stops the timer" do
@@ -304,6 +315,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert row.answered_by == "pipeline"
       assert row.termination == "upstream_aborted"
       assert row.reason == "upstream_unreachable"
+      assert row.upstream == "failed"
+      assert row.on_error == "answered"
     end
   end
 
@@ -326,6 +339,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert row.answered_by == "pipeline"
       assert row.termination == "upstream_aborted"
       assert row.reason == "upstream_reset"
+      assert row.upstream == "failed"
+      assert row.on_error == "answered"
     end
   end
 
@@ -364,6 +379,98 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/closes"))
 
       assert {:rst, _code} = await_outcome(conn, 1)
+    end
+  end
+
+  describe "the row's upstream and on_error" do
+    defp pipeline!(tenant, sections) do
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "upstream outcome",
+            host_pattern: "^127\\.0\\.0\\.1.*$",
+            enabled: true
+          },
+          sections
+        )
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    defp set_header,
+      do: %{
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}]}
+      }
+
+    defp closed_port do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false])
+      {:ok, port} = :inet.port(listener)
+      :ok = :gen_tcp.close(listener)
+      port
+    end
+
+    test "an upstream that answers is called" do
+      tenant = tenant()
+      {_sup, port} = start_owned_bandit(HeldPlug)
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/held"))
+
+      assert_receive {:upstream_has_request, plug}, 5_000
+      send(plug, :respond)
+      assert {:answer, "200", "released"} = await_outcome(conn, 1)
+
+      assert %{upstream: "called", on_error: nil} = fetch_row(tenant.id)
+    end
+
+    test "a Respond on the request never calls the upstream" do
+      tenant = tenant()
+
+      pipeline!(tenant, %{
+        on_receive: [%{"plugin" => "respond", "settings" => %{"status" => 201, "body" => "here"}}]
+      })
+
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:#{closed_port()}", "/local"))
+
+      assert {:answer, "201", "here"} = await_outcome(conn, 1)
+
+      assert %{upstream: "not_called", on_error: nil, answered_by: "pipeline"} =
+               fetch_row(tenant.id)
+    end
+
+    test "the dial fails and On error runs without answering" do
+      tenant = tenant()
+      pipeline!(tenant, %{on_error: [set_header()]})
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:#{closed_port()}", "/nobody"))
+
+      assert {:answer, "502", _body} = await_outcome(conn, 1)
+
+      assert %{
+               upstream: "failed",
+               on_error: "ran",
+               answered_by: nil,
+               reason: "upstream_unreachable"
+             } =
+               fetch_row(tenant.id)
+    end
+
+    test "the upstream closes before the head and On error runs without answering" do
+      tenant = tenant()
+      pipeline!(tenant, %{on_error: [set_header()]})
+      {sup, port} = start_owned_bandit(HeldPlug)
+      conn = connect_recording(tenant)
+      _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/held"))
+
+      assert_receive {:upstream_has_request, _plug}, 5_000
+      Supervisor.stop(sup, :normal, 1_000)
+      assert {:rst, @internal_error} = await_outcome(conn, 1)
+
+      assert %{upstream: "failed", on_error: "ran", answered_by: nil} = fetch_row(tenant.id)
     end
   end
 

@@ -120,7 +120,7 @@ page instead.
 | **Timestamp** | When the request arrived, in your timezone (the header names it), with microseconds |
 | **URL**       | The URL without its query string (the query is in the expanded row)   |
 | **Method**    | The HTTP method                                                       |
-| **Status**    | The status code, or **Pending** while the response is still open. A [terminated exchange](#terminated-exchanges) shows an amber badge with the status the client did not get in full, **No response** when there was none, or **Failed** when the status is 0 |
+| **Status**    | The status code, or **Pending** while the response is still open. A [terminated exchange](#terminated-exchanges) shows an amber badge with the status the client did not get in full, **No response** when there was none, or **Failed** when the status is 0. Beside it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Dir**       | **OUT** for forward-proxy traffic, **IN** for reverse-proxy traffic; only present when the reverse proxy is enabled for the installation |
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
@@ -190,6 +190,28 @@ head promised. When no status line was sent at all, **Response Summary**
 reads "No response was sent to the client" with the termination. The
 **Termination** filter selects one kind, or **Terminated (any)**.
 
+### What happened to the upstream
+
+Each exchange also records what happened to the upstream, shown as a
+badge beside the status and, in words, under **Upstream** in the
+expanded row's **Transport** group:
+
+| Upstream        | Badge | Meaning |
+|-----------------|-------|---------|
+| **Called**      | none  | The upstream answered and its response went to the client |
+| **Not called**  | **Not called** | The exchange was answered without contacting the upstream: a pipeline's Respond or Fail on the request, a mock, or a refusal over capacity or policy |
+| **Failed**      | **Upstream failed** | The upstream was unreachable, timed out, reset or closed; the termination says how. It stays **Failed** when a pipeline's On error answered in its place |
+| **Replaced**    | **Replaced** | The upstream answered and a pipeline replaced its response |
+
+Whether a pipeline's [On error](pipelines.md#on-error) ran is recorded
+apart from that, because it also runs on a step's error: **On error**
+when it answered the error, **On error ran** when it ran and did not
+answer, so the error stood. A failed upstream that On error answered
+with a 200 still shows **Upstream failed**. The **Upstream** and **On
+error** filters select on each. An exchange the client or the proxy ended
+otherwise (a client abort, a proxy error) has no upstream value, and
+neither has one recorded before this was kept; both match only **All**.
+
 ## Filtering exchanges
 
 The **Filters** panel above the list narrows what is shown. Filters
@@ -210,7 +232,8 @@ amber.
 | **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
 | **Direction**        | Forward or reverse traffic (reverse proxy installations only)       |
 | **Termination**      | Completed, one of the four terminations, or **Terminated (any)**    |
-| **Answered by**      | **Pipeline** (a pipeline step answered instead of the upstream) or **Upstream** (every other exchange) |
+| **Upstream**         | [What happened to the upstream](#what-happened-to-the-upstream): **Called**, **Not called**, **Failed** or **Replaced** |
+| **On error**         | Whether a pipeline's On error ran: **Ran** (answered or not), **Answered**, or **Ran, did not answer** |
 | **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
 | **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
 | **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |

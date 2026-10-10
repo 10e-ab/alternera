@@ -426,6 +426,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           >
             No response
           </span>
+          <.upstream_badge
+            upstream={Map.get(exchange, :upstream)}
+            on_error={Map.get(exchange, :on_error)}
+            exchange_id={exchange.id}
+          />
         </div>
       </:col>
       <%!-- Only meaningful once the reverse-proxy ingress can run: with the
@@ -502,10 +507,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
           target={@target}
-        />
-        <.answered_by_badge
-          answered_by={Map.get(exchange, :answered_by)}
-          exchange_id={Map.get(exchange, :id)}
         />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
@@ -818,6 +819,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   {if normalize_direction(Map.get(@full_exchange, :direction, :forward)) == :reverse,
                     do: "Inbound (reverse proxy)",
                     else: "Outbound (forward proxy)"}
+                </span>
+              </div>
+            </div>
+
+            <%!-- What happened to the upstream and whether On error ran
+                  (`http_exchanges.upstream`, `on_error`); absent on a row
+                  recorded before the columns. The execution under Pipelines
+                  names the pipeline and the step. --%>
+            <div
+              :if={upstream_detail_text(@full_exchange)}
+              id={"exchange-upstream-#{@full_exchange.id}"}
+            >
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                Upstream:
+              </span>
+              <div class="mt-1 flex flex-wrap items-center gap-2">
+                <.upstream_badge
+                  upstream={Map.get(@full_exchange, :upstream)}
+                  on_error={Map.get(@full_exchange, :on_error)}
+                />
+                <span class="text-xs text-gray-500 dark:text-gray-300">
+                  {upstream_detail_text(@full_exchange)}
                 </span>
               </div>
             </div>
@@ -2380,24 +2403,99 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  A small badge for an exchange a pipeline answered itself (a Respond
-  step, `http_exchanges.answered_by` is `"pipeline"`): the upstream was not
-  contacted, or its response was replaced. Nothing otherwise. Text only:
-  it renders in stream rows, where an `<.icon>` would be re-sent per row.
+  The sentence the expanded exchange gives for what happened to the
+  upstream and whether a pipeline's On error ran, or nil when the row
+  records neither.
   """
-  attr :answered_by, :string, default: nil
+  @spec upstream_detail_text(map()) :: String.t() | nil
+  def upstream_detail_text(exchange) do
+    case [
+           upstream_sentence(Map.get(exchange, :upstream)),
+           on_error_sentence(Map.get(exchange, :on_error))
+         ]
+         |> Enum.reject(&is_nil/1) do
+      [] -> nil
+      sentences -> Enum.join(sentences, " ")
+    end
+  end
+
+  defp upstream_sentence("called"), do: "The upstream answered."
+
+  defp upstream_sentence("not_called"),
+    do: "Not called: the exchange was answered on the request without contacting the upstream."
+
+  defp upstream_sentence("failed"), do: "The upstream failed; Termination says how."
+
+  defp upstream_sentence("replaced"),
+    do: "The upstream answered and a pipeline replaced its response."
+
+  defp upstream_sentence(_upstream), do: nil
+
+  defp on_error_sentence("answered"), do: "A pipeline's On error answered the error."
+
+  defp on_error_sentence("ran"),
+    do: "A pipeline's On error ran and did not answer, so the error stood."
+
+  defp on_error_sentence(_on_error), do: nil
+
+  @doc """
+  Small badges beside an exchange's status for what is not the plain case:
+  what happened to the upstream (`http_exchanges.upstream`) when it was not
+  simply called, and whether a pipeline's On error ran (`on_error`).
+  Nothing for an upstream that answered with no On error. One span per
+  value with its words and colours written out: they render in stream rows,
+  where a computed class or an `<.icon>` would be re-sent for every row.
+  """
+  attr :upstream, :string, default: nil
+  attr :on_error, :string, default: nil
   attr :exchange_id, :string, default: nil
 
-  def answered_by_badge(assigns) do
+  def upstream_badge(assigns) do
     ~H"""
     <span
-      :if={@answered_by == "pipeline"}
-      id={@exchange_id && "answered-by-#{@exchange_id}"}
-      data-answered-by="pipeline"
-      title="A pipeline answered this exchange: the upstream was not contacted, or its response was replaced"
+      :if={@upstream == "not_called"}
+      id={@exchange_id && "upstream-#{@exchange_id}"}
+      data-upstream="not_called"
+      title="The upstream was not called: a pipeline, a mock or the proxy answered on the request"
       class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
     >
-      Answered by pipeline
+      Not called
+    </span>
+    <span
+      :if={@upstream == "failed"}
+      id={@exchange_id && "upstream-#{@exchange_id}"}
+      data-upstream="failed"
+      title="The upstream failed: unreachable, timed out, reset or closed"
+      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+    >
+      Upstream failed
+    </span>
+    <span
+      :if={@upstream == "replaced"}
+      id={@exchange_id && "upstream-#{@exchange_id}"}
+      data-upstream="replaced"
+      title="The upstream answered and a pipeline replaced its response"
+      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+    >
+      Replaced
+    </span>
+    <span
+      :if={@on_error == "answered"}
+      id={@exchange_id && "on-error-#{@exchange_id}"}
+      data-on-error="answered"
+      title="A pipeline's On error ran and answered the error"
+      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+    >
+      On error
+    </span>
+    <span
+      :if={@on_error == "ran"}
+      id={@exchange_id && "on-error-#{@exchange_id}"}
+      data-on-error="ran"
+      title="A pipeline's On error ran and did not answer: the error stood"
+      class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+    >
+      On error ran
     </span>
     """
   end

@@ -1012,28 +1012,50 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   end
 
   @doc """
-  Filter exchanges by who answered them (feature 043).
+  Filter exchanges by what happened to the upstream (`http_exchanges.upstream`).
 
-      apply_answered_by_filter(query, "pipeline")  # a pipeline step answered
-      apply_answered_by_filter(query, "upstream")  # NULL — the upstream did
-      apply_answered_by_filter(query, "")          # all traffic
+      apply_upstream_filter(query, "called")      # it answered, its response went out
+      apply_upstream_filter(query, "not_called")  # answered without contacting it
+      apply_upstream_filter(query, "failed")      # unreachable, timed out, reset, closed
+      apply_upstream_filter(query, "replaced")    # it answered, a pipeline replaced it
+      apply_upstream_filter(query, "")            # all traffic
 
-  `answered_by` is `"pipeline"` when a Respond step, or On error, answered
-  the exchange instead of the upstream, and NULL otherwise. Unknown values
-  are ignored rather than raised so a stale URL param can never break the
-  monitor query.
+  A row recorded before the column, or one the client or the proxy ended
+  otherwise, has NULL and matches only "all". Unknown values are ignored
+  rather than raised so a stale URL param can never break the monitor query.
   """
-  def apply_answered_by_filter(query, nil), do: query
-  def apply_answered_by_filter(query, ""), do: query
+  @upstream_values ~w(called not_called failed replaced)
 
-  def apply_answered_by_filter(query, "pipeline"),
-    do: filter(query, answered_by == "pipeline")
+  def apply_upstream_filter(query, nil), do: query
+  def apply_upstream_filter(query, ""), do: query
 
-  def apply_answered_by_filter(query, "upstream"),
-    do: filter(query, is_nil(answered_by))
+  def apply_upstream_filter(query, value) when value in @upstream_values,
+    do: filter(query, upstream == ^value)
 
-  def apply_answered_by_filter(query, other) do
-    Logger.warning("[QueryBuilder] Ignoring unknown answered_by filter value: #{inspect(other)}")
+  def apply_upstream_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown upstream filter value: #{inspect(other)}")
+    query
+  end
+
+  @doc """
+  Filter exchanges by whether a pipeline's On error ran (`http_exchanges.on_error`).
+
+      apply_on_error_filter(query, "any")       # it ran, answered or not
+      apply_on_error_filter(query, "answered")  # it answered the error
+      apply_on_error_filter(query, "ran")       # it ran and did not answer
+      apply_on_error_filter(query, "")          # all traffic
+
+  Unknown values are ignored, as for `apply_upstream_filter/2`.
+  """
+  def apply_on_error_filter(query, nil), do: query
+  def apply_on_error_filter(query, ""), do: query
+  def apply_on_error_filter(query, "any"), do: filter(query, not is_nil(on_error))
+
+  def apply_on_error_filter(query, value) when value in ["answered", "ran"],
+    do: filter(query, on_error == ^value)
+
+  def apply_on_error_filter(query, other) do
+    Logger.warning("[QueryBuilder] Ignoring unknown on_error filter value: #{inspect(other)}")
     query
   end
 

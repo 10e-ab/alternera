@@ -215,7 +215,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabFilterOracleTest do
             " req=#{record.request_body_size}b resp=#{record.response_body_size}b" <>
             " #{record.client_protocol}/#{record.upstream_protocol}" <>
             " termination=#{inspect(record.termination)}" <>
-            " answered_by=#{inspect(record.answered_by)}"
+            " upstream=#{inspect(record.upstream)} on_error=#{inspect(record.on_error)}"
 
         :error ->
           "  #{id} (not one of this run's rows)"
