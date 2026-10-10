@@ -6,22 +6,21 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
   A write that leaves the sections alone leaves the outputs alone.
 
   `step_outputs` is not selected by default, so the current map is read in
-  a `before_action` only when the sections changed, `FOR UPDATE` inside the
-  action's transaction as `Changes.UpdateStepOutput` reads it: a step run
-  that saves its output while the sections are being edited waits for this
-  update instead of having its entry overwritten by the pruned copy read
-  before it. A failure to read it
+  a `before_action` only when the sections changed, with
+  `Changes.UpdateStepOutput.current/1` (`FOR UPDATE` inside the action's
+  transaction): a step run that saves its output while the sections are
+  being edited waits for this update instead of having its entry
+  overwritten by the pruned copy read before it. A failure to read it
   never fails the update: it is logged and the outputs stay (a stale entry
   is harmless, the runner only uses entries of steps that exist).
   """
 
   use Ash.Resource.Change
 
-  require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Pipelines.Changes.UpdateStepOutput
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.StepOutputs
 
   @sections [:on_receive, :on_send, :on_error]
@@ -36,7 +35,7 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
   end
 
   defp prune(changeset) do
-    case current(changeset) do
+    case UpdateStepOutput.current(changeset) do
       {:ok, outputs} when map_size(outputs) > 0 ->
         ids = step_ids(changeset)
         pruned = StepOutputs.prune(outputs, ids)
@@ -65,20 +64,5 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
       |> List.wrap()
       |> Node.ids()
     end)
-  end
-
-  defp current(changeset) do
-    id = changeset.data.id
-
-    Pipeline
-    |> Ash.Query.filter(id == ^id)
-    |> Ash.Query.select([:id, :step_outputs])
-    |> Ash.Query.lock(:for_update)
-    |> Ash.read_one(authorize?: false, tenant: changeset.tenant || changeset.data.tenant_id)
-    |> case do
-      {:ok, %{step_outputs: outputs}} when is_map(outputs) -> {:ok, outputs}
-      {:ok, _} -> {:ok, %{}}
-      {:error, _} = error -> error
-    end
   end
 end

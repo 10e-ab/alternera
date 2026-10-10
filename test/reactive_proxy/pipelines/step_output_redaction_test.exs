@@ -155,6 +155,19 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert call["url"] =~ "page=2"
   end
 
+  test "a write with no name to judge it by is kept as the marker", %{tenant: tenant} do
+    played = %{
+      plugin: "request",
+      fingerprint: "sha256:x",
+      summary: %{},
+      record: nil,
+      writes: [{%{in: :vars, name: nil}, "a value that is not a map"}]
+    }
+
+    assert [[_location, "[REDACTED]"]] =
+             StepOutputs.entry(played, %{tenant_id: tenant.id})["writes"]
+  end
+
   test "redacting a copy adds no keys the message did not have", %{tenant: tenant} do
     record = %{"response" => %{"status" => 204}}
     assert StepOutputs.redact_record(record, tenant.id) == record

@@ -187,6 +187,14 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   defp redact_write(%{in: kind}, value, tenant_id) when kind in [:request_body, :response_body],
     do: redact_body_value(value, tenant_id)
 
+  # A header, variable or query location left over (a whole-map location
+  # with a value that is not a map): no name to judge it by, so it is kept
+  # as the marker whenever the tenant redacts at all.
+  defp redact_write(%{in: kind}, value, tenant_id)
+       when kind in [:vars, :request_headers, :response_headers, :query] do
+    if DataRedactor.redaction_enabled?(tenant_id), do: DataRedactor.redacted_value(), else: value
+  end
+
   defp redact_write(_location, value, _tenant_id), do: value
 
   # A body, or a JSON value at a path in one: the body patterns apply to its

@@ -52,7 +52,14 @@ defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
   defp apply_op(:save, outputs, step_id, entry), do: Map.put(outputs, step_id, entry)
   defp apply_op(:forget, outputs, step_id, _entry), do: Map.delete(outputs, step_id)
 
-  defp current(changeset) do
+  @doc """
+  The pipeline's `step_outputs` as stored, read `FOR UPDATE` inside the
+  action's transaction (`{:ok, map}` or `{:error, error}`): every change
+  that rewrites the column reads it here, so concurrent writers wait for
+  each other instead of writing back a copy read before the other's save.
+  """
+  @spec current(Ash.Changeset.t()) :: {:ok, map()} | {:error, term()}
+  def current(changeset) do
     id = changeset.data.id
 
     Pipeline

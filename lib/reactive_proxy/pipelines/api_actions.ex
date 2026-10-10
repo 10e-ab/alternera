@@ -258,7 +258,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
             tenant_id: tenant_id,
             source: "recorded",
             ran_by_user_id: actor_id(actor),
-            preview_exchange_id: exchange_id
+            preview_exchange_id: source.id
           }
         )
 
