@@ -297,6 +297,12 @@ config :reactive_proxy,
     # AIMD tick interval in milliseconds
     stream_budget_tick_ms: 2_000,
 
+    # Bytes of request and response bodies held in memory for pipelines' body
+    # steps, summed over the instance (`Proxy.HeldBytesBudget`). A hold past it
+    # is not taken: the body goes through untouched. nil: a quarter of the
+    # system's memory at boot. 0 turns the budget off.
+    held_bytes_budget_bytes: nil,
+
     # Security hardening (pre-authentication protection)
     # Per-IP connection limit before authentication (prevents single-IP flood).
     #

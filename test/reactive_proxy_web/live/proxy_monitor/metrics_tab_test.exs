@@ -658,6 +658,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       assert html =~ "987"
     end
+
+    test "renders the bytes held for pipeline bodies beside the stream budget", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      assert has_element?(view, "#held-bytes-budget", "Held for pipeline bodies")
+
+      payload =
+        Map.put(broadcast_payload(tenant.id, :no_update), :held_bytes_budget, %{
+          limit_bytes: 268_435_456,
+          held_bytes: 1_048_576,
+          claims: 3
+        })
+
+      send_pool_stats_update(view, payload)
+
+      assert has_element?(view, "#held-bytes-budget-held", "1.0 MB / 256.0 MB")
+      assert has_element?(view, "#held-bytes-budget-claims", "3")
+    end
+
+    test "the held-bytes budget reads off when its limit is 0", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+
+      payload =
+        Map.put(broadcast_payload(tenant.id, :no_update), :held_bytes_budget, %{
+          limit_bytes: 0,
+          held_bytes: 0,
+          claims: 0
+        })
+
+      send_pool_stats_update(view, payload)
+
+      assert has_element?(view, "#held-bytes-budget-held", "off")
+      assert has_element?(view, "#held-bytes-budget-claims", "0")
+    end
   end
 
   # ── live provisional timeline append ──────────────────────────────────

@@ -59,6 +59,18 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     },
     %{type: "crashed", source: "step", description: "A step raised, threw or exited."},
     %{
+      type: "memory_limit",
+      source: "step",
+      description:
+        "A body step's process passed its memory limit (16 words per body byte, at least 128 MiB) and was stopped."
+    },
+    %{
+      type: "body_too_large",
+      source: "step",
+      description:
+        "The body was over the pipeline's body_max_bytes and its over_limit is refuse; error.status is 413 for a request body and 502 for a response body."
+    },
+    %{
       type: "invalid_result",
       source: "step",
       description: "A step returned a shape the plugin contract does not allow."

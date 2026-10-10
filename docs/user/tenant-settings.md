@@ -308,7 +308,7 @@ moments, and changing one does not change the other.
 | **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [pipeline](pipelines.md#body-conditions), is evaluated at all |
 | **Allow body transformations** | off | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
 | **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition. Nothing else |
-| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
+| **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
 
 **Allow body matching** is off by default. While it is off no request
 body is held back for matching: a body condition never holds, so a pipeline
@@ -366,7 +366,9 @@ It limits four things:
   between HTTP/1.1 and HTTP/2; a larger body is recorded truncated, with
   its full size,
 - the largest request or response body a pipeline's body transformations
-  rewrite, decoded size included; a larger one goes through untouched.
+  rewrite, decoded size included, unless the pipeline's own
+  [body limit](pipelines.md#body-size) is larger; a body over the cap
+  that no limit covers goes through untouched.
 
 Emptying the box writes the default back. A value of 0 or less does not
 turn the cap off: the inline storage threshold is used in its place.

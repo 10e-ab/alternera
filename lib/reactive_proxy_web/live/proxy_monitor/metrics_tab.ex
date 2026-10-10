@@ -39,6 +39,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   require Logger
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.HostTrafficSummary
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.StreamBudget
@@ -323,6 +324,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      # only the aggregator can produce it. nil until its first 5s tick.
      |> assign(:instance_health, PerformanceMetrics.instance_health())
      |> assign(:stream_budget, initial_stream_budget())
+     |> assign(:held_bytes_budget, HeldBytesBudget.stats())
      |> assign(:pool_config, %{})
      |> assign(:tenant_pools, [])
      |> assign(:host_search, "")
@@ -390,6 +392,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         Map.get(stats, :memory_pressure) || socket.assigns.memory_pressure
       )
       |> assign(:stream_budget, Map.get(stats, :stream_budget) || socket.assigns.stream_budget)
+      |> assign(
+        :held_bytes_budget,
+        Map.get(stats, :held_bytes_budget) || socket.assigns.held_bytes_budget
+      )
       |> assign(
         :instance_health,
         Map.get(stats, :instance_health) || socket.assigns.instance_health
@@ -1645,6 +1651,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   def format_bytes(bytes) when is_integer(bytes), do: "#{bytes} B"
   def format_bytes(_), do: "-"
+
+  @doc """
+  The held-bytes figure of the "Held for pipeline bodies" card: held / limit,
+  or "off" when the limit is 0 (the budget is off and counts nothing).
+  """
+  def format_held_bytes(%{limit_bytes: 0}), do: "off"
+
+  def format_held_bytes(%{held_bytes: held, limit_bytes: limit}),
+    do: "#{format_bytes(held)} / #{format_bytes(limit)}"
 
   @doc "Label for a protocol chip in the Hosts table."
   def protocol_label(:http1), do: "HTTP/1.1"

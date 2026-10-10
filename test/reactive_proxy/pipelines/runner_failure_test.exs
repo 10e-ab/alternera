@@ -52,6 +52,44 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     def describe(_settings), do: "exiter"
   end
 
+  defmodule Hog do
+    use ReactiveProxy.Plugin,
+      id: "hog",
+      name: "Hog",
+      description: "Allocates far past any step's memory limit in the body phase.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, _opts, _context) do
+      list = Enum.to_list(1..40_000_000)
+      {:ok, body <> Integer.to_string(length(list)), %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "hog"
+  end
+
+  defmodule WhereAmI do
+    use ReactiveProxy.Plugin,
+      id: "where_am_i",
+      name: "Where am I",
+      description: "Tells the test which process ran it.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, %{test: pid}, _context) do
+      send(pid, {:ran_in, self()})
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "where am i"
+  end
+
   defmodule Raiser do
     use ReactiveProxy.Plugin,
       id: "body_raiser",
@@ -468,6 +506,48 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
       assert log =~ "bad_init"
       assert log =~ "cannot prepare"
+    end
+  end
+
+  describe "a body step's memory" do
+    # Over the inline threshold (64 KiB) a body step runs in a process of
+    # its own under a heap limit (`Plugins.Script.Sandbox.max_heap_words/1`).
+    @large String.duplicate("x", 70_000)
+
+    test "a step that allocates past its limit is stopped and fails with memory_limit" do
+      log =
+        capture_log(fn ->
+          result = Runner.run_body([pipeline(%{on_receive: [raw(Hog)]})], :request_body, @large)
+          assert result.status == :error
+          assert result.body == @large
+          assert result.error.type == "memory_limit"
+          assert result.error.message =~ "MiB"
+        end)
+
+      assert log =~ "memory"
+      assert_received {:step_error, %{phase: :request_body}}
+    end
+
+    test "a large body runs the step in a process of its own" do
+      step = raw(WhereAmI, %{opts: %{test: self()}})
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, @large)
+      assert_received {:ran_in, pid}
+      refute pid == self()
+    end
+
+    test "a small body runs the step in the exchange's process" do
+      step = raw(WhereAmI, %{opts: %{test: self()}})
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, "small")
+      assert_received {:ran_in, pid}
+      assert pid == self()
+    end
+
+    test "a raise in a step's own process is reported as inline" do
+      capture_log(fn ->
+        result = Runner.run_body([pipeline(%{on_receive: [raw(Raiser)]})], :request_body, @large)
+        assert result.error.type == "crashed"
+        assert result.error.message =~ "body boom"
+      end)
     end
   end
 end

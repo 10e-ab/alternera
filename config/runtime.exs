@@ -607,6 +607,9 @@ body_storage_overrides =
     ),
     if(val = env_int.("REACTIVE_PROXY_WEBSOCKET_MAX_IN_MEMORY_SESSIONS"),
       do: {:websocket_max_in_memory_sessions, val}
+    ),
+    if(val = env_int.("REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES"),
+      do: {:held_bytes_budget_bytes, val}
     )
   ]
   |> Enum.reject(&is_nil/1)

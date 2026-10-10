@@ -61,7 +61,9 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     :on_receive,
     :on_send,
     :on_error,
-    :deadline_ms
+    :deadline_ms,
+    :body_max_bytes,
+    :over_limit
   ]
 
   @doc """

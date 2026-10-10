@@ -71,7 +71,9 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
               on_receive: [%{"plugin" => "rewrite"}],
               on_send: [],
               on_error: [],
-              deadline_ms: 10_000
+              deadline_ms: 10_000,
+              body_max_bytes: nil,
+              over_limit: "refuse"
             }} = run(:get_pipeline, %{pipeline_id: id}, tenant)
 
     timeout = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
@@ -84,7 +86,9 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
                  pipeline_id: id,
                  on_receive: [timeout, @header_step],
                  on_send: [continue],
-                 deadline_ms: 3_000
+                 deadline_ms: 3_000,
+                 body_max_bytes: 4_194_304,
+                 over_limit: "bypass"
                },
                tenant
              )
@@ -93,7 +97,9 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
             %{
               on_receive: [%{"plugin" => "configuration"}, %{"plugin" => "rewrite"}],
               on_send: [%{"plugin" => "rewrite", "on_error" => "continue"}],
-              deadline_ms: 3_000
+              deadline_ms: 3_000,
+              body_max_bytes: 4_194_304,
+              over_limit: "bypass"
             }} = run(:get_pipeline, %{pipeline_id: id}, tenant)
   end
 

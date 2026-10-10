@@ -8,12 +8,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   # tenant's settings from the global cache.
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
+
   @moduletag :use_traffic_repo
 
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Test
@@ -52,8 +55,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   defp path_condition(path),
     do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
 
-  defp create_pipeline(tenant, conditions, transformations) do
-    insert_pipeline(%{
+  defp create_pipeline(tenant, conditions, transformations, extra \\ %{}) do
+    %{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -62,7 +65,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       continue: true,
       conditions: conditions,
       response_transformations: transformations
-    })
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
 
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
@@ -140,6 +145,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
 
   defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
+
+  # The instance's held-bytes budget set to `bytes` for this test. The
+  # module is async: false, so no other test holds a body meanwhile.
+  defp with_held_bytes_limit(bytes) do
+    before = HeldBytesBudget.set_limit(bytes)
+    on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+  end
 
   defp upstream_response(body, extra \\ "") do
     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
@@ -411,6 +423,139 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     # Re-framed as chunked once the cap is crossed; the bytes are the upstream's.
     assert body =~ big
     refute body =~ "!"
+  end
+
+  test "a body over the tenant's cap but under a pipeline's limit is rewritten", %{tenant: tenant} do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        body_max_bytes: 128,
+        over_limit: "bypass"
+      }
+    )
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+    big = String.duplicate("x", 64)
+
+    {_head, body} = exchange(tenant, upstream_response(big))
+    assert body == big <> "!"
+  end
+
+  test "with bypass, a body over the pipeline's limit goes through, recorded as over the limit",
+       %{tenant: tenant} do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        body_max_bytes: 16,
+        over_limit: "bypass"
+      }
+    )
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+    big = String.duplicate("x", 64)
+
+    {_head, body} = exchange(tenant, upstream_response(big))
+    assert body =~ big
+    refute body =~ "!"
+
+    assert {%{"status" => "skipped", "reason" => "body over the limit"}, _summary, _} =
+             await_body_outcome(tenant.id, :response)
+  end
+
+  test "a response over a refusing pipeline's limit is answered 502", %{tenant: tenant} do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        body_max_bytes: 16
+      }
+    )
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+    {head, body} = exchange(tenant, upstream_response(String.duplicate("x", 64)))
+    assert head =~ ~r/^HTTP\/1.1 502/
+    assert body == ~s({"error":"pipeline_failed"})
+
+    assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :response)
+
+    assert [
+             %{
+               "phase" => "response_body",
+               "outcome" => "failed",
+               "error_type" => "body_too_large"
+             }
+           ] =
+             summary["steps"]
+  end
+
+  test "a chunked response that crosses a refusing pipeline's limit is answered 502", %{
+    tenant: tenant
+  } do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        body_max_bytes: 16
+      }
+    )
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+    chunked =
+      "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n" <>
+        "Connection: close\r\n\r\n" <>
+        "10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"
+
+    {head, body} = exchange(tenant, chunked)
+    assert head =~ ~r/^HTTP\/1.1 502/
+    assert body == ~s({"error":"pipeline_failed"})
+  end
+
+  test "On error answers a refused response", %{tenant: tenant} do
+    on_error = [
+      %{
+        "plugin" => "respond",
+        "settings" => %{"status" => 507, "body" => "too big: ${error.type} ${error.status}"}
+      }
+    ]
+
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        body_max_bytes: 16,
+        on_error: on_error
+      }
+    )
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+    {head, body} = exchange(tenant, upstream_response(String.duplicate("x", 64)))
+    assert head =~ ~r/^HTTP\/1.1 507/
+    assert body == "too big: body_too_large 502"
+  end
+
+  test "a body the held-bytes budget cannot take goes through, recorded as such", %{
+    tenant: tenant
+  } do
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    tenant = allow_transformations(tenant)
+    with_held_bytes_limit(4)
+
+    {_head, body} = exchange(tenant, upstream_response("hello world"))
+    assert body =~ "hello world"
+    refute body =~ "!"
+
+    assert {%{"status" => "skipped", "reason" => "held-bytes budget"}, _summary, _} =
+             await_body_outcome(tenant.id, :response)
   end
 
   test "an event stream is not held", %{tenant: tenant} do

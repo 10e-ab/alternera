@@ -347,6 +347,21 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       assert [%{"phase" => "response_body", "outcome" => "applied"}] = summary["steps"]
     end
 
+    test "a mock body over the tenant's cap but under a pipeline's limit is rewritten", ctx do
+      create_pipeline(ctx.tenant, %{
+        response_transformations: [body_op("json_set", %{"field" => "b", "value" => "2"})],
+        body_max_bytes: 64,
+        over_limit: "bypass"
+      })
+
+      update_settings(ctx.tenant, %{body_transformations_enabled: true, body_inspect_max_bytes: 4})
+
+      create_mock(ctx.tenant)
+
+      {_head, body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert body == ~s({"a":1,"b":2})
+    end
+
     test "a compressed mock body is decoded, rewritten and compressed again", ctx do
       response_steps(ctx.tenant, [body_op("append", %{"value" => "!"})])
       allow_transformations(ctx.tenant)

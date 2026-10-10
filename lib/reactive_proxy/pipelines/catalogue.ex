@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.
   @phases [
@@ -268,6 +269,12 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       max_var_bytes: Location.max_var_bytes(),
       timeout_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_timeout_ms()},
       deadline_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_deadline_ms()},
+      body_max_bytes: %{
+        min: 1,
+        max: Defaults.pipeline_body_max_bytes_ceiling(),
+        default: nil
+      },
+      over_limit: %{values: ["refuse", "bypass"], default: "refuse"},
       max_call_depth: Runner.max_call_depth(),
       max_id_length: Step.max_id_length(),
       max_description_length: Step.max_description_length()

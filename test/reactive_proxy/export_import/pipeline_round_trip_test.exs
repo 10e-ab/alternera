@@ -89,6 +89,34 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     assert Enum.map(imported.on_send, & &1["plugin"]) == ["rewrite"]
   end
 
+  test "export then import keeps the body limit and its policy", %{source: s, target: t} do
+    original = create_pipeline(s, %{body_max_bytes: 8_388_608, over_limit: "bypass"})
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(yaml(original), t.id, :create_only)
+
+    assert [imported] = read_all(t)
+    assert imported.body_max_bytes == 8_388_608
+    assert imported.over_limit == "bypass"
+  end
+
+  test "a document without a body limit imports the defaults", %{source: s, target: t} do
+    original = create_pipeline(s, %{})
+
+    document =
+      original
+      |> Exporter.export_pipeline()
+      |> Map.drop(["body_max_bytes", "over_limit"])
+      |> Exporter.to_yaml()
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(document, t.id, :create_only)
+
+    assert [imported] = read_all(t)
+    assert imported.body_max_bytes == nil
+    assert imported.over_limit == "refuse"
+  end
+
   test "an export carries the step ids and import keeps them", %{source: s, target: t} do
     original =
       create_pipeline(s, %{

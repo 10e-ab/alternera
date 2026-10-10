@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Settings.Defaults
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Sections Tenant #{System.unique_integer([:positive])}"})
@@ -310,5 +311,99 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
 
     save(view, pipeline)
     assert [%{"on_error" => "continue"}] = stored(pipeline, tenant).on_receive
+  end
+
+  describe "body limit" do
+    test "a body limit and its over-limit policy are saved", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "label[for='pipeline_body_max_bytes']", "Body limit (bytes)")
+
+      assert has_element?(
+               view,
+               "#pipeline_body_max_bytes[placeholder=\"Tenant's body inspection cap\"]"
+             )
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "8388608"}})
+      |> render_change()
+
+      assert has_element?(view, "label[for='pipeline_over_limit']", "Over the limit")
+
+      assert has_element?(
+               view,
+               "#pipeline_over_limit option[value='refuse']",
+               "Refuse (413 / 502)"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline_over_limit option[value='bypass']",
+               "Bypass (send on untouched)"
+             )
+
+      save(view, pipeline, %{"body_max_bytes" => "8388608", "over_limit" => "bypass"})
+
+      stored = stored(pipeline, tenant)
+      assert stored.body_max_bytes == 8_388_608
+      assert stored.over_limit == "bypass"
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "#pipeline_body_max_bytes[value='8388608']")
+      assert has_element?(view, "#pipeline_over_limit option[value='bypass'][selected]")
+    end
+
+    test "the over-limit select is absent while the limit is empty", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline_body_max_bytes")
+      refute has_element?(view, "#pipeline_over_limit")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "1024"}})
+      |> render_change()
+
+      assert has_element?(view, "#pipeline_over_limit")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => ""}})
+      |> render_change()
+
+      refute has_element?(view, "#pipeline_over_limit")
+    end
+
+    test "clearing the limit unsets it", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{body_max_bytes: 4096, over_limit: "bypass"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline_body_max_bytes[value='4096']")
+
+      save(view, pipeline, %{"body_max_bytes" => ""})
+
+      assert stored(pipeline, tenant).body_max_bytes == nil
+    end
+
+    test "a limit over the ceiling is shown as an error and not saved", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      over = Defaults.pipeline_body_max_bytes_ceiling() + 1
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "#{over}"}})
+      |> render_change()
+
+      assert has_element?(view, "#pipeline_body_max_bytes-error", "Body limit")
+
+      capture_log(fn -> save(view, pipeline, %{"body_max_bytes" => "#{over}"}) end)
+      assert stored(pipeline, tenant).body_max_bytes == 4096
+    end
   end
 end

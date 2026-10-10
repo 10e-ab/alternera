@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
-  alias ReactiveProxy.Proxy.{MemoryPressure, StreamBudget}
+  alias ReactiveProxy.Proxy.{HeldBytesBudget, MemoryPressure, StreamBudget}
   alias ReactiveProxy.Proxy.Streaming.PoolStats
   alias ReactiveProxy.Workers.DataCleanupWorker
   require Logger
@@ -103,13 +103,17 @@ defmodule ReactiveProxy.Mcp.MetricsTools do
       Get stream budget configuration and current utilization.
 
       The stream budget limits concurrent HTTP/2 streams per tenant to prevent
-      resource exhaustion. Returns the configuration and current usage.
+      resource exhaustion. Returns the configuration and current usage, and
+      the instance's held-bytes budget (held_bytes): the bytes of request and
+      response bodies held in memory for pipelines' body steps, the limit on
+      their sum (0 = off) and the number of open holds. A hold past the limit
+      is not taken; the body goes through untouched.
       """
 
       run fn _input, _context ->
         try do
           config = StreamBudget.get_config()
-          {:ok, %{config: config}}
+          {:ok, %{config: config, held_bytes: HeldBytesBudget.stats()}}
         rescue
           error ->
             Logger.error("Error in get_stream_budget: #{Exception.message(error)}")

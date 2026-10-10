@@ -1,0 +1,226 @@
+defmodule ReactiveProxy.Proxy.HeldBytesBudget do
+  @moduledoc """
+  The bytes of request and response bodies held in memory for pipelines'
+  body steps, summed over the instance, and the limit on that sum.
+
+  A pipeline may raise the body cap for the exchanges it matches
+  (`body_max_bytes`, up to 16 MiB), so a burst of large bodies could hold
+  far more than the tenant caps alone allow. Before a codec holds a body for
+  the body steps it claims the bytes it will hold (`claim/2`); when the
+  claim would take the sum past the limit, the codec does not hold the body
+  and the body goes through untouched, recorded as skipped with
+  `"held-bytes budget"`. The hold is released when the codec drops the
+  buffer (`release/1`).
+
+  The limit is the `:held_bytes_budget_bytes` proxy setting
+  (`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+  system's memory when the instance starts (`default_limit_bytes/1`). 0
+  turns the budget off: every claim succeeds and nothing is counted.
+
+  Claims live in ETS, so a claim is a counter update from the claiming
+  process, not a call. This process monitors every claimant and gives a
+  dead claimant's bytes back: a connection process killed mid-hold never
+  releases its claim otherwise. A release and the janitor both take the
+  claim's ledger row (`:ets.take/2`), so a claim is given back once.
+
+  A restart recreates the tables empty; holds claimed before it release
+  into nothing, which is harmless. Between a crash and the restart a claim
+  succeeds uncounted rather than raising in the codec.
+  """
+
+  use GenServer
+  require Logger
+
+  @exhausted_event [:reactive_proxy, :held_bytes_budget, :exhausted]
+  @fallback_limit_bytes 1_073_741_824
+
+  @typedoc "A claim to give back with `release/1`; `nil` when the budget is off."
+  @opaque claim :: {atom(), reference()} | nil
+
+  # ── API ─────────────────────────────────────────────────────────────────
+
+  def start_link(opts \\ []) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, Keyword.put(opts, :name, name), name: name)
+  end
+
+  @doc """
+  Claims `bytes` for the calling process. `{:error, :budget_exhausted}`
+  when the claim would take the held bytes past the limit; the claim is
+  then not counted. When the budget's process is not running (a node
+  shutting down, a test without it), the claim succeeds uncounted.
+  """
+  @spec claim(non_neg_integer(), atom()) :: {:ok, claim()} | {:error, :budget_exhausted}
+  def claim(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
+    case tables(budget) do
+      nil -> {:ok, nil}
+      %{limit: 0} -> {:ok, nil}
+      tables -> claim_in(tables, budget, bytes)
+    end
+  rescue
+    # The tables went with a budget process that crashed: uncounted.
+    ArgumentError -> {:ok, nil}
+  end
+
+  @doc "Gives a claim back. A claim is given back once; a second release is a no-op."
+  @spec release(claim()) :: :ok
+  def release(nil), do: :ok
+
+  def release({budget, ref}) do
+    with %{} = tables <- tables(budget),
+         [{^ref, _pid, bytes}] <- :ets.take(tables.ledger, ref) do
+      :ets.update_counter(tables.counts, :held, {2, -bytes})
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Replaces the limit of a running budget; the bytes already held stay
+  counted. The returned value is the limit before. Meant for tests (a sync
+  test that needs a small budget) and for an operator's remote shell; the
+  setting at start is `:held_bytes_budget_bytes`.
+  """
+  @spec set_limit(non_neg_integer(), atom()) :: non_neg_integer()
+  def set_limit(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
+    %{limit: before} = tables = :persistent_term.get({__MODULE__, budget})
+    :persistent_term.put({__MODULE__, budget}, %{tables | limit: bytes})
+    before
+  end
+
+  @doc "The limit, the bytes held and the number of open claims."
+  @spec stats(atom()) :: %{
+          limit_bytes: non_neg_integer(),
+          held_bytes: non_neg_integer(),
+          claims: non_neg_integer()
+        }
+  def stats(budget \\ __MODULE__) do
+    case tables(budget) do
+      nil ->
+        %{limit_bytes: 0, held_bytes: 0, claims: 0}
+
+      tables ->
+        [{:held, held}] = :ets.lookup(tables.counts, :held)
+        %{limit_bytes: tables.limit, held_bytes: held, claims: :ets.info(tables.ledger, :size)}
+    end
+  rescue
+    ArgumentError -> %{limit_bytes: 0, held_bytes: 0, claims: 0}
+  end
+
+  @doc """
+  The limit when none is given at start: `configured` (the
+  `:held_bytes_budget_bytes` setting) when set, else a quarter of
+  `total_memory`, else 1 GiB when the system's memory is unknown.
+  """
+  @spec default_limit_bytes(keyword()) :: non_neg_integer()
+  def default_limit_bytes(opts) do
+    case {Keyword.get(opts, :configured), Keyword.get(opts, :total_memory, 0)} do
+      {configured, _} when is_integer(configured) and configured >= 0 -> configured
+      {_, total} when is_integer(total) and total > 0 -> div(total, 4)
+      _ -> @fallback_limit_bytes
+    end
+  end
+
+  # ── claim path ──────────────────────────────────────────────────────────
+
+  defp claim_in(tables, budget, bytes) do
+    held = :ets.update_counter(tables.counts, :held, {2, bytes})
+
+    if held > tables.limit do
+      :ets.update_counter(tables.counts, :held, {2, -bytes})
+
+      :telemetry.execute(
+        @exhausted_event,
+        %{requested_bytes: bytes, held_bytes: held - bytes, limit_bytes: tables.limit},
+        %{}
+      )
+
+      {:error, :budget_exhausted}
+    else
+      ref = make_ref()
+      pid = self()
+      :ets.insert(tables.ledger, {ref, pid, bytes})
+      GenServer.cast(budget, {:watch, pid})
+      {:ok, {budget, ref}}
+    end
+  end
+
+  defp tables(budget) do
+    :persistent_term.get({__MODULE__, budget}, nil)
+  end
+
+  # ── server ──────────────────────────────────────────────────────────────
+
+  @impl true
+  def init(opts) do
+    name = Keyword.fetch!(opts, :name)
+    limit = Keyword.get_lazy(opts, :limit_bytes, &configured_limit/0)
+
+    counts = :ets.new(:held_bytes_budget_counts, [:set, :public, write_concurrency: true])
+    ledger = :ets.new(:held_bytes_budget_ledger, [:set, :public, write_concurrency: true])
+    :ets.insert(counts, {:held, 0})
+
+    :persistent_term.put({__MODULE__, name}, %{counts: counts, ledger: ledger, limit: limit})
+
+    Logger.info("[HeldBytesBudget] limit #{limit} bytes#{if limit == 0, do: " (off)", else: ""}")
+
+    {:ok, %{name: name, monitored: %{}}}
+  end
+
+  @impl true
+  def handle_cast({:watch, pid}, state) do
+    if Map.has_key?(state.monitored, pid) do
+      {:noreply, state}
+    else
+      {:noreply, %{state | monitored: Map.put(state.monitored, pid, Process.monitor(pid))}}
+    end
+  end
+
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    with %{} = tables <- tables(state.name) do
+      for {ref, ^pid, _bytes} <- :ets.match_object(tables.ledger, {:_, pid, :_}),
+          [{^ref, ^pid, bytes}] <- [:ets.take(tables.ledger, ref)] do
+        :ets.update_counter(tables.counts, :held, {2, -bytes})
+      end
+    end
+
+    {:noreply, %{state | monitored: Map.delete(state.monitored, pid)}}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  @impl true
+  def terminate(_reason, state) do
+    :persistent_term.erase({__MODULE__, state.name})
+    :ok
+  end
+
+  defp configured_limit do
+    proxy = Application.get_env(:reactive_proxy, :proxy, [])
+    defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+
+    configured =
+      Keyword.get(
+        proxy,
+        :held_bytes_budget_bytes,
+        Keyword.get(defaults, :held_bytes_budget_bytes)
+      )
+
+    default_limit_bytes(configured: configured, total_memory: system_memory())
+  end
+
+  defp system_memory do
+    :memsup.get_system_memory_data() |> Keyword.get(:total_memory, 0)
+  catch
+    kind, reason ->
+      Logger.warning(
+        "[HeldBytesBudget] system memory unknown (#{inspect(kind)} #{inspect(reason)}); " <>
+          "the limit falls back to 1 GiB"
+      )
+
+      0
+  end
+end

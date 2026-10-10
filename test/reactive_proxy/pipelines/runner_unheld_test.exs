@@ -105,4 +105,70 @@ defmodule ReactiveProxy.Pipelines.RunnerUnheldTest do
       assert %{status: :error} = Runner.stop(result.exchange)
     end
   end
+
+  describe "run_body/6 refusing a body over a pipeline's limit" do
+    # `refused:` names the pipelines whose limit refuses (`BodyRewrite.refused/5`);
+    # the phase runs with `unheld:` for the rest.
+    defp refusal(ids) do
+      [
+        unheld: "body over the limit",
+        refused: %{
+          type: "body_too_large",
+          message: "the request body is over the pipeline's limit of 16 bytes",
+          status: 413,
+          pipelines: ids
+        }
+      ]
+    end
+
+    defp prepared_as(id, sections) do
+      Runner.prepare_pipeline(
+        Map.merge(%{id: id, name: id, on_receive: [], on_send: [], on_error: []}, sections),
+        %{tenant_id: "t", pipeline_id: id, pipeline_name: id}
+      )
+    end
+
+    test "the refusing pipeline's body step fails with body_too_large and stops the walk" do
+      pipelines = [prepared_as("p", %{on_receive: [@append]})]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert result.status == :error
+      assert result.error.type == "body_too_large"
+      assert result.error.status == 413
+      assert [[%{outcome: :failed, error_type: "body_too_large"}]] = result.outcomes
+      assert %{status: :error, error: %{type: "body_too_large"}} = Runner.stop(result.exchange)
+    end
+
+    test "On error answers a refusal" do
+      on_error = %{
+        "plugin" => "respond",
+        "settings" => %{"status" => "${error.status}", "body" => "${error.type}"}
+      }
+
+      pipelines = [prepared_as("p", %{on_receive: [@append], on_error: [on_error]})]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert %{status: :respond, answer: %{status: 413, body: "body_too_large"}} =
+               Runner.stop(result.exchange)
+    end
+
+    test "a pipeline that does not refuse skips its body steps as for an unheld body" do
+      pipelines = [prepared_as("other", %{on_receive: [@append]})]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert result.status == :cont
+      assert [[%{outcome: :skipped, summary: %{reason: "body over the limit"}}]] = result.outcomes
+      assert Runner.stop(result.exchange) == nil
+    end
+
+    test "under continue, each body step of the refusing pipeline fails and the walk goes on" do
+      append = Map.put(@append, "on_error", "continue")
+      pipelines = [prepared_as("p", %{on_receive: [append, append]})]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert result.status == :cont
+      assert [[%{outcome: :failed}, %{outcome: :failed}]] = result.outcomes
+      assert Runner.stop(result.exchange) == nil
+    end
+  end
 end

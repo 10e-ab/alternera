@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.StreamBudget
@@ -1528,13 +1529,82 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       transformations ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
-          defer_phase_b(state, sid, decoded, inspection_cap_bytes(state), :transform)
+          hold_for_transform(state, sid, decoded, end_stream?, transformations)
         else
           reason = "body transformations are off for this tenant"
           unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
         end
     end
   end
+
+  # The request body is held for the steps only when the instance's
+  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/2`); the
+  # claim rides on the held entry and is released when the body is flushed
+  # (`flush_deferred_to_upstream/5`, `flush_deferred_overcap/3`), answered
+  # (`serve_held_answer/4`) or the stream goes (`release_stream/3`).
+  defp hold_for_transform(state, sid, decoded, end_stream?, transformations) do
+    hold = request_hold(state, sid)
+    declared = BodyRewrite.declared_length(decoded)
+
+    case BodyRewrite.claim_hold(hold, declared) do
+      # A declared length over a refusing hold: refused before the body is
+      # held (`refused_or_open/6`).
+      {:ok, claim}
+      when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
+        HeldBytesBudget.release(claim)
+        refused_or_open(state, sid, decoded, end_stream?, transformations, hold)
+
+      {:ok, claim} ->
+        state
+        |> defer_phase_b(sid, decoded, hold.cap, :transform)
+        |> put_held_claim(sid, :request_held_claim, claim)
+
+      {:error, :budget_exhausted} ->
+        reason = BodyRewrite.budget_reason()
+        unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
+    end
+  end
+
+  # The request steps for a body over a refusing hold (`BodyRewrite.refused/5`):
+  # the stream gets the stop (On error's answer, or the refusal's 413) and
+  # the upstream is never contacted; with no stop (every refusing step
+  # under `continue`) the stream opens and the body goes as it comes.
+  defp refused_or_open(state, sid, decoded, end_stream?, pipelines, hold) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    {:unchanged, outcomes, exchange} =
+      BodyRewrite.refused(pipelines, :request, hold, content_type, pending_exchange(state, sid))
+
+    state =
+      state
+      |> record_request_body_outcome(sid, {:unchanged, outcomes})
+      |> put_pending_exchange(sid, exchange)
+
+    case Runner.stop(exchange) do
+      nil -> open_upstream_stream(state, sid, decoded, end_stream?)
+      stop -> serve_pipeline_answer(state, sid, decoded, end_stream?, stop)
+    end
+  end
+
+  # A claim kept on the stream's entry; released at once when the entry is
+  # gone already (the stream was refused).
+  defp put_held_claim(state, sid, key, claim) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        %{state | streams: Map.put(state.streams, sid, Map.put(entry, key, claim))}
+
+      :error ->
+        HeldBytesBudget.release(claim)
+        state
+    end
+  end
+
+  defp release_held_claims(entry) when is_map(entry) do
+    HeldBytesBudget.release(Map.get(entry, :request_held_claim))
+    HeldBytesBudget.release(Map.get(entry, :response_held_claim))
+  end
+
+  defp release_held_claims(_entry), do: :ok
 
   # A request body not held for the steps: skipped as before, unless a
   # step requires it (Validate, `BodyRewrite.unheld/5`), which fails; the
@@ -1568,6 +1638,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     BodyRewrite.pipelines_for(applied, :request)
   end
 
+  # The request side's hold: the tenant's cap, raised to the largest body
+  # limit of the pipelines that take the request body
+  # (`BodyRewrite.hold_cap/3`).
+  defp request_hold(state, sid),
+    do:
+      BodyRewrite.hold_cap(
+        request_transformations(state, sid),
+        :request,
+        inspection_cap_bytes(state)
+      )
+
+  # The response side's hold, for the stream's response-body pipelines.
+  defp response_hold(state, entry),
+    do:
+      BodyRewrite.hold_cap(
+        Map.get(entry, :response_rewrite, []),
+        :response,
+        SpyInjection.body_cap(state.tenant_id)
+      )
+
   # Rewrite a held body before it is flushed: returns the headers and body to
   # send. The recording keeps the body the client sent. A body that cannot be
   # rewritten goes as it came. Either way the pipeline execution says what
@@ -1586,7 +1676,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           case BodyRewrite.rewrite(
                  buffered,
                  encoding,
-                 inspection_cap_bytes(state),
+                 request_hold(state, sid),
                  transformations,
                  :request,
                  content_type,
@@ -2164,6 +2254,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # A held stream whose request steps answered or failed: the held entry
   # (and its budget slot) gives way to the answer, as for a mock.
   defp serve_held_answer(state, sid, headers, stop) do
+    release_held_claims(Map.get(state.streams, sid))
     :ok = StreamBudget.release_stream(state.tenant_id)
     state = %{state | streams: Map.delete(state.streams, sid)}
     state = %{state | streams_total: state.streams_total - 1}
@@ -2203,6 +2294,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         payload = response_to_mock_payload(test_response)
         # Drop the deferred entry; serve_mock_stream rebuilds it, and a
         # mock-served stream holds no budget slot.
+        release_held_claims(entry)
         :ok = StreamBudget.release_stream(state.tenant_id)
         state = %{state | streams: Map.delete(state.streams, sid)}
         state = %{state | streams_total: state.streams_total - 1}
@@ -2294,6 +2386,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
+    result = do_flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
+    HeldBytesBudget.release(Map.get(entry, :request_held_claim))
+    result
+  end
+
+  defp do_flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
     received = IO.iodata_to_binary(Enum.reverse(entry.deferred_data))
 
     {state, headers, buffered} =
@@ -2896,7 +2994,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       transformations ->
         case response_skip_reason(state, sid, decoded) do
           nil ->
-            {state, transformations}
+            claim_response_hold(state, sid, decoded, transformations)
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
@@ -2906,6 +3004,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           reason ->
             {unheld_response_body(state, sid, decoded, transformations, reason), []}
         end
+    end
+  end
+
+  # The response body is held for the steps only when the instance's
+  # held-bytes budget takes the claim; it is released when the buffer is
+  # flushed (`flush_spy_buffer/7`) or the stream goes.
+  defp claim_response_hold(state, sid, decoded, transformations) do
+    hold = response_hold(state, %{response_rewrite: transformations})
+    declared = BodyRewrite.declared_length(decoded)
+
+    case BodyRewrite.claim_hold(hold, declared) do
+      # A declared length over a refusing hold: refused before the body is
+      # read; `handle_response_headers` answers the stop.
+      {:ok, claim}
+      when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
+        HeldBytesBudget.release(claim)
+        {refused_response_body(state, sid, decoded, transformations, hold), []}
+
+      {:ok, claim} ->
+        {put_held_claim(state, sid, :response_held_claim, claim), transformations}
+
+      {:error, :budget_exhausted} ->
+        reason = BodyRewrite.budget_reason()
+        {unheld_response_body(state, sid, decoded, transformations, reason), []}
     end
   end
 
@@ -2941,6 +3063,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     pipelines
     |> BodyRewrite.unheld(:response, reason, content_type, stream_exchange(state, sid))
+    |> settle_response_without_body(state, sid)
+  end
+
+  defp refused_response_body(state, sid, decoded, pipelines, hold) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    pipelines
+    |> BodyRewrite.refused(:response, hold, content_type, stream_exchange(state, sid))
     |> settle_response_without_body(state, sid)
   end
 
@@ -3013,7 +3143,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         case BodyRewrite.rewrite(
                body,
                encoding,
-               inspection_cap_bytes(state),
+               Map.get(entry, :response_hold) || response_hold(state, entry),
                transformations,
                :response,
                content_type,
@@ -3190,10 +3320,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           |> Map.put(:buffered_data, [])
           |> Map.put(:buffered_size, 0)
           |> Map.put(:buffered_overflowed?, false)
-          # Resolve the per-tenant cap ONCE at buffering start — reading it
-          # per buffered DATA frame copies the tenant-settings ETS map on
-          # every frame.
-          |> Map.put(:spy_buffer_cap, SpyInjection.body_cap(state.tenant_id))
+
+        # Resolve the cap ONCE at buffering start — reading it per buffered
+        # DATA frame copies the tenant-settings ETS map on every frame. One
+        # buffer serves the spy and the response-body pipelines: the
+        # tenant's cap, raised to the largest body limit among them
+        # (`BodyRewrite.hold_cap/3`); a spy evaluates the body they held.
+        hold = response_hold(state, new_entry)
+
+        new_entry =
+          new_entry
+          |> Map.put(:response_hold, hold)
+          |> Map.put(:spy_buffer_cap, hold.cap)
 
         # The recorder's accumulator still wants to see response
         # headers as soon as upstream sends them, independent of when
@@ -3218,6 +3356,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # A buffered response over its hold is refused when the hold refuses and
+  # the refusal leaves a stop (On error's answer or the 502).
+  defp refuses_buffered_response?(state, sid, entry) do
+    case {Map.get(entry, :response_hold), Map.get(entry, :response_rewrite, [])} do
+      {%{over_limit: :refuse} = hold, [_ | _] = pipelines} ->
+        refused = refused_response_body(state, sid, entry.buffered_headers, pipelines, hold)
+        Runner.stop(stream_exchange(refused, sid)) != nil
+
+      _ ->
+        false
+    end
+  end
+
   defp accumulate_spy_buffer(state, sid, entry, bytes, end_stream?) do
     new_size = entry.buffered_size + byte_size(bytes)
     new_data = [bytes | entry.buffered_data]
@@ -3231,13 +3382,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # buffered bytes are still forwarded and END_STREAM still travels — pass
       # the real `end_stream?` so the final case isn't split into a dangling
       # half-open stream.
+      new_size > cap and refuses_buffered_response?(state, sid, entry) ->
+        # Over a refusing hold, nothing sent yet: answer with the stop and
+        # cancel the upstream side (`answer_response_stream/5`).
+        HeldBytesBudget.release(Map.get(entry, :response_held_claim))
+        hold = Map.fetch!(entry, :response_hold)
+
+        state =
+          refused_response_body(state, sid, entry.buffered_headers, entry.response_rewrite, hold)
+
+        answer_response_stream(
+          state,
+          sid,
+          entry.buffered_headers,
+          Runner.stop(stream_exchange(state, sid)),
+          not end_stream?
+        )
+
       new_size > cap ->
         if spy_needs_body_buffering?(state, sid),
           do: emit_spy_body_truncated(state, sid, new_size, cap)
 
         state =
           if Map.get(entry, :response_rewrite, []) != [],
-            do: skip_response_body_rewrite(state, sid, "body over the cap"),
+            do:
+              skip_response_body_rewrite(
+                state,
+                sid,
+                BodyRewrite.over_body_reason(Map.get(entry, :response_hold) || cap)
+              ),
             else: state
 
         flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, end_stream?)
@@ -3277,7 +3450,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # When `overflowed?` is false the buffer holds the complete
   # response body: evaluate with the real bytes and send HEADERS +
   # DATA + END_STREAM as one shot.
-  defp flush_spy_buffer(
+  defp flush_spy_buffer(state, sid, entry, buffered_data_rev, size, overflowed?, end_stream?) do
+    result =
+      do_flush_spy_buffer(state, sid, entry, buffered_data_rev, size, overflowed?, end_stream?)
+
+    HeldBytesBudget.release(Map.get(entry, :response_held_claim))
+    result
+  end
+
+  defp do_flush_spy_buffer(
          state,
          sid,
          entry,
@@ -5263,9 +5444,53 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # A stream held for the pipelines (`body_match: :pipelines`) has had none applied
   # yet: they are applied here with body conditions failing, and the stream
   # goes to the target they leave. No test is matched, as above.
+  # A body held for the steps that crossed a refusing hold is answered in
+  # place of the held stream (`refused_held_stream/4`); the body still
+  # coming goes nowhere. Otherwise the held bytes are flushed upstream and
+  # the rest streams.
   defp flush_deferred_overcap(state, sid, end_stream?) do
+    with {:ok, %{deferred?: true, body_match: :transform} = entry} <-
+           Map.fetch(state.streams, sid),
+         {:answered, state} <- refused_held_stream(state, sid, entry, request_hold(state, sid)) do
+      state
+    else
+      _ -> do_flush_deferred_overcap(state, sid, end_stream?)
+    end
+  end
+
+  # A held body that crossed a refusing hold: the request steps run without
+  # it (`BodyRewrite.refused/5`). A stop (On error's answer or the 413) is
+  # served in place of the held stream; none means it goes on as it came.
+  defp refused_held_stream(state, sid, entry, %{over_limit: :refuse} = hold) do
+    pipelines = request_transformations(state, sid)
+    content_type = h2_header_value(entry.deferred_headers, "content-type")
+
+    {:unchanged, outcomes, exchange} =
+      BodyRewrite.refused(pipelines, :request, hold, content_type, pending_exchange(state, sid))
+
+    case Runner.stop(exchange) do
+      nil ->
+        :bypass
+
+      stop ->
+        _ = InspectionBuffer.release(entry.inspection_buffer)
+
+        state =
+          state
+          |> record_request_body_outcome(sid, {:unchanged, outcomes})
+          |> put_pending_exchange(sid, exchange)
+
+        {:answered, serve_held_answer(state, sid, entry.deferred_headers, stop)}
+    end
+  end
+
+  defp refused_held_stream(_state, _sid, _entry, _hold), do: :bypass
+
+  defp do_flush_deferred_overcap(state, sid, end_stream?) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
+        HeldBytesBudget.release(Map.get(entry, :request_held_claim))
+
         # Held for a pipeline's body transformation: the body is forwarded as it
         # came, and the pipeline execution says why.
         {state, entry} =
@@ -5284,8 +5509,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                    ), entry}
 
             :transform ->
-              {skip_request_body_rewrite(state, sid, entry.deferred_headers, "body over the cap"),
-               entry}
+              reason = BodyRewrite.over_body_reason(request_hold(state, sid))
+              {skip_request_body_rewrite(state, sid, entry.deferred_headers, reason), entry}
 
             _ ->
               {state, entry}
@@ -8810,6 +9035,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {stream, streams} ->
         opts = with_answered_failure(opts, stream)
         stop_head_timer(stream)
+        release_held_claims(stream)
 
         # Stream completion is request activity for the idle-at-close metric.
         state = %{state | last_activity_mono: System.monotonic_time(:microsecond)}

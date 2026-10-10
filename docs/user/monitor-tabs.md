@@ -445,9 +445,13 @@ The cards, top to bottom:
   refused), send queue overflows and drain failures, and **HTTP/1.1 Pool
   Pressure** with checkouts on a full pool and checkout samples.
 - **Adaptive Systems** — the **H2 Inbound Window** against available and
-  total RAM, and the **Stream Budget** (active, budget, initial and
+  total RAM, the **Stream Budget** (active, budget, initial and
   reclaimed; red when the budget is below its initial value or anything
-  was reclaimed). Live.
+  was reclaimed), and **Held for pipeline bodies**: the bytes of request
+  and response bodies held in memory for pipelines' body steps across the
+  instance against its limit (**off** when there is none), and the open
+  holds; a body that would pass the limit goes through untouched
+  ([body size](pipelines.md#body-size)). Live.
 - **Instance Health** — CPU (normal, dirty CPU and dirty IO
   schedulers), host load per core, **Runtime Memory** (total,
   processes, binary, ETS) against its **Ceiling** (the container limit or

@@ -79,8 +79,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   defp body_condition(needle),
     do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
 
-  defp create_pipeline(tenant, conditions, transformations) do
-    insert_pipeline(%{
+  defp create_pipeline(tenant, conditions, transformations, extra \\ %{}) do
+    %{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -89,7 +89,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       continue: true,
       conditions: conditions,
       request_transformations: transformations
-    })
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
 
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
@@ -164,6 +166,90 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
     assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
     assert upstream_hit().body == body
+  end
+
+  test "a body over the tenant's cap but under a pipeline's limit is rewritten", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 64, over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    body = String.duplicate("x", 32)
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
+    assert upstream_hit().body == body <> "!"
+  end
+
+  # The reason recorded is checked in `H2BodyTransformRecordingTest`, which
+  # reaches the recorder's sandbox.
+  test "with bypass, a body over the pipeline's limit goes through", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16, over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    body = String.duplicate("x", 32)
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
+    assert upstream_hit().body == body
+  end
+
+  test "a body over a refusing pipeline's limit is answered 413 before it is held", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    body = String.duplicate("x", 32)
+
+    assert {"413", ~s({"error":"pipeline_failed"})} =
+             post(ctx.tenant, ctx.authority, "/orders", body, [{"content-length", "32"}])
+
+    refute_receive {:upstream_hit, _}, 100
+  end
+
+  test "a body without a length that crosses a refusing limit is answered 413", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"413", _} = post(ctx.tenant, ctx.authority, "/orders", String.duplicate("x", 32))
+    refute_receive {:upstream_hit, _}, 100
+  end
+
+  test "On error answers a refused body", ctx do
+    on_error = [
+      %{
+        "plugin" => "respond",
+        "settings" => %{"status" => "${error.status}", "body" => "${error.type}"}
+      }
+    ]
+
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16, on_error: on_error}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"413", "body_too_large"} =
+             post(ctx.tenant, ctx.authority, "/orders", String.duplicate("x", 32))
   end
 
   test "a request without a body is sent as it is", ctx do

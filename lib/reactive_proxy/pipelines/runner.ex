@@ -115,6 +115,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.CallTargets
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
@@ -125,9 +126,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SettingsCache
 
   @phases [:request, :response, :request_body, :response_body]
   @default_timeout_ms 10_000
@@ -196,6 +199,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:on_send) => [prepared_node()],
           optional(:on_error) => %{request: [prepared_node()], response: [prepared_node()]},
           optional(:deadline_ms) => pos_integer(),
+          optional(:body_max_bytes) => pos_integer() | nil,
+          optional(:over_limit) => String.t(),
           optional(:id) => String.t(),
           optional(:name) => String.t(),
           optional(:tenant_id) => String.t()
@@ -1061,6 +1066,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   body by the protocol (a 204, a 304, the response to a HEAD): only the
   any-phase steps run, since there is no body for a step that requires one
   to check.
+
+  `refused: %{type:, message:, status:, pipelines: ids}` with `unheld:` runs
+  the phase for a body over a pipeline's `body_max_bytes` that the pipeline
+  refuses (`over_limit: "refuse"`, `Streaming.BodyRewrite.refused/5`): in
+  each pipeline whose id is in `ids`, every body step but an any-phase one
+  fails with that error (`body_too_large`, status 413 or 502), so its
+  policy, a try or On error decides what the client gets; every other
+  pipeline runs as for `unheld:`.
   """
   @spec run_body(
           [pipeline()],
@@ -1076,6 +1089,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     exchange = fresh_phase(exchange)
     unheld = Keyword.get(opts, :unheld)
     bodiless? = Keyword.get(opts, :bodiless, false) == true
+    refused = Keyword.get(opts, :refused)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1083,7 +1097,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           body: body,
           content_type: content_type,
           unheld: unheld,
-          bodiless?: bodiless?
+          bodiless?: bodiless?,
+          refused: refused
         })
       end)
 
@@ -1132,7 +1147,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, section, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.merge(Map.take(acc, [:unheld, :bodiless?]))
+            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused]))
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
 
@@ -1787,13 +1802,50 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # crash fails the step and nothing else; `$callers` names this process,
   # so the task sees what the exchange's process sees (the test sandbox
   # included).
-  defp invoke(%{run_in_task?: true} = step, phase, args, context) do
+  #
+  # A body step whose body is over the inline threshold
+  # (`BodyStorage.inline_threshold/0`, 64 KiB) runs in such a task too, under
+  # a heap limit sized from the body (`heap_limit_words/2`), so a step that
+  # parses or copies a large body is stopped (`memory_limit`) instead of
+  # growing the exchange's process. A Script step is left inline: its call
+  # already runs in a limited process of its own (`Plugins.Script.Sandbox`).
+  defp invoke(step, phase, args, context) do
+    heap = heap_limit_words(step, phase, args)
+
+    if Map.get(step, :run_in_task?) == true or heap != nil,
+      do: invoke_in_task(step, phase, args, context, heap),
+      else: apply(step.module, phase, args)
+  end
+
+  defp invoke_in_task(step, phase, args, context, heap) do
     wait = Map.get(context, :time_left_ms, @default_timeout_ms)
-    task = Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, step.module, phase, args)
+    pdict = SettingsCache.instance_pdict_entries()
+
+    task =
+      Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+        if heap, do: limit_heap(heap)
+        run_caught(step, phase, args)
+      end)
 
     case Task.yield(task, wait) || Task.shutdown(task, :brutal_kill) do
-      {:ok, result} ->
+      {:ok, {:raised, kind, reason, stacktrace}} ->
+        # Raised, thrown or exited in the task: re-raised here, so the
+        # caller reports it as it reports an inline step's.
+        :erlang.raise(kind, reason, stacktrace)
+
+      {:ok, {:returned, result}} ->
         result
+
+      {:exit, :killed} when heap != nil ->
+        mib = div(heap * :erlang.system_info(:wordsize), 1_048_576)
+
+        Logger.error(
+          "Pipeline step #{inspect(Map.get(step, :id))} (#{step.plugin}) passed its " <>
+            "memory limit of #{mib} MiB in #{phase} and was stopped"
+        )
+
+        {:error, "memory_limit", "the step was stopped at its memory limit of #{mib} MiB"}
 
       {:exit, reason} ->
         Logger.error(
@@ -1808,7 +1860,35 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp invoke(step, phase, args, _context), do: apply(step.module, phase, args)
+  defp run_caught(step, phase, args) do
+    {:returned, apply(step.module, phase, args)}
+  catch
+    kind, reason -> {:raised, kind, reason, __STACKTRACE__}
+  end
+
+  # The VM checks the limit when the process collects garbage; `kill: true`
+  # stops it there. The body counts against it (`include_shared_binaries`),
+  # one byte per byte against 16 words per byte, so it never trips on its
+  # own.
+  defp limit_heap(words) do
+    Process.flag(:max_heap_size, %{
+      size: words,
+      kill: true,
+      error_logger: false,
+      include_shared_binaries: true
+    })
+  end
+
+  defp heap_limit_words(%{plugin: "script"}, _phase, _args), do: nil
+
+  defp heap_limit_words(_step, phase, [body | _])
+       when phase in [:request_body, :response_body] and is_binary(body) do
+    if byte_size(body) > BodyStorage.inline_threshold(),
+      do: Sandbox.max_heap_words(byte_size(body)),
+      else: nil
+  end
+
+  defp heap_limit_words(_step, _phase, _args), do: nil
 
   # ── steps that reach outside, in a preview ─────────────────────────────
 
@@ -2025,10 +2105,31 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
   end
 
+  # A body over the limit of a pipeline that refuses it: every body step of
+  # that pipeline but an any-phase one fails with the refusal, so the step's
+  # policy, a try or On error decides what the client gets. Every other
+  # pipeline's steps run as for a body that was not held.
+  defp call_body(step, context, %{refused: %{} = refused} = frame) do
+    if refusing?(frame, refused) and Map.get(step, :any_phase?) != true,
+      do:
+        {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
+      else: call_unheld(step, context, frame, Map.get(frame, :unheld))
+  end
+
   # A body the codec could not hold: a step that answers or fails where the
   # walk reaches it runs, and so does a step that requires the body, unless
   # the message has none by the protocol; every other step is skipped.
-  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason) do
+  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason),
+    do: call_unheld(step, context, frame, reason)
+
+  defp call_body(step, context, frame), do: call_held_body(step, context, frame)
+
+  defp refusing?(frame, %{pipelines: ids}), do: pipeline_id(frame.pipeline) in ids
+  defp refusing?(_frame, _refused), do: false
+
+  defp call_unheld(step, context, frame, nil), do: call_held_body(step, context, frame)
+
+  defp call_unheld(step, context, frame, reason) do
     cond do
       Map.get(step, :any_phase?) == true ->
         call_held_body(step, context, frame)
@@ -2040,8 +2141,6 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
     end
   end
-
-  defp call_body(step, context, frame), do: call_held_body(step, context, frame)
 
   @doc """
   Whether any step of `pipelines`' section for `phase` (`:request_body` or

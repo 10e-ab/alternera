@@ -51,6 +51,20 @@ defmodule ReactiveProxy.Settings.Defaults do
   def body_inspect_max_bytes_ceiling, do: 2_097_152
 
   @doc """
+  Largest value a pipeline may set for `body_max_bytes`: 16 MiB. A pipeline
+  with a limit holds its bodies up to it, in memory, under the held-bytes
+  budget and a heap-limited step process.
+
+  The bound is HTTP/2's: a held body is written to the peer in one go, and
+  the codec (`H2HolderCodec`) and the upstream holder
+  (`H2ConnectionHolder`) reset a stream once more than 16 MiB of it waits
+  for the peer's flow-control window. A body at most this large never
+  queues more than that.
+  """
+  @spec pipeline_body_max_bytes_ceiling() :: pos_integer()
+  def pipeline_body_max_bytes_ceiling, do: 16_777_216
+
+  @doc """
   Largest value a tenant may set for `body_match_max_bytes`: 1 MiB.
 
   The request body is held in memory, up to this size, before the request

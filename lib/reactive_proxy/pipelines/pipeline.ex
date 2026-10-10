@@ -14,7 +14,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   plugin's settings and may carry a description, an error policy and a
   timeout (`Pipelines.Step`); `Changes.ValidateSections` checks them on
   every write and `Pipelines.Runner` runs them. `deadline_ms` is the
-  pipeline's budget of step time per exchange.
+  pipeline's budget of step time per exchange. `body_max_bytes` is the
+  largest body its body steps take and `over_limit` what happens to a
+  body over it (refuse or bypass).
   """
 
   use Ash.Resource,
@@ -27,6 +29,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.Calculations
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Settings.Defaults
 
   postgres do
     table "pipelines"
@@ -122,6 +125,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :on_send,
         :on_error,
         :deadline_ms,
+        :body_max_bytes,
+        :over_limit,
         :labels,
         :source_exchange_id
       ]
@@ -236,6 +241,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :on_send,
         :on_error,
         :deadline_ms,
+        :body_max_bytes,
+        :over_limit,
         :labels,
         :source_exchange_id
       ]
@@ -343,6 +350,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :on_send, {:array, :map}
       argument :on_error, {:array, :map}
       argument :deadline_ms, :integer
+      argument :body_max_bytes, :integer
+      argument :over_limit, :string
       argument :labels, :map
       argument :source_exchange_id, :uuid
 
@@ -376,6 +385,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :on_send, {:array, :map}
       argument :on_error, {:array, :map}
       argument :deadline_ms, :integer
+      argument :body_max_bytes, :integer
+      argument :over_limit, :string
 
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
@@ -547,6 +558,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     validate string_length(:host_pattern, min: 1, max: 255)
     validate ReactiveProxy.Pipelines.Validations.HostPattern
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
+    validate one_of(:over_limit, ["refuse", "bypass"])
   end
 
   multitenancy do
@@ -633,6 +645,22 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       constraints min: 1, max: 600_000
 
       description "The pipeline's budget of step time per exchange, in milliseconds (default 10000): every step's time is taken from it, across the request and response phases; the wait for the upstream is not. A step that starts with none left fails with deadline."
+    end
+
+    attribute :body_max_bytes, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 1, max: Defaults.pipeline_body_max_bytes_ceiling()
+
+      description "The largest request or response body, in bytes, this pipeline's body steps take (at most 16 MiB). Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange. Over it, over_limit decides."
+    end
+
+    attribute :over_limit, :string do
+      allow_nil? false
+      default "refuse"
+      public? true
+
+      description "What happens to a body over body_max_bytes: refuse (default) fails the body phase with body_too_large, 413 for a request body and 502 for a response body, which an On error section can catch; bypass sends the body on untouched without running the body steps. Has no effect without body_max_bytes."
     end
 
     # Key-value labels for organizing and filtering pipelines

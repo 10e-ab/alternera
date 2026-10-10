@@ -254,6 +254,8 @@ its time. Each failure has a **type**:
 | `invalid_result` | a step whose result its target cannot take (a Script returning a table for a header) |
 | `write_refused` | a step that wrote where its section may not |
 | `crashed` | a plugin that raised |
+| `memory_limit` | a body step that passed its [memory limit](#body-size) |
+| `body_too_large` | a body over the pipeline's [body limit](#body-size) when it refuses (status 413 for a request body, 502 for a response body) |
 | `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
 | `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
@@ -357,6 +359,8 @@ A step has a **Timeout** (`timeout_ms`, 1 to 600000 ms, 10000 when
 left out). A Script step is stopped when it runs out of time and fails
 with `timeout`; any other step runs to its end, and a result that came
 later than its timeout is discarded and the step fails with `timeout`.
+A step that works on a body larger than 64 KiB runs in a process of its
+own and is stopped at its timeout, like a Script.
 The editor shows the field on Script and Call pipeline steps, the ones
 whose time depends on what they run.
 
@@ -758,6 +762,40 @@ a 206 partial response, a HEAD, 204 or 304 response and a
 `text/event-stream` response go through untouched. The pipeline's
 [execution](#executions) records whether its body transformations were
 applied, left the body unchanged, or were skipped and why.
+
+### Body size
+
+A pipeline's **Body limit (bytes)** (`body_max_bytes`, at most 16 MiB)
+raises the tenant's Body inspection cap for the exchanges the pipeline
+matches: its body steps take a request or response body up to that size.
+Left empty, the tenant's cap applies. When several matched pipelines set
+a limit, the largest applies to the exchange; a limit below the tenant's
+cap changes nothing.
+
+**Over the limit** (`over_limit`) says what a larger body gets:
+
+- **Refuse** (the default): the body steps fail with `body_too_large`
+  and the body is not sent on. Without a [catch](#choice-and-try) or
+  [On error](#on-error) that answers, the client gets 413 for a request
+  body and 502 for a response body. A body whose length is declared is
+  refused before it is read; one without a declared length, when it
+  crosses the limit. A step set to continue on failure lets the body go
+  on untouched.
+- **Bypass**: the body goes through untouched and the execution records
+  `body over the limit`, as a body over the tenant's cap always does.
+
+A body over the tenant's cap that no pipeline's limit covers goes
+through untouched, as before.
+
+Two limits keep large bodies from taking the proxy's memory. A step that
+works on a body larger than 64 KiB runs in a process of its own, with
+sixteen machine words per byte of the body, at least 128 MiB; past that
+it is stopped and fails with `memory_limit`. And the proxy bounds the
+bodies it holds for body steps across all tenants (a quarter of the
+machine's memory unless the operator sets another limit); a body that
+would pass it goes through untouched, and the execution records
+`held-bytes budget`. A spy on an exchange whose pipeline raised the limit
+sees the whole body the pipeline held.
 
 The same setting governs every step that works on a body, not only
 Transform: a Script that writes a body (its default target) or reads
@@ -1726,7 +1764,9 @@ Exchange** (see [below](#linking-an-exchange)), **Name**
 (Optional)** (up to 1000), **Priority
 (lower = higher priority)** from 1 to 1000 (default 100), **Deadline
 (ms)** (1 to 600000, default 10000;
-[timeouts and the deadline](#timeouts-and-the-deadline)), **Enabled**,
+[timeouts and the deadline](#timeouts-and-the-deadline)), **Body limit
+(bytes)** (empty for the tenant's cap, up to 16,777,216) and, once a limit
+is set, **Over the limit** ([body size](#body-size)), **Enabled**,
 **Continue Processing**, **Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label)
 and **Match Conditions**: first the **Host Pattern** (**Any host** or a

@@ -384,6 +384,19 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineTest do
                json["data"]["attributes"]["on_send"]
 
       assert json["data"]["attributes"]["deadline_ms"] == 2_500
+      assert json["data"]["attributes"]["body_max_bytes"] == nil
+      assert json["data"]["attributes"]["over_limit"] == "refuse"
+
+      json =
+        post_pipeline(
+          conn,
+          tenant_id,
+          %{"name" => "Large", "body_max_bytes" => 8_388_608, "over_limit" => "bypass"},
+          201
+        )
+
+      assert json["data"]["attributes"]["body_max_bytes"] == 8_388_608
+      assert json["data"]["attributes"]["over_limit"] == "bypass"
 
       bad = Map.put(step, "on_error", "retry")
 

@@ -929,6 +929,39 @@
             </div>
           </div>
         </div>
+
+        <%!-- Held-bytes budget: request/response bodies held for pipelines' body steps --%>
+        <div
+          id="held-bytes-budget"
+          class="bg-gradient-to-r from-teal-50 to-teal-100 dark:from-teal-900/20 dark:to-teal-800/20 rounded-lg p-4 border border-teal-200 dark:border-teal-800"
+        >
+          <div class="flex items-center gap-2 mb-2">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-teal-100 text-teal-800 dark:bg-teal-800 dark:text-teal-200">
+              Held for pipeline bodies
+            </span>
+            <span class="text-xs text-teal-700 dark:text-teal-400">instance</span>
+          </div>
+          <div class="flex items-baseline gap-4">
+            <div title="Bytes of request and response bodies held in memory for pipelines' body steps, summed over this instance, against the limit. A body that would take the sum past the limit goes through untouched.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Held / Limit</span>
+              <p
+                id="held-bytes-budget-held"
+                class="text-xl font-bold text-teal-900 dark:text-teal-100 font-mono"
+              >
+                {format_held_bytes(@held_bytes_budget)}
+              </p>
+            </div>
+            <div>
+              <span class="text-xs text-teal-700 dark:text-teal-400">Open holds</span>
+              <p
+                id="held-bytes-budget-claims"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(@held_bytes_budget.claims)}
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
