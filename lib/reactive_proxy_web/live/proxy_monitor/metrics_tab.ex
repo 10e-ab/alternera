@@ -210,24 +210,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     "requests_per_sec" =>
       "HTTP requests per second: the average over each minute, and the busiest " <>
         "single second inside that minute. Relayed WebSocket traffic is not " <>
-        "counted — only the upgrade request that opens a session.",
+        "counted — only the upgrade request that opens a session. Across " <>
+        "several nodes both lines are the nodes added together.",
     "response_time" =>
       "How long an HTTP request took end to end, from arrival to the response " <>
         "being sent, including the time the upstream spent producing it. A " <>
         "WebSocket session's own duration is never in here — only the handshake " <>
-        "that opened it.",
+        "that opened it. Across several nodes the average is weighted by how " <>
+        "many requests each node timed, and P95 and max are the worst node's.",
     "errors_refusals" =>
       "5xx responses returned by upstreams, and requests the proxy itself " <>
-        "refused at the front door before forwarding anything.",
+        "refused at the front door before forwarding anything. Counted across " <>
+        "every node sharing this database.",
     "websocket_throughput" =>
       "Relayed WebSocket traffic per second, both directions combined. This is " <>
         "the only series that counts frames — frames are not requests and " <>
-        "appear nowhere in Req/sec or Response Time.",
+        "appear nowhere in Req/sec or Response Time. Across several nodes the " <>
+        "rates are added together.",
     "ssl_handshake" =>
       "TLS negotiation time on both legs: inbound is the interception " <>
         "handshake the proxy performs with the client inside a CONNECT " <>
         "tunnel, upstream is the proxy dialling an origin. TCP connect time " <>
-        "is excluded from both, so they are directly comparable.",
+        "is excluded from both, so they are directly comparable. Across " <>
+        "several nodes each average is weighted by its handshake count, and " <>
+        "each P95 is the worst node's.",
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
         "recording buffer — the deepest each queue got within the minute. " <>
@@ -409,13 +415,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     graph_type = socket.assigns.timeline_graph
 
     socket =
-      with true <- live_window?(socket),
-           bucket when bucket != :skip <- format_snapshot_for_graph(graph_type, snapshot_data) do
-        socket
-        |> assign(:timeline_has_data, true)
-        |> push_event("timeline:append", %{graph_type: graph_type, bucket: bucket})
+      if live_window?(socket) and graph_type not in @system_timeline_graphs do
+        start_flushed_append(socket, graph_type, snapshot_data)
       else
-        _ended_or_skipped -> socket
+        socket
       end
 
     {:ok, assign(socket, :last_refresh, System.system_time(:second))}
@@ -1206,6 +1209,40 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:timeline_loading, false)
       |> push_event("timeline:error", %{message: "Failed to load timeline data"})
 
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(
+        :flushed_append,
+        {:ok, {:ok, %{graph_type: graph_type, buckets: buckets}}},
+        socket
+      ) do
+    # The graph may have been switched, or the window pinned, while the read
+    # ran; a bucket of the old series has no place on the new chart.
+    socket =
+      if graph_type == socket.assigns.timeline_graph and live_window?(socket) and buckets != [] do
+        buckets
+        |> Enum.reduce(socket, fn bucket, acc ->
+          push_event(acc, "timeline:append", %{graph_type: graph_type, bucket: bucket})
+        end)
+        |> assign(:timeline_has_data, true)
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(:flushed_append, {:ok, {:error, reason}}, socket) do
+    Logger.error("[MetricsTab] Failed to read the flushed minute's snapshots: #{inspect(reason)}")
+    {:noreply, socket}
+  end
+
+  @impl true
+  def handle_async(:flushed_append, {:exit, reason}, socket) do
+    Logger.error("[MetricsTab] Flushed-minute append task crashed: #{inspect(reason)}")
     {:noreply, socket}
   end
 
@@ -2365,60 +2402,78 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   microseconds — the chart formats them.
   """
   def format_snapshots_as_buckets("requests_per_sec", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       %{
-        t: bucket_time(snapshot),
-        avg: rate(num(snapshot, :total_requests), interval_seconds(snapshot)),
-        peak: num(snapshot, :max_requests_per_second)
+        t: DateTime.to_iso8601(at),
+        avg: rate_across_nodes(rows, &num(&1, :total_requests)),
+        # Summed, like the rate: each node's busiest second, so the total
+        # bounds the cluster's busiest second from above and never sits under
+        # the minute's average the way the largest single node's peak can.
+        peak: sum_across_nodes(rows, :max_requests_per_second)
       }
     end)
   end
 
+  # The tenant series below fold a minute's node rows with
+  # `PerformanceMetrics.merge_node_rows/1`: counts summed, averages weighted by
+  # their sample counts, percentiles and maxima the worst node's.
   def format_snapshots_as_buckets("response_time", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      merged = PerformanceMetrics.merge_node_rows(rows)
+
       %{
-        t: bucket_time(snapshot),
-        avg: measured(snapshot, :latency_avg, :latency_samples),
-        p95: measured(snapshot, :latency_p95, :latency_samples),
-        max: measured(snapshot, :latency_max, :latency_samples)
+        t: DateTime.to_iso8601(at),
+        avg: measured(merged, :latency_avg, :latency_samples),
+        p95: measured(merged, :latency_p95, :latency_samples),
+        max: measured(merged, :latency_max, :latency_samples)
       }
     end)
   end
 
   def format_snapshots_as_buckets("errors_refusals", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       %{
-        t: bucket_time(snapshot),
-        errors_5xx: num(snapshot, :responses_5xx),
-        refusals: num(snapshot, :front_door_refusals)
+        t: DateTime.to_iso8601(at),
+        errors_5xx: sum_across_nodes(rows, :responses_5xx),
+        refusals: sum_across_nodes(rows, :front_door_refusals)
       }
     end)
   end
 
   def format_snapshots_as_buckets("websocket_throughput", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
-      interval = interval_seconds(snapshot)
-
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
       %{
-        t: bucket_time(snapshot),
+        t: DateTime.to_iso8601(at),
         messages_per_sec:
-          rate(num(snapshot, :ws_messages_c2u) + num(snapshot, :ws_messages_u2c), interval),
-        bytes_per_sec: rate(num(snapshot, :ws_bytes_c2u) + num(snapshot, :ws_bytes_u2c), interval)
+          rate_across_nodes(rows, &(num(&1, :ws_messages_c2u) + num(&1, :ws_messages_u2c))),
+        bytes_per_sec: rate_across_nodes(rows, &(num(&1, :ws_bytes_c2u) + num(&1, :ws_bytes_u2c)))
       }
     end)
   end
 
   def format_snapshots_as_buckets("ssl_handshake", snapshots) do
-    Enum.map(snapshots, fn snapshot ->
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      merged = PerformanceMetrics.merge_node_rows(rows)
+
       # The two legs are metered independently: a minute can terminate client
       # TLS without dialing anyone, and an upstream 0μs there reads as an
       # impossibly fast handshake rather than as no handshake at all.
       %{
-        t: bucket_time(snapshot),
-        avg: measured(snapshot, :ssl_handshake_avg, :ssl_handshake_samples),
-        p95: measured(snapshot, :ssl_handshake_p95, :ssl_handshake_samples),
-        upstream_avg: measured(snapshot, :upstream_handshake_avg, :upstream_handshake_samples),
-        upstream_p95: measured(snapshot, :upstream_handshake_p95, :upstream_handshake_samples)
+        t: DateTime.to_iso8601(at),
+        avg: measured(merged, :ssl_handshake_avg, :ssl_handshake_samples),
+        p95: measured(merged, :ssl_handshake_p95, :ssl_handshake_samples),
+        upstream_avg: measured(merged, :upstream_handshake_avg, :upstream_handshake_samples),
+        upstream_p95: measured(merged, :upstream_handshake_p95, :upstream_handshake_samples)
       }
     end)
   end
@@ -2581,16 +2636,28 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  defp bucket_time(snapshot), do: DateTime.to_iso8601(Map.fetch!(snapshot, :snapshot_at))
-
-  # Every node writes its own row for the same tenant-minute, so a tenant-scoped
-  # series has to fold them into one point. Two points stacked on one timestamp
-  # draw a sawtooth that never happened.
+  # Every node writes its own row for the same minute, so a series has to fold
+  # them into one point. Two points stacked on one minute draw a sawtooth that
+  # never happened — and the chart keeps one of them, which is one node's
+  # numbers standing in for the cluster's.
+  #
+  # The key is the MINUTE, not the stamp: `snapshot_at` is each node's own
+  # interval start, so two nodes' rows for one minute differ by the seconds
+  # between their flush timers and never compare equal. The chart floors every
+  # timestamp to its bucket the same way.
   defp group_by_minute(snapshots) do
     snapshots
-    |> Enum.group_by(&Map.fetch!(&1, :snapshot_at))
+    |> Enum.group_by(&minute_of(Map.fetch!(&1, :snapshot_at)))
     |> Enum.sort_by(fn {at, _rows} -> at end, DateTime)
   end
+
+  # The precision is kept so a floored usec stamp prints as one.
+  defp minute_of(%DateTime{microsecond: {_, precision}} = at),
+    do: %{at | second: 0, microsecond: {0, precision}}
+
+  # By compare, not `==`: two stamps of one instant can differ in precision.
+  defp in_minute?(row, minute),
+    do: DateTime.compare(minute_of(Map.fetch!(row, :snapshot_at)), minute) == :eq
 
   defp sum_across_nodes(rows, field), do: Enum.reduce(rows, 0, &(num(&1, field) + &2))
 
@@ -2625,19 +2692,68 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
-  defp rate(total, seconds), do: Float.round(total / seconds, 2)
+  # Each row's count over its own interval, then summed: the nodes' intervals
+  # differ, so a summed count over one of them would misstate the other.
+  defp rate_across_nodes(rows, count) do
+    rows
+    |> Enum.reduce(0.0, fn row, acc -> acc + count.(row) / interval_seconds(row) end)
+    |> Float.round(2)
+  end
 
-  # Live append of a freshly flushed minute. The broadcast payload carries the
-  # tenant series only — recording depth is global and has no place in it.
-  defp format_snapshot_for_graph(graph_type, _snapshot_data)
-       when graph_type in @system_timeline_graphs,
-       do: :skip
+  # Live append of a freshly flushed minute, merged across nodes.
+  #
+  # The broadcast is THIS node's row alone: the stream buffer is node-local,
+  # and every node flushes the minute on its own timer. Appending the payload
+  # as-is drew one node's numbers over a minute the others also served, and
+  # the chart keeps the last bucket per minute, so whichever arrived last won.
+  # The payload also omits the sample counts the timing series gate on. So
+  # the minute is re-read from the table, where every node that has flushed
+  # it so far has a row, and sent merged; the chart replaces its point for the
+  # minute with it.
+  #
+  # The minute before is re-read too. A node whose timer runs later than this
+  # one writes its row for that minute after this node's broadcast went out,
+  # and this node's next flush is the first time anything here hears of it.
+  # A minute after this one is not sent: only some nodes can have flushed it,
+  # and a partial bucket there would replace the provisional point.
+  defp start_flushed_append(%{assigns: %{tenant_id: nil}} = socket, _graph_type, _data),
+    do: socket
 
-  defp format_snapshot_for_graph(graph_type, snapshot_data) do
-    case format_snapshots_as_buckets(graph_type, [snapshot_data]) do
-      [bucket] -> bucket
-      _ -> :skip
-    end
+  defp start_flushed_append(socket, graph_type, snapshot_data) do
+    tenant_id = socket.assigns.tenant_id
+    selected_node = socket.assigns[:metrics_node]
+    # The payload is this node's row; it stands in for the minute only when
+    # the table has nothing for it (an idle tenant's zero broadcast writes no
+    # row) and the chart is not narrowed to another node.
+    payload_fallback = if socket.assigns[:live_excluded], do: [], else: [snapshot_data]
+    minute = minute_of(Map.fetch!(snapshot_data, :snapshot_at))
+    previous = DateTime.add(minute, -60, :second)
+
+    start_async(socket, :flushed_append, fn ->
+      # Row ids carry the WRITE instant, and a minute's rows are written after
+      # it ends, so the lower bound alone is enough; no upper bound keeps a
+      # row written a moment ago in reach.
+      case load_metric_snapshots(graph_type, tenant_id, previous, nil) do
+        {:ok, snapshots} ->
+          rows = filter_by_node(snapshots, selected_node)
+          previous_rows = Enum.filter(rows, &in_minute?(&1, previous))
+
+          minute_rows =
+            case Enum.filter(rows, &in_minute?(&1, minute)) do
+              [] -> payload_fallback
+              found -> found
+            end
+
+          {:ok,
+           %{
+             graph_type: graph_type,
+             buckets: format_snapshots_as_buckets(graph_type, previous_rows ++ minute_rows)
+           }}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end)
   end
 
   defp cache_timeline_data(socket, graph_type, data) do
