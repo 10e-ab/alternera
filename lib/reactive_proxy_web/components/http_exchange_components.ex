@@ -2498,7 +2498,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def pipeline_outcome_text(exchange, pipelines_info) do
     case pipeline_outcome(exchange, pipelines_info) do
       nil -> nil
-      segments -> segments |> Enum.map(&segment_text/1) |> Enum.join()
+      segments -> Enum.map_join(segments, &segment_text/1)
     end
   end
 
