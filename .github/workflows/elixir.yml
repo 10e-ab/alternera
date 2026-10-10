@@ -110,6 +110,12 @@ jobs:
       run: chown -R ci:ci deps _build 2>/dev/null || true
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
+    # Two branches that each change a resource both write a snapshot; the
+    # one with the later timestamp wins, and if it was generated without the
+    # other branch's change every page raises Ash.Error.Framework.PendingCodegen
+    # in dev. Refuse that here instead.
+    - name: Check Ash codegen is up to date
+      run: runuser -u ci -- mix ash.codegen --check
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
     - name: Run tests
