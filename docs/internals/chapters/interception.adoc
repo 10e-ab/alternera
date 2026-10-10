@@ -1188,7 +1188,12 @@ so `mask/2` never shows the raw call: it drops `played` and masks a
 `Pipelines.StepOutputs.entry/2` turns `played` into the stored entry:
 string keys, the locations as settings (`Location.to_settings/1`), the
 writes kept only when each value is at most 64 KB as JSON
-(`writes_kept`, `writes_bytes`), and the record's header values, URL
+(`writes_kept`, `writes_bytes`, each value encoded once), the writes
+redacted as the recording redacts first (a variable or header by name,
+the whole value, as `StepVars.redact_summary/2` does; a query parameter
+by name; a body or a JSON value at a path in one by the body patterns,
+through its JSON text), so a later preview writes the redaction marker
+where the step wrote a redacted value, and the record's header values, URL
 query and bodies redacted by `DataRedactor` as the recording would
 store them (a body kept as base64 by its bytes, as a stored binary
 body). The entries live in `pipelines.step_outputs`, a private jsonb

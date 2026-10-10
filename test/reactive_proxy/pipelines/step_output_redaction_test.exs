@@ -105,6 +105,37 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert moved.upstream.changed == ["URL"]
   end
 
+  test "writes are kept as the recording would store them", %{tenant: tenant} do
+    played = %{
+      plugin: "request",
+      fingerprint: "sha256:x",
+      summary: %{status: 200},
+      record: nil,
+      writes: [
+        {%{in: :vars, name: "authorization"}, "Bearer t0ken"},
+        {%{in: :vars, name: "result"}, %{"ok" => true}},
+        {%{in: :request_headers, name: "Authorization"}, "Bearer t0ken"},
+        {%{in: :query, name: "sig"}, "s3cret"},
+        {%{in: :response_body, path: nil}, ~s({"token":"x","secret=abc123":1})},
+        {%{in: :response_body, path: ["data"]}, %{"note" => "secret=abc123"}}
+      ]
+    }
+
+    entry = StepOutputs.entry(played, %{tenant_id: tenant.id})
+    assert entry["writes_kept"]
+
+    [auth_var, result_var, auth_header, sig, body, at_path] =
+      Enum.map(entry["writes"], &List.last/1)
+
+    assert auth_var == "[REDACTED]"
+    assert result_var == %{"ok" => true}
+    assert auth_header == "[REDACTED]"
+    assert sig == "[REDACTED]"
+    refute body =~ "abc123"
+    refute Jason.encode!(at_path) =~ "abc123"
+    assert entry["writes_bytes"] > 0
+  end
+
   test "a body kept as base64 is redacted by its bytes", %{tenant: tenant} do
     bytes = <<0xFF, 0xFE, "token secret=abc123 end">>
     refute String.valid?(bytes)

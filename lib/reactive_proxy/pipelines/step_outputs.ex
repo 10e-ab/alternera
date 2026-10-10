@@ -27,10 +27,14 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   most 64 KB as JSON (`max_value_bytes/0`), the cap of the
   pipeline's copy of its linked exchange; otherwise the entry says so
   (`"writes_kept" => false`) and the preview reports the step as skipped.
-  The writes are kept raw (they are what the step writes, as an execution's
-  variables are) and masked where shown. The record's headers, URL and
-  bodies, text or base64, are redacted here as the tenant's recording
-  redacts them (`DataRedactor`), and masked where shown.
+  Nothing is kept that the tenant's recording would not store
+  (`DataRedactor`): a write is redacted as an execution's variables and the
+  exchange are (a variable or header by its name, the whole value; a query
+  parameter by its name; a body or a value at a JSON path in it by the body
+  patterns), so a later preview writes the redaction marker where the step
+  wrote a redacted value, as the recording would show it. The record's
+  headers, URL and bodies, text or base64, are redacted the same way. Both
+  are masked where shown.
   """
 
   require Logger
@@ -65,7 +69,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   @spec entry(played(), map()) :: entry()
   def entry(played, meta) do
     tenant_id = Map.get(meta, :tenant_id)
-    {writes, kept?, bytes} = stored_writes(played.writes)
+    {writes, kept?, bytes} = played.writes |> redact_writes(tenant_id) |> stored_writes()
     summary = jsonable(played.summary)
 
     %{
@@ -100,16 +104,20 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     end
   end
 
+  # Each value is encoded once: its size decides whether the writes are
+  # kept, and `writes_bytes` is their sum.
   defp stored_writes(writes) do
-    stored = Enum.map(writes, fn {location, value} -> [Location.to_settings(location), value] end)
+    encoded = Enum.map(writes, fn {_location, value} -> Jason.encode(value) end)
 
-    case Jason.encode(stored) do
-      {:ok, json} ->
-        sizes = Enum.map(stored, fn [_location, value] -> value_bytes(value) end)
-        bytes = byte_size(json)
+    case Enum.find(encoded, &match?({:error, _}, &1)) do
+      nil ->
+        sizes = Enum.map(encoded, fn {:ok, json} -> byte_size(json) end)
+        bytes = Enum.sum(sizes)
 
         if Enum.all?(sizes, &(&1 <= max_value_bytes())),
-          do: {stored, true, bytes},
+          do:
+            {Enum.map(writes, fn {location, value} -> [Location.to_settings(location), value] end),
+             true, bytes},
           else: {nil, false, bytes}
 
       {:error, error} ->
@@ -118,7 +126,56 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     end
   end
 
-  defp value_bytes(value), do: value |> Jason.encode!() |> byte_size()
+  # A write as the tenant's recording would store it (see the module doc).
+  defp redact_writes(writes, tenant_id),
+    do:
+      Enum.map(writes, fn {location, value} ->
+        {location, redact_write(location, value, tenant_id)}
+      end)
+
+  defp redact_write(%{in: kind, name: name}, value, tenant_id)
+       when kind in [:vars, :request_headers, :response_headers] and is_binary(name),
+       do: %{name => value} |> DataRedactor.redact_headers(tenant_id) |> Map.fetch!(name)
+
+  defp redact_write(%{in: kind, name: nil}, value, tenant_id)
+       when kind in [:vars, :request_headers, :response_headers] and is_map(value),
+       do: DataRedactor.redact_headers(value, tenant_id)
+
+  defp redact_write(%{in: :query, name: name}, value, tenant_id) when is_binary(name),
+    do: %{name => value} |> DataRedactor.redact_query_params(tenant_id) |> Map.fetch!(name)
+
+  defp redact_write(%{in: :query, name: nil}, value, tenant_id) when is_map(value),
+    do: DataRedactor.redact_query_params(value, tenant_id)
+
+  defp redact_write(%{in: kind}, value, tenant_id) when kind in [:request_body, :response_body],
+    do: redact_body_value(value, tenant_id)
+
+  defp redact_write(_location, value, _tenant_id), do: value
+
+  # A body, or a JSON value at a path in one: the body patterns apply to its
+  # text, as to a recorded body. A JSON value is redacted as its JSON text
+  # and read back; text the redaction left that no longer parses stays text.
+  defp redact_body_value(value, tenant_id) when is_binary(value),
+    do: DataRedactor.redact_body(value, tenant_id)
+
+  defp redact_body_value(value, tenant_id) do
+    case Jason.encode(value) do
+      {:ok, json} ->
+        redacted = DataRedactor.redact_body(json, tenant_id)
+
+        if redacted == json do
+          value
+        else
+          case Jason.decode(redacted) do
+            {:ok, decoded} -> decoded
+            {:error, _} -> redacted
+          end
+        end
+
+      {:error, _} ->
+        value
+    end
+  end
 
   defp approx_bytes(value) when is_binary(value), do: byte_size(value)
   defp approx_bytes(value), do: value |> :erlang.term_to_binary() |> byte_size()

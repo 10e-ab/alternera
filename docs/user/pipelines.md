@@ -1934,7 +1934,12 @@ parent. Every other step still runs dry.
 
 What the step wrote is then kept on the pipeline, and every later
 preview writes it in place of the step's dry run, so the steps after it
-can be previewed. A badge on the card and on the step's row in the
+can be previewed. It is kept as the [recording](recording.md) would store
+it: a variable, header or query parameter whose name the tenant redacts
+is kept as the redaction marker, and so is a part of a body the tenant's
+body patterns match, so a later preview sees the marker there. Kept
+outputs are stored with the pipeline in the database, and backups of it
+hold them too. A badge on the card and on the step's row in the
 preview says what the preview uses for the step:
 
 - **Dry run · writes nothing**: no output is kept; the step only says
