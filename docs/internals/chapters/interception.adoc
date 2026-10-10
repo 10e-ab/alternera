@@ -1538,7 +1538,11 @@ the tenant's entry in `:pipelines_cache`, its host index and the per-host
 which `RegexCache`, `HostPattern` and `JsonSchema` memoise in too) and
 broadcasts `{event, tenant_id, node}` on `pipelines:changes`, which the
 engine on every other node clears its own cache for; the engine on the
-node named skips it, since that node has just done it. The same hook repeats the event
+node named skips it, since that node has just done it. The engine still
+clears for the two-element message a node running older code sends; such
+a node ignores the three-element one, so during a rolling upgrade its
+cache keeps the list until a write made on a node of its own version
+(<<multi-instance>>). The same hook repeats the event
 on the tenant's own `pipelines:<tenant_id>` topic, which the pipelines
 page subscribes to, so a write in one tenant reaches only that tenant's
 open pages. The page uses it to raise its "Pipelines changed" badge: a
