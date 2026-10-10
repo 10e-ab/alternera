@@ -1186,8 +1186,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       assert [bucket] = MetricsTab.format_snapshots_as_buckets("proxy_overhead", [snapshot])
 
+      # Buckets are stamped with the minute the row falls in (rows from
+      # several nodes merge on it), not the row's own interval start.
+      minute = %{snapshot.snapshot_at | second: 0, microsecond: {0, 6}}
+
       assert bucket == %{
-               t: DateTime.to_iso8601(snapshot.snapshot_at),
+               t: DateTime.to_iso8601(minute),
                auth: 120.0,
                pipelines: 450.0,
                tests: 15.0,
@@ -1550,6 +1554,31 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.avg == 200_000.0
       assert bucket.p95 == 900_000.0
       assert bucket.max == 1_200_000.0
+    end
+
+    test "proxy_overhead weights each stage by requests and merges one minute" do
+      a =
+        tenant_node_row("node-a@127.0.0.1", 10, %{
+          total_requests: 3,
+          overhead_auth_avg: 100.0,
+          overhead_routing_avg: 200.0,
+          overhead_test_matching_avg: 300.0
+        })
+
+      b =
+        tenant_node_row("node-b@127.0.0.1", 40, %{
+          total_requests: 1,
+          overhead_auth_avg: 500.0,
+          overhead_routing_avg: 600.0,
+          overhead_test_matching_avg: 700.0
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("proxy_overhead", [a, b])
+      # (3 × 100 + 1 × 500) / 4, one bucket for the minute, not one per node.
+      assert bucket.auth == 200.0
+      assert bucket.pipelines == 300.0
+      assert bucket.tests == 400.0
+      assert bucket.t == "2026-08-30T12:34:00.000000Z"
     end
 
     test "response_time stays nil when no node timed the minute" do
