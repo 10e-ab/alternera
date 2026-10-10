@@ -682,6 +682,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     field_mappings = [
       {"name", :name},
       {"priority", :priority},
+      {"host_pattern", :host_pattern},
       {"enabled", :enabled},
       {"description", :description},
       {"conditions", :conditions},
@@ -1476,6 +1477,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       type: test_type(data["type"]),
       description: data["description"],
       priority: data["priority"],
+      # Absent from exports made before tests had a host: nil, any host.
+      host_pattern: data["host_pattern"],
       enabled: data["enabled"],
       conditions: data["conditions"],
       assertions: data["assertions"],

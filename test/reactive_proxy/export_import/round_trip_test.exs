@@ -51,6 +51,55 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     end
   end
 
+  describe "a test's host_pattern" do
+    test "survives export → import, and its absence reads as any host", %{
+      source: source,
+      target: target,
+      user: user
+    } do
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Hosted",
+          host_pattern: "*.example.com",
+          conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
+        })
+
+      exported = Exporter.export_test(original)
+      assert exported["host_pattern"] == "*.example.com"
+
+      assert {:ok, %{tests: %{created: 1}}} =
+               Importer.apply_import(Exporter.to_yaml(exported), target.id, :create_only)
+
+      older = exported |> Map.delete("host_pattern") |> Map.put("name", "Older export")
+
+      assert {:ok, %{tests: %{created: 1}}} =
+               Importer.apply_import(Exporter.to_yaml(older), target.id, :create_only)
+
+      tests = TestResource |> Ash.read!(authorize?: false, tenant: target.id)
+      assert Enum.find(tests, &(&1.name == "Hosted")).host_pattern == "*.example.com"
+      assert Enum.find(tests, &(&1.name == "Older export")).host_pattern == nil
+    end
+
+    test "a changed host_pattern shows in the preview", %{source: source, user: user} do
+      {:ok, original} =
+        create_test_resource(source, user, %{
+          name: "Moved",
+          host_pattern: "api.example.com",
+          conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
+        })
+
+      yaml =
+        original
+        |> Exporter.export_test()
+        |> Map.put("host_pattern", "web.example.com")
+        |> Exporter.to_yaml()
+
+      assert {:ok, preview} = Importer.validate(yaml, source.id, mode: :update_existing)
+      assert [%{diff: diff}] = preview.changes
+      assert %{from: "api.example.com", to: "web.example.com"} = diff["host_pattern"]
+    end
+  end
+
   describe "single-file body round-trip" do
     test "a binary body survives a single-file export → import", %{
       source: source,

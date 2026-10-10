@@ -1,23 +1,43 @@
 defmodule ReactiveProxyWeb.Components.ConditionEditor do
   @moduledoc """
-  The pipeline editor's condition editor, for the pipeline's match
-  conditions and for the conditions (**When**) of a choice's branches and
-  a try's catches (`PipelinesLive.Editor`).
+  The condition editor shared by the pipeline editor (`PipelinesLive.Editor`:
+  the pipeline's match conditions and the conditions, **When**, of a
+  choice's branches and a try's catches) and the tests editor
+  (`TestsLive.Editor`: a test's match conditions).
 
   Conditions are held as a map of key to condition; a key is unique across
   the editor, so every event names a condition by its key alone and the
-  editor finds it wherever it sits. A row's DOM id is
-  `pipeline-condition-<key>`.
+  editor finds it wherever it sits. Rows sort by the number a key ends in
+  (`"0"`, `"item_3"`, `"cond_12"`), then by the key. A row's DOM id is
+  `<id_prefix><key>` (`pipeline-condition-` by default, `condition-` in the
+  tests editor), and each input's is the row's id, a dash and the
+  condition field it edits.
+
+  What differs between the owners is set by attributes of `rows/1`, never
+  by the owner's name:
+
+    * `name_key`: where a header or query condition keeps the name it is
+      about, `"pattern"` (pipelines) or `"field"` (tests). `Matching` reads
+      both.
+    * `enabled_toggle?`: a per-row checkbox (`toggle_condition`, `key`); a
+      condition without `"enabled"` is enabled.
+    * `text_event`: text inputs report on `"blur"` or, debounced, on
+      `"keyup"`.
+    * `masking`/`value_states`: a header or query value the tenant's masking
+      hides renders as `MaskedValue` (ref `condition:<key>`).
+    * the `status` slot, given `{key, condition}`: whatever the owner shows
+      beside the type (the tests editor's linked-exchange match badge).
 
   Events, all sent to `target`:
 
     * `update_condition` (`key`, `field`, `value` as `phx-value-*`, from a
-      radio's click or a text field's blur; or the proxy user select's
-      `proxy_user_condition[<key>]`);
+      radio's click or a text field's blur or keyup; or the proxy user
+      select's `proxy_user_condition[<key>]`);
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
       `_target` naming it: the fields of the `var`, `response_status` and
       `error` types);
+    * `toggle_condition` (`key`), with `enabled_toggle?`;
     * `remove_condition` (`key`).
 
   The picker (`picker/1`) adds a condition: `add_condition` with
@@ -25,18 +45,27 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   `node_condition_type[<owner>]` for a branch or catch (a change event
   carries only the input's name and value, so the owner is in the name).
 
-  Body conditions are offered for the match only: a branch or catch is
-  decided on the head (`Pipelines.SectionsCheck`). `response_status` is
-  offered outside On receive only.
+  The operators each type offers are the ones `ReactiveProxy.Matching`
+  evaluates (`Matching.Conditions`). A stored `"matches"` selects the
+  operator `Matching.canonical_operator/2` reads it as.
+
+  `host` is not offered: the host is the owner's own field. A stored host
+  condition still renders, so it can be read, edited and removed. Body
+  conditions are offered for the match only: a branch or catch is decided
+  on the head (`Pipelines.SectionsCheck`). `response_status` is offered
+  outside On receive only.
   """
   use Phoenix.Component
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.ProxyUserCondition
 
   @match_types [
+    {"URL Pattern", "url"},
     {"Path Pattern", "path"},
     {"Method", "method"},
     {"Protocol", "protocol"},
@@ -59,6 +88,14 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Error", "error"}
   ]
 
+  # Types a stored condition can carry that no picker offers under this
+  # name: the tests' spelling of headers, and the host condition the host
+  # field replaced.
+  @other_types [
+    {"Header", "header"},
+    {"Host Pattern", "host"}
+  ]
+
   @var_operators [
     {"Equals", "equals"},
     {"Not equals", "not_equals"},
@@ -74,13 +111,72 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Range (500-599)", "range"}
   ]
 
+  # Per type, the operators `Matching.Conditions` evaluates, in the order
+  # the select lists them; the first is the default.
+  @operators %{
+    "url" => [
+      {"Equals (exact match)", "equals"},
+      {"Equals without query params", "equals_without_query"},
+      {"Starts with", "starts_with"},
+      {"Contains", "contains"},
+      {"Wildcard (use *)", "wildcard"},
+      {"Regex", "regex"}
+    ],
+    "host" => [
+      {"Equals", "equals"},
+      {"Wildcard (use *)", "wildcard"},
+      {"Starts with", "starts_with"},
+      {"Contains", "contains"},
+      {"Regex", "regex"}
+    ],
+    "path" => [
+      {"Equals", "equals"},
+      {"Starts with", "starts_with"},
+      {"Contains", "contains"},
+      {"Wildcard (use *)", "wildcard"},
+      {"Regex", "regex"}
+    ],
+    "header" => [
+      {"Equals", "equals"},
+      {"Exists", "exists"},
+      {"Contains", "contains"},
+      {"Starts with", "starts_with"},
+      {"Matches regex", "regex"},
+      {"Wildcard (use *)", "wildcard"}
+    ],
+    "client_ip" => [
+      {"Equals", "equals"},
+      {"Starts with", "starts_with"},
+      {"Contains", "contains"},
+      {"Regex", "regex"},
+      {"Wildcard (use *)", "wildcard"},
+      {"In List", "in_list"}
+    ],
+    "request_body" => [
+      {"Contains", "contains"},
+      {"Equals (exact match)", "equals"},
+      {"Regex", "regex"}
+    ]
+  }
+
   @error_fields ~w(type message step_id status attempt)
 
   @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
-  @doc "The types the match offers, `{label, type}`."
-  @spec match_types() :: [{String.t(), String.t()}]
-  def match_types, do: @match_types ++ @body_types
+  @doc """
+  The types the match offers, `{label, type}`. `header_type:` names the
+  type a header condition is stored as (`"headers"` by default; the tests
+  editor stores `"header"`, which its masking reads).
+  """
+  @spec match_types(keyword()) :: [{String.t(), String.t()}]
+  def match_types(opts \\ []) do
+    header_type = Keyword.get(opts, :header_type, "headers")
+
+    Enum.map(@match_types ++ @body_types, fn
+      {_label, "headers"} when header_type == "header" -> {"Header", "header"}
+      type -> type
+    end)
+  end
 
   @doc """
   The types a branch or catch offers in `section` (`"on_receive"`,
@@ -97,82 +193,117 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       end)
   end
 
+  @doc "The operators a condition type offers, `{label, operator}`, the default first."
+  @spec operators(String.t() | nil) :: [{String.t(), String.t()}]
+  def operators(type) when type in ["headers", "query"], do: @operators["header"]
+  def operators(type), do: Map.get(@operators, type, [])
+
   @doc "The label of a condition type."
   @spec type_label(String.t() | nil) :: String.t()
   def type_label(type) do
-    case Enum.find(@match_types ++ @body_types ++ @node_types, &(elem(&1, 1) == type)) do
+    case Enum.find(
+           @match_types ++ @body_types ++ @node_types ++ @other_types,
+           &(elem(&1, 1) == type)
+         ) do
       {label, _type} -> label
       nil -> type || "Condition"
     end
   end
 
   # The label in a picker: the body types say what choosing them costs
-  # before they are chosen, as in the tests editor.
+  # before they are chosen.
   defp picker_label(label, type) do
     if Matcher.body_condition?(%{"type" => type}),
       do: label <> " (holds the body in memory)",
       else: label
   end
 
-  @doc "The condition a new row of `type` starts as."
-  @spec default_condition(String.t()) :: map()
-  def default_condition("path"), do: %{"type" => "path", "pattern" => "", "operator" => "equals"}
-  def default_condition("method"), do: %{"type" => "method", "value" => "GET"}
-  def default_condition("protocol"), do: %{"type" => "protocol", "value" => "https"}
+  @doc """
+  The condition a new row of `type` starts as. `name_key` is where a header
+  or query condition keeps its name (see `rows/1`): with `"pattern"` it
+  starts as a presence check, with `"field"` as an `equals` with an empty
+  value, which the tests editor fills from the linked exchange once a name
+  is typed (an empty value is a presence check too).
+  """
+  @spec default_condition(String.t(), String.t()) :: map()
+  def default_condition(type, name_key \\ "pattern")
 
-  # Presence checks: the single text input writes the name into "pattern";
-  # a value can only be set through the API or import.
-  def default_condition("headers"),
-    do: %{"type" => "headers", "pattern" => "", "operator" => "exists"}
+  def default_condition("url", _name_key),
+    do: %{"type" => "url", "pattern" => "", "operator" => "equals_without_query"}
 
-  def default_condition("query"),
-    do: %{"type" => "query", "pattern" => "", "operator" => "exists"}
+  def default_condition("path", _name_key),
+    do: %{"type" => "path", "pattern" => "", "operator" => "equals"}
 
-  def default_condition("port"), do: %{"type" => "port", "value" => ""}
+  def default_condition("host", _name_key),
+    do: %{"type" => "host", "pattern" => "", "operator" => "equals"}
 
-  def default_condition("client_ip"),
+  def default_condition("method", _name_key), do: %{"type" => "method", "value" => "GET"}
+  def default_condition("protocol", _name_key), do: %{"type" => "protocol", "value" => "https"}
+
+  def default_condition(type, "field") when type in ["header", "headers", "query"],
+    do: %{"type" => type, "field" => "", "operator" => "equals", "value" => ""}
+
+  def default_condition(type, name_key) when type in ["header", "headers", "query"],
+    do: %{"type" => type, name_key => "", "operator" => "exists"}
+
+  def default_condition("port", _name_key), do: %{"type" => "port", "value" => ""}
+
+  def default_condition("client_ip", _name_key),
     do: %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
 
-  def default_condition("proxy_user"), do: %{"type" => "proxy_user", "value" => ""}
+  def default_condition("proxy_user", _name_key), do: %{"type" => "proxy_user", "value" => ""}
 
-  # The body types take the shape the tests editor writes, which is the
-  # shape `Pipelines.Matcher` reads.
-  def default_condition("request_body"),
+  # The body types take the shape `Matching.Body` reads.
+  def default_condition("request_body", _name_key),
     do: %{"type" => "request_body", "operator" => "contains", "value" => ""}
 
-  def default_condition("request_body_json"),
+  def default_condition("request_body_json", _name_key),
     do: %{"type" => "request_body_json", "json_path" => "", "expected_value" => ""}
 
-  def default_condition("request_body_xml"),
+  def default_condition("request_body_xml", _name_key),
     do: %{"type" => "request_body_xml", "xpath" => "", "expected_value" => ""}
 
-  def default_condition("var"),
+  def default_condition("var", _name_key),
     do: %{"type" => "var", "name" => "", "operator" => "equals", "value" => ""}
 
-  def default_condition("response_status"),
+  def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
 
-  def default_condition("error"),
+  def default_condition("error", _name_key),
     do: %{"type" => "error", "name" => "type", "operator" => "equals", "value" => ""}
 
-  def default_condition(type), do: %{"type" => type, "value" => ""}
+  def default_condition(type, _name_key), do: %{"type" => type, "value" => ""}
+
+  @doc """
+  The number a condition key ends in (`"0"`, `"item_3"`, `"cond_12"`), or 0
+  for a key without one. For an owner that numbers its next key.
+  """
+  @spec key_number(term()) :: non_neg_integer()
+  def key_number(key) do
+    case Regex.run(~r/(\d+)$/, to_string(key), capture: :all_but_first) do
+      [number] -> String.to_integer(number)
+      nil -> 0
+    end
+  end
 
   @doc """
   The "Add condition..." select. With `owner` nil it is the match's
   (`condition_type`, `add_condition`); otherwise a branch's or catch's
-  (`node_condition_type[<owner>]`, `add_node_condition`).
+  (`node_condition_type[<owner>]`, `add_node_condition`). `hook` overrides
+  the client hook that returns the select to its placeholder after a pick.
   """
   attr :id, :string, required: true
   attr :owner, :string, default: nil
   attr :types, :list, required: true
   attr :target, :any, required: true
   attr :aria_label, :string, default: "Add condition"
+  attr :hook, :string, default: nil
 
   def picker(assigns) do
     ~H"""
     <select
       id={@id}
-      phx-hook={@owner && "ResetPicker"}
+      phx-hook={@hook || (@owner && "ResetPicker")}
       phx-change={if @owner, do: "add_node_condition", else: "add_condition"}
       phx-target={@target}
       name={if @owner, do: "node_condition_type[#{@owner}]", else: "condition_type"}
@@ -187,30 +318,88 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     """
   end
 
-  @doc "The condition rows, each with its type, its fields and a remove button."
+  @doc """
+  The condition rows, each with its type, its fields and a remove button.
+
+  See the module documentation for what `id_prefix`, `name_key`,
+  `enabled_toggle`, `text_event`, `masking`/`value_states` and the
+  `status` slot change. `numbered_labels` names each row's controls for a
+  screen reader by position and type ("Remove condition 2: Method"), which
+  is what tells two conditions of the same type apart. `name_suggestions`
+  maps a header or query type to names offered in a datalist; `errors`
+  maps a key to a message shown under a body condition's path.
+  """
   attr :conditions, :map, required: true
   attr :target, :any, required: true
   attr :proxy_user_options, :list, default: []
   attr :class, :string, default: "space-y-2"
+  attr :id_prefix, :string, default: "pipeline-condition-"
+  attr :name_key, :string, default: "pattern", values: ~w(pattern field)
+  attr :enabled_toggle, :boolean, default: false
+  attr :text_event, :string, default: "blur", values: ~w(blur keyup)
+  attr :numbered_labels, :boolean, default: false
+  attr :masking, :map, default: nil
+  attr :value_states, :map, default: %{}
+  attr :name_suggestions, :map, default: %{}
+  attr :errors, :map, default: %{}
+
+  slot :status, doc: "rendered beside a row's type with `{key, condition}`"
 
   def rows(assigns) do
-    assigns = assign(assigns, :entries, sorted(assigns.conditions))
+    assigns =
+      assigns
+      |> assign(:entries, assigns.conditions |> sorted() |> Enum.with_index(1))
+      |> assign(:opts, %{
+        prefix: assigns.id_prefix,
+        name_key: assigns.name_key,
+        text_event: assigns.text_event,
+        numbered: assigns.numbered_labels,
+        masking: assigns.masking,
+        value_states: assigns.value_states,
+        name_suggestions: assigns.name_suggestions,
+        errors: assigns.errors,
+        target: assigns.target,
+        proxy_user_options: assigns.proxy_user_options
+      })
 
     ~H"""
     <div class={@class}>
       <div
-        :for={{key, condition} <- @entries}
-        id={"pipeline-condition-#{key}"}
+        :for={{{key, condition}, index} <- @entries}
+        id={"#{@id_prefix}#{key}"}
         data-condition-type={condition["type"]}
-        class="p-2 bg-gray-50 dark:bg-gray-800 rounded"
+        class={[
+          "p-2 bg-gray-50 dark:bg-gray-800 rounded",
+          (@enabled_toggle and not enabled?(condition)) && "opacity-50"
+        ]}
       >
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-            {type_label(condition["type"])}
-          </span>
+          <div class="flex items-center gap-2 min-w-0">
+            <input
+              :if={@enabled_toggle}
+              type="checkbox"
+              id={"#{@id_prefix}#{key}-enabled"}
+              checked={enabled?(condition)}
+              phx-click="toggle_condition"
+              phx-value-key={key}
+              phx-target={@target}
+              aria-label={control_label("Enable condition", index, condition, @numbered_labels)}
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+            />
+            <span class={[
+              "text-xs font-medium",
+              if(@enabled_toggle and not enabled?(condition),
+                do: "text-gray-600 dark:text-gray-300 line-through",
+                else: "text-gray-700 dark:text-gray-300"
+              )
+            ]}>
+              {type_label(condition["type"])}
+            </span>
+            {render_slot(@status, {key, condition})}
+          </div>
           <button
-            id={"pipeline-condition-#{key}-remove"}
-            aria-label="Remove condition"
+            id={"#{@id_prefix}#{key}-remove"}
+            aria-label={control_label("Remove condition", index, condition, @numbered_labels)}
             type="button"
             phx-click="remove_condition"
             phx-value-key={key}
@@ -220,32 +409,45 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
             <.icon name="hero-trash" class="h-3 w-3" />
           </button>
         </div>
-        <.fields
-          key={key}
-          condition={condition}
-          target={@target}
-          proxy_user_options={@proxy_user_options}
-        />
+        <.fields key={key} index={index} condition={condition} opts={@opts} />
       </div>
     </div>
     """
   end
 
+  defp enabled?(condition), do: Map.get(condition, "enabled", true) not in [false, "false"]
+
+  defp control_label(text, _index, _condition, false), do: text
+
+  defp control_label(text, index, condition, true),
+    do: "#{text} #{index}: #{type_label(condition["type"])}"
+
   defp sorted(conditions) when is_map(conditions) do
-    Enum.sort_by(conditions, fn {key, _condition} ->
-      case Regex.run(~r/^(.*?)(\d+)$/, to_string(key), capture: :all_but_first) do
-        [prefix, number] -> {prefix, String.to_integer(number)}
-        nil -> {to_string(key), 0}
-      end
-    end)
+    Enum.sort_by(conditions, fn {key, _condition} -> {key_number(key), to_string(key)} end)
   end
 
   defp sorted(_conditions), do: []
 
+  defp text_event_attrs("keyup"),
+    do: [{"phx-keyup", "update_condition"}, {"phx-debounce", "300"}]
+
+  defp text_event_attrs(_blur), do: [{"phx-blur", "update_condition"}]
+
+  # The operator a select shows: the stored one as `Matching` reads it, else
+  # the type's default.
+  defp selected_operator(condition, options) do
+    type = Map.get(condition, "type")
+
+    case Map.get(condition, "operator") || Map.get(condition, "comparison") do
+      nil -> options |> List.first({nil, nil}) |> elem(1)
+      operator -> Matching.canonical_operator(type, operator)
+    end
+  end
+
   attr :key, :string, required: true
+  attr :index, :integer, required: true
   attr :condition, :map, required: true
-  attr :target, :any, required: true
-  attr :proxy_user_options, :list, default: []
+  attr :opts, :map, required: true
 
   defp fields(%{condition: %{"type" => "method"}} = assigns) do
     ~H"""
@@ -264,7 +466,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
             phx-value-key={@key}
             phx-value-field="value"
             phx-value-value={method}
-            phx-target={@target}
+            phx-target={@opts.target}
             class="mr-1"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
@@ -287,7 +489,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
           phx-value-key={@key}
           phx-value-field="value"
           phx-value-value={value}
-          phx-target={@target}
+          phx-target={@opts.target}
           class="mr-1"
         /> {label}
       </label>
@@ -295,8 +497,38 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     """
   end
 
-  defp fields(%{condition: %{"type" => "path"}} = assigns) do
-    assigns = assign(assigns, :input_class, @input_class)
+  defp fields(%{condition: %{"type" => "url"}} = assigns) do
+    ~H"""
+    <div class="space-y-2">
+      <.operator_select
+        key={@key}
+        index={@index}
+        condition={@condition}
+        opts={@opts}
+        label="URL match operator"
+      />
+      <.text_input
+        key={@key}
+        field="pattern"
+        condition={@condition}
+        opts={@opts}
+        aria_label="URL"
+        placeholder="e.g., https://api.example.com/v1/users"
+      />
+    </div>
+    """
+  end
+
+  defp fields(%{condition: %{"type" => type}} = assigns) when type in ["path", "host"] do
+    assigns =
+      assign(assigns,
+        placeholder:
+          if(type == "path",
+            do: "e.g., /api/* or /orders-sapi/v1/ping",
+            else: "e.g., *.example.com or api.example.com"
+          ),
+        noun: if(type == "path", do: "Path", else: "Host")
+      )
 
     ~H"""
     <div>
@@ -304,29 +536,91 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         Pattern & Operator
       </div>
       <div class="flex space-x-2">
-        <input
-          type="text"
-          id={"pipeline-condition-#{@key}-pattern"}
-          phx-blur="update_condition"
-          phx-value-key={@key}
-          phx-value-field="pattern"
-          phx-target={@target}
-          value={Map.get(@condition, "pattern", "")}
-          placeholder="e.g., /api/* or /orders-sapi/v1/ping"
-          class={["flex-1", @input_class]}
+        <.text_input
+          key={@key}
+          field="pattern"
+          condition={@condition}
+          opts={@opts}
+          aria_label={"#{@noun} pattern"}
+          placeholder={@placeholder}
+          class="flex-1"
         />
         <.operator_select
           key={@key}
+          index={@index}
           condition={@condition}
-          target={@target}
-          label="Path match operator"
-          options={[
-            {"Equals", "equals"},
-            {"Starts with", "starts_with"},
-            {"Contains", "contains"},
-            {"Regex", "regex"}
-          ]}
-          default="equals"
+          opts={@opts}
+          label={"#{@noun} match operator"}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  defp fields(%{condition: %{"type" => type}} = assigns)
+       when type in ["header", "headers", "query"] do
+    name_key = assigns.opts.name_key
+    names = Map.get(assigns.opts.name_suggestions, type, [])
+    operator = selected_operator(assigns.condition, operators(type))
+
+    assigns =
+      assign(assigns,
+        name_key: name_key,
+        names: names,
+        noun: if(type == "query", do: "Parameter name", else: "Header name"),
+        exists?: operator == "exists",
+        value_state: value_state(assigns.opts, assigns.key)
+      )
+
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <.text_input
+        key={@key}
+        field={@name_key}
+        condition={@condition}
+        opts={@opts}
+        aria_label={@noun}
+        placeholder={@noun}
+        list={if(@names != [], do: "#{@opts.prefix}#{@key}-names")}
+      />
+      <datalist :if={@names != []} id={"#{@opts.prefix}#{@key}-names"}>
+        <option :for={name <- @names} value={name}></option>
+      </datalist>
+      <.operator_select
+        key={@key}
+        index={@index}
+        condition={@condition}
+        opts={@opts}
+        label={"#{@noun |> String.replace(" name", "")} match operator"}
+      />
+      <MaskedValue.masked_value
+        :if={not @exists? and @value_state == :masked}
+        id={"#{@opts.prefix}#{@key}-value"}
+        ref={"condition:#{@key}"}
+        masking={@opts.masking}
+        target={@opts.target}
+      />
+      <div :if={not @exists? and @value_state != :masked} class="flex items-center gap-1 min-w-0">
+        <.text_input
+          key={@key}
+          field="value"
+          condition={@condition}
+          opts={@opts}
+          aria_label="Value"
+          placeholder={
+            if(@value_state == :open and not @opts.masking.permitted,
+              do: "Enter a new value (stored value hidden)",
+              else: "Value"
+            )
+          }
+          class={["min-w-0", @value_state == :open && "border-amber-400 dark:border-amber-500"]}
+        />
+        <MaskedValue.open_control
+          :if={@value_state == :open}
+          id={"#{@opts.prefix}#{@key}-value"}
+          ref={"condition:#{@key}"}
+          masking={@opts.masking}
+          target={@opts.target}
         />
       </div>
     </div>
@@ -334,52 +628,36 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   end
 
   defp fields(%{condition: %{"type" => "port"}} = assigns) do
-    assigns = assign(assigns, :input_class, @input_class)
-
     ~H"""
-    <input
+    <.text_input
+      key={@key}
+      field="value"
       type="number"
-      id={"pipeline-condition-#{@key}-value"}
-      phx-blur="update_condition"
-      phx-value-key={@key}
-      phx-value-field="value"
-      phx-target={@target}
-      value={Map.get(@condition, "value", "")}
+      condition={@condition}
+      opts={@opts}
+      aria_label="Port"
       placeholder="e.g., 8080, 443"
-      class={@input_class}
     />
     """
   end
 
   defp fields(%{condition: %{"type" => "client_ip"}} = assigns) do
-    assigns = assign(assigns, :input_class, @input_class)
-
     ~H"""
     <div class="grid grid-cols-2 gap-2">
       <.operator_select
         key={@key}
+        index={@index}
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Client IP match operator"
-        options={[
-          {"Equals", "equals"},
-          {"Starts with", "starts_with"},
-          {"Contains", "contains"},
-          {"Regex", "regex"},
-          {"In List", "in_list"}
-        ]}
-        default="equals"
       />
-      <input
-        type="text"
-        id={"pipeline-condition-#{@key}-pattern"}
-        phx-blur="update_condition"
-        phx-value-key={@key}
-        phx-value-field="pattern"
-        phx-target={@target}
-        value={Map.get(@condition, "pattern", "")}
-        placeholder="e.g., 192.168.1.100"
-        class={@input_class}
+      <.text_input
+        key={@key}
+        field="pattern"
+        condition={@condition}
+        opts={@opts}
+        aria_label="Client IP"
+        placeholder="e.g., 192.168.1.100 or 192.168.*"
       />
     </div>
     """
@@ -392,37 +670,32 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     <ProxyUserCondition.select
       key={@key}
       value={Map.get(@condition, "value")}
-      options={@proxy_user_options}
-      target={@target}
+      options={@opts.proxy_user_options}
+      target={@opts.target}
+      label={if(@opts.numbered, do: "Proxy user for condition #{@index}", else: "Proxy user")}
       class={@input_class}
     />
     """
   end
 
   defp fields(%{condition: %{"type" => "request_body"}} = assigns) do
-    assigns = assign(assigns, :input_class, @input_class)
-
     ~H"""
     <div class="flex space-x-2">
       <.operator_select
         key={@key}
+        index={@index}
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Request body match operator"
-        options={[{"Contains", "contains"}, {"Equals (exact match)", "equals"}, {"Regex", "regex"}]}
-        default="contains"
       />
-      <input
-        type="text"
-        id={"pipeline-condition-#{@key}-value"}
-        aria-label="Text to match in the request body"
-        phx-blur="update_condition"
-        phx-value-key={@key}
-        phx-value-field="value"
-        phx-target={@target}
-        value={Map.get(@condition, "value", "")}
+      <.text_input
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        aria_label="Text to match in the request body"
         placeholder="Text to match in request body"
-        class={["flex-1", @input_class]}
+        class="flex-1"
       />
     </div>
     """
@@ -430,51 +703,55 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   defp fields(%{condition: %{"type" => type}} = assigns)
        when type in ["request_body_json", "request_body_xml"] do
+    json? = type == "request_body_json"
+
     assigns =
-      assigns
-      |> assign(:input_class, @input_class)
-      |> assign(:path_field, if(type == "request_body_json", do: "json_path", else: "xpath"))
-      |> assign(:json?, type == "request_body_json")
+      assign(assigns,
+        path_field: if(json?, do: "json_path", else: "xpath"),
+        json?: json?,
+        error: Map.get(assigns.opts.errors, assigns.key)
+      )
 
     ~H"""
     <div class="space-y-2">
-      <input
-        type="text"
-        id={"pipeline-condition-#{@key}-#{@path_field}"}
-        aria-label={if @json?, do: "JSON path", else: "XPath"}
-        phx-blur="update_condition"
-        phx-value-key={@key}
-        phx-value-field={@path_field}
-        phx-target={@target}
-        value={Map.get(@condition, @path_field, "")}
-        placeholder={
-          if @json?,
-            do: "JSON path (e.g., $.user.role)",
-            else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
-        }
-        class={@input_class}
-      />
-      <input
-        type="text"
-        id={"pipeline-condition-#{@key}-expected_value"}
-        aria-label="Expected value"
-        phx-blur="update_condition"
-        phx-value-key={@key}
-        phx-value-field="expected_value"
-        phx-target={@target}
-        value={Map.get(@condition, "expected_value", "")}
+      <div>
+        <.text_input
+          key={@key}
+          field={@path_field}
+          condition={@condition}
+          opts={@opts}
+          aria_label={if @json?, do: "JSON path", else: "XPath"}
+          placeholder={
+            if @json?,
+              do: "JSON path (e.g., $.user.role)",
+              else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
+          }
+          class={@error && "border-red-500 dark:border-red-400"}
+        />
+        <p
+          :if={@error}
+          id={"#{@opts.prefix}#{@key}-#{@path_field}-error"}
+          class="mt-1 text-xs text-red-600 dark:text-red-400"
+        >
+          <.icon name="hero-exclamation-circle" class="h-3 w-3 inline" />
+          {@error}
+        </p>
+      </div>
+      <.text_input
+        key={@key}
+        field="expected_value"
+        condition={@condition}
+        opts={@opts}
+        aria_label="Expected value"
         placeholder="Expected value (leave empty to check existence)"
-        class={[@input_class, "font-mono"]}
+        class="font-mono"
       />
     </div>
     """
   end
 
   defp fields(%{condition: %{"type" => "var"}} = assigns) do
-    assigns =
-      assigns
-      |> assign(:input_class, @input_class)
-      |> assign(:operators, @var_operators)
+    assigns = assign(assigns, :operators, @var_operators)
 
     ~H"""
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -482,7 +759,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="name"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Variable"
         placeholder="name"
       />
@@ -490,7 +767,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="operator"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Operator"
         options={@operators}
         default="equals"
@@ -500,7 +777,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="value"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Value"
         placeholder="value"
       />
@@ -517,7 +794,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="operator"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Operator"
         options={@operators}
         default="equals"
@@ -526,7 +803,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="value"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Status"
         placeholder="e.g. 404, 500|502, 5xx or 500-599"
       />
@@ -546,7 +823,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="name"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Error field"
         options={@names}
         default="type"
@@ -555,7 +832,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="operator"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Operator"
         options={@operators}
         default="equals"
@@ -565,7 +842,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         key={@key}
         field="value"
         condition={@condition}
-        target={@target}
+        opts={@opts}
         label="Value"
         placeholder="value"
       />
@@ -573,55 +850,90 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     """
   end
 
+  # A type this editor has no fields for: its pattern as text, so the row
+  # can still be read and removed.
   defp fields(assigns) do
+    ~H"""
+    <.text_input
+      key={@key}
+      field="pattern"
+      condition={@condition}
+      opts={@opts}
+      aria_label="Pattern"
+      placeholder="Pattern"
+    />
+    """
+  end
+
+  defp value_state(%{masking: nil}, _key), do: :plain
+  defp value_state(%{value_states: states}, key), do: Map.get(states, key, :plain)
+
+  # A text field of a match type, reporting `update_condition` with the
+  # condition's key and the field it edits.
+  attr :key, :string, required: true
+  attr :field, :string, required: true
+  attr :condition, :map, required: true
+  attr :opts, :map, required: true
+  attr :type, :string, default: "text"
+  attr :aria_label, :string, default: nil
+  attr :placeholder, :string, default: nil
+  attr :list, :string, default: nil
+  attr :class, :any, default: nil
+
+  defp text_input(assigns) do
     assigns =
-      assigns
-      |> assign(:input_class, @input_class)
-      |> assign(
-        :field,
-        if(Map.get(assigns.condition, "type") == "port", do: "value", else: "pattern")
+      assign(assigns,
+        input_class: @input_class,
+        event_attrs: text_event_attrs(assigns.opts.text_event)
       )
 
     ~H"""
     <input
-      type="text"
-      id={"pipeline-condition-#{@key}-#{@field}"}
-      phx-blur="update_condition"
+      type={@type}
+      id={"#{@opts.prefix}#{@key}-#{@field}"}
+      value={to_text(Map.get(@condition, @field))}
       phx-value-key={@key}
       phx-value-field={@field}
-      phx-target={@target}
-      value={Map.get(@condition, @field, "")}
-      placeholder={
-        case Map.get(@condition, "type") do
-          "headers" -> "e.g., Authorization"
-          "query" -> "e.g., api_key"
-          _ -> "Pattern"
-        end
-      }
-      class={@input_class}
+      phx-target={@opts.target}
+      aria-label={@aria_label}
+      placeholder={@placeholder}
+      list={@list}
+      autocomplete="off"
+      class={[@input_class, @class]}
+      {@event_attrs}
     />
     """
   end
 
   # A match type's operator: a select named after the condition
-  # (`update_condition_operator`).
+  # (`update_condition_operator`) offering `operators/1` of its type.
   attr :key, :string, required: true
+  attr :index, :integer, required: true
   attr :condition, :map, required: true
-  attr :target, :any, required: true
+  attr :opts, :map, required: true
   attr :label, :string, required: true
-  attr :options, :list, required: true
-  attr :default, :string, required: true
 
   defp operator_select(assigns) do
-    assigns = assign(assigns, :value, Map.get(assigns.condition, "operator", assigns.default))
+    options = operators(Map.get(assigns.condition, "type"))
+
+    assigns =
+      assign(assigns,
+        options: options,
+        value: selected_operator(assigns.condition, options),
+        aria_label:
+          if(assigns.opts.numbered,
+            do: control_label("Operator for condition", assigns.index, assigns.condition, true),
+            else: assigns.label
+          )
+      )
 
     ~H"""
     <select
-      id={"pipeline-condition-#{@key}-operator"}
+      id={"#{@opts.prefix}#{@key}-operator"}
       name={"operator_#{@key}"}
-      aria-label={@label}
+      aria-label={@aria_label}
       phx-change="update_condition_operator"
-      phx-target={@target}
+      phx-target={@opts.target}
       class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>
@@ -636,7 +948,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   attr :key, :string, required: true
   attr :field, :string, required: true
   attr :condition, :map, required: true
-  attr :target, :any, required: true
+  attr :opts, :map, required: true
   attr :label, :string, required: true
   attr :placeholder, :string, default: nil
 
@@ -646,14 +958,14 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     ~H"""
     <input
       type="text"
-      id={"pipeline-condition-#{@key}-#{@field}"}
+      id={"#{@opts.prefix}#{@key}-#{@field}"}
       name={"condition[#{@key}][#{@field}]"}
       aria-label={@label}
       value={to_text(Map.get(@condition, @field))}
       placeholder={@placeholder}
       phx-change="update_condition_field"
       phx-debounce="300"
-      phx-target={@target}
+      phx-target={@opts.target}
       autocomplete="off"
       class={@input_class}
     />
@@ -663,7 +975,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   attr :key, :string, required: true
   attr :field, :string, required: true
   attr :condition, :map, required: true
-  attr :target, :any, required: true
+  attr :opts, :map, required: true
   attr :label, :string, required: true
   attr :options, :list, required: true
   attr :default, :string, required: true
@@ -673,11 +985,11 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     ~H"""
     <select
-      id={"pipeline-condition-#{@key}-#{@field}"}
+      id={"#{@opts.prefix}#{@key}-#{@field}"}
       name={"condition[#{@key}][#{@field}]"}
       aria-label={@label}
       phx-change="update_condition_field"
-      phx-target={@target}
+      phx-target={@opts.target}
       class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>

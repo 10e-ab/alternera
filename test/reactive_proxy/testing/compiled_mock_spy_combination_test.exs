@@ -331,7 +331,7 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
       assert {:ok, %{id: ^mock_id}, _} = TestMatcher.find_matching_test(request("/a"), tenant.id)
     end
 
-    test "a host neither module knows is still cached", %{tenant: tenant} do
+    test "a host neither module knows answers :no_host_tests", %{tenant: tenant} do
       compile_and_activate!(
         tenant.id,
         :mock,
@@ -346,10 +346,15 @@ defmodule ReactiveProxy.Testing.CompiledMockSpyCombinationTest do
         @spy_version
       )
 
-      assert {:error, :no_match} =
-               TestMatcher.find_matching_test(request("/a", "nobody.example.com"), tenant.id)
+      assert {{:error, :no_match}, :no_host_tests} =
+               TestMatcher.find_matching_test_with_mode(
+                 request("/a", "nobody.example.com"),
+                 tenant.id
+               )
 
-      assert "nobody.example.com" in cached_hosts(tenant.id)
+      # Cached only when the tenant's enabled tests' host index has
+      # pattern-tier or any-host entries; this tenant's has none.
+      assert cached_hosts(tenant.id) == []
     end
   end
 end

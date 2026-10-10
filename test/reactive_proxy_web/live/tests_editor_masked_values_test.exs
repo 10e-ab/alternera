@@ -443,7 +443,7 @@ defmodule ReactiveProxyWeb.TestsEditorMaskedValuesTest do
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query(~s(input[phx-keyup="update_condition_field_name"][value=""]))
+        |> LazyHTML.query(~s(input[phx-value-field="field"][value=""]))
         |> LazyHTML.attribute("phx-value-key")
 
       html =

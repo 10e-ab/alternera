@@ -14,7 +14,7 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Repo
-  alias ReactiveProxy.Testing.{Test, TestMatcher}
+  alias ReactiveProxy.Testing.{Test, TestMatcher, TestsCompiler, TestsStorage}
 
   @matches_any_get %{"0" => %{"type" => "method", "value" => "GET"}}
 
@@ -24,23 +24,42 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     {:ok, tenant: tenant}
   end
 
-  defp create_mock(tenant, host_condition) do
+  defp create_mock(tenant, host_condition, attrs \\ %{}) do
     Test
     |> Ash.Changeset.for_create(
       :create,
-      %{
-        tenant_id: tenant.id,
-        name: "host mock #{System.unique_integer([:positive])}",
-        type: :mock,
-        enabled: true,
-        priority: 100,
-        status_code: 200,
-        response_text_body: "ok",
-        conditions: %{"0" => host_condition}
-      },
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "host mock #{System.unique_integer([:positive])}",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          status_code: 200,
+          response_text_body: "ok",
+          conditions: %{"0" => host_condition}
+        },
+        attrs
+      ),
       authorize?: false
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp hosted_mock(tenant, host_pattern),
+    do:
+      create_mock(tenant, %{"type" => "method", "value" => "GET"}, %{host_pattern: host_pattern})
+
+  defp cached_entries(tenant_id) do
+    case :ets.info(:test_no_match_cache) do
+      :undefined ->
+        []
+
+      _ ->
+        :ets.select(:test_no_match_cache, [
+          {{{:"$1", :_, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+        ])
+    end
   end
 
   # `conditions` is an unvalidated map, so a JSON write can store anything;
@@ -161,7 +180,9 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     # The pre-filter read a host out of ANY url condition with URI.parse. A
     # wildcard or regex pattern yields `*.example.com` or `api\.example\.com`,
     # which no request host equals, so the test was dropped before evaluation
-    # and the host was cached as having no tests at all.
+    # and the host was cached as having no tests at all. The host index
+    # applies the same rule (`TestHost.derived_pattern/1`): such a test is
+    # filed under any host.
 
     defp url_mock(tenant, operator, pattern) do
       create_mock(tenant, %{"type" => "url", "operator" => operator, "pattern" => pattern})
@@ -169,6 +190,11 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
 
     defp no_match_cached?(tenant_id, host) do
       :ets.match_object(:test_no_match_cache, {{tenant_id, host, :_}, :_}) != []
+    end
+
+    defp mode(tenant, host) do
+      {_result, mode} = TestMatcher.find_matching_test_with_mode(request(host), tenant.id)
+      mode
     end
 
     test "a wildcard pattern reaches evaluation and caches nothing", %{tenant: tenant} do
@@ -196,9 +222,9 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     } do
       url_mock(tenant, "matches", "https://*.example.com/api/*")
 
-      # Whatever the full match decides, the pre-filter must not have
+      # Whatever the full match decides, the host index must not have
       # declared the host empty of tests.
-      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute mode(tenant, "api.example.com") == :no_host_tests
       refute no_match_cached?(tenant.id, "api.example.com")
     end
 
@@ -208,15 +234,19 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
       # normalises the pattern to `https://api.ex/`, which decides the rest.)
       url_mock(tenant, "starts_with", "https://api.ex")
 
-      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute mode(tenant, "api.example.com") == :no_host_tests
       refute no_match_cached?(tenant.id, "api.example.com")
     end
 
     test "a literal URL still filters other hosts out", %{tenant: tenant} do
       url_mock(tenant, "equals_without_query", "https://api.example.com/api/users")
 
-      assert {:error, _} = TestMatcher.find_matching_test(request("other.example.com"), tenant.id)
-      assert no_match_cached?(tenant.id, "other.example.com")
+      assert {{:error, _}, :no_host_tests} =
+               TestMatcher.find_matching_test_with_mode(request("other.example.com"), tenant.id)
+
+      # An exact-host tenant answers the host question in map lookups, so
+      # the miss is not cached (see "the host no-match cache" below).
+      refute no_match_cached?(tenant.id, "other.example.com")
     end
 
     test "the pinned host is compared without regard to case", %{tenant: tenant} do
@@ -224,8 +254,125 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
       # wider than the match it guards; the full match decides the rest.
       url_mock(tenant, "starts_with", "https://API.Example.com/api")
 
-      _ = TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+      refute mode(tenant, "api.example.com") == :no_host_tests
       refute no_match_cached?(tenant.id, "api.example.com")
+    end
+  end
+
+  describe "the test's host_pattern" do
+    test "is honoured before the conditions", %{tenant: tenant} do
+      mock = hosted_mock(tenant, "api.example.com")
+
+      assert {:ok, %{id: id}, _} =
+               TestMatcher.find_matching_test(request("API.example.com"), tenant.id)
+
+      assert id == mock.id
+      assert {:error, _} = TestMatcher.find_matching_test(request("web.example.com"), tenant.id)
+      refute TestMatcher.matches?(mock, request("web.example.com"))
+    end
+
+    test "a suffix and a pattern answer the hosts they cover", %{tenant: tenant} do
+      suffix = hosted_mock(tenant, "*.example.com")
+
+      assert {:ok, %{id: id}, _} =
+               TestMatcher.find_matching_test(request("a.b.example.com"), tenant.id)
+
+      assert id == suffix.id
+      assert {:error, _} = TestMatcher.find_matching_test(request("example.com"), tenant.id)
+    end
+  end
+
+  describe "the host no-match cache" do
+    test "a tenant with exact-host tests only never writes a row", %{tenant: tenant} do
+      hosted_mock(tenant, "api.example.com")
+      create_mock(tenant, %{"type" => "host", "operator" => "equals", "value" => "b.example.com"})
+
+      create_mock(tenant, %{
+        "type" => "url",
+        "operator" => "starts_with",
+        "pattern" => "https://c.example.com/"
+      })
+
+      for host <- ["x.example.org", "y.example.org", "x.example.org"] do
+        assert {:error, _} = TestMatcher.find_matching_test(request(host), tenant.id)
+      end
+
+      assert cached_entries(tenant.id) == []
+    end
+
+    test "a tenant with a *.suffix host does not either", %{tenant: tenant} do
+      hosted_mock(tenant, "*.example.com")
+      assert {:error, _} = TestMatcher.find_matching_test(request("x.example.org"), tenant.id)
+      assert cached_entries(tenant.id) == []
+    end
+
+    test "a tenant with a pattern-tier host does", %{tenant: tenant} do
+      hosted_mock(tenant, "api-*.example.com")
+
+      assert {:error, _} = TestMatcher.find_matching_test(request("x.example.org"), tenant.id)
+      assert cached_entries(tenant.id) != []
+
+      # A host the pattern covers still matches: only the miss was cached.
+      assert {:ok, _, _} =
+               TestMatcher.find_matching_test(request("api-eu.example.com"), tenant.id)
+    end
+  end
+
+  describe "a wildcard-URL test" do
+    @wildcard_url %{
+      "type" => "url",
+      "operator" => "wildcard",
+      "pattern" => "https://*.example.com/api/*"
+    }
+
+    test "matches cold in interpreted mode", %{tenant: tenant} do
+      mock = create_mock(tenant, @wildcard_url)
+
+      assert {:ok, %{id: id}, _} =
+               TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+
+      assert id == mock.id
+    end
+
+    test "matches cold in compiled mode", %{tenant: tenant} do
+      mock = create_mock(tenant, @wildcard_url)
+
+      tests = [
+        %{
+          "id" => mock.id,
+          "name" => mock.name,
+          "type" => "mock",
+          "enabled" => true,
+          "priority" => 100,
+          "conditions" => mock.conditions,
+          "status_code" => 200,
+          "response_text_body" => "ok"
+        }
+      ]
+
+      {:ok, result} =
+        TestsCompiler.compile_tests(tenant.id, tests,
+          version: 1,
+          test_type: :mock
+        )
+
+      :ok =
+        TestsStorage.store_bytecode(
+          tenant.id,
+          1,
+          result.module_name,
+          result.bytecode,
+          nil,
+          result.metadata
+        )
+
+      {:ok, _} =
+        TestsStorage.set_active_version_by_type(tenant.id, :mock, 1)
+
+      assert {:ok, %{id: id}, %{match_type: :compiled}} =
+               TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
+
+      assert id == mock.id
     end
   end
 end

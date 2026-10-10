@@ -66,6 +66,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "type" => to_string(test.type),
       "description" => test.description,
       "priority" => test.priority,
+      "host_pattern" => Map.get(test, :host_pattern),
       "enabled" => test.enabled,
       "labels" => export_map(test.labels),
       "conditions" => export_map(test.conditions),

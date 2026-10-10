@@ -127,8 +127,8 @@ toggle test" or "Failed to delete test".
 
 Priority decides which test wins when several match: lower numbers
 are checked first, equal priorities in creation order, and only
-enabled mocks and spies take part. Two tests with identical
-conditions can never both match — the compile dialog lists such
+enabled mocks and spies take part. Two tests with the same **Host**
+and identical conditions can never both match — the compile dialog lists such
 groups, and a compile that includes them reports how many tests are
 unreachable.
 
@@ -422,18 +422,30 @@ The left column holds the identity and matching fields:
 | **Environment**        | Which environment's variables substitute `{{NAME}}` placeholders; **(Global variables only)** uses none. An environment variable wins over a global one of the same key. Gated by `variables` |
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
 | **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
+| **Host**               | Next to **Priority**: the host the test answers for. **Any host**, or an exact host (`api.example.com`), `*.example.com` for every host below `example.com` at any depth (never `example.com` itself), or a pattern: a glob such as `api-*.example.com`, or a regular expression starting with `^`. Each may end in `:port`, and then answers only requests to that port. Compared without regard to case, before any condition. A host the proxy cannot read is refused on save |
 | **Enabled**            | Disabled tests never match and never run                                                |
 | Labels                 | **Key** / **Value** pairs; **Add** or Enter adds one, × removes it. The list groups and filters by them |
 
 **Match Conditions** (mocks and spies) are added from the **Add
-condition...** picker: **URL Pattern**, **Host Pattern**, **Path
-Pattern**, **Method**, **Protocol**, **Header**, **Query Parameter**,
-**Port**, **Client IP**, **Proxy User**, **Request Body**, **Request
-Body JSON** and **Request Body XML**. Every enabled condition must hold. A new
+condition...** picker: **URL Pattern**, **Path Pattern**, **Method**,
+**Protocol**, **Header**, **Query Parameters**, **Port**, **Client IP**,
+**Proxy User**, **Request Body**, **Request Body JSON** and **Request
+Body XML**. The host is not a condition: it is the **Host** field. Every enabled condition must hold. A new
 mock that did not come from an exchange starts with one condition, a
 `REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID. Values may
 contain `{{VARIABLE}}` placeholders; field names, JSON paths and XPaths
 may not.
+
+The **Host** is checked before the conditions: a request to another host
+never reaches them. A test saved before tests had a **Host** got one from
+its conditions when the proxy was upgraded: from its first **Host
+Pattern** condition that names a host, else from the host of its first
+**URL Pattern** condition with **Equals**, **Equals without query
+params**, or **Starts with** and a path after the host. Anything else
+left it at **Any host**. The conditions themselves were kept, so the
+test matches exactly what it did before. The picker no longer offers a
+**Host Pattern** condition; one already on a test, or sent through the
+API or an import, is still shown and still matches the same way.
 
 | Condition | How the value is matched |
 |-----------|--------------------------|
@@ -474,9 +486,11 @@ from the others:
   matches, so the test never matches. The editor says so under the
   conditions and links to the setting.
 - They need at least one other enabled condition (method, host, path,
-  header or query). A mock or spy whose only enabled conditions are body
-  conditions is refused on save, so that the proxy only reads request
-  bodies for requests that can match.
+  header or query), or an exact **Host** (`api.example.com`, not
+  `*.example.com` or a pattern). A mock or spy whose only enabled
+  conditions are body conditions, with no exact host, is refused on
+  save, so that the proxy only reads request bodies for requests that
+  can match.
 - They cost memory and time. The proxy matches a request on its other
   conditions first; when the body decides, it holds the whole request
   body in memory and the upstream does not see the request until the

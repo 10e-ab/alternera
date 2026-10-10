@@ -48,10 +48,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   require Logger
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ConditionEvaluator
+  alias ReactiveProxy.Testing.TestHost
   alias ReactiveProxy.Testing.TestsStorage
 
   @doc """
@@ -447,12 +449,23 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     raw in [nil, %{}, []]
   end
 
+  # The host pattern is part of what a test matches: two tests with the same
+  # conditions for different hosts do not shadow each other.
   defp conditions_fingerprint(test) do
     raw = get_in_map(test, ["conditions"]) || get_in_map(test, [:conditions]) || %{}
 
-    raw
-    |> ConditionEvaluator.enabled_conditions()
-    |> MapSet.new(&condition_fingerprint/1)
+    conditions =
+      raw
+      |> ConditionEvaluator.enabled_conditions()
+      |> MapSet.new(&condition_fingerprint/1)
+
+    host =
+      case HostPattern.parse(test_host_pattern(test)) do
+        {:ok, parsed} -> HostPattern.to_string(parsed)
+        {:error, _reason} -> test_host_pattern(test)
+      end
+
+    {host, conditions}
   end
 
   # Canonical, semantics-preserving form of a single condition, mirroring the
@@ -659,7 +672,12 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       :never_matches
     else
       enabled_conditions = ConditionEvaluator.enabled_conditions(raw_conditions)
-      {head, covered} = build_head(enabled_conditions)
+      host_pattern = test_host_pattern(test)
+      {head, covered, host_proven?} = build_head(enabled_conditions, host_pattern)
+      # A host pattern the head cannot prove (`*.suffix`, the pattern tier,
+      # an exact host with a port, one that does not parse) is re-checked in
+      # the clause body, as the interpreted matcher checks it.
+      host_check = if host_proven?, do: nil, else: host_pattern
 
       body_conditions =
         enabled_conditions
@@ -682,10 +700,11 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
         # Whether the clause body has anything left to verify after the head:
         # the runtime enabled check and/or delegated conditions. A check-free
         # clause is a pure pattern match (no resume edge needed).
-        has_body_checks?: runtime_toggling or body_conditions != [],
+        has_body_checks?: runtime_toggling or body_conditions != [] or host_check != nil,
         runtime_toggling: runtime_toggling,
         var_scope: var_scope,
-        host_scope: host_scope(head),
+        host_check: host_check,
+        host_scope: host_scope(test, head),
         data: build_inline_test_data(test, test_type, global_ignore_paths)
       }
     end
@@ -702,11 +721,16 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   # `HostPattern.normalize/1`d. url equals/equals_without_query/starts_with conditions are
   # proven in full against the per-request normalized URL; their host/path
   # also stay in the head as prefilters for decision-tree selectivity.
+  #
+  # The test's `host_pattern` is the second argument: an exact host is baked
+  # into the host slot. There is no port slot in the generated match (the
+  # request port is not a positional argument), so `:port` is not offered
+  # and an exact host with a port comes back unproven, for the body.
 
-  @head_slots [:method, :path, :host, :port, :header, :query, :url]
+  @head_slots [:method, :path, :host, :header, :query, :url]
 
-  defp build_head(enabled_conditions) do
-    head = Matching.heads(enabled_conditions, nil, slots: @head_slots)
+  defp build_head(enabled_conditions, host_pattern) do
+    head = Matching.heads(enabled_conditions, host_pattern, slots: @head_slots)
 
     {%{
        method: head.method,
@@ -715,12 +739,34 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
        headers: head.header,
        query: head.query,
        url: head.url
-     }, head.covered}
+     }, head.covered, head.host_proven?}
   end
 
-  defp host_scope(%{host: {:exact, host}}), do: {:exact, host}
-  defp host_scope(%{host: {:prefilter, host}}), do: {:exact, host}
-  defp host_scope(_), do: :any
+  defp test_host_pattern(test) do
+    case get_field(test, "host_pattern") do
+      pattern when is_binary(pattern) and pattern != "" -> pattern
+      _ -> nil
+    end
+  end
+
+  # What `has_tests_for_host?/1` files the test under: the tier of its host
+  # pattern, or of the pattern its conditions pin it to
+  # (`TestHost.index_pattern/1`, the interpreted matcher's host index), else
+  # an exact host the head bakes, else any host. Ports are dropped: the
+  # question is only whether the host could have tests. A host pattern that
+  # does not parse matches no host, so its test is filed nowhere.
+  defp host_scope(test, head) do
+    case HostPattern.parse(TestHost.index_pattern(test)) do
+      {:ok, :any} -> head_host_scope(head)
+      {:ok, {:exact, host, _port}} -> {:exact, host}
+      {:ok, {tier, value, _port}} -> {:other, HostPattern.to_string({tier, value, nil})}
+      {:error, _reason} -> :none
+    end
+  end
+
+  defp head_host_scope(%{host: {:exact, host}}), do: {:exact, host}
+  defp head_host_scope(%{host: {:prefilter, host}}), do: {:exact, host}
+  defp head_host_scope(_), do: :any
 
   # -- Match function generation ----------------------------------------------
   #
@@ -1064,7 +1110,8 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
     "  cond do\n" <> clauses <> "\n\n    true ->\n      #{fallthrough_code}\n  end\n"
   end
 
-  defp body_uses_request?({entry, _index}), do: entry.body_conditions != []
+  defp body_uses_request?({entry, _index}),
+    do: entry.body_conditions != [] or entry.host_check != nil
 
   # Cold-path fallthrough: resume(i) evaluates tests i..n in order, exactly
   # like the interpreted first-match scan. Entered only when a matched
@@ -1095,7 +1142,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   defp generate_try_clause(entry, index) do
     if entry.has_body_checks? do
-      used = if entry.body_conditions == [], do: [], else: ["request"]
+      used = if body_uses_request?({entry, index}), do: ["request"], else: []
 
       """
       defp try_test(#{index}, #{pure_args(entry, used)}) do
@@ -1156,7 +1203,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
           "#{code_literal(entry.body_conditions)}, request, #{code_literal(entry.var_scope)})"
       end
 
-    [enabled_check, condition_check]
+    host_check =
+      if entry.host_check do
+        "ReactiveProxy.Testing.TestMatcher.host_pattern_matches?(" <>
+          "#{code_literal(entry.host_check)}, request)"
+      end
+
+    [enabled_check, host_check, condition_check]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" and\n           ")
   end
@@ -1201,17 +1254,22 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
   defp nurl_nq_pattern(_), do: nil
 
   # Generates has_tests_for_host?/1 — returns true if this host has any
-  # compiled tests. Used to distinguish "host has no tests" (safe to cache)
-  # from "request didn't match" (unsafe to cache, since a different request
-  # could still match). Only tests whose host is pinned to an exact value
-  # contribute a specific clause; any test that could match multiple hosts
-  # (no host/url condition, or a non-equals operator) makes every host "true".
+  # compiled tests. Used to distinguish "host has no tests" from "request
+  # didn't match" (a different request could still match). Each test is
+  # filed by `host_scope/2`: an exact host becomes a function clause, a
+  # `*.suffix` or pattern-tier host a pattern checked with
+  # `HostPattern.match?/3`, and a test that could match any host makes every
+  # host "true" — the shape of the interpreted matcher's
+  # `HostPattern.Index.any_for?/2`.
   #
   # The scoped hosts are `HostPattern.normalize/1`d (host equals compares
   # normalised hosts), so the argument is normalised the same way before it
   # is looked up.
   defp generate_has_tests_for_host_function(entries) do
-    scopes = Enum.map(entries, fn {entry, _index} -> entry.host_scope end)
+    scopes =
+      entries
+      |> Enum.map(fn {entry, _index} -> entry.host_scope end)
+      |> Enum.reject(&(&1 == :none))
 
     cond do
       scopes == [] ->
@@ -1222,16 +1280,27 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
       true ->
         clauses =
-          scopes
-          |> Enum.map(fn {:exact, host} -> host end)
+          for({:exact, host} <- scopes, do: host)
           |> Enum.uniq()
           |> Enum.map_join("\n", fn host ->
             "  defp host_scoped?(#{code_literal(host)}), do: true"
           end)
 
+        others = for({:other, pattern} <- scopes, do: pattern) |> Enum.uniq()
+
+        other_check =
+          if others == [] do
+            ""
+          else
+            " or\n        Enum.any?(#{code_literal(others)}, " <>
+              "&ReactiveProxy.HostPattern.match?(&1, host, nil))"
+          end
+
         """
-          def has_tests_for_host?(host) when is_binary(host),
-            do: host_scoped?(ReactiveProxy.HostPattern.normalize(host) || "")
+          def has_tests_for_host?(host) when is_binary(host) do
+            host = ReactiveProxy.HostPattern.normalize(host) || ""
+            host_scoped?(host)#{other_check}
+          end
           def has_tests_for_host?(_host), do: false
 
         #{clauses}

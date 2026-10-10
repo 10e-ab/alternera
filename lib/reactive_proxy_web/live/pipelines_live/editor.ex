@@ -153,6 +153,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
+  alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
@@ -2006,144 +2007,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp node_error(_error, _info), do: nil
 
-  # The pipeline's host field: an explicit "Any host" choice (stored as
-  # `*`, never shown as one) or a host pattern, with what the pattern's
-  # `HostPattern` tier means for the request path.
+  # The pipeline's host field (`Components.HostPatternField`): "Any host"
+  # is stored as `*`, never shown as one.
   attr :form, :any, required: true
   attr :myself, :any, required: true
 
   defp host_pattern_field(assigns) do
     value = assigns.form[:host_pattern].value
-    any? = any_host_pattern?(value)
-
-    assigns =
-      assign(assigns,
-        value: value,
-        any?: any?,
-        kind: if(any?, do: :any, else: host_pattern_kind(value))
-      )
+    assigns = assign(assigns, value: value, any_host: any_host_pattern?(value))
 
     ~H"""
-    <div id="pipeline-host-field">
-      <div class="flex items-center justify-between mb-1">
-        <label
-          for={if(!@any?, do: "pipeline_host_pattern")}
-          class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-        >
-          Host Pattern
-        </label>
-        <div
-          role="radiogroup"
-          aria-label="Hosts this pipeline matches"
-          class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs"
-        >
-          <button
-            type="button"
-            id="pipeline-host-any"
-            role="radio"
-            aria-checked={to_string(@any?)}
-            phx-click="set_host_mode"
-            phx-value-mode="any"
-            phx-target={@myself}
-            class={[
-              "px-2 py-1",
-              if(@any?,
-                do: "bg-blue-600 text-white",
-                else: "bg-white text-gray-700 dark:bg-gray-700 dark:text-gray-200"
-              )
-            ]}
-          >
-            Any host
-          </button>
-          <button
-            type="button"
-            id="pipeline-host-specific"
-            role="radio"
-            aria-checked={to_string(!@any?)}
-            phx-click="set_host_mode"
-            phx-value-mode="pattern"
-            phx-target={@myself}
-            class={[
-              "px-2 py-1 border-l border-gray-300 dark:border-gray-600",
-              if(@any?,
-                do: "bg-white text-gray-700 dark:bg-gray-700 dark:text-gray-200",
-                else: "bg-blue-600 text-white"
-              )
-            ]}
-          >
-            Specific hosts
-          </button>
-        </div>
-      </div>
-      <%= if @any? do %>
-        <input type="hidden" name="pipeline[host_pattern]" value="*" />
-        <p id="pipeline-host-any-note" class="text-sm text-gray-600 dark:text-gray-400">
-          Checked on every request to this tenant.
-        </p>
-      <% else %>
-        <input
-          type="text"
-          id="pipeline_host_pattern"
-          name="pipeline[host_pattern]"
-          value={@value}
-          required
-          aria-describedby="pipeline-host-help"
-          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          placeholder="api.example.com, *.example.com or localhost:8082"
-        />
-        <%= case @kind do %>
-          <% {:suffix, suffix} -> %>
-            <p id="pipeline-host-suffix-note" class="mt-1 text-xs text-gray-600 dark:text-gray-400">
-              Matches every host below {suffix}, not {suffix} itself.
-            </p>
-          <% :pattern -> %>
-            <p id="pipeline-host-pattern-note" class="mt-1 text-xs text-gray-600 dark:text-gray-400">
-              <span
-                id="pipeline-host-pattern-tag"
-                class="inline-flex items-center px-1.5 py-0.5 mr-1 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-              >
-                pattern
-              </span>
-              Not indexed: checked on every request.
-            </p>
-          <% :invalid -> %>
-            <p id="pipeline-host-invalid" class="mt-1 text-xs text-red-600 dark:text-red-400">
-              Not a host pattern.
-            </p>
-          <% _exact_or_empty -> %>
-        <% end %>
-        <p id="pipeline-host-help" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          A host (api.example.com), *.example.com, a glob (api-*.example.com) or a
-          regular expression starting with ^, optionally with :port.
-          *.x matches every host below x, not x itself.
-        </p>
-      <% end %>
-    </div>
+    <HostPatternField.field
+      id_prefix="pipeline-host"
+      input_id="pipeline_host_pattern"
+      name="pipeline[host_pattern]"
+      value={@value}
+      any_host={@any_host}
+      any_value="*"
+      target={@myself}
+      group_label="Hosts this pipeline matches"
+    />
     """
   end
 
-  # A stored or typed host pattern that `HostPattern` reads as any host
-  # ("*", ".*", "^.*$"). An empty field is not a choice of any host: it is
-  # a host pattern still to be typed.
-  defp any_host_pattern?(value) when is_binary(value),
-    do: String.trim(value) != "" and HostPattern.parse(value) == {:ok, :any}
-
-  defp any_host_pattern?(_value), do: false
-
-  defp host_pattern_kind(value) when is_binary(value) do
-    if String.trim(value) == "" do
-      :empty
-    else
-      case HostPattern.parse(value) do
-        {:ok, {:suffix, suffix, _port}} -> {:suffix, suffix}
-        {:ok, {:pattern, _regex, _port}} -> :pattern
-        {:ok, _exact} -> :exact
-        {:error, _reason} -> :invalid
-      end
-    end
-  end
-
-  defp host_pattern_kind(_value), do: :empty
+  defp any_host_pattern?(value), do: HostPatternField.any_host_pattern?(value)
 
   defp build_changeset(pipeline, params \\ %{}) do
     # Simple changeset for form validation

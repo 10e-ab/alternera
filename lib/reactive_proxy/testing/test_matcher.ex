@@ -19,12 +19,36 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   module and the compiled spy matches, `execute_match/3` asks
   `find_first_interpreted_mock/2` and serves whichever of the two the
   interpreted scan would have reached first.
+
+  ## Hosts
+
+  A test's `host_pattern` (`ReactiveProxy.HostPattern`, `nil` = any host)
+  is checked before its conditions. The enabled-test cache keeps, next to
+  the list, a `HostPattern.Index` of the tests by host: each test filed
+  under its `host_pattern`, or — for a test without one, written before the
+  column existed or by an API client — under the host its `host` or `url`
+  condition pins it to (`TestHost.index_pattern/1`, the backfill's rule),
+  else under any host. Interpreted matching asks `Index.any_for?/2` first:
+  a host no test can match is answered without reading the list.
+
+  The per-host no-match cache is written only for a tenant whose index has
+  pattern-tier (or any-host) entries, the only case where answering the host
+  question scans regexes; for exact and `*.suffix` hosts the index is two
+  map lookups and a cache entry per host would only grow.
   """
 
   require Logger
+  alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.HostPattern.Index
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpUtils
-  alias ReactiveProxy.Testing.{ConditionEvaluator, TestsRuntime, VariableSubstitutor}
+
+  alias ReactiveProxy.Testing.{
+    ConditionEvaluator,
+    TestHost,
+    TestsRuntime,
+    VariableSubstitutor
+  }
 
   # Header names for test identification (normalized to uppercase for comparison)
   @test_header "REACTIVE-PROXY-TEST-ID"
@@ -77,7 +101,10 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # ETS table for host no-match cache
   @no_match_cache :test_no_match_cache
 
-  # ETS table for test list cache (tenant_id -> list of enabled tests)
+  # ETS table for the enabled-test cache: {tenant_id, tests, host_index}. The
+  # index is its own tuple element so a request that only asks the host
+  # question copies the index out of ETS (`:ets.lookup_element/4`), not every
+  # test with its bodies.
   @test_list_cache :test_list_cache
 
   @doc """
@@ -112,7 +139,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     * a **generation counter** — bumped FIRST, so a loader whose DB read began
       before this call (and would otherwise re-insert the pre-commit list a
       moment later) sees a changed generation and declines to cache;
-    * the cached **enabled test list** — the source;
+    * the cached **enabled test list** and its host index — the source, one
+      row, so they move together;
     * the **host no-match cache** — DERIVED from the list, so it is deleted
       after the list, never before: deleting it first opens a gap in which a
       request re-derives a stale no-match entry from the still-cached list,
@@ -185,13 +213,48 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # caller still gets its freshly-read list either way — it is correct for the
   # request in hand; it just must not become the cache when it may be stale.
   @doc false
-  def store_test_list_if_current(tenant_id, gen, tests) do
+  # Takes the `{tests, host_index}` pair `fetch_test_list/1` reads, or a
+  # bare list, whose index is built here.
+  def store_test_list_if_current(tenant_id, gen, entry) do
     if current_generation(tenant_id) == gen do
-      :ets.insert(@test_list_cache, {tenant_id, tests})
+      {tests, host_index} =
+        if is_list(entry), do: {entry, build_host_index(entry)}, else: entry
+
+      :ets.insert(@test_list_cache, {tenant_id, tests, host_index})
       :ok
     else
       :stale
     end
+  end
+
+  @doc """
+  The host index over `tests`: each test (its id) filed under its
+  `host_pattern`, else the pattern its conditions pin it to, else any host
+  (see the moduledoc).
+  """
+  @spec build_host_index([map()]) :: Index.t()
+  def build_host_index(tests) do
+    tests
+    |> Enum.map(fn test -> {TestHost.index_pattern(test), Map.get(test, :id)} end)
+    |> Index.build()
+  end
+
+  @doc """
+  Whether `host_pattern` (a test's column; `nil` = any host) admits the
+  request's host and port. The request host is read as the conditions read
+  it (`HttpUtils.get_host_from_request/1`), the port from `:port`, else the
+  URL or scheme.
+
+  Compiled test modules call it from a clause body when the head could not
+  prove the pattern. Stored modules call it by name: do not rename it or
+  change its arguments.
+  """
+  @spec host_pattern_matches?(String.t() | nil, map()) :: boolean()
+  def host_pattern_matches?(nil, _request), do: true
+
+  def host_pattern_matches?(host_pattern, request) do
+    port = request[:port] || HttpUtils.extract_port_from_request(request)
+    HostPattern.match?(host_pattern, HttpUtils.get_host_from_request(request), port)
   end
 
   # Check if host is cached as "no tests match"
@@ -248,14 +311,32 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  # Load test list with thundering herd protection.
+  # The tenant's host index, loading the list first when it is not cached.
+  # Only the index is copied out of ETS.
+  defp load_host_index(tenant_id) do
+    ensure_test_list_cache()
+
+    case cached_host_index(tenant_id) do
+      nil -> tenant_id |> load_test_list() |> elem(1)
+      index -> index
+    end
+  end
+
+  defp cached_host_index(tenant_id) do
+    :ets.lookup_element(@test_list_cache, tenant_id, 3, nil)
+  rescue
+    # A row of another shape (a hot reload over the old `{tenant, tests}`).
+    ArgumentError -> nil
+  end
+
+  # Load the test list and its host index with thundering herd protection.
   # Only one process per tenant queries the DB; others wait for the cached result.
   defp load_test_list(tenant_id) do
     ensure_test_list_cache()
 
     case :ets.lookup(@test_list_cache, tenant_id) do
-      [{^tenant_id, tests}] when is_list(tests) ->
-        tests
+      [{^tenant_id, tests, index}] when is_list(tests) ->
+        {tests, index}
 
       _ ->
         # Try to claim the loading slot for this tenant
@@ -268,14 +349,9 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           gen = current_generation(tenant_id)
 
           try do
-            tests =
-              ReactiveProxy.Testing.Test
-              |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
-              |> Ash.read!(tenant: tenant_id)
-              |> Enum.reject(fn test -> test.type == :probe end)
-
-            _ = store_test_list_if_current(tenant_id, gen, tests)
-            tests
+            entry = fetch_test_list(tenant_id)
+            _ = store_test_list_if_current(tenant_id, gen, entry)
+            entry
           after
             :ets.delete(@test_list_cache, loading_key)
           end
@@ -290,8 +366,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   defp await_test_list_cache(tenant_id, remaining) when remaining <= 0 do
     # Timed out - check once more, then query DB directly as last resort
     case :ets.lookup(@test_list_cache, tenant_id) do
-      [{^tenant_id, tests}] when is_list(tests) -> tests
-      _ -> fetch_test_list_fallback(tenant_id)
+      [{^tenant_id, tests, index}] when is_list(tests) -> {tests, index}
+      _ -> fetch_test_list(tenant_id)
     end
   end
 
@@ -299,16 +375,19 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     Process.sleep(2)
 
     case :ets.lookup(@test_list_cache, tenant_id) do
-      [{^tenant_id, tests}] when is_list(tests) -> tests
+      [{^tenant_id, tests, index}] when is_list(tests) -> {tests, index}
       _ -> await_test_list_cache(tenant_id, remaining - 2)
     end
   end
 
-  defp fetch_test_list_fallback(tenant_id) do
-    ReactiveProxy.Testing.Test
-    |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
-    |> Ash.read!(tenant: tenant_id)
-    |> Enum.reject(fn test -> test.type == :probe end)
+  defp fetch_test_list(tenant_id) do
+    tests =
+      ReactiveProxy.Testing.Test
+      |> Ash.Query.for_read(:list_enabled, %{}, actor: ReactiveProxy.SystemActor.new())
+      |> Ash.read!(tenant: tenant_id)
+      |> Enum.reject(fn test -> test.type == :probe end)
+
+    {tests, build_host_index(tests)}
   end
 
   @doc """
@@ -577,9 +656,11 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   @doc """
   Finds matching tests for a request.
 
-  First checks the host no-match cache to skip evaluation for hosts with no matching tests.
-  Then matches with the compiled tests when there is a compiled module to ask,
-  and with interpreted matching when there is not (see the moduledoc).
+  First checks the host no-match cache (written only for tenants with
+  pattern-tier hosts, see the moduledoc). Then matches with the compiled
+  tests when there is a compiled module to ask — its `has_tests_for_host?/1`
+  answers the host question — and with interpreted matching when there is
+  not, which asks the host index before reading the list.
   For mock tests, compiled matches include inline response data for fast responses.
   Returns {:ok, test, match_info} or {:error, reason}
   """
@@ -592,7 +673,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   `find_matching_test/2` plus how the answer was reached:
 
     * `:no_host_tests` — the host no-match cache, the compiled module's host
-      index or the interpreted host pre-filter said no before any test was
+      index or the interpreted host index said no before any test was
       evaluated (also a tenant without tests)
     * `:compiled` — the compiled module evaluated the request
     * `:interpreted` — the tests were evaluated one by one
@@ -658,9 +739,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         end
 
       {:error, :no_host_tests} ->
-        # Compiled module confirmed: this host has no tests at all. Safe to cache.
+        # Compiled module confirmed: this host has no tests at all. Safe to
+        # cache, and worth it only when the host question scans patterns.
         Logger.debug("[TestMatcher] No compiled tests for host #{host}")
-        cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+
+        if host_misses_cacheable?(tenant_id),
+          do: cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+
         {{:error, :no_match}, :no_host_tests}
 
       {:error, :no_match} ->
@@ -672,16 +757,17 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {:fallback, :interpreted} ->
         # No compiled module — use interpreted matching.
         Logger.debug("[TestMatcher] Using interpreted test matching")
-        result = find_test_by_conditions(request, tenant_id)
+        {result, cacheable?} = find_test_by_conditions(request, tenant_id)
 
         case result do
-          {:error, :no_host_tests} ->
+          {:error, miss} when miss in [:no_host_tests, :no_tests] and cacheable? ->
             Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
             cache_host_no_match(tenant_id, host, effective_mock_version, gen)
             {result, :no_host_tests}
 
-          {:error, :no_tests} ->
-            cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+          {:error, miss} when miss in [:no_host_tests, :no_tests] ->
+            # Nothing was evaluated, but the index answers this host in map
+            # lookups: report the mode, cache nothing.
             {result, :no_host_tests}
 
           _ ->
@@ -690,91 +776,25 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     end
   end
 
-  # Returns true if any test in the list could potentially match this host.
-  # A test with no host/URL condition is treated as matching any host.
-  defp has_tests_for_host?(tests, host) do
-    Enum.any?(tests, fn test ->
-      # The evaluator's own filter, which reads `enabled` for truthiness. A
-      # strict `and` on the flag raised on `"enabled": null`, and this runs
-      # over every test before the full match, so that one test failed the
-      # request's matching for the whole tenant.
-      conditions = ConditionEvaluator.enabled_conditions(test.conditions)
-
-      url_host =
-        conditions
-        |> Enum.filter(&(&1["type"] == "url"))
-        |> Enum.find_value(:any, &url_condition_host/1)
-
-      host_cond = Enum.find(conditions, &(&1["type"] == "host"))
-
-      cond do
-        url_host != :any ->
-          String.downcase(url_host) == String.downcase(host || "")
-
-        host_cond ->
-          host_condition_could_match?(test, host_cond, host)
-
-        # No host or URL condition — test can match any host
-        true ->
-          true
-      end
-    end)
-  end
-
-  # Ask the evaluator the same question the full match asks, so this
-  # pre-check can never drop a test the evaluation would accept. A pattern
-  # still carrying a `{{VAR}}` is substituted only during the full match, so
-  # it may match here.
-  defp host_condition_could_match?(test, host_cond, host) do
-    pattern = ConditionEvaluator.host_pattern(host_cond)
-
-    String.contains?(pattern, "{{") or
-      ConditionEvaluator.evaluate_condition(host_cond, %{host: host}) != :no_match
+  # Whether a host miss is worth a no-match cache entry: only when the host
+  # question scans the pattern tier (an any-host entry makes every host a
+  # candidate, so it never yields a miss to cache in the first place). The
+  # compiled module's answer is cached by the tenant's enabled tests' index,
+  # which a compiled version normally mirrors; the cache is only a shortcut,
+  # invalidated with the list and on activation, so a mismatch costs a scan
+  # or an entry, never a wrong answer.
+  defp host_misses_cacheable?(tenant_id) do
+    index = load_host_index(tenant_id)
+    Index.pattern_tier?(index) or index.any != []
   rescue
     error ->
-      # This runs over every test on every request. A condition the evaluator
-      # cannot read must cost that one test its pre-filter, not the tenant its
-      # matching: say "could match" and let the full match, which skips a
-      # single unreadable test, decide.
-      if first_report_of_unreadable?(:host_prefilter, test) do
-        Logger.warning(
-          "Host pre-filter could not read a condition of test #{inspect(Map.get(test, :id))} " <>
-            "(#{inspect(error)}); leaving the test to the full match " <>
-            "(reported once per version of the test on this node)"
-        )
-      end
+      Logger.error(
+        "[TestMatcher] Could not load the host index for tenant #{tenant_id}: " <>
+          "#{inspect(error)}; the host miss is not cached"
+      )
 
-      true
+      false
   end
-
-  # The host a url condition pins, or nil when it pins none. Only the
-  # operators whose pattern is a literal URL pin one — equals,
-  # equals_without_query, and starts_with when the pattern continues past the
-  # host (a bare `https://api.ex` prefix also matches `api.example.com`).
-  # A wildcard or regex pattern parses to a "host" like `*.example.com` or
-  # `api\.example\.com` that no request host equals, so reading one dropped
-  # the test before evaluation and cached the host as having no tests. This
-  # is the rule `TestsCompiler.url_prefilters/2` already applies to compiled
-  # tests; a pattern still carrying a `{{VAR}}` is substituted only during the
-  # full match, so it pins nothing here.
-  defp url_condition_host(condition) do
-    pattern = condition |> Map.get("pattern") |> url_pattern_string()
-
-    operator =
-      ConditionEvaluator.canonical_operator("url", Map.get(condition, "operator", "equals"))
-
-    with true <- operator in ["equals", "equals_without_query", "starts_with"],
-         false <- String.contains?(pattern, "{{"),
-         %URI{host: host, path: path} when is_binary(host) and host != "" <- URI.parse(pattern),
-         true <- operator != "starts_with" or (is_binary(path) and path != "") do
-      host
-    else
-      _ -> nil
-    end
-  end
-
-  defp url_pattern_string(pattern) when is_binary(pattern), do: String.trim(pattern)
-  defp url_pattern_string(_pattern), do: ""
 
   # Check if the compiled test data has inline response data
   # Mock tests with status_code have inline response data
@@ -844,7 +864,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   variable substitution, shared `ConditionEvaluator`).
   """
   def matches?(test, request) do
-    case evaluate_test_conditions(test, request) do
+    case evaluate_host_and_conditions(test, request) do
       {:match, _details} -> true
       :no_match -> false
     end
@@ -1116,40 +1136,48 @@ defmodule ReactiveProxy.Testing.TestMatcher do
           {:ok, map(), map()}
           | {:error, :no_match | :no_host_tests | :no_tests | :list_failed}
   def find_first_interpreted_mock(request, tenant_id) do
-    find_test_by_conditions(request, tenant_id, :mock)
+    {result, _cacheable?} = find_test_by_conditions(request, tenant_id, :mock)
+    result
   end
 
   # Private functions
 
-  # `only_type` narrows the scan to one test type; nil scans the whole list.
+  # `{result, cacheable?}`: whether a host miss may go into the no-match
+  # cache (`host_misses_cacheable?/1`). `only_type` narrows the scan to one
+  # test type; nil scans the whole list. The index covers every type, so a
+  # narrowed scan can pass the host check and still match nothing.
   defp find_test_by_conditions(request, tenant_id, only_type \\ nil) do
-    # Get all enabled tests for the tenant, ordered by priority
-    # Exclude :probe type tests - they are executed manually, not by matching traffic
-    # Uses ETS cache with thundering herd protection to avoid DB pool exhaustion
-    tests = tenant_id |> load_test_list() |> only_type(only_type)
-    host = request[:host] || ""
+    # The enabled tests (probes excluded: they run manually, never by
+    # matching traffic), ordered by priority, and their host index; ETS
+    # cached with thundering herd protection to avoid DB pool exhaustion.
+    # The index is asked first, so a host no test can match never copies
+    # the list.
+    index = load_host_index(tenant_id)
+    cacheable? = Index.pattern_tier?(index) or index.any != []
 
-    case tests do
-      [] ->
-        {:error, :no_tests}
+    cond do
+      Index.empty?(index) ->
+        {{:error, :no_tests}, cacheable?}
 
-      tests ->
-        if has_tests_for_host?(tests, host) do
-          case find_first_match(tests, request) do
-            {:ok, test, matched_conditions} ->
-              {:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}}
+      not Index.any_for?(index, HttpUtils.get_host_from_request(request)) ->
+        {{:error, :no_host_tests}, cacheable?}
 
-            :no_match ->
-              {:error, :no_match}
-          end
-        else
-          {:error, :no_host_tests}
+      true ->
+        {tests, _index} = load_test_list(tenant_id)
+
+        case tests |> only_type(only_type) |> find_first_match(request) do
+          {:ok, test, matched_conditions} ->
+            {{:ok, test, %{match_type: :conditions, matched_conditions: matched_conditions}},
+             false}
+
+          :no_match ->
+            {{:error, :no_match}, false}
         end
     end
   rescue
     error ->
       Logger.error("Failed to list tests: #{inspect(error)}")
-      {:error, :list_failed}
+      {{:error, :list_failed}, false}
   end
 
   defp only_type(tests, nil), do: tests
@@ -1176,7 +1204,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   # and spy in the tenant from matching until someone found the offending test.
   # Skip it; the rest of the list still runs.
   defp evaluate_readable_test(test, request) do
-    evaluate_test_conditions(test, request)
+    evaluate_host_and_conditions(test, request)
   rescue
     error ->
       if first_report_of_unreadable?(:full_match, test) do
@@ -1192,10 +1220,8 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   # A test that cannot be read stays unreadable until someone edits it, and it
   # is met on every request, so it is reported once per node per version of its
-  # conditions: an edit that is still unreadable is reported again. The host
-  # pre-filter and the full match each report their own failure, since an
-  # earlier test that matches can stop the full match from reaching this one.
-  # The marker shares the test-list table under a tuple key, like the
+  # conditions: an edit that is still unreadable is reported again. `where`
+  # names the reporting site in the key. The marker shares the test-list table under a tuple key, like the
   # generation counter.
   defp first_report_of_unreadable?(where, test) do
     key =
@@ -1205,6 +1231,14 @@ defmodule ReactiveProxy.Testing.TestMatcher do
     :ets.insert_new(@test_list_cache, {key, true})
   rescue
     ArgumentError -> true
+  end
+
+  # The test's host pattern first (`nil` admits every host), then its
+  # conditions.
+  defp evaluate_host_and_conditions(test, request) do
+    if host_pattern_matches?(Map.get(test, :host_pattern), request),
+      do: evaluate_test_conditions(test, request),
+      else: :no_match
   end
 
   # Evaluates a test's conditions against a request via the shared

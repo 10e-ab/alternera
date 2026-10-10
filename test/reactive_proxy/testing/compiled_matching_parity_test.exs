@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
   defp interpreted_view(test) do
     %{
       id: test["id"],
+      host_pattern: test["host_pattern"],
       conditions: test["conditions"],
       priority: test["priority"] || 100,
       enabled: test["enabled"] != false,
@@ -1464,6 +1465,112 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
 
       assert mod.has_tests_for_host?("example.com")
       refute mod.has_tests_for_host?("other.org")
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # host_pattern (the test's own column, checked before the conditions)
+  # ---------------------------------------------------------------------------
+
+  describe "host_pattern parity" do
+    @get [%{"type" => "method", "value" => "GET"}]
+
+    defp hosted(host_pattern, conditions \\ @get),
+      do: mock_test(conditions, %{"host_pattern" => host_pattern})
+
+    defp at(host, overrides \\ %{}),
+      do: base_request(Map.merge(%{host: host, headers: %{"host" => host}}, overrides))
+
+    test "an exact host is proven by the head, case-insensitively" do
+      assert_parity([hosted("api.example.com")], [
+        {at("api.example.com"), true},
+        {at("API.Example.com"), true},
+        {at("example.com"), false},
+        {at("api.example.com", %{method: "POST"}), false}
+      ])
+    end
+
+    test "an exact host with a port is checked in the body against the request port" do
+      assert_parity([hosted("api.example.com:8443")], [
+        {at("api.example.com", %{port: 8443}), true},
+        {at("api.example.com", %{port: 443}), false}
+      ])
+    end
+
+    test "a suffix matches below it, never the apex" do
+      assert_parity([hosted("*.example.com")], [
+        {at("api.example.com"), true},
+        {at("a.b.example.com"), true},
+        {at("example.com"), false},
+        {at("example.org"), false}
+      ])
+    end
+
+    test "a glob and a regex are the pattern tier" do
+      assert_parity([hosted("api-*.example.com")], [
+        {at("api-eu.example.com"), true},
+        {at("web.example.com"), false}
+      ])
+
+      assert_parity([hosted("^api\\d+\\.example\\.com$")], [
+        {at("api42.example.com"), true},
+        {at("apix.example.com"), false}
+      ])
+    end
+
+    test "nil admits every host" do
+      assert_parity([hosted(nil)], [
+        {at("anything.example.net"), true},
+        {at("anything.example.net", %{method: "PUT"}), false}
+      ])
+    end
+
+    test "a host pattern narrows a test that a later one shares conditions with" do
+      first = hosted("api.example.com") |> Map.put("priority", 1)
+      second = hosted("*.example.com") |> Map.put("priority", 2)
+
+      assert_parity([first, second], [
+        {at("api.example.com"), true},
+        {at("web.example.com"), true},
+        {at("example.org"), false}
+      ])
+
+      {mod, tenant} = compile_module([first, second], :mock)
+      assert compiled_match_id({mod, tenant}, :mock, at("web.example.com")) == second["id"]
+    end
+
+    test "has_tests_for_host? follows the tiers" do
+      {mod, _} =
+        compile_module(
+          [hosted("api.example.com:8443"), hosted("*.internal.example"), hosted("web-*.ms.com")],
+          :mock
+        )
+
+      assert mod.has_tests_for_host?("API.example.com")
+      assert mod.has_tests_for_host?("db.internal.example")
+      assert mod.has_tests_for_host?("web-01.ms.com")
+      refute mod.has_tests_for_host?("internal.example")
+      refute mod.has_tests_for_host?("other.org")
+    end
+
+    test "has_tests_for_host? reads a wildcard host condition of a test without the column" do
+      {mod, _} =
+        compile_module(
+          [
+            mock_test([
+              %{"type" => "host", "operator" => "matches", "pattern" => "*.example.com"}
+            ])
+          ],
+          :mock
+        )
+
+      assert mod.has_tests_for_host?("api.example.com")
+      refute mod.has_tests_for_host?("example.org")
+    end
+
+    test "any test without a host makes every host a candidate" do
+      {mod, _} = compile_module([hosted("api.example.com"), hosted(nil)], :mock)
+      assert mod.has_tests_for_host?("other.org")
     end
   end
 end

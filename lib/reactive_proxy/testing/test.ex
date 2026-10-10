@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Testing.Test do
     :enabled,
     :use_host_auth,
     :priority,
+    :host_pattern,
     :conditions,
     :assertions,
     :response_delay_ms,
@@ -203,6 +204,9 @@ defmodule ReactiveProxy.Testing.Test do
       # (system-actor) writers that never send the mask token.
       change {ReactiveProxy.Testing.Changes.RestoreMaskedWrites, []}
 
+      # "*" and the other any-host spellings are stored as nil.
+      change {ReactiveProxy.Testing.Changes.NormalizeHostPattern, []}
+
       # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
         changeset = maybe_store_large_response_body_to_file(changeset)
@@ -249,6 +253,9 @@ defmodule ReactiveProxy.Testing.Test do
       # See the :create action above — restore a masked-read caller's mask
       # token before anything else reads the incoming values.
       change {ReactiveProxy.Testing.Changes.RestoreMaskedWrites, []}
+
+      # "*" and the other any-host spellings are stored as nil.
+      change {ReactiveProxy.Testing.Changes.NormalizeHostPattern, []}
 
       # Automatically store large response bodies to disk and set storage type
       change fn changeset, _context ->
@@ -745,6 +752,8 @@ defmodule ReactiveProxy.Testing.Test do
     # a mock response, so an unconstrained path is an arbitrary file read.
     validate fn changeset, _context -> validate_body_file_paths(changeset) end
 
+    validate {ReactiveProxy.Testing.Validations.HostPattern, []}
+
     validate {ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
   end
 
@@ -928,6 +937,18 @@ defmodule ReactiveProxy.Testing.Test do
       default 100
       public? true
       description "Priority for test ordering (lower numbers = higher priority)"
+    end
+
+    attribute :host_pattern, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 255
+
+      description "The host this test answers for (nil = any host): an exact host " <>
+                    "(api.example.com), *.example.com for every host below example.com, " <>
+                    "or a pattern (a glob such as api-*.example.com, or a regular " <>
+                    "expression starting with ^), each optionally followed by :port. " <>
+                    "Checked before the conditions; ReactiveProxy.HostPattern is the grammar."
     end
 
     attribute :conditions, :map do
