@@ -1863,23 +1863,38 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           :interim ->
             state
 
+          # Nothing to check; only a Respond or Fail after a body step runs.
           "response has no body" = reason ->
-            %{state | response_rewrite_outcome: {:skipped, reason}}
+            response_without_body(
+              state,
+              transformations,
+              reason,
+              h1_headers,
+              &BodyRewrite.bodiless/5
+            )
 
           reason ->
-            unheld_response_body(state, transformations, reason, h1_headers)
+            response_without_body(
+              state,
+              transformations,
+              reason,
+              h1_headers,
+              &BodyRewrite.unheld/5
+            )
         end
     end
   end
 
   # A response body not held for the steps: a step that requires it
-  # (Validate) fails instead of being skipped (`BodyRewrite.unheld/5`), and
-  # `handle_transformed_response_headers/4` answers from the stop.
-  defp unheld_response_body(state, pipelines, reason, h1_headers) do
+  # (Validate) fails instead of being skipped, a Respond or Fail after a body
+  # step answers or fails (`BodyRewrite.unheld/5`, `bodiless/5` for a
+  # response without a body), and `handle_transformed_response_headers/4`
+  # answers from the stop.
+  defp response_without_body(state, pipelines, reason, h1_headers, run) do
     content_type =
       Enum.find_value(h1_headers, fn {k, v} -> if String.downcase(k) == "content-type", do: v end)
 
-    case BodyRewrite.unheld(pipelines, :response, reason, content_type, state.exchange) do
+    case run.(pipelines, :response, reason, content_type, state.exchange) do
       {:skip, reason} ->
         %{state | response_rewrite_outcome: {:skipped, reason}}
 

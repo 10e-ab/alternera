@@ -37,7 +37,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
       not store, recorded only in part, stored still compressed, whose file
       cannot be read or lies outside the tenant's storage
       (`Proxy.RecordedBody`), or over the cap is reported as skipped with
-      the reason.
+      the reason, unless a step must run without it (a Respond or Fail
+      after a body step, a Validate: `Runner.runs_unheld?/3`): the phase
+      then runs as the codecs run it (`BodyRewrite.unheld/5`), and the
+      result names the reason (`:unheld`) beside the steps' outcomes and
+      the stop a step set. The body of an answer the request side gave
+      (a Respond, the fail-closed 502) that no response body step runs on
+      is shown as it is, marked `answer?`.
 
   `step_input/4` answers a narrower question with the same code: the body
   of one side as the pipeline's steps leave it (the pipeline editor's
@@ -72,7 +78,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @type body_result ::
           nil
           | {:skipped, String.t()}
+          | %{unheld: String.t(), outcomes: [Runner.outcome()], stop: map() | nil}
           | %{
+              optional(:answer?) => true,
               before: binary(),
               after: binary(),
               outcomes: [Runner.outcome()],
@@ -182,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       },
       directives: directives,
       request_outcomes: in_phase(request_outcomes),
-      request_stop: stop_of(request_result),
+      request_stop: stop_of(request_result) || body_stop(request_body_result),
       response: with_response_content_type(response, new_content_type(bodies.response)),
       bodies: bodies
     }
@@ -215,6 +223,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
         with {:ok, body} <- stored, do: {:ok, body, content_type}
 
       {:skipped, reason} ->
+        {:error, reason}
+
+      %{unheld: reason} ->
         {:error, reason}
 
       %{after: body} = result ->
@@ -349,6 +360,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
              | before: DataMasker.shown_body(before, tenant_id, scope),
                after: DataMasker.shown_body(after_body, tenant_id, scope),
                outcomes: mask_outcomes(Map.get(body, :outcomes, []), tenant_id, scope)
+           }}
+
+        {side, %{unheld: _reason} = body} ->
+          {side,
+           %{
+             body
+             | outcomes: mask_outcomes(body.outcomes, tenant_id, scope),
+               stop: mask_stop(body.stop, tenant_id, scope)
            }}
 
         other ->
@@ -558,18 +577,47 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   # The response body phase on what the response side starts from: the
-  # recorded body, or the answer's. A fail-closed answer runs no steps.
-  defp response_body(_prepared, _exchange, {:fail_closed, _answer}, _type, _opts, shared),
-    do: {nil, shared}
+  # recorded body, or the answer's. A fail-closed answer runs no steps. The
+  # body of an answer the steps did not run on is shown as it is
+  # (`answer_body/1`), since it is what the client gets.
+  defp response_body(_prepared, _exchange, {:fail_closed, answer}, _type, _opts, shared),
+    do: {answer_body(answer), shared}
 
-  defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, type, opts, shared),
-    do: body(prepared, :response_body, {:error, "the answer has no body"}, type, opts, shared)
+  defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, type, opts, shared) do
+    stored = {:error, "the answer has no body"}
+    body(prepared, :response_body, stored, type, Map.put(opts, :bodiless?, true), shared)
+  end
 
-  defp response_body(prepared, _exchange, {:respond, answer}, type, opts, shared),
-    do: body(prepared, :response_body, {:ok, answer.body}, type, opts, shared)
+  defp response_body(prepared, _exchange, {:respond, answer}, type, opts, shared) do
+    {result, shared} = body(prepared, :response_body, {:ok, answer.body}, type, opts, shared)
+    {result || answer_body(answer), shared}
+  end
 
-  defp response_body(prepared, exchange, :recorded, type, opts, shared),
-    do: body(prepared, :response_body, stored_body(exchange, :response), type, opts, shared)
+  defp response_body(prepared, exchange, :recorded, type, opts, shared) do
+    opts = Map.put(opts, :bodiless?, bodiless_response?(exchange))
+    body(prepared, :response_body, stored_body(exchange, :response), type, opts, shared)
+  end
+
+  # The body of an answer a step or the proxy gave, unchanged by any step.
+  defp answer_body(%{body: body}) when is_binary(body) and body != <<>> do
+    %{
+      before: body,
+      after: body,
+      outcomes: [],
+      stop: nil,
+      changed?: false,
+      content_type_after: nil,
+      answer?: true
+    }
+  end
+
+  defp answer_body(_answer), do: nil
+
+  # A response without a body by the protocol, as the codecs tell it.
+  defp bodiless_response?(exchange) do
+    status = Map.get(exchange, :status_code)
+    Map.get(exchange, :method) == "HEAD" or status in [204, 304] or status in 100..199
+  end
 
   # The response head as the response body steps left it (a header they
   # wrote), when they ran.
@@ -679,20 +727,28 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # exchange as the steps left it (as it was when they did not run).
   defp body(prepared, phase, stored, content_type, opts, shared) do
     cond do
-      not Runner.needs_phase?([prepared], phase) -> {nil, shared}
-      not opts.enabled? -> {{:skipped, "body transformations are off for this tenant"}, shared}
-      true -> run_body(prepared, phase, stored, content_type, opts.cap, shared)
+      not Runner.needs_phase?([prepared], phase) ->
+        {nil, shared}
+
+      not opts.enabled? ->
+        reason = "body transformations are off for this tenant"
+        without_body(prepared, phase, reason, content_type, opts, shared)
+
+      true ->
+        run_body(prepared, phase, stored, content_type, opts, shared)
     end
   end
 
-  defp run_body(_prepared, _phase, {:error, reason}, _content_type, _cap, shared),
-    do: {{:skipped, reason}, shared}
+  defp run_body(prepared, phase, {:error, reason}, content_type, opts, shared),
+    do: without_body(prepared, phase, reason, content_type, opts, shared)
 
-  defp run_body(_prepared, _phase, {:ok, body}, _content_type, cap, shared)
-       when byte_size(body) > cap,
-       do: {{:skipped, "the recorded body is over the #{cap}-byte cap"}, shared}
+  defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: cap} = opts, shared)
+       when byte_size(body) > cap do
+    reason = "the recorded body is over the #{cap}-byte cap"
+    without_body(prepared, phase, reason, content_type, opts, shared)
+  end
 
-  defp run_body(prepared, phase, {:ok, body}, content_type, cap, shared) do
+  defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: cap}, shared) do
     case Runner.run_body([prepared], phase, body, content_type, shared) do
       %{body: new_body} when byte_size(new_body) > cap ->
         {{:skipped, "the rewritten body would be over the #{cap}-byte cap"}, shared}
@@ -707,6 +763,28 @@ defmodule ReactiveProxy.Pipelines.Preview do
            changed?: body != new_body,
            content_type_after: if(new_type != content_type, do: new_type)
          }, new_shared}
+    end
+  end
+
+  # No body to run the steps on (`reason`): the phase runs without one when a
+  # step must (a Respond or Fail after a body step, a Validate), as the codecs
+  # run it (`BodyRewrite.unheld/5`, `bodiless/5` for a message that has no
+  # body by the protocol); the result names the reason and the steps'
+  # outcomes, and carries the stop a step set.
+  defp without_body(prepared, phase, reason, content_type, opts, shared) do
+    bodiless? = Map.get(opts, :bodiless?, false)
+
+    if Runner.runs_unheld?([prepared], phase, bodiless: bodiless?) do
+      result =
+        Runner.run_body([prepared], phase, <<>>, content_type, shared,
+          unheld: reason,
+          bodiless: bodiless?
+        )
+
+      [outcomes] = result.outcomes
+      {%{unheld: reason, outcomes: outcomes, stop: stop_of(result)}, result.exchange}
+    else
+      {{:skipped, reason}, shared}
     end
   end
 

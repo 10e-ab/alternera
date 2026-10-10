@@ -283,7 +283,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         id="pipeline-preview-request-stop"
         phase="request"
         stop={Map.get(@result, :request_stop)}
-        outcomes={@result.request_outcomes}
+        outcomes={@result.request_outcomes ++ body_outcomes(@result.bodies.request)}
       />
       <.stop
         :if={@result.response}
@@ -673,6 +673,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  defp body_preview(%{body: %{unheld: _reason}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-2 text-xs">
+      <p id={"#{@id}-unheld"} class="text-amber-700 dark:text-amber-400">
+        No body to run on: {@body.unheld}. The steps that must still run did.
+      </p>
+      <PipelineExecutionComponents.step_outcomes
+        :if={@body.outcomes != []}
+        id={"#{@id}-steps"}
+        steps={@body.outcomes}
+        descriptions={@descriptions}
+        proxy_user_names={@proxy_user_names}
+      />
+    </div>
+    """
+  end
+
   defp body_preview(assigns) do
     ~H"""
     <BeforeAfterComponents.body_change
@@ -694,10 +711,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   defp body_shown?({:skipped, _reason}), do: true
+  defp body_shown?(%{unheld: _reason}), do: true
   defp body_shown?(%{before: _, after: _}), do: true
   defp body_shown?(_body), do: false
 
   defp body_status({:skipped, _reason}), do: "not previewed"
+  defp body_status(%{unheld: _reason}), do: "no body"
+  defp body_status(%{answer?: true}), do: "answer"
   defp body_status(body), do: if(body_changed?(body), do: "changed", else: "unchanged")
 
   defp body_changed?(%{before: before, after: after_body} = body),

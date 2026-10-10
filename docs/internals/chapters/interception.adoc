@@ -869,7 +869,11 @@ step per request.
 
 A Respond or Fail step (`any_phase?/1`) runs in the head phase of its
 section unless an earlier step of the section runs in the body phase; it
-then runs in the body phase, after that step. The response phase runs after
+then runs in the body phase, after that step. A Call step counts as such
+a step: `Plugins.Call.requirements/1` lists all four phases. When the
+codec has no body to run that phase on, the phase still runs for it
+(`BodyRewrite.unheld/5`, `bodiless/5`, see <<body-transformations>>),
+so the answer or failure is not lost with the body. The response phase runs after
 the engine built the execution data, in the H1 pool forwarder's, the
 bridge translator's or the holder codec's process
 (`Streaming.ResponsePipelineTransforms.apply_recorded/4`, shared by all
@@ -1497,25 +1501,37 @@ both recorded as `upstream_timeout`.
 === Body transformations
 
 A body step whose plugin says the body is required (`body_required?/1`,
-the Validate plugin) is never skipped silently. Wherever a codec would
-skip the body phase because it does not hold the body (body
+the Validate plugin) is never skipped silently, and neither is a Respond
+or Fail step placed in the body phase (`any_phase?/1`). Wherever a codec
+would skip the body phase because it does not hold the body (body
 transformations off, a body over the cap, a coding it cannot decode, a
 request without a body, a `206`, an event stream), it calls
 `BodyRewrite.unheld/5` instead, and `rewrite/7` does so for its own
-decode skips. When no applied step requires the body
-(`Runner.requires_body?/2`) that is `{:skip, reason}` as before;
+decode skips. When no step of the phase must run without the body
+(`Runner.runs_unheld?/3`) that is `{:skip, reason}` as before;
 otherwise it runs the phase with an empty body and `unheld: reason`
 (`Runner.run_body/6`): the other body steps are recorded as skipped with
-the reason, the required step runs with `:unheld` in its context and
-fails, the runner's error handling decides, and the result is
-`{:unchanged, outcomes, exchange}` with the exchange's stop set, which
-every codec already serves as a failed body step. On the request side the
-upstream is never contacted, and the H1 forwarder closes the connection
-after the answer, since the body may still be unread on the socket; on
-the response side the answer replaces the upstream's response before its
-head is sent. A response without a body by the protocol (`HEAD`, `204`,
-`304`) is not checked. A response body over the cap that a spy-buffered
-response has already started to send cannot fail: its head is out.
+the reason, a required step runs with `:unheld` in its context and
+fails, a Respond or Fail answers or fails, the runner's error handling
+decides, and the result is `{:unchanged, outcomes, exchange}` with the
+exchange's stop set when a step stopped, which every codec already serves
+as a stopped body step. On the request side the upstream is never
+contacted, and the H1 forwarder closes the connection after the answer,
+since the body may still be unread on the socket, unless the request has
+no body; on the response side the answer replaces the upstream's
+response before its head is sent. A response without a body by the
+protocol (`HEAD`, `204`, `304`, and on HTTP/2 a final HEADERS with
+END_STREAM) goes through `BodyRewrite.bodiless/5` (`run_body/6`'s
+`bodiless: true`): only a Respond or Fail runs, a Validate is not
+checked. A response body over the cap that a spy-buffered response has
+already started to send cannot fail: its head is out.
+
+The editor's preview (`Pipelines.Preview`) runs the same: a body it cannot
+hold runs the phase without it when `runs_unheld?/3` says so, and the
+result is `%{unheld: reason, outcomes, stop}`, whose stop answers the
+request as a head step's would. The body of an answer the request side
+gave (a Respond, the fail-closed 502) that no response body step runs on
+is shown as it is, marked `answer?`.
 
 `JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
 regexes inside `JsonXema`, which compiles them with `Regex` itself: they

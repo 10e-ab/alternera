@@ -2841,9 +2841,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         finish_spy_buffering_with_trailers(state, sid, decoded)
 
       end_stream? ->
-        # No body coming — partial eval is exact. Fast path.
-        state = skip_response_rewrite_without_body(state, sid, decoded)
-        do_emit_response_headers(state, sid, decoded, true)
+        emit_response_headers_without_body(state, sid, decoded)
 
       true ->
         # A pipeline's response body transformation holds the body the way a
@@ -2884,9 +2882,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           nil ->
             {state, transformations}
 
-          # A response without a body by the protocol has nothing to check.
+          # A response without a body by the protocol has nothing to check;
+          # only a Respond or Fail after a body step runs.
           "response has no body" = reason ->
-            {record_response_body_outcome(state, sid, {:skipped, reason}), []}
+            {bodiless_response_body(state, sid, decoded, transformations, reason), []}
 
           reason ->
             {unheld_response_body(state, sid, decoded, transformations, reason), []}
@@ -2924,28 +2923,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp unheld_response_body(state, sid, decoded, pipelines, reason) do
     content_type = h2_header_value(decoded, "content-type")
 
-    case BodyRewrite.unheld(
-           pipelines,
-           :response,
-           reason,
-           content_type,
-           stream_exchange(state, sid)
-         ) do
-      {:skip, reason} ->
-        record_response_body_outcome(state, sid, {:skipped, reason})
+    pipelines
+    |> BodyRewrite.unheld(:response, reason, content_type, stream_exchange(state, sid))
+    |> settle_response_without_body(state, sid)
+  end
 
-      {:unchanged, outcomes, exchange} ->
-        state
-        |> record_response_body_outcome(sid, {:unchanged, outcomes})
-        |> put_stream_exchange(sid, exchange)
+  defp bodiless_response_body(state, sid, decoded, pipelines, reason) do
+    content_type = h2_header_value(decoded, "content-type")
+
+    pipelines
+    |> BodyRewrite.bodiless(:response, reason, content_type, stream_exchange(state, sid))
+    |> settle_response_without_body(state, sid)
+  end
+
+  defp settle_response_without_body({:skip, reason}, state, sid),
+    do: record_response_body_outcome(state, sid, {:skipped, reason})
+
+  defp settle_response_without_body({:unchanged, outcomes, exchange}, state, sid) do
+    state
+    |> record_response_body_outcome(sid, {:unchanged, outcomes})
+    |> put_stream_exchange(sid, exchange)
+  end
+
+  # No body coming — partial eval is exact. Fast path, unless a Respond or
+  # Fail after a body step answered or failed.
+  defp emit_response_headers_without_body(state, sid, decoded) do
+    state = skip_response_rewrite_without_body(state, sid, decoded)
+
+    case Runner.stop(stream_exchange(state, sid)) do
+      nil -> do_emit_response_headers(state, sid, decoded, true)
+      stop -> answer_response_stream(state, sid, decoded, stop, false)
     end
   end
 
-  # A final response HEADERS with END_STREAM has no body to rewrite.
+  # A final response HEADERS with END_STREAM has no body to rewrite; a
+  # Respond or Fail after a body step still runs (`BodyRewrite.bodiless/5`).
   defp skip_response_rewrite_without_body(state, sid, decoded) do
-    if response_transformations(state, sid) != [] and find_pseudo(decoded, ":status") != nil,
-      do: record_response_body_outcome(state, sid, {:skipped, "response has no body"}),
-      else: state
+    case response_transformations(state, sid) do
+      [_ | _] = transformations ->
+        if find_pseudo(decoded, ":status") != nil,
+          do:
+            bodiless_response_body(state, sid, decoded, transformations, "response has no body"),
+          else: state
+
+      [] ->
+        state
+    end
   end
 
   defp response_transformations(state, sid) do

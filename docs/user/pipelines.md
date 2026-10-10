@@ -174,7 +174,11 @@ Within a section a step runs in the head phase, before any body is read,
 unless it needs the body: a body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
 the section. A Respond or Fail step runs where the steps before it are:
-after a body step it waits for the body too.
+after a body step (or a Call step, which counts as one) it waits for the
+body too. It still answers or fails when there is no body to wait for: a
+request without one, a `204` or another response without a body, a body
+the proxy does not hold (body transformations off, over the cap); only
+the body steps before it are skipped.
 
 ## Choice and try
 
@@ -1887,7 +1891,11 @@ copies the headers after the steps, as shown.
   full. These follow the tenant's [**Allow body
   transformations**](#body-transformations) and its cap as live traffic
   does; a body that is off, over the cap, stored compressed or not stored
-  says so instead.
+  says so instead. When a Respond, Fail or Validate step must still run
+  without the body, it reads **No body to run on** with the reason and the
+  steps' outcomes. The body of an answer (a Respond, On error, the 502 of
+  a failure) shows in **Response body**, marked **answer**, even when no
+  On send step works on it.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'

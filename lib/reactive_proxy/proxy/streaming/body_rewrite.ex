@@ -183,24 +183,49 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   What becomes of a body the codec could not hold for the steps (`reason`:
   body transformations off for the tenant, a body over the cap, a coding
-  the proxy cannot decode). `{:skip, reason}` as before, unless a step
-  requires the body (`Runner.requires_body?/2`, a Validate step): the
-  phase then runs without it (`Runner.run_body/6`'s `unheld:`), the step
-  that requires the body fails, and the result is `{:unchanged, outcomes,
-  exchange}` with the exchange's stop set, which the codec acts on as on
-  any failed body step. The original bytes are never changed.
+  the proxy cannot decode, a request without a body). `{:skip, reason}` as
+  before, unless the phase must run without it (`Runner.runs_unheld?/3`):
+  a step requires the body (Validate), which then fails, or a step answers
+  or fails wherever the walk reaches it (Respond, Fail), which then does.
+  The phase runs without the body (`Runner.run_body/6`'s `unheld:`) and the
+  result is `{:unchanged, outcomes, exchange}`, with the exchange's stop set
+  when a step answered or failed, which the codec acts on as on any body
+  step's. The original bytes are never changed.
   """
   @spec unheld([map()], side(), String.t(), String.t() | nil, Runner.exchange() | nil) ::
           {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
-  def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
+  def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil),
+    do: run_without_body(pipelines, side, reason, content_type, exchange, [])
+
+  @doc """
+  `unheld/5` for a message that has no body by the protocol (`reason`: a
+  204, a 304, the response to a HEAD): only the steps that answer or fail
+  wherever the walk reaches them run, since a step that requires the body
+  has none to check.
+  """
+  @spec bodiless([map()], side(), String.t(), String.t() | nil, Runner.exchange() | nil) ::
+          {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
+  def bodiless(pipelines, side, reason, content_type \\ nil, exchange \\ nil),
+    do: run_without_body(pipelines, side, reason, content_type, exchange, bodiless: true)
+
+  defp run_without_body(pipelines, side, reason, content_type, exchange, opts) do
     phase = phase(side)
 
-    if Runner.requires_body?(pipelines, phase) do
+    if Runner.runs_unheld?(pipelines, phase, opts) do
       Logger.info(
-        "Body #{side} not held (#{reason}); a step requires it, so the phase runs without it"
+        "Body #{side} not held (#{reason}); a step must run, so the phase runs without it"
       )
 
-      result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, unheld: reason)
+      result =
+        Runner.run_body(
+          pipelines,
+          phase,
+          <<>>,
+          content_type,
+          exchange,
+          [unheld: reason] ++ opts
+        )
+
       {:unchanged, result.outcomes, result.exchange}
     else
       {:skip, reason}

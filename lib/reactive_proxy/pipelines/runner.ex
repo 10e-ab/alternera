@@ -1010,7 +1010,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   recorded as skipped with the reason, as before; a step whose plugin says
   the body is required (`body_required?/1`, Validate) runs with an empty
   body and `:unheld` in its context, and fails, so the error handling
-  (its policy, a try, On error) decides what the client gets.
+  (its policy, a try, On error) decides what the client gets. A step that
+  answers or fails wherever the walk reaches it (`any_phase?/1`: Respond,
+  Fail) runs too: placed in the body phase because a body step comes before
+  it, it would otherwise never run when there is no body to hold.
+
+  `bodiless: true` with `unheld:` runs the phase for a message that has no
+  body by the protocol (a 204, a 304, the response to a HEAD): only the
+  any-phase steps run, since there is no body for a step that requires one
+  to check.
   """
   @spec run_body(
           [pipeline()],
@@ -1025,10 +1033,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
       when phase in [:request_body, :response_body] do
     exchange = fresh_phase(exchange)
     unheld = Keyword.get(opts, :unheld)
+    bodiless? = Keyword.get(opts, :bodiless, false) == true
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
-        Map.merge(frame, %{body: body, content_type: content_type, unheld: unheld})
+        Map.merge(frame, %{
+          body: body,
+          content_type: content_type,
+          unheld: unheld,
+          bodiless?: bodiless?
+        })
       end)
 
     exchange =
@@ -1076,7 +1090,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, section, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.put(:unheld, Map.get(acc, :unheld))
+            |> Map.merge(Map.take(acc, [:unheld, :bodiless?]))
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
 
@@ -1862,12 +1876,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
   end
 
-  # A body the codec could not hold: only a step that requires it runs.
+  # A body the codec could not hold: a step that answers or fails where the
+  # walk reaches it runs, and so does a step that requires the body, unless
+  # the message has none by the protocol; every other step is skipped.
   defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason) do
-    if body_required?(step) do
-      call_held_body(step, Map.put(context, :unheld, reason), frame)
-    else
-      {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+    cond do
+      Map.get(step, :any_phase?) == true ->
+        call_held_body(step, context, frame)
+
+      body_required?(step) and Map.get(frame, :bodiless?) != true ->
+        call_held_body(step, Map.put(context, :unheld, reason), frame)
+
+      true ->
+        {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
     end
   end
 
@@ -1887,6 +1908,29 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   def requires_body?(_pipelines, _phase), do: false
+
+  @doc """
+  Whether the body phase `phase` of `pipelines` must run although the codec
+  holds no body (`run_body/6`'s `unheld:`): a step of the section runs in
+  that phase and either requires the body (`requires_body?/2`) or answers or
+  fails wherever the walk reaches it (Respond, Fail). With `bodiless: true`
+  (the message has no body by the protocol) only the latter count.
+  """
+  @spec runs_unheld?([pipeline()], :request_body | :response_body, keyword()) :: boolean()
+  def runs_unheld?(pipelines, phase, opts \\ [])
+
+  def runs_unheld?(pipelines, phase, opts) when is_list(pipelines) do
+    bodiless? = Keyword.get(opts, :bodiless, false) == true
+
+    Enum.any?(pipelines, fn pipeline ->
+      Enum.any?(section_steps(pipeline, phase), fn step ->
+        asks_for?(step, phase) and
+          (Map.get(step, :any_phase?) == true or (not bodiless? and body_required?(step)))
+      end)
+    end)
+  end
+
+  def runs_unheld?(_pipelines, _phase, _opts), do: false
 
   defp body_required?(%{module: module, opts: opts}) do
     Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and
