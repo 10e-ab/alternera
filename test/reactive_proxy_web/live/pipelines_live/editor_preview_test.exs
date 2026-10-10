@@ -589,6 +589,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
             %{
               "id" => "script-1",
               "plugin" => "script",
+              # Continue past the failure: under the default policy the
+              # exchange fails closed and the preview shows the 502 instead.
+              "on_error" => "continue",
               "settings" => %{
                 "direction" => "response",
                 "language" => "lua",
@@ -1021,6 +1024,59 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-preview-request-stop[data-stop='error']",
                "denied: no entry (step deny)"
              )
+    end
+
+    test "shows a response step's answer as the response the client gets", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          on_send: [
+            %{
+              "id" => "grow",
+              "plugin" => "transform",
+              "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+            },
+            %{
+              "id" => "deny",
+              "plugin" => "fail",
+              "settings" => %{"type" => "denied", "message" => "no entry", "status" => 403}
+            }
+          ],
+          on_error: [
+            %{
+              "id" => "sorry",
+              "plugin" => "respond",
+              "settings" => %{
+                "status" => 504,
+                "body" => ~s({"error":"test"}),
+                "content_type" => "application/json"
+              }
+            }
+          ]
+        })
+
+      {{:ok, view, _html}, _log} =
+        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+
+      stop = "#pipeline-preview-response-stop[data-stop='respond']"
+      assert has_element?(view, stop, "Answered on the response by step sorry: status 504")
+      assert has_element?(view, stop, "The answer replaces the upstream's response.")
+
+      # The head after the steps is the answer's, the upstream's struck through.
+      status = "#pipeline-preview-response-status[data-changed='true']"
+      assert has_element?(view, status, "201")
+      assert has_element?(view, status, "504")
+
+      # The body is the answer's, whole and open, with the steps that ran
+      # before it.
+      assert has_element?(view, "#pipeline-preview-body-response-section-status", "answer")
+      assert has_element?(view, "#pipeline-preview-body-response-answer-container")
+      assert render(element(view, "#pipeline-preview-body-response")) =~ "test"
+      refute has_element?(view, "#pipeline-preview-body-response-unchanged")
+
+      steps = "#pipeline-preview-body-response-steps"
+      assert has_element?(view, "#{steps} [data-step-outcome='failed']", "deny")
+      assert has_element?(view, "#{steps} [data-step-outcome='responded']", "sorry")
     end
   end
 end

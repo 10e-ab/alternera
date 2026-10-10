@@ -242,6 +242,89 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
   defp result_body(result), do: result.bodies.response
 
+  describe "a response step that answers or fails" do
+    @answer %{
+      "plugin" => "respond",
+      "settings" => %{
+        "status" => 504,
+        "body" => ~s({"error":"test"}),
+        "content_type" => "application/json"
+      }
+    }
+    @append %{
+      "plugin" => "transform",
+      "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+    }
+    @deny %{
+      "plugin" => "fail",
+      "settings" => %{"type" => "denied", "message" => "no entry", "status" => 403}
+    }
+
+    test "a Respond in On send replaces the upstream's response, and no body step runs" do
+      result = run(pipeline([], %{on_send: [@answer, @append]}), exchange())
+
+      assert result.response.before.status == 200
+      assert result.response.after.status == 504
+      assert result.response.changed.status
+      assert result.response.after.headers == %{"content-type" => "application/json"}
+      refute Map.has_key?(result.response.after.headers, "server")
+      assert %{status: :respond, answer: %{status: 504}} = result.response.stop
+      assert [%{outcome: :responded}] = result.response.outcomes
+
+      assert %{
+               answer?: true,
+               after: ~s({"error":"test"}),
+               outcomes: [],
+               content_type: "application/json"
+             } = result.bodies.response
+    end
+
+    test "a failure in the response body phase that On error answers shows the answer" do
+      result = run(pipeline([], %{on_send: [@append, @deny], on_error: [@answer]}), exchange())
+
+      assert result.response.stop == nil
+      assert result.response.after.status == 504
+      assert result.response.changed.status
+
+      assert %{answer?: true, after: ~s({"error":"test"}), outcomes: outcomes, stop: stop} =
+               result.bodies.response
+
+      assert Enum.map(outcomes, & &1.outcome) == [:applied, :failed, :responded]
+      assert %{status: :respond, answer: %{status: 504}} = stop
+    end
+
+    test "a failure on the response nothing answered previews the fail-closed 502" do
+      result = run(pipeline([], %{on_send: [@deny, @append]}), exchange())
+
+      assert result.response.stop.status == :error
+      assert result.response.after.status == 502
+      assert %{answer?: true, after: body, outcomes: []} = result.bodies.response
+      assert body =~ "pipeline_failed"
+    end
+
+    test "a failure in the response body phase nothing answered previews the 502 too" do
+      result = run(pipeline([], %{on_send: [@append, @deny]}), exchange())
+
+      assert result.response.stop == nil
+      assert result.response.after.status == 502
+
+      assert %{answer?: true, after: body, outcomes: outcomes, stop: stop} =
+               result.bodies.response
+
+      assert body =~ "pipeline_failed"
+      assert Enum.map(outcomes, & &1.outcome) == [:applied, :failed]
+      assert stop.status == :error
+    end
+
+    test "an answer with no body shows its head and no body" do
+      respond = %{"plugin" => "respond", "settings" => %{"status" => 204, "body" => ""}}
+      result = run(pipeline([], %{on_send: [respond, @append]}), exchange())
+
+      assert result.response.after.status == 204
+      assert result.bodies.response == nil
+    end
+  end
+
   describe "a Respond after a body step with no body to run on" do
     setup do
       tenant = "tenant-#{System.unique_integer([:positive])}"

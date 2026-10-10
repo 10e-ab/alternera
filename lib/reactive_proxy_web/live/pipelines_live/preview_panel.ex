@@ -326,8 +326,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={@result.response}
         id="pipeline-preview-response-stop"
         phase="response"
-        stop={Map.get(@result.response, :stop)}
-        outcomes={@result.response.outcomes}
+        stop={Map.get(@result.response, :stop) || body_stop(@result.bodies.response)}
+        outcomes={@result.response.outcomes ++ body_outcomes(@result.bodies.response)}
       />
 
       <.section id="pipeline-preview-request-section" title="Request" remember="request">
@@ -507,8 +507,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   # How a phase's steps ended when they did not go on: the step that
   # answered (Respond), with the answer's status, content type and size,
-  # or the error no try caught. The answer's headers and body are not
-  # shown: they are built from the exchange's values and are not masked.
+  # or the error no try caught. The answer itself is the Response section's
+  # after view and the Response body, masked there (`Preview.mask/2`); this
+  # only sums it up. A stop in a body phase is the body's (`body_stop/1`).
   attr :id, :string, required: true
   attr :phase, :string, required: true
   attr :stop, :any, default: nil
@@ -772,8 +773,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
-  # An answer the pipeline gave has no body before it to compare with, so
-  # it is shown whole and open rather than as "Unchanged" behind a toggle.
+  # An answer the pipeline gave has no body before it to compare with (or,
+  # on the response side, replaces the upstream's whole), so it is shown
+  # whole and open rather than as "Unchanged" behind a toggle, with the
+  # outcomes of the body steps that ran before the answer, if any.
   defp body_preview(%{body: %{answer?: true}} = assigns) do
     ~H"""
     <div id={@id} class="space-y-2 text-xs">
@@ -784,6 +787,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         body={@body.after}
         content_type={@body.content_type}
       />
+      <PipelineExecutionComponents.step_outcomes
+        :if={Map.get(@body, :outcomes, []) != []}
+        id={"#{@id}-steps"}
+        steps={@body.outcomes}
+        descriptions={@descriptions}
+        proxy_user_names={@proxy_user_names}
+        controls_for={@controls_for}
+      >
+        <:step_state :let={step}>
+          <PipelineExecutionComponents.output_state_badge
+            id={"pipeline-preview-state-#{step.step_id}"}
+            saved={step.saved_output}
+          />
+        </:step_state>
+        <:step_controls :let={step}>
+          <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
+        </:step_controls>
+      </PipelineExecutionComponents.step_outcomes>
     </div>
     """
   end
@@ -1351,6 +1372,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp body_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
   defp body_outcomes(_body), do: []
+
+  defp body_stop(%{stop: stop}), do: stop
+  defp body_stop(_body), do: nil
 
   defp response_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
   defp response_outcomes(_response), do: []

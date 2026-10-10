@@ -1885,7 +1885,13 @@ copies the headers after the steps, as shown.
   answer, its status, headers and body, and the **On send** steps run on
   it, as on traffic; the upstream's recorded response plays no part.
   When a step failed and nothing answered, it is the 502 the exchange
-  would fail with, and no response step runs.
+  would fail with, and no response step runs. When a response step
+  answers (a Respond in **On send**, or in **On error** answering a
+  failure there), or a response step fails and nothing answers, the
+  status and headers after the steps are the answer's, or the 502's, in
+  place of the upstream's, and no later response step runs: the answer
+  replaces the upstream's response, as on traffic. The banner above the
+  sections says which step answered and with what.
 - **Request body** and **Response body**, inside **Request** and
   **Response**: for a side a body step works on, a line diff of the
   body (the recorded one, or the answer's) before and after the steps, as the
@@ -1899,9 +1905,11 @@ copies the headers after the steps, as shown.
   says so instead. When a Respond, Fail or Validate step must still run
   without the body, it reads **No body to run on** with the reason and the
   steps' outcomes. The body of an answer (a Respond, On error, the 502 of
-  a failure) shows in **Response body**, marked **answer**, even when no
-  On send step works on it: in full and open, as there is no body before
-  it to compare with.
+  a failure), given on the request or on the response, shows in
+  **Response body**, marked **answer**, even when no On send step works on
+  it: in full and open, as there is no body before it to compare with,
+  or it replaces the upstream's whole; the outcomes of the body steps
+  that ran before a response-side answer are listed under it.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'

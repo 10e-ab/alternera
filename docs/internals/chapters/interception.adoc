@@ -1697,7 +1697,15 @@ result is `%{unheld: reason, outcomes, stop}`, whose stop answers the
 request as a head step's would. The body of an answer the request side
 gave (a Respond, the fail-closed 502) that no response body step runs on
 is shown as it is, marked `answer?`; the panel renders it whole and open
-in one pane, not as an "Unchanged" before/after behind a toggle.
+in one pane, not as an "Unchanged" before/after behind a toggle. A
+response-side stop (a Respond in On send or On error, an error nothing
+answered, in the head or the body phase) ends the preview as
+`H1PoolForwarder.answer_response/7` ends traffic
+(`Preview.answered_response/2`): the response's after view becomes the
+answer's status and headers, its body the answer's, marked `answer?`
+with the outcomes of the body steps that ran before it and the stop, and
+after a head-phase stop no response body step runs. `Preview.mask/2`
+masks that stop's answer as it masks a head stop's.
 
 `JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
 regexes inside `JsonXema`, which compiles them with `Regex` itself: they

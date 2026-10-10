@@ -44,7 +44,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
       the stop a step set. The body of an answer the request side gave
       (a Respond, the fail-closed 502), or an On error's answer to an
       upstream failure as the exchange recorded it, that no response body
-      step runs on is shown as it is, marked `answer?`.
+      step runs on is shown as it is, marked `answer?`. A response step
+      that answers or fails (a Respond in On send or in On error, an error
+      nothing answered) ends the exchange as live traffic serves it
+      (`Streaming.LocalAnswer.for_stop/1`): the answer replaces the
+      upstream's response as it stands, so the response's after view is
+      the answer's status and headers, its body the answer's, marked the
+      same way, and no step after it runs (`answered_response/2`).
 
   `step_input/4` answers a narrower question with the same code: the body
   of one side as the pipeline's steps leave it (the pipeline editor's
@@ -174,8 +180,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
 
+    # A response head step that answered or failed ends the exchange: no
+    # response body step runs, as on traffic (`answered_response/2`).
     {response_body_result, shared} =
-      response_body(prepared, exchange, source, response_type, body_opts, shared)
+      if response_answer(response),
+        do: {nil, shared},
+        else: response_body(prepared, exchange, source, response_type, body_opts, shared)
 
     bodies = %{
       request: with_content_type(request_body_result, request_type),
@@ -193,6 +203,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     }
 
     response = with_response_head(response, shared.response)
+    {response, bodies} = answered_response(response, bodies)
 
     before_view = request_view(request)
     after_view = request_view(after_request)
@@ -390,7 +401,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
              | before: DataMasker.shown_body(before, tenant_id, scope),
                after: DataMasker.shown_body(after_body, tenant_id, scope),
                outcomes: mask_outcomes(Map.get(body, :outcomes, []), tenant_id, scope)
-           }}
+           }
+           |> Map.update(:stop, nil, &mask_stop(&1, tenant_id, scope))}
 
         {side, %{unheld: _reason} = body} ->
           {side,
@@ -898,6 +910,61 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp answer_body(_answer), do: nil
+
+  # What a response-side stop sends, when the response head or body phase
+  # ended the steps: `{:respond, answer}` or `{:fail_closed, answer}`
+  # (`Streaming.LocalAnswer.for_stop/1`); nil when the steps went on.
+  defp response_answer(%{stop: stop}), do: LocalAnswer.for_stop(stop)
+  defp response_answer(_response), do: nil
+
+  # A response step that answered or failed (a Respond in On send or in On
+  # error, or an error nothing answered) ends the exchange as live traffic
+  # serves it (`H1PoolForwarder.answer_response/7`): the answer replaces the
+  # upstream's response as it stands, status, headers and body, and no step
+  # after it runs. The response's after view becomes the answer's head and
+  # its body the answer's, shown as it is (`answer_body/1`); the outcomes of
+  # the phase that stopped, and its stop, stay with the body so the panel
+  # shows how it ended. An answer with no body shows as the body phase left
+  # things, with the stop; the head says what the client gets.
+  defp answered_response(nil, bodies), do: {nil, bodies}
+
+  defp answered_response(response, bodies) do
+    stop = Map.get(response, :stop) || body_stop(bodies.response)
+
+    case LocalAnswer.for_stop(stop) do
+      nil ->
+        {response, bodies}
+
+      {_kind, answer} ->
+        after_response = %{status: answer.status, headers: Map.new(answer.headers)}
+
+        response = %{
+          response
+          | after: after_response,
+            changed: %{
+              status: response.before.status != after_response.status,
+              headers: DataMasker.changed_keys(response.before.headers, after_response.headers)
+            }
+        }
+
+        {response, %{bodies | response: answered_body(bodies.response, answer, stop)}}
+    end
+  end
+
+  defp answered_body(body_result, answer, stop) do
+    case answer_body(answer) do
+      nil ->
+        body_result
+
+      answered ->
+        answered
+        |> Map.merge(%{outcomes: body_outcomes(body_result), stop: stop})
+        |> with_content_type(Map.get(answer, :content_type))
+    end
+  end
+
+  defp body_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
+  defp body_outcomes(_body_result), do: []
 
   # A response without a body by the protocol, as the codecs tell it.
   defp bodiless_response?(exchange) do

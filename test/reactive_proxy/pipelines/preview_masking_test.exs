@@ -74,7 +74,47 @@ defmodule ReactiveProxy.Pipelines.PreviewMaskingTest do
     result =
       Preview.run(pipeline, exchange, body_transformations_enabled: true, body_cap: 1_000)
 
-    {:ok, tenant: tenant, result: result, masked: Preview.mask(result, tenant.id)}
+    {:ok,
+     tenant: tenant, exchange: exchange, result: result, masked: Preview.mask(result, tenant.id)}
+  end
+
+  test "masks a response step's answer, as the body and in its stop", %{
+    tenant: tenant,
+    exchange: exchange
+  } do
+    answer = ~s({"password":"pw-answer"})
+
+    pipeline = %{
+      id: "p",
+      name: "orders",
+      tenant_id: tenant.id,
+      host_pattern: "api.example.com",
+      conditions: [],
+      on_send: [
+        %{
+          "plugin" => "transform",
+          "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+        },
+        %{"plugin" => "fail", "settings" => %{"type" => "denied", "message" => "no"}}
+      ],
+      on_error: [
+        %{
+          "plugin" => "respond",
+          "settings" => %{"status" => 504, "body" => answer, "content_type" => "application/json"}
+        }
+      ]
+    }
+
+    result =
+      Preview.run(pipeline, exchange, body_transformations_enabled: true, body_cap: 1_000)
+
+    assert result.bodies.response.after == answer
+    masked = Preview.mask(result, tenant.id)
+
+    assert masked.response.after.status == 504
+    assert masked.bodies.response.after =~ @mask
+    refute masked.bodies.response.after =~ "pw-answer"
+    refute masked.bodies.response.stop.answer.body =~ "pw-answer"
   end
 
   test "the run itself holds the raw values", %{result: result} do
