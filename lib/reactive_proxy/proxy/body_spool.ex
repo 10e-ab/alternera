@@ -59,11 +59,17 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   A new, empty spool. Options: `:exchange_id` and `:side` (the record id
   `"<exchange_id>-held-<side>"`), `:threshold` (bytes kept in memory),
   `:tenant_id`, `:url` and `:content_type` (the file's directory, name and
-  extension).
+  extension). An `:exchange_id` with a `_` raises `ArgumentError`: the
+  sweep could never match its file (`held_file?/1`).
   """
   @spec open(keyword()) :: t()
   def open(opts) do
-    record_id = "#{Keyword.fetch!(opts, :exchange_id)}-held-#{Keyword.fetch!(opts, :side)}"
+    exchange_id = Keyword.fetch!(opts, :exchange_id)
+
+    if is_binary(exchange_id) and String.contains?(exchange_id, "_"),
+      do: raise(ArgumentError, "a spool's exchange id has no `_`: #{inspect(exchange_id)}")
+
+    record_id = "#{exchange_id}-held-#{Keyword.fetch!(opts, :side)}"
 
     tee =
       BodyTee.init(

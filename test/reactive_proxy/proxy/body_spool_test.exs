@@ -76,6 +76,10 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
     end
   end
 
+  test "an exchange id with a `_` is refused: the sweep could not match its file" do
+    assert_raise ArgumentError, fn -> open(exchange_id: "ex_1") end
+  end
+
   describe "held_file?/1" do
     test "names every spool file and its links, never a recorded body" do
       for name <- [
