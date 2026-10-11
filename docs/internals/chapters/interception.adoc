@@ -2503,8 +2503,9 @@ for `Pipelines.Validation`'s `streaming`.
 
 Each codec also holds when it cannot stream:
 
-* H1 response (`recv_phase_continue/7`): under a spy that asserts on the
-  body (it evaluates the body the client gets as a whole). Otherwise
+* H1 response (`recv_phase_continue/7`): for an HTTP/1.0 client, which
+  cannot read a chunked body, and under a spy that asserts on the body (it
+  evaluates the body the client gets as a whole). Otherwise
   `recv_streamed_body/7` sends the head at once with
   `Transfer-Encoding: chunked` and no `Content-Length`
   (`build_buffered_response_head/4`, as the over-cap leg frames one), the
@@ -2512,7 +2513,9 @@ Each codec also holds when it cannot stream:
   chunk, then the last piece and `0\r\n\r\n`. A failure after the head is
   out records the exchange and closes the connection mid-body.
 * H1 request (`transform_request_body/2`): a body already read to match on
-  (`prebuffered_body`), a request without a body, and a request that goes
+  (`prebuffered_body`), a request without a body, an HTTP/1.0 request (its
+  request line goes upstream as written and cannot carry a chunked body),
+  and a request that goes
   through the HTTP/2 bridge (`bridging?/2`, the same decision
   `forward_with_bridge_decision/2` takes), whose body feed has no filters.
   Otherwise `put_streamed_request/3` replaces the client's framing headers

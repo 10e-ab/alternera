@@ -1473,6 +1473,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       parsed.body_mode == :none ->
         {:hold, "the request has no body"}
 
+      # The request line goes upstream as the client wrote it, and an
+      # HTTP/1.0 request cannot carry a chunked body.
+      parsed.version == "HTTP/1.0" ->
+        {:hold, "an HTTP/1.0 request cannot carry a chunked body"}
+
       bridging?(state, parsed) ->
         {:hold, "the request goes through the HTTP/2 bridge"}
 
@@ -8420,19 +8425,25 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # held (`BodyRewrite.stream_or_hold/6`): never under a spy that checks the
   # body, which evaluates the body the client gets as a whole.
   defp stream_response(state, parsed, conn, status, resp_headers, pipelines) do
-    if spy_needs_response_body?(parsed, conn, status, parsed.method) do
-      {:hold, "a spy checks the body"}
-    else
-      hold = BodyRewrite.hold_cap(pipelines, :response, SpyInjection.body_cap(state.tenant_id))
+    cond do
+      # A streamed response is chunked, which an HTTP/1.0 client cannot read.
+      parsed.version == "HTTP/1.0" ->
+        {:hold, "an HTTP/1.0 client cannot take a chunked body"}
 
-      BodyRewrite.stream_or_hold(
-        pipelines,
-        :response,
-        header_value(resp_headers, "content-encoding"),
-        header_value(resp_headers, "content-type"),
-        exchange_of(parsed),
-        hold: hold
-      )
+      spy_needs_response_body?(parsed, conn, status, parsed.method) ->
+        {:hold, "a spy checks the body"}
+
+      true ->
+        hold = BodyRewrite.hold_cap(pipelines, :response, SpyInjection.body_cap(state.tenant_id))
+
+        BodyRewrite.stream_or_hold(
+          pipelines,
+          :response,
+          header_value(resp_headers, "content-encoding"),
+          header_value(resp_headers, "content-type"),
+          exchange_of(parsed),
+          hold: hold
+        )
     end
   end
 

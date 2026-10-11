@@ -873,8 +873,9 @@ it holds (another action, a From or To, a value that names a
 [secret](#tenant-variables-and-secrets), or another plugin), when the
 body is compressed, when a spy checks the body, when a response step
 reads the request body, when a pipeline's [body limit](#body-size) is set
-to refuse, and, for a request, when the body was already read to match on
-or the request goes on over HTTP/2 from an HTTP/1.1 client. The editor
+to refuse, when the client speaks HTTP/1.0 (it cannot take a chunked
+body), and, for a request, when the body was already read to match on or
+the request goes on over HTTP/2 from an HTTP/1.1 client. The editor
 marks which steps stream and why the others hold, and
 `validate_pipeline` says it per side. A streamed request body is never
 re-sent to the upstream.

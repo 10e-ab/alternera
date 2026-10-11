@@ -963,6 +963,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert %{"response" => %{"text" => "<first-last>"}} = recorded.rewritten
     end
 
+    test "an HTTP/1.0 client gets it held, with a length", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+      {client, task} = open_exchange(tenant, start_upstream(upstream_response("abc")), "1.0")
+
+      response = recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      refute head =~ ~r/transfer-encoding/i
+      assert body == "abc!"
+      assert declared_length(head) == 4
+    end
+
     test "replace sends only the value", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [
         body_op("replace", %{"value" => "new"})

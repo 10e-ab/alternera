@@ -878,6 +878,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert dechunk(forwarded) == body <> "!"
     end
 
+    test "an HTTP/1.0 request is held and sent with a length", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.0\r\nHost: {upstream}\r\nContent-Length: 5\r\n\r\nhello"
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      refute head =~ ~r/transfer-encoding/i
+      assert body == "hello!"
+      assert declared_length(head) == 6
+    end
+
     test "a body read to match on is held", %{tenant: tenant} do
       create_pipeline(tenant, [body_condition("hello")], [body_op("append", %{"value" => "!"})])
 
