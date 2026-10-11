@@ -853,6 +853,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert %{"request" => %{"text" => "<first-last>"}} = recorded.rewritten
     end
 
+    # The spool keeping the body as sent has spilled to a file by then: a
+    # client that leaves mid-body must not leave it behind.
+    test "a client that leaves mid-body leaves no file", %{tenant: tenant} do
+      %{scratch: scratch} = spool_storage()
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+      {client, task, host} = open_client(tenant, start_reporting_upstream())
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 300000\r\n" <>
+            "Connection: close\r\n\r\n" <> :binary.copy("p", 200_000)
+        )
+
+      await_upstream_part(String.duplicate("p", 100))
+      assert_receive {:spilled, %{record_id: record_id}}, 2_000
+      assert record_id =~ "-held-streamed-request"
+      :ok = :gen_tcp.close(client)
+
+      Task.await(task, 3_000)
+      assert_no_held_files(scratch)
+    end
+
     test "a chunked body is re-chunked through the steps", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant)

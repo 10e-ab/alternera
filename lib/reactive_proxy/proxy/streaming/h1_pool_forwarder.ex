@@ -7329,19 +7329,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         :chunked -> {:chunked, H1ChunkedDecoder.new(unwrap: true)}
       end
 
-    with {:ok, conn, out_spool} <- send_streamed_upstream(state, conn, out_spool, first),
-         {:ok, state, conn, acc, filters, out_spool, trailers} <-
-           pump_streamed_pieces(state, conn, reader, acc, filters, out_spool),
+    # Every failure carries the spool as it last stood (`out`): one that
+    # has spilled to a file since it was opened is discarded with its file.
+    with {:ok, conn, out} <- send_streamed_upstream(state, conn, out_spool, first),
+         {:ok, state, conn, acc, filters, out, trailers} <-
+           pump_streamed_pieces(state, conn, reader, acc, filters, out),
          {last, summaries} = Runner.stream_finish(filters),
-         {:ok, conn, out_spool} <- send_streamed_upstream(state, conn, out_spool, last),
-         {:ok, conn} <- H1Connection.send_body_eof(conn, trailer_lines(trailers)) do
+         {:ok, conn, out} <- send_streamed_upstream(state, conn, out, last),
+         {:ok, conn} <- send_streamed_eof(conn, trailers, out) do
       type = plan.content_type || header_value(parsed.headers, "content-type")
-      {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out_spool}, :request, type)
+      {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out}, :request, type)
       {:ok, state, conn, hold_body(parsed, rewritten), acc}
     else
-      {:error, _reason, _conn} = error ->
-        discard_streamed_spool(out_spool)
-        error
+      {:error, reason, conn, out} ->
+        discard_streamed_spool(out)
+        {:error, reason, conn}
+    end
+  end
+
+  defp send_streamed_eof(conn, trailers, out) do
+    case H1Connection.send_body_eof(conn, trailer_lines(trailers)) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason, conn} -> {:error, reason, conn, out}
     end
   end
 
@@ -7360,7 +7369,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, conn, out}
     end
   end
 
@@ -7372,7 +7381,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         |> pump_decoded(state, conn, acc, filters, out)
 
       {:error, reason} ->
-        {:error, reason, conn}
+        {:error, reason, conn, out}
     end
   end
 
@@ -7390,8 +7399,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp pump_decoded({:error, reason}, _state, conn, _acc, _filters, _out),
-    do: {:error, reason, conn}
+  defp pump_decoded({:error, reason}, _state, conn, _acc, _filters, out),
+    do: {:error, reason, conn, out}
 
   # At most `left` bytes of the body: from `recv_buffer`, else read.
   defp take_request_bytes(%{recv_buffer: buffer} = state, left) when byte_size(buffer) > 0 do
@@ -7433,9 +7442,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         H1Connection.send_body_chunk(conn, IO.iodata_to_binary(chunk_frame(bytes)))
       end)
 
-    with {:ok, conn} <- sent,
-         {:ok, out} <- feed_streamed(out, bytes) do
-      {:ok, conn, out}
+    case sent do
+      {:ok, conn} ->
+        {:ok, out} = feed_streamed(out, bytes)
+        {:ok, conn, out}
+
+      {:error, reason, conn} ->
+        {:error, reason, conn, out}
     end
   end
 
