@@ -170,7 +170,7 @@
           required
         />
 
-        <.reactive_alert_box :if={@user_error} variant="error" message={@user_error} />
+        <.callout :if={@user_error} kind={:error}>{@user_error}</.callout>
       </form>
     </:body>
     <:actions>

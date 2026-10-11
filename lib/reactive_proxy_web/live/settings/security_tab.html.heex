@@ -52,14 +52,10 @@
         </span>
       </p>
 
-      <p
-        :if={@email_confirmation_sent_to}
-        id="email-change-pending-notice"
-        class="rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/40 px-3 py-2 text-sm text-blue-800 dark:text-blue-200"
-      >
+      <.callout :if={@email_confirmation_sent_to} id="email-change-pending-notice" kind={:info}>
         A confirmation link was sent to <span class="font-medium">{@email_confirmation_sent_to}</span>. Your current address stays
         active until you click that link.
-      </p>
+      </.callout>
 
       <.form
         for={@email_form}

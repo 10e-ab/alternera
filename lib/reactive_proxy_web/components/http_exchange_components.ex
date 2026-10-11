@@ -3334,11 +3334,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </div>
       <%= for {result, peek_ref, peek_shown} <- @rows do %>
         <div class={[
-          "p-2 rounded border text-xs",
-          if(result["passed"],
-            do: "bg-blue-50 border-blue-200 dark:bg-blue-900/20 dark:border-blue-800",
-            else: "bg-red-50 border-red-200 dark:bg-red-900/20 dark:border-red-800"
-          )
+          "p-2 rounded border border-l-4 text-xs bg-white dark:bg-gray-900/60",
+          "border-gray-200 dark:border-gray-700",
+          if(result["passed"], do: "border-l-blue-500", else: "border-l-red-500")
         ]}>
           <div class="flex items-start justify-between">
             <div class="flex-1">
@@ -3399,8 +3397,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       </p>
     <% end %>
     <%= if not @result["passed"] && @result["reason"] do %>
-      <div class="ml-4 mt-1 p-1.5 bg-red-100 dark:bg-red-900/40 rounded">
-        <span class="text-red-800 dark:text-red-200 font-mono text-xs">
+      <div class="ml-4 mt-1 p-1.5 rounded border border-l-4 border-gray-200 dark:border-gray-700 border-l-red-500 bg-white dark:bg-gray-900/60">
+        <span class="text-gray-700 dark:text-gray-300 font-mono text-xs">
           {assertion_reason_text(@result["reason"])}
         </span>
       </div>

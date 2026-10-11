@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   use Gettext, backend: ReactiveProxyWeb.Gettext
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   import ReactiveProxyWeb.ReactiveCoreComponents, only: [reactive_pagination: 1]
   import ReactiveProxyWeb.ReactiveButton
   import ReactiveProxyWeb.Components.ExecutionModeBadge
@@ -504,12 +505,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       <%!-- New Executions Notification --%>
       <div
         :if={@page != 1 && Map.get(assigns, :new_executions_count, 0) > 0}
-        class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+        class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-4 flex items-center justify-between"
       >
         <div class="flex items-center gap-3">
           <.icon name="hero-information-circle" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
           <div>
-            <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+            <p class="text-sm font-medium text-blue-700 dark:text-blue-400">
               {Map.get(assigns, :new_executions_count, 0)} new {if Map.get(
                                                                      assigns,
                                                                      :new_executions_count,
@@ -519,7 +520,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                                                                    do: "pipeline execution",
                                                                    else: "pipeline executions"}
             </p>
-            <p class="text-xs text-blue-700 dark:text-blue-300">
+            <p class="text-xs text-gray-700 dark:text-gray-300">
               New pipeline executions are only shown on page 1
             </p>
           </div>
@@ -758,25 +759,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           />
 
           <%!-- Error Message --%>
-          <div
+          <.callout
             :if={@execution.error_message}
-            class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+            kind={:error}
+            icon="hero-exclamation-triangle"
           >
-            <div class="flex">
-              <.icon
-                name="hero-exclamation-triangle"
-                class="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5"
-              />
-              <div class="ml-3">
-                <h3 class="text-sm font-medium text-red-800 dark:text-red-200">
-                  Execution Error
-                </h3>
-                <div class="mt-1 text-sm text-red-700 dark:text-red-300">
-                  {@execution.error_message}
-                </div>
-              </div>
-            </div>
-          </div>
+            <:title>Execution Error</:title>
+            {@execution.error_message}
+          </.callout>
         </.details_section>
       </.details_grid>
 

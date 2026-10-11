@@ -37,7 +37,7 @@
     </:action>
 
     <div :if={@list_error} id="server-certificates-error">
-      <.reactive_alert_box variant="error" class="mb-4" message={@list_error} />
+      <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
     <.reactive_simple_table
@@ -139,11 +139,7 @@
         phx-target={@myself}
         class="space-y-4"
       >
-        <.reactive_alert_box
-          :if={@certificate_form_error}
-          variant="error"
-          message={@certificate_form_error}
-        />
+        <.callout :if={@certificate_form_error} kind={:error}>{@certificate_form_error}</.callout>
 
         <.reactive_input
           label="Name"
@@ -236,26 +232,18 @@
         class="space-y-4"
       >
         <div id="generate-certificate-trust-note">
-          <.reactive_alert_box
-            variant="info"
-            icon="hero-information-circle"
-            message="A certificate signed by this tenant's CA is only trusted by clients that already trust that CA — typically internal callers that trust it for interception. Public hostnames still need an uploaded, publicly-trusted certificate."
-          />
+          <.callout kind={:info}>
+            A certificate signed by this tenant's CA is only trusted by clients that already trust that CA — typically internal callers that trust it for interception. Public hostnames still need an uploaded, publicly-trusted certificate.
+          </.callout>
         </div>
 
         <div :if={!@tenant_ca_available} id="generate-certificate-no-ca-note">
-          <.reactive_alert_box
-            variant="warning"
-            icon="hero-exclamation-triangle"
-            message="This tenant has no active certificate authority — provision or activate one before generating certificates."
-          />
+          <.callout kind={:warning}>
+            This tenant has no active certificate authority — provision or activate one before generating certificates.
+          </.callout>
         </div>
 
-        <.reactive_alert_box
-          :if={@generate_form_error}
-          variant="error"
-          message={@generate_form_error}
-        />
+        <.callout :if={@generate_form_error} kind={:error}>{@generate_form_error}</.callout>
 
         <.reactive_input
           label="Name"

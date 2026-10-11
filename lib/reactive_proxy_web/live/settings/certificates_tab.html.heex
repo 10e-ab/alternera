@@ -56,33 +56,23 @@
         </div>
       </div>
     <% else %>
-      <div class="border border-amber-300 dark:border-amber-700 rounded-lg p-4 sm:p-6 mb-4 bg-amber-50 dark:bg-amber-900/20">
-        <div class="flex items-start gap-3">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-          />
-          <div>
-            <h3 class="text-base font-semibold text-amber-900 dark:text-amber-200">
-              No active CA — HTTPS interception disabled
-            </h3>
-            <p class="text-sm text-amber-800 dark:text-amber-300 mt-1">
-              This tenant has no active CA certificate, so HTTPS traffic is tunneled
-              through untouched (blind passthrough) and cannot be recorded or modified.
-              A tenant administrator creates and activates one on the tenant's
-              <.link
-                :if={@current_tenant}
-                id="no-active-ca-certificates-link"
-                navigate={"/tenants/#{@current_tenant.id}?tenants_tab=certificates"}
-                class="font-semibold underline"
-              >
-                Certificates tab
-              </.link>
-              <span :if={!@current_tenant}>Certificates tab</span>; then download and install it here.
-            </p>
-          </div>
-        </div>
-      </div>
+      <.callout kind={:warning} class="mb-4">
+        <:title>No active CA — HTTPS interception disabled</:title>
+        <p>
+          This tenant has no active CA certificate, so HTTPS traffic is tunneled
+          through untouched (blind passthrough) and cannot be recorded or modified.
+          A tenant administrator creates and activates one on the tenant's
+          <.link
+            :if={@current_tenant}
+            id="no-active-ca-certificates-link"
+            navigate={"/tenants/#{@current_tenant.id}?tenants_tab=certificates"}
+            class="font-semibold underline text-blue-600 dark:text-blue-400"
+          >
+            Certificates tab
+          </.link>
+          <span :if={!@current_tenant}>Certificates tab</span>; then download and install it here.
+        </p>
+      </.callout>
     <% end %>
 
     <%!-- How to Install Certificate Guide --%>
@@ -446,16 +436,12 @@ sudo update-ca-trust</pre>
                     file.
                   </li>
                 </ol>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>Android 7+ limitation:</strong>
                     user-installed CAs are only trusted for browser traffic. API calls from apps are not intercepted unless the app explicitly trusts user CAs or the device is managed via MDM.
                   </p>
-                </div>
+                </.callout>
               <% true -> %>
                 <%!-- iOS --%>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
@@ -484,33 +470,25 @@ sudo update-ca-trust</pre>
                     for {@ca_display_name} and tap <strong>Continue</strong>.
                   </li>
                 </ol>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     Step 4 is required — without enabling full trust, iOS installs the certificate but does not trust it for HTTPS.
                   </p>
-                </div>
+                </.callout>
             <% end %>
             <%!-- Bundle note --%>
-            <div class="flex items-start gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg mt-2">
-              <.icon
-                name="hero-document-duplicate"
-                class="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5"
-              />
-              <p class="text-xs text-blue-800 dark:text-blue-200">
+            <.callout kind={:info} size={:sm} icon="hero-document-duplicate" class="mt-2">
+              <p>
                 <strong>Installing a bundle?</strong>
                 Domain certificate bundles (downloaded with the <em>Bundle</em>
                 button) contain multiple certificates in one
-                <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">.pem</code>
+                <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">.pem</code>
                 file.
                 On macOS and Linux the same commands above work — just substitute the bundle filename.
                 On Windows, double-click works if your tool supports multi-cert PEM files; otherwise split and import each certificate separately.
-                In Java, each certificate in the bundle must be imported individually with <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">keytool</code>.
+                In Java, each certificate in the bundle must be imported individually with <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">keytool</code>.
               </p>
-            </div>
+            </.callout>
           </div>
         </div>
       <% end %>
@@ -611,18 +589,14 @@ sudo update-ca-trust</pre>
                 <p class="text-xs text-gray-500 dark:text-gray-300">
                   Postman also has a built-in proxy capture feature (Capture requests &amp; cookies). The proxy settings above route outgoing Postman requests through ReactiveProxy.
                 </p>
-                <div class="flex items-start gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
-                  <.icon
-                    name="hero-information-circle"
-                    class="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-blue-800 dark:text-blue-200">
+                <.callout kind={:info} size={:sm}>
+                  <p>
                     <strong>CA certificate:</strong>
                     Postman v10+ on macOS/Windows reads from the system trust store, so the CA cert is trusted after OS installation. On Linux or with older versions, add it explicitly via
                     <strong>Settings → Certificates → CA Certificates</strong>
-                    → select the downloaded <code class="px-1 bg-blue-100 dark:bg-blue-800 rounded">{@ca_filename}</code>.
+                    → select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">{@ca_filename}</code>.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "readyapi" -> %>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>Open ReadyAPI → <strong>File</strong> → <strong>Preferences</strong>.</li>
@@ -642,18 +616,14 @@ sudo update-ca-trust</pre>
                 <p class="text-xs text-gray-500 dark:text-gray-300">
                   ReadyAPI applies the proxy to all HTTP/HTTPS requests made by test cases and services.
                 </p>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     ReadyAPI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
                     <em>How to Install the Certificate → Java</em>
                     above.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "soapui" -> %>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>
@@ -677,18 +647,14 @@ sudo update-ca-trust</pre>
                 <p class="text-xs text-gray-500 dark:text-gray-300">
                   SoapUI's proxy settings apply globally to all requests. You can also override per-project via the project's WSS settings.
                 </p>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     SoapUI is Java-based and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
                     <em>How to Install the Certificate → Java</em>
                     above.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "java" -> %>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Pass as JVM system properties at launch:
@@ -726,18 +692,14 @@ System.setProperty("https.proxyPort", "8888");</pre>
                     <.icon name="hero-clipboard-document" class="w-4 h-4" />
                   </button>
                 </div>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
                     <em>How to Install the Certificate → Java</em>
                     above.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "terminal" -> %>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Add to your shell session or
@@ -791,18 +753,14 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                     <.icon name="hero-clipboard-document" class="w-4 h-4" />
                   </button>
                 </div>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
                     <em>How to Install the Certificate → Java</em>
                     above.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "insomnia" -> %>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>
@@ -819,18 +777,14 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                   </li>
                   <li>Click <strong>Done</strong>.</li>
                 </ol>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     Insomnia does not use the OS trust store. Add the CA cert via
                     <strong>Preferences → Security → CA Certificates</strong>
-                    → select the downloaded <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">{@ca_filename}</code>.
+                    → select the downloaded <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">{@ca_filename}</code>.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "curl" -> %>
                 <p class="text-sm text-gray-700 dark:text-gray-300">Per-request flag:</p>
                 <div class="relative">
@@ -870,20 +824,16 @@ export HTTPS_PROXY=http://localhost:8888</pre>
                   environment variable — see the Terminal tab.
                 </p>
               <% @proxy_tool == "nodejs" -> %>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     Node.js bundles its own CA list and does not use the OS trust store. The
-                    <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">
                       NODE_EXTRA_CA_CERTS
                     </code>
                     step below is required for HTTPS interception to work.
                   </p>
-                </div>
+                </.callout>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Set the CA cert path so Node trusts the proxy's certificates:
                 </p>
@@ -956,20 +906,16 @@ npm config delete cafile</pre>
                     <.icon name="hero-clipboard-document" class="w-4 h-4" />
                   </button>
                 </div>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     npm (and Node.js) does not use the OS trust store. The
-                    <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">cafile</code>
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">cafile</code>
                     setting above is required for HTTPS requests to succeed through the proxy. The same applies to
-                    <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">yarn</code>
-                    (<code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">yarn config set cafile ...</code>) and <code class="px-1 bg-amber-100 dark:bg-amber-800 rounded">pnpm</code>.
+                    <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">yarn</code>
+                    (<code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">yarn config set cafile ...</code>) and <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded">pnpm</code>.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "gradle" -> %>
                 <p class="text-sm text-gray-700 dark:text-gray-300">
                   Add to <code class="px-1 bg-gray-200 dark:bg-gray-700 rounded text-xs">~/.gradle/gradle.properties</code>:
@@ -989,18 +935,14 @@ systemProp.https.proxyPort=8888</pre>
                     <.icon name="hero-clipboard-document" class="w-4 h-4" />
                   </button>
                 </div>
-                <div class="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-                  <.icon
-                    name="hero-exclamation-triangle"
-                    class="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-                  />
-                  <p class="text-xs text-amber-800 dark:text-amber-200">
+                <.callout kind={:warning} size={:sm}>
+                  <p>
                     <strong>CA certificate required:</strong>
                     This is a Java-based tool and does not use the OS trust store. You must also install the CA certificate into the Java trust store — see
                     <em>How to Install the Certificate → Java</em>
                     above.
                   </p>
-                </div>
+                </.callout>
               <% @proxy_tool == "intellij" -> %>
                 <ol class="space-y-1.5 text-sm text-gray-700 dark:text-gray-300 list-decimal list-inside">
                   <li>
@@ -1183,7 +1125,7 @@ systemProp.https.proxyPort=8888</pre>
         <h3 class="text-base font-medium text-gray-900 dark:text-gray-100 mb-4">
           Domain Certificate Bundle
         </h3>
-        <div class="border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-6">
+        <div class="border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 bg-white dark:bg-gray-900/60 rounded-lg p-6">
           <div class="flex items-start justify-between">
             <div class="flex-1">
               <div class="flex items-center gap-2 mb-2">
@@ -1231,17 +1173,13 @@ systemProp.https.proxyPort=8888</pre>
     <% end %>
 
     <%!-- Bundle Note --%>
-    <div class="mt-6 flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
-      <.icon
-        name="hero-exclamation-triangle"
-        class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-      />
-      <p class="text-xs text-amber-800 dark:text-amber-200">
+    <.callout kind={:warning} size={:sm} class="mt-6">
+      <p>
         <strong>Note:</strong>
         Domain certificate bundles only include certificates for hosts already accessed through the proxy.
         If new hosts are visited after download, their certificates will not be included.
         Download again to get updated certificates.
       </p>
-    </div>
+    </.callout>
   </div>
 </div>

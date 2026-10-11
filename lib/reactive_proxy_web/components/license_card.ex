@@ -291,16 +291,14 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
       |> assign(:days_left, License.days_left(license, Date.utc_today()))
 
     ~H"""
-    <div
-      id="license-check"
-      data-result="ok"
-      class="rounded-md border border-green-300 dark:border-green-700 bg-green-50 dark:bg-green-900/30 px-3 py-2 space-y-2"
-    >
-      <p class="text-green-800 dark:text-green-200">
-        This key verifies. It is not saved until you click Save license.
-      </p>
-      <.license_details prefix="license-check" license={@license} days_left={@days_left} />
-    </div>
+    <.callout id="license-check" data-result="ok" kind={:success} size={:sm}>
+      <div class="space-y-2">
+        <p>
+          This key verifies. It is not saved until you click Save license.
+        </p>
+        <.license_details prefix="license-check" license={@license} days_left={@days_left} />
+      </div>
+    </.callout>
     """
   end
 
@@ -308,13 +306,9 @@ defmodule ReactiveProxyWeb.Components.LicenseCard do
     assigns = assign(assigns, :reason, reason)
 
     ~H"""
-    <p
-      id="license-check"
-      data-result="error"
-      class="rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/30 px-3 py-2 text-red-800 dark:text-red-200"
-    >
+    <.callout id="license-check" data-result="error" kind={:error} size={:sm}>
       {problem(@reason)}
-    </p>
+    </.callout>
     """
   end
 

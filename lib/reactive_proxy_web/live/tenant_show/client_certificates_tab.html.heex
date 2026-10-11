@@ -19,7 +19,7 @@
     </:action>
 
     <div :if={@list_error} id="client-certificates-error">
-      <.reactive_alert_box variant="error" class="mb-4" message={@list_error} />
+      <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
     <.reactive_simple_table
@@ -166,7 +166,7 @@
         class="space-y-4"
       >
         <div :if={@certificate_form_error} id="client-certificate-form-error">
-          <.reactive_alert_box variant="error" message={@certificate_form_error} />
+          <.callout kind={:error}>{@certificate_form_error}</.callout>
         </div>
 
         <.reactive_input

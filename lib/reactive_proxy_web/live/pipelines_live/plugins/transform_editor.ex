@@ -730,7 +730,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
             :if={MapSet.size(@disallowed) > 0}
             id={"#{@prefix}-disallowed-notice"}
             role="alert"
-            class="mb-2 flex items-center justify-between gap-3 p-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800 rounded text-xs text-amber-800 dark:text-amber-200"
+            class="mb-2 flex items-center justify-between gap-3 p-2 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 rounded text-xs text-gray-700 dark:text-gray-300"
           >
             <span class="flex items-center gap-1.5">
               <.icon
@@ -762,7 +762,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
                 "p-2 rounded",
                 if(MapSet.member?(@disallowed, row),
                   do:
-                    "bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-800",
+                    "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500",
                   else: "bg-gray-50 dark:bg-gray-900/40"
                 )
               ]}

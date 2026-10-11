@@ -94,13 +94,26 @@ defmodule ReactiveProxyWeb.ReactiveInfoCard do
 
   defp background_classes(color) do
     case color do
-      "blue" -> "bg-blue-50 dark:bg-blue-900/20"
-      "green" -> "bg-green-50 dark:bg-green-900/20"
-      "red" -> "bg-red-50 dark:bg-red-900/20"
-      "purple" -> "bg-purple-50 dark:bg-purple-900/20"
-      "indigo" -> "bg-indigo-50 dark:bg-indigo-900/20"
-      "yellow" -> "bg-yellow-50 dark:bg-yellow-900/20"
-      _ -> "bg-gray-50 dark:bg-gray-800"
+      "blue" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500"
+
+      "green" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-green-500"
+
+      "red" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500"
+
+      "purple" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-purple-500"
+
+      "indigo" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-indigo-500"
+
+      "yellow" ->
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-yellow-500"
+
+      _ ->
+        "bg-gray-50 dark:bg-gray-800"
     end
   end
 

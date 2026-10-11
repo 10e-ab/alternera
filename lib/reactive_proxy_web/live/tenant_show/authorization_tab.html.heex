@@ -147,11 +147,7 @@
         phx-target={@myself}
         class="space-y-4"
       >
-        <.reactive_alert_box
-          :if={@profile_form_error}
-          variant="error"
-          message={@profile_form_error}
-        />
+        <.callout :if={@profile_form_error} kind={:error}>{@profile_form_error}</.callout>
 
         <.reactive_input
           label="Name"

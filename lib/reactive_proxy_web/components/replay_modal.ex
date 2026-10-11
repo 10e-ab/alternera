@@ -1668,7 +1668,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                 <div
                   :if={@auth_profile_match}
                   id="replay-auth-indicator"
-                  class="mt-3 flex items-center gap-3 rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-sm"
+                  class="mt-3 flex items-center gap-3 rounded-md border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 bg-white dark:bg-gray-900/60 px-3 py-2 text-sm"
                 >
                   <.icon name="hero-key" class="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span class="text-gray-700 dark:text-gray-200">

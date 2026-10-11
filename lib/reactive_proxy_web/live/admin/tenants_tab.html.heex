@@ -157,7 +157,7 @@
           advanced retention feature.
         </p>
 
-        <.reactive_alert_box :if={@tenant_error} variant="error" message={@tenant_error} />
+        <.callout :if={@tenant_error} kind={:error}>{@tenant_error}</.callout>
       </form>
     </:body>
     <:actions>

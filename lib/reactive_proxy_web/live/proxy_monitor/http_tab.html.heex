@@ -52,11 +52,10 @@
       />
     </:stat>
     <:alerts>
-      <.reactive_alert_box
+      <.callout
         :if={@rate_limit_stats.http_mode == :passthrough}
-        variant="warning"
+        kind={:warning}
         icon="hero-shield-exclamation"
-        border
       >
         <strong>HTTP rate limit exceeded</strong>
         - Recording paused, traffic still proxied.
@@ -67,12 +66,11 @@
             end
           end)}
         <% end %>
-      </.reactive_alert_box>
-      <.reactive_alert_box
+      </.callout>
+      <.callout
         :if={@rate_limit_stats.websocket_mode == :passthrough}
-        variant="warning"
+        kind={:warning}
         icon="hero-shield-exclamation"
-        border
       >
         <strong>WebSocket rate limit exceeded</strong>
         - Recording paused, traffic still proxied.
@@ -83,23 +81,21 @@
             end
           end)}
         <% end %>
-      </.reactive_alert_box>
-      <.reactive_alert_box
+      </.callout>
+      <.callout
         :if={@message_queue_len > 1000}
-        variant="warning"
+        kind={:warning}
         icon="hero-exclamation-circle"
-        border
       >
         Live list is behind - pause to let it catch up
-      </.reactive_alert_box>
-      <.reactive_alert_box
+      </.callout>
+      <.callout
         :if={@dropped_messages > 0 and !@paused}
-        variant="warning"
+        kind={:warning}
         icon="hero-information-circle"
-        border
       >
         {@dropped_messages} rows not shown in the live list (high load) - they are still recorded
-      </.reactive_alert_box>
+      </.callout>
     </:alerts>
   </.statistics_panel>
 
@@ -740,7 +736,7 @@
     <%!-- New Messages Notification --%>
     <div
       :if={@http_page != 1 && @new_messages_count > 0}
-      class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-4 flex items-center justify-between"
+      class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-4 flex items-center justify-between"
     >
       <div class="flex items-center gap-3">
         <.icon
@@ -748,12 +744,12 @@
           class="w-5 h-5 text-blue-600 dark:text-blue-400"
         />
         <div>
-          <p class="text-sm font-medium text-blue-900 dark:text-blue-100">
+          <p class="text-sm font-semibold text-blue-700 dark:text-blue-400">
             {@new_messages_count} new {if @new_messages_count == 1,
               do: "message",
               else: "messages"} received
           </p>
-          <p class="text-xs text-blue-700 dark:text-blue-300">
+          <p class="text-xs text-gray-700 dark:text-gray-300">
             New messages are only shown on page 1
           </p>
         </div>

@@ -9,12 +9,9 @@
       <.help_link topic={:reverse_sites} />
       <.help_link topic={:settings_reverse_proxy} />
     </:action>
-    <.reactive_alert_box
-      :if={@master_switch_error}
-      variant="error"
-      class="mb-4"
-      message={@master_switch_error}
-    />
+    <.callout :if={@master_switch_error} kind={:error} class="mb-4">
+      {@master_switch_error}
+    </.callout>
 
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div class="flex items-center gap-3">
@@ -58,12 +55,7 @@
       </.reactive_button>
     </:action>
 
-    <.reactive_alert_box
-      :if={@list_error}
-      variant="error"
-      class="mb-4"
-      message={@list_error}
-    />
+    <.callout :if={@list_error} kind={:error} class="mb-4">{@list_error}</.callout>
 
     <.reactive_simple_table
       min_width="min-w-[56rem]"
@@ -178,12 +170,9 @@
         phx-target={@myself}
         class="space-y-4"
       >
-        <.reactive_alert_box
-          :if={@site_form_error}
-          id="reverse-site-form-error"
-          variant="error"
-          message={@site_form_error}
-        />
+        <.callout :if={@site_form_error} id="reverse-site-form-error" kind={:error}>
+          {@site_form_error}
+        </.callout>
 
         <.reactive_input
           label="Name"

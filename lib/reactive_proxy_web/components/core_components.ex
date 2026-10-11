@@ -29,6 +29,7 @@ defmodule ReactiveProxyWeb.CoreComponents do
   use Phoenix.Component
   use Gettext, backend: ReactiveProxyWeb.Gettext
   require Logger
+  import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
   alias Phoenix.HTML.Form
 
   alias Phoenix.LiveView.JS
@@ -242,28 +243,11 @@ defmodule ReactiveProxyWeb.CoreComponents do
 
   def no_active_ca_banner(assigns) do
     ~H"""
-    <div
-      :if={not @active_ca?}
-      role="alert"
-      class={[
-        "flex items-start gap-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-4",
-        @class
-      ]}
-    >
-      <.icon
-        name="hero-exclamation-triangle"
-        class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5"
-      />
-      <div class="text-sm">
-        <p class="font-semibold text-amber-900 dark:text-amber-200">
-          No active CA — HTTPS is 100% passthrough
-        </p>
-        <p class="text-amber-800 dark:text-amber-300 mt-0.5">
-          This tenant has no active CA certificate, so all HTTPS traffic is tunneled through
-          untouched — it is not intercepted, recorded, or modified.
-        </p>
-      </div>
-    </div>
+    <.callout :if={not @active_ca?} kind={:warning} class={@class} role="alert">
+      <:title>No active CA — HTTPS is 100% passthrough</:title>
+      This tenant has no active CA certificate, so all HTTPS traffic is tunneled through
+      untouched — it is not intercepted, recorded, or modified.
+    </.callout>
     """
   end
 

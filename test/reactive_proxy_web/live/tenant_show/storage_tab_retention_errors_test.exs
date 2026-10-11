@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.TenantShow.StorageTabRetentionErrorsTest do
       |> render_submit()
 
     assert html =~ "http_exchanges_retention"
-    assert has_element?(view, "#edit-retention-policies-form .bg-red-50")
+    assert has_element?(view, "#edit-retention-policies-form #retention-policies-error")
     refute html =~ "Unknown error"
   end
 end

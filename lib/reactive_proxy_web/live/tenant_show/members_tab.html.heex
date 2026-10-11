@@ -203,13 +203,13 @@
       >
         <div class="space-y-4">
           <%= if @add_member_error do %>
-            <div id="add-member-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
-              <p class="text-sm text-red-800 dark:text-red-200">{@add_member_error}</p>
-            </div>
+            <.callout id="add-member-error" kind={:error} size={:sm}>
+              {@add_member_error}
+            </.callout>
           <% end %>
 
-          <div class="rounded-md bg-blue-50 dark:bg-blue-900/20 p-3 mb-4">
-            <p id="add-member-hint" class="text-sm text-blue-800 dark:text-blue-200">
+          <.callout kind={:info} size={:sm} class="mb-4">
+            <p id="add-member-hint">
               <%= if @email_enabled do %>
                 If the user doesn't exist, they will receive an invitation email to join the tenant.
               <% else %>
@@ -218,7 +218,7 @@
                 Admin → Users.
               <% end %>
             </p>
-          </div>
+          </.callout>
 
           <div>
             <label

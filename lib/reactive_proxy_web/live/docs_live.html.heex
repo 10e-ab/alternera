@@ -138,17 +138,13 @@
             Verified against release {@page.verified}<span :if={@page.verified != @app_version}> (this build is {@app_version})</span>.
           </span>
         </p>
-        <p
-          :if={!@feature_enabled}
-          id="docs-not-enabled"
-          class="mt-3 px-3 py-2 rounded-md text-sm bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:border-amber-800"
-        >
+        <.callout :if={!@feature_enabled} id="docs-not-enabled" kind={:warning} class="mt-3">
           Not enabled on this installation. The feature this page describes is
           gated by licensing; see <.link
             navigate={~p"/docs/reference-licensing"}
-            class="underline"
+            class="underline text-blue-600 dark:text-blue-400"
           >licensed features</.link>.
-        </p>
+        </.callout>
         <%!-- Pre-rendered, trusted HTML from UserDocs, with the app links
              resolved for this reader (DocsLive.resolve_app_links/3). No
              phx-no-curly-interpolation: that attribute makes `{` literal, and
