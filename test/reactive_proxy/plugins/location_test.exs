@@ -216,6 +216,15 @@ defmodule ReactiveProxy.Plugins.LocationTest do
 
       assert message =~ "17 MiB"
       assert message =~ "16 MiB"
+
+      # Just over the limit reads as over it.
+      over = {:file, Path.join(dir, "gone"), 16 * 1024 * 1024 + 1}
+
+      assert {:error, "the body is 17 MiB" <> _} =
+               Location.read(
+                 parse!(%{"in" => "request_body", "path" => "a"}),
+                 view(%{request_body: over})
+               )
     end
 
     test "variables" do

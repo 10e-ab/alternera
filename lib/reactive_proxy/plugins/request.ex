@@ -624,8 +624,7 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   defp fingerprint_body({:file, _path, _size} = body), do: body
-  defp fingerprint_body({:inline, body}), do: WireSecrets.unstamp(body)
-  defp fingerprint_body(body), do: WireSecrets.unstamp(body)
+  defp fingerprint_body(body), do: body |> Body.wrap() |> Body.read() |> WireSecrets.unstamp()
 
   ## The call
 

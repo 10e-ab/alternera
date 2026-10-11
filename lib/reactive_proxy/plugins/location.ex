@@ -629,12 +629,15 @@ defmodule ReactiveProxy.Plugins.Location do
 
     if size <= max,
       do: :ok,
-      else: {:error, "the body is #{mib(size)} MiB; a JSON path reads at most #{mib(max)} MiB"}
+      else:
+        {:error,
+         "the body is #{mib_up(size)} MiB; a JSON path reads at most #{div(max, 1_048_576)} MiB"}
   end
 
   defp readable(_body), do: :ok
 
-  defp mib(bytes), do: div(bytes, 1_048_576)
+  # Rounded up, so a body just over the limit never reads as the limit.
+  defp mib_up(bytes), do: div(bytes + 1_048_575, 1_048_576)
 
   # An empty body takes a field as the first key of a new object.
   defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}
