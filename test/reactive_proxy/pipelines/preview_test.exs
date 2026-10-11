@@ -581,6 +581,49 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert reason =~ "cap"
   end
 
+  test "a body no body step runs on is passed through, for the editor to show" do
+    result = run(pipeline([transform([])]), exchange())
+
+    assert result.passed == %{
+             request: %{body: ~s({"qty":1}), content_type: "application/json"},
+             response: %{body: ~s({"ok":true}), content_type: "application/json"}
+           }
+
+    # A body a step ran on is the body result's, not passed through.
+    append = %{"type" => "body", "action" => "append", "value" => "!"}
+    ran = run(pipeline([transform([append])]), exchange())
+
+    assert ran.passed.request == nil
+    assert ran.passed.response == %{body: ~s({"ok":true}), content_type: "application/json"}
+  end
+
+  test "no body, no passed body; one that cannot be read is said so" do
+    none = run(pipeline([transform([])]), exchange(%{request_text_body: nil}))
+    assert none.passed.request == nil
+
+    compressed =
+      exchange(%{
+        response_headers: %{"content-encoding" => "gzip"},
+        response_text_body: nil,
+        response_body_decompressed: false
+      })
+
+    assert run(pipeline([transform([])]), compressed).passed.response ==
+             %{unavailable: "the body is stored compressed"}
+
+    assert run(pipeline([transform([])]), exchange(%{status_code: nil})).passed.response == nil
+  end
+
+  test "a passed body is masked by mask/2 and left out of external/1" do
+    secret = ~s({"password":"hunter2"})
+    result = run(pipeline([transform([])]), exchange(%{request_text_body: secret}))
+
+    masked = Preview.mask(result, @tenant)
+
+    assert masked.passed.request.body == DataMasker.shown_body(secret, @tenant, @tenant)
+    refute Map.has_key?(Preview.external(masked), :passed)
+  end
+
   test "a body stored compressed or not stored is reported, not guessed at" do
     append = %{"type" => "body", "action" => "append", "value" => "!"}
 

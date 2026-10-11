@@ -2108,7 +2108,11 @@ copies the headers after the steps, as shown.
   **Response body**, marked **answer**, even when no On send step works on
   it: in full and open, as there is no body before it to compare with,
   or it replaces the upstream's whole; the outcomes of the body steps
-  that ran before a response-side answer are listed under it.
+  that ran before a response-side answer are listed under it. A body no
+  body step works on goes through unchanged and is marked **no body
+  step**: **Show body** opens it, the recorded one or that of a call made
+  from the editor, and a body that cannot be shown whole (recorded only in
+  part, stored compressed) says why.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'

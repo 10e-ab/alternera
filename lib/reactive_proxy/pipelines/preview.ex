@@ -51,6 +51,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
       upstream's response as it stands, so the response's after view is
       the answer's status and headers, its body the answer's, marked the
       same way, and no step after it runs (`answered_response/2`).
+    * **passed** — per side whose `bodies` entry is nil because no body
+      step runs on it, the body as it goes through, for the editor to show:
+      the recorded request body, the recorded response body or that of a
+      call made from the editor, with its content type; the reason when it
+      cannot be shown whole; nil when there is none. Read with the body
+      phase's own input, never a second time. `external/1` leaves it out.
 
   `step_input/4` answers a narrower question with the same code: the body
   of one side as the pipeline's steps leave it (the pipeline editor's
@@ -91,6 +97,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
 
+  @no_recorded_body "the exchange has no recorded body"
+
   @type body_result ::
           nil
           | {:skipped, String.t()}
@@ -124,8 +132,20 @@ defmodule ReactiveProxy.Pipelines.Preview do
                 outcomes: [Runner.outcome()],
                 changed: %{status: boolean(), headers: [String.t()]}
               },
-          bodies: %{request: body_result(), response: body_result()}
+          bodies: %{request: body_result(), response: body_result()},
+          passed: %{request: passed_body(), response: passed_body()}
         }
+
+  @typedoc """
+  A body no body step runs on, as it goes through: what the steps would
+  have seen, for a side whose `bodies` entry is nil. `%{unavailable:
+  reason}` when there is one but it cannot be shown whole (recorded only in
+  part, unreadable); nil when there is none.
+  """
+  @type passed_body ::
+          nil
+          | %{body: binary(), content_type: String.t() | nil}
+          | %{unavailable: String.t()}
 
   @doc """
   Previews `pipeline` against `exchange`.
@@ -210,13 +230,23 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
+    response_input = response_input(exchange, source)
 
     # A response head step that answered or failed ends the exchange: no
     # response body step runs, as on traffic (`answered_response/2`).
     {response_body_result, shared} =
       if response_answer(response),
         do: {nil, shared},
-        else: response_body(prepared, exchange, source, response_type, body_opts, shared)
+        else:
+          response_body(
+            prepared,
+            exchange,
+            source,
+            response_input,
+            response_type,
+            body_opts,
+            shared
+          )
 
     bodies = %{
       request: with_content_type(request_body_result, request_type),
@@ -262,9 +292,26 @@ defmodule ReactiveProxy.Pipelines.Preview do
       request_outcomes: request_outcomes,
       request_stop: stop_of(request_result) || body_stop(request_body_result),
       response: with_response_content_type(response, new_content_type(bodies.response)),
-      bodies: bodies
+      bodies: bodies,
+      passed: %{
+        request: passed_body(bodies.request, request_body, request_type),
+        response:
+          if(response && is_nil(response_answer(response)),
+            do: passed_body(bodies.response, response_input, response_type)
+          )
+      }
     }
   end
+
+  # The body a side carries when no body step ran on it (its result is
+  # nil), so the editor can show it although nothing changed it.
+  defp passed_body(nil, {:ok, body}, content_type) when body != "",
+    do: %{body: body, content_type: content_type}
+
+  defp passed_body(nil, {:error, reason}, _content_type) when reason != @no_recorded_body,
+    do: %{unavailable: reason}
+
+  defp passed_body(_result, _input, _content_type), do: nil
 
   @doc """
   The body of `side` (`:request` or `:response`) of `exchange` as the
@@ -379,6 +426,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @spec external(result() | map()) :: map()
   def external(result) when is_map(result) do
     result
+    |> Map.delete(:passed)
     |> Map.update(:bodies, nil, &external_bodies/1)
     |> jsonable()
   end
@@ -445,6 +493,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
             stop: mask_stop(Map.get(response, :stop), tenant_id, scope)
         }
     end)
+    |> Map.update(:passed, nil, &mask_passed(&1, tenant_id, scope))
     |> Map.update!(:bodies, fn bodies ->
       Map.new(bodies, fn
         {side, %{before: before, after: after_body} = body} ->
@@ -936,28 +985,34 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # recorded body, or the answer's. A fail-closed answer runs no steps. The
   # body of an answer the steps did not run on is shown as it is
   # (`answer_body/1`), since it is what the client gets.
-  defp response_body(_prepared, _exchange, {:fail_closed, answer}, _type, _opts, shared),
+  defp response_body(_prepared, _exchange, {:fail_closed, answer}, _input, _type, _opts, shared),
     do: {answer_body(answer), shared}
 
-  defp response_body(prepared, _exchange, {:played, played}, type, opts, shared),
-    do: body(prepared, :response_body, played.body, type, opts, shared)
+  defp response_body(prepared, _exchange, {:played, _played}, input, type, opts, shared),
+    do: body(prepared, :response_body, input, type, opts, shared)
 
-  defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, type, opts, shared) do
+  defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, _input, type, opts, shared) do
     stored = {:error, "the answer has no body"}
     body(prepared, :response_body, stored, type, Map.put(opts, :bodiless?, true), shared)
   end
 
-  defp response_body(prepared, _exchange, {:respond, answer}, type, opts, shared) do
+  defp response_body(prepared, _exchange, {:respond, answer}, _input, type, opts, shared) do
     {result, shared} = body(prepared, :response_body, {:ok, answer.body}, type, opts, shared)
     {result || answer_body(answer), shared}
   end
 
-  defp response_body(prepared, exchange, :recorded, type, opts, shared) do
+  defp response_body(prepared, exchange, :recorded, input, type, opts, shared) do
     opts = Map.put(opts, :bodiless?, bodiless_response?(exchange))
-    stored = stored_body(exchange, :response)
-    {result, shared} = body(prepared, :response_body, stored, type, opts, shared)
-    {result || recorded_answer_body(exchange, stored), shared}
+    {result, shared} = body(prepared, :response_body, input, type, opts, shared)
+    {result || recorded_answer_body(exchange, input), shared}
   end
+
+  # The body the response body phase starts from when the upstream answered:
+  # the recorded one, or that of a call made from the editor. Read once, for
+  # the phase and for `passed_body/3`. An answer carries its own.
+  defp response_input(exchange, :recorded), do: stored_body(exchange, :response)
+  defp response_input(_exchange, {:played, played}), do: played.body
+  defp response_input(_exchange, _source), do: nil
 
   # An upstream failure an On error answered is recorded with the
   # pipeline's answer as its response; with no response body step to run on
@@ -1255,12 +1310,22 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp stored_body(exchange, side) do
     case RecordedBody.read(exchange, side) do
       {:ok, body} -> {:ok, body}
-      {:error, :none} -> {:error, "the exchange has no recorded body"}
+      {:error, :none} -> {:error, @no_recorded_body}
       {:error, reason} -> {:error, "the body " <> RecordedBody.describe(reason)}
     end
   end
 
   # -- masking --------------------------------------------------------------
+
+  defp mask_passed(passed, tenant_id, scope) do
+    Map.new(passed, fn
+      {side, %{body: body} = passed_body} ->
+        {side, %{passed_body | body: DataMasker.shown_body(body, tenant_id, scope)}}
+
+      other ->
+        other
+    end)
+  end
 
   defp mask_request(view, tenant_id, scope) do
     %{

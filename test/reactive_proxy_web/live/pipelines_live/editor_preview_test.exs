@@ -180,9 +180,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-preview-request-steps")
       assert has_element?(view, "#pipeline-preview-response-status", "201")
       refute has_element?(view, "#pipeline-preview-directives")
-      # No step, so no body transformation either.
-      refute has_element?(view, "#pipeline-preview-body-request")
-      refute has_element?(view, "#pipeline-preview-body-response")
+      # No step, so no body transformation either: each body goes through
+      # unchanged, shown on request behind a toggle, with nothing to diff.
+      for side <- ["request", "response"] do
+        assert has_element?(view, "#pipeline-preview-body-#{side}-section-status", "no body step")
+        assert has_element?(view, "#pipeline-preview-body-#{side}-toggle", "Show body")
+        assert has_element?(view, "#pipeline-preview-body-#{side}-passed.hidden")
+        refute has_element?(view, "#pipeline-preview-body-#{side}-diff")
+      end
+
+      assert has_element?(view, "#pipeline-preview-body-request-passed-body", "qty")
+      assert has_element?(view, "#pipeline-preview-body-response-passed-body", "ok")
     end
 
     test "updates as the editor changes: a header added, then a condition", ctx do
@@ -543,7 +551,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-preview-body-request-full [phx-click='prettify_body']")
       refute has_element?(view, "#pipeline-preview-body-request-full [phx-click='show_raw_body']")
 
-      refute has_element?(view, "#pipeline-preview-body-response")
+      # No response body step: the response body goes through unchanged.
+      assert has_element?(view, "#pipeline-preview-body-response-toggle", "Show body")
+      refute has_element?(view, "#pipeline-preview-body-response-diff")
     end
 
     test "a JSON body is diffed pretty-printed, by its content type", ctx do
@@ -649,8 +659,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
                "#pipeline-preview-body-response-section-counts [data-outcome-count='failed']"
              )
 
-      # No request body steps: no request body section and no counts.
-      refute has_element?(view, "#pipeline-preview-body-request-section-toggle")
+      # No request body steps: the request body goes through, with no counts.
+      assert has_element?(view, "#pipeline-preview-body-request-section-status", "no body step")
+
+      refute has_element?(
+               view,
+               "#pipeline-preview-body-request-section-counts [data-outcome-count]"
+             )
+
       refute has_element?(view, "#pipeline-preview-request-section-counts")
     end
 

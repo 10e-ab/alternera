@@ -51,9 +51,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   error a try caught, `PipelineExecutionComponents.step_outcomes/1`) and each
   body as the staleness review's line diff (`DiffComponents.colorized_diff/1`
   over `ResponseDiffer.diff_bodies/3`), the full bodies behind a toggle,
-  formatted and coloured by `ReactiveDetailsView.body_display/1`. The
-  diffs and the body views are `Components.BeforeAfterComponents`, shared
-  with the Pipeline Executions modal's Changes view.
+  formatted and coloured by `ReactiveDetailsView.body_display/1`. A body
+  no body step runs on (`result.passed`) has nothing to diff and is shown
+  whole behind a Show body toggle. The diffs and the body views are
+  `Components.BeforeAfterComponents`, shared with the Pipeline Executions
+  modal's Changes view.
 
   Each part is a collapsible section (each body a section of its own inside
   its side's), and a collapsed section sums up in its heading what happened
@@ -65,6 +67,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias Phoenix.LiveView.JS
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
@@ -368,7 +371,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           id="pipeline-preview-body-request"
           side={:request}
           label="Request body"
-          body={@result.bodies.request}
+          body={@result.bodies.request || passed(@result, :request)}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
           viewer={@viewer}
@@ -494,7 +497,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           id="pipeline-preview-body-response"
           side={:response}
           label="Response body"
-          body={@result.bodies.response}
+          body={@result.bodies.response || passed(@result, :response)}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
           viewer={@viewer}
@@ -752,6 +755,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <div id={@id} class="space-y-1 text-xs">
       <p class="text-amber-700 dark:text-amber-400">Not previewed: {elem(@body, 1)}.</p>
+    </div>
+    """
+  end
+
+  # No body step runs on this body, so there is nothing to compare: it goes
+  # through as it is, shown behind a toggle so it does not take the panel
+  # over.
+  defp body_preview(%{body: %{passed: %{body: _}}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-2 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-gray-500 dark:text-gray-300">
+          No body step runs on it: it goes through unchanged.
+        </p>
+        <button
+          type="button"
+          id={"#{@id}-toggle"}
+          phx-click={
+            JS.toggle(to: "##{@id}-passed")
+            |> JS.toggle(to: "##{@id}-toggle-show", display: "inline")
+            |> JS.toggle(to: "##{@id}-toggle-hide", display: "inline")
+          }
+          class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+        >
+          <span id={"#{@id}-toggle-show"}>Show body</span>
+          <span id={"#{@id}-toggle-hide"} class="hidden">Hide body</span>
+        </button>
+      </div>
+      <div id={"#{@id}-passed"} class="hidden">
+        <BeforeAfterComponents.body_pane
+          id={"#{@id}-passed-body"}
+          side={@side}
+          caption="Body"
+          body={@body.passed.body}
+          content_type={@body.passed.content_type}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  defp body_preview(%{body: %{passed: %{unavailable: _reason}}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-1 text-xs">
+      <p class="text-gray-500 dark:text-gray-300">
+        No body step runs on it, and it cannot be shown: {@body.passed.unavailable}.
+      </p>
     </div>
     """
   end
@@ -1355,11 +1405,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp output_origin("recorded"), do: "from live traffic"
   defp output_origin(_run), do: "ran"
 
+  defp body_shown?(%{passed: _passed}), do: true
   defp body_shown?({:skipped, _reason}), do: true
   defp body_shown?(%{unheld: _reason}), do: true
   defp body_shown?(%{before: _, after: _}), do: true
   defp body_shown?(_body), do: false
 
+  defp body_status(%{passed: _passed}), do: "no body step"
   defp body_status({:skipped, _reason}), do: "not previewed"
   defp body_status(%{unheld: _reason}), do: "no body"
   defp body_status(%{answer?: true}), do: "answer"
@@ -1369,6 +1421,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     do: Map.get(body, :changed?, before != after_body)
 
   defp body_changed?(_body), do: false
+
+  # The body a side carries when no body step ran on it (`Preview.mask/2`
+  # masked it), in the shape `body_section/1` takes; nil when there is none.
+  defp passed(result, side) do
+    case result |> Map.get(:passed, %{}) |> Map.get(side) do
+      nil -> nil
+      passed -> %{passed: passed}
+    end
+  end
 
   defp body_outcomes(%{outcomes: outcomes}) when is_list(outcomes), do: outcomes
   defp body_outcomes(_body), do: []
