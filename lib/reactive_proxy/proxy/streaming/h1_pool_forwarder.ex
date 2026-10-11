@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
@@ -1434,7 +1435,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     case BodyRewrite.pipelines_for(applied, :request) do
       [] ->
-        {:ok, state, parsed}
+        resolve_forward_call_body(state, parsed)
 
       pipelines ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
@@ -1530,6 +1531,57 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     |> record_request_body_outcome({:unchanged, outcomes})
     |> put_exchange(exchange)
   end
+
+  # A Request step's call arrives over the loopback with the secret
+  # references its step left in the body unresolved (`Proxy.ForwardCall`).
+  # When no body step holds the body, it is read here, up to the cap, and
+  # the references resolved where it is about to leave the proxy
+  # (`BodyRewrite.resolve_secrets/4`); the recording keeps the body as it
+  # came (`:original_request_body`). A body over the cap, or in a coding
+  # the proxy cannot decode, streams on as it is. Every other request body
+  # streams on untouched: nothing the proxy holds is scanned for it.
+  defp resolve_forward_call_body(%{forward_call: %{}} = state, %{body_mode: mode} = parsed)
+       when mode != :none do
+    hold = BodyRewrite.hold_cap([], :request, inspection_buf_cap(state))
+
+    case read_request_entity(state, parsed, hold) do
+      {:ok, state, parsed, entity} ->
+        encoding = header_value(parsed.headers, "content-encoding")
+
+        case BodyRewrite.resolve_secrets(
+               entity,
+               encoding,
+               hold.cap,
+               state.tenant_id,
+               Map.get(parsed, :secret_token)
+             ) do
+          :unchanged ->
+            {:ok, state, parsed}
+
+          {:ok, resolved} ->
+            {:ok, state, put_rewritten_request_body(parsed, entity, resolved, nil)}
+
+          {:skip, reason} ->
+            Logger.warning(
+              "[H1PoolForwarder] a Request step's call body was not read for " <>
+                "secret references (#{reason}); sent as it came"
+            )
+
+            {:ok, state, parsed}
+
+          {:error, reason} ->
+            fail_request_body_read(state, parsed, {:secret_reference, reason}, entity)
+        end
+
+      {:over_hold, state, _reason} ->
+        {:ok, state, parsed}
+
+      :failed ->
+        :failed
+    end
+  end
+
+  defp resolve_forward_call_body(state, parsed), do: {:ok, state, parsed}
 
   # A request body the forwarder did not hold for the steps (`reason`). A
   # step that requires it (Validate) fails instead of being skipped, and a
@@ -2162,12 +2214,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
        do: BodyRateFloor.refusal_status()
 
+  # A secret reference in a Request step's call body that could not be
+  # resolved (`resolve_forward_call_body/2`): the proxy's failure, not the
+  # client's.
+  defp prebuffer_failure_status({:secret_reference, _reason}), do: 502
+
   defp prebuffer_failure_status(_reason), do: 400
 
   # `nil` keeps `send_error_safe/3`'s default body for the status.
   defp prebuffer_failure_body(reason)
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
        do: BodyRateFloor.refusal_body(reason)
+
+  defp prebuffer_failure_body({:secret_reference, reason}),
+    do: "Bad gateway - a secret reference in the request could not be resolved: #{reason}"
 
   defp prebuffer_failure_body(_reason), do: nil
 
@@ -2185,6 +2245,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # The exchange's record id, minted when the head was read: a failing
       # pipeline step's log line and telemetry name the exchange by it.
       id: Map.get(parsed, :exchange_record_id),
+      # What the steps stamp their secret references with (`TenantVars`).
+      secret_token: Map.get(parsed, :secret_token),
       method: parsed.method,
       url:
         "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
@@ -2799,9 +2861,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     if target_octets?(target) do
       target
     else
+      # The target itself is not logged: a step may have written a
+      # credential into its path or query.
       Logger.warning(
-        "[H1PoolForwarder] a pipeline step rewrote the request target to #{inspect(target)}, which " <>
-          "carries a space or a control character; the client's target is kept"
+        "[H1PoolForwarder] a pipeline step rewrote the request target (#{byte_size(target)} " <>
+          "bytes) to one that carries a space or a control character; the client's target is kept"
       )
 
       original
@@ -3670,6 +3734,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # pending row and strand the first one, since only the last
           # attempt ever emits a completed exchange.
           |> Map.put(:exchange_record_id, exchange_id_for(state))
+          # The token the steps stamp their secret references with, and the
+          # only one the upstream write resolves (`Pipelines.WireSecrets`).
+          # Minted after the client's head was read, so the client cannot
+          # know it.
+          |> Map.put(:secret_token, secret_token_for(state))
 
         {:ok, parsed, %{forward_call_id_used(state) | recv_buffer: rest}}
 
@@ -3683,6 +3752,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # first request on the connection.
   defp exchange_id_for(%{forward_call: %{exchange_id: id}}) when is_binary(id), do: id
   defp exchange_id_for(_state), do: Uniq.UUID.uuid7()
+
+  # A Request step's call carries its parent exchange's references, stamped
+  # with the parent's token: the call takes that token as its own, for
+  # every request on the loopback connection.
+  defp secret_token_for(%{forward_call: %{secret_token: token}}) when is_binary(token),
+    do: token
+
+  defp secret_token_for(_state), do: WireSecrets.new_token()
 
   defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
     do: %{state | forward_call: Map.delete(call, :exchange_id)}
@@ -5200,7 +5277,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         other -> other
       end
 
-    request_line = {parsed.method, h2_path, "HTTP/1.1"}
     owner = self()
     has_body? = parsed.body_mode != :none
 
@@ -5214,10 +5290,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # longer-lived, so it benefits more.
     Recording.emit_pending(rec_acc, pending_recording_ctx(state, parsed))
 
+    # The request leaves the proxy through the translator: the secret
+    # references the steps left in the head are resolved now, after the
+    # recording took the head as the steps left it (`Pipelines.WireSecrets`).
+    token = Map.get(parsed, :secret_token)
+
+    with {:ok, h2_path} <- WireSecrets.resolve_url(h2_path, state.tenant_id, token),
+         {:ok, headers} <- WireSecrets.resolve_headers(parsed.headers, state.tenant_id, token) do
+      start_bridge(
+        state,
+        parsed,
+        {parsed.method, h2_path, "HTTP/1.1"},
+        headers,
+        owner,
+        has_body?,
+        rec_acc
+      )
+    else
+      {:error, reason} ->
+        Logger.error(
+          "[H1PoolForwarder] secret reference in the request to " <>
+            "#{parsed.host}:#{parsed.port}: #{reason}"
+        )
+
+        failure_body =
+          "Bad gateway - a secret reference in the request could not be resolved: #{reason}"
+
+        emit_bridge_failure_recording(state, parsed, rec_acc, 502, failure_body,
+          termination: {:proxy_error, :internal_error}
+        )
+
+        send_error(state, 502, failure_body)
+        {:ok, :close, state}
+    end
+  end
+
+  defp start_bridge(state, parsed, request_line, headers, owner, has_body?, rec_acc) do
     case H1ToH2Translator.start(
            state.inbound_socket,
            request_line,
-           parsed.headers,
+           headers,
            {parsed.host, parsed.port, state.upstream_scheme},
            tenant_id: state.tenant_id,
            owner_pid: owner,
@@ -6598,13 +6710,52 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> reverse_upstream_headers_block(parsed)
       |> strip_upgrade_offer_lines()
 
+    # The request leaves the proxy here: the secret references the
+    # pipeline steps left in the head are resolved now, after the recording
+    # took the head as the steps left it (`Pipelines.WireSecrets`). A
+    # retry re-enters with the same `parsed` and resolves again.
+    case WireSecrets.resolve_head(
+           parsed.request_line,
+           upstream_headers_block,
+           state.tenant_id,
+           Map.get(parsed, :secret_token)
+         ) do
+      {:ok, request_line, upstream_headers_block} ->
+        send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block)
+
+      {:error, reason} ->
+        secret_reference_failure(state, parsed, acc, reason)
+    end
+  end
+
+  # A secret reference the head holds could not be resolved: nothing was
+  # sent; the exchange is recorded as a 502 and the client told so. The
+  # message names the reference, never a value.
+  defp secret_reference_failure(state, parsed, acc, reason) do
+    Logger.error(
+      "[H1PoolForwarder] secret reference in the request to " <>
+        "#{parsed.host}:#{parsed.port}: #{reason}"
+    )
+
+    failure_body =
+      "Bad gateway - a secret reference in the request could not be resolved: #{reason}"
+
+    emit_failure_recording(state, parsed, acc, 502, failure_body,
+      termination: {:proxy_error, :internal_error}
+    )
+
+    send_error(state, 502, failure_body)
+    {:close, {:close, state, 502}}
+  end
+
+  defp send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block) do
     # The first `send_request_head` is the canonical "is this socket
     # still alive?" probe. If it fails with a transient transport
     # error (mostly :closed / :tls_closed from a stale keep-alive
     # connection that the upstream silently dropped), we haven't
     # consumed any inbound bytes yet — safe to ask the pool to retry
     # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
-    case H1Connection.send_request_head(conn, parsed.request_line, upstream_headers_block) do
+    case H1Connection.send_request_head(conn, request_line, upstream_headers_block) do
       {:ok, conn} ->
         continue_exchange(state, conn, parsed, acc)
 
@@ -8343,6 +8494,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
        do: Termination.classify(reason)
 
+  defp body_read_termination({:secret_reference, _reason}), do: {:proxy_error, :internal_error}
   defp body_read_termination(_reason), do: {:proxy_refused, :request_framing}
 
   # Variant used when the acc already has a captured upstream response

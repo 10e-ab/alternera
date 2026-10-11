@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -159,8 +160,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
          :ok <- check_ws_inbound_allowed(state),
          :ok <- check_ws_outbound_allowed(state),
          {:ok, upstream, transport} <- open_upstream(state, parsed),
-         :ok <-
-           send_request_to_upstream(upstream, transport, upstream_request_bytes(state, parsed)),
+         {:ok, request_bytes} <- upstream_request_bytes(state, parsed, upstream, transport),
+         :ok <- send_request_to_upstream(upstream, transport, request_bytes),
          {:ok, head_bytes, rest, status} <- recv_upstream_response_head(upstream, transport),
          :ok <- expect_status_101(status, head_bytes, rest, upstream, transport) do
       # Past the 101 the upstream socket is open and ours to close on any
@@ -726,10 +727,31 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # — a strict origin server (Bandit) closes the connection on absolute-form,
   # which surfaced as a spurious 502 on the WS upgrade. Headers (incl. Host)
   # are forwarded unchanged; WS upgrades carry no body.
-  defp upstream_request_bytes(state, parsed) do
+  #
+  # The request leaves the proxy here: the secret references a pipeline
+  # step stamped into the head with the exchange's token (`parsed`, from
+  # the H1 door) are resolved now, after the recording took the
+  # head as the steps left it (`Pipelines.WireSecrets`). One that cannot
+  # be resolved closes the upstream and fails the upgrade as a 502.
+  defp upstream_request_bytes(state, parsed, upstream, transport) do
     origin_target = origin_form_target(parsed.target)
     request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
-    request_line <> reverse_upgrade_headers_block(state, parsed)
+    headers_block = reverse_upgrade_headers_block(state, parsed)
+
+    case WireSecrets.resolve_head(
+           request_line,
+           headers_block,
+           state.tenant_id,
+           Map.get(parsed, :secret_token)
+         ) do
+      {:ok, request_line, headers_block} ->
+        {:ok, request_line <> headers_block}
+
+      {:error, reason} ->
+        Logger.error("[WebSocketUpgrade] secret reference in the upgrade request: #{reason}")
+        close_upstream(upstream, transport)
+        {:error, {:upstream_send, {:secret_reference, reason}}}
+    end
   end
 
   # ── Feature 026 (T026): reverse-mode upgrade-request headers ─────────

@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   require Logger
 
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ReplayExecutor
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
@@ -81,6 +82,19 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
       headers: header_list(headers),
       body: body || <<>>
     }
+  end
+
+  @doc """
+  `forwarded` as the steps stamped it, for a run whose token is `token`
+  (`Pipelines.WireSecrets`): the request with its secret references as
+  the settings write them, which the preview shows, fingerprints and
+  compares, carrying the stamped one under `:wire` for `play/4` to send.
+  """
+  @spec with_wire(map(), WireSecrets.token()) :: map()
+  def with_wire(forwarded, token) do
+    forwarded
+    |> WireSecrets.unstamp_term()
+    |> Map.put(:wire, Map.put(forwarded, :secret_token, token))
   end
 
   @doc "The fingerprint of a forwarded request (see the module doc)."
@@ -242,16 +256,39 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   def play(forwarded, exchange, tenant_id, directives) do
     timeout = timeout_ms(directives)
 
-    attrs = %{
-      method: forwarded.method,
-      url: forwarded.url,
-      headers: forwarded.headers,
-      body: forwarded.body,
-      client_protocol: Map.get(exchange, :client_protocol),
-      mode: :direct,
-      tenant_id: tenant_id
-    }
+    # The request leaves the proxy here: the secret references the steps
+    # stamped into it (`with_wire/2`) are resolved now, and nowhere earlier
+    # (`Pipelines.WireSecrets`). `forwarded` itself, and so the result and
+    # the kept copy, keep the references as the settings write them.
+    wire = Map.get(forwarded, :wire, forwarded)
+    token = Map.get(wire, :secret_token)
 
+    with {:ok, url} <- WireSecrets.resolve_url(wire.url, tenant_id, token),
+         {:ok, headers} <- WireSecrets.resolve_headers(wire.headers, tenant_id, token),
+         {:ok, body} <- WireSecrets.resolve_body(wire.body, tenant_id, token) do
+      attrs = %{
+        method: forwarded.method,
+        url: url,
+        headers: headers,
+        body: body,
+        client_protocol: Map.get(exchange, :client_protocol),
+        mode: :direct,
+        tenant_id: tenant_id
+      }
+
+      play_resolved(forwarded, attrs, timeout)
+    else
+      {:error, message} ->
+        Logger.warning(
+          "Pipeline preview: playing the upstream #{forwarded.method} #{forwarded.url} " <>
+            "failed: #{message}"
+        )
+
+        {:error, message}
+    end
+  end
+
+  defp play_resolved(forwarded, attrs, timeout) do
     case sender().replay(attrs, timeout: timeout) do
       {:ok, %{status: status} = response} ->
         response = %{

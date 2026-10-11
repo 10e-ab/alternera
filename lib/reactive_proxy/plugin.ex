@@ -178,6 +178,28 @@ defmodule ReactiveProxy.Plugin do
   so the two cannot drift; a test per plugin holds them together. A plugin
   that does not define it describes no settings (`[]`).
 
+  ## Tenant variables
+
+  A setting may reference the tenant's variables
+  (`Pipelines.TenantVars`): `{{NAME}}` for a plain one,
+  `{{secret.NAME}}` for a secret. The optional `templates/1` lists, for
+  the stored settings, every text that takes references, each with the
+  kind the setting allows: `:secret` (both kinds: a value that leaves the
+  proxy toward the upstream) or `:plain` (plain only: a value that goes to
+  the client or into an error). The save checks those texts, the runner
+  loads the tenant's variables for a step only when they reference one,
+  and puts them in the context as `:tenant_vars` (and on the view as
+  `tenant_vars`, for `Plugins.Template.resolve/3`). A step that reads
+  variables by a name it only knows when it runs (a script's
+  `tenant.var/1`) says so with the optional `tenant_vars?/1`.
+
+  A plain reference resolves when the phase runs, never in `init/1` or
+  `load/1`. A secret reference is checked then and left as written: no
+  step ever sees a secret's value, which goes in where the request is
+  written to a socket (`Pipelines.WireSecrets`). A reference that does
+  not resolve raises `Pipelines.UnresolvedVariableError`; the runner
+  fails the step with type `unresolved_variable`.
+
   ## Reserved
 
   `{:halt, response, extras}`, a WebSocket-message phase and plugins not
@@ -333,6 +355,8 @@ defmodule ReactiveProxy.Plugin do
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
+  @callback templates(settings()) :: [{String.t(), :plain | :secret}]
+  @callback tenant_vars?(opts()) :: boolean()
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -344,7 +368,9 @@ defmodule ReactiveProxy.Plugin do
                       stoppable?: 1,
                       calls: 1,
                       run_in_task?: 1,
-                      replay_recorded: 2
+                      replay_recorded: 2,
+                      templates: 1,
+                      tenant_vars?: 1
 
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)

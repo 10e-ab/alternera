@@ -82,15 +82,16 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   @impl true
   def request(request, %{rewrites: rewrites} = opts, context) do
     transformed =
-      case Map.get(context, :error) do
-        nil ->
+      case {Map.get(context, :error), Map.get(context, :tenant_vars)} do
+        {nil, nil} ->
           Head.apply_request(request, prepared(opts))
 
-        error ->
+        {error, tenant_vars} ->
           request
           |> Map.put(:pipeline_error, error)
+          |> Map.put(:tenant_vars, tenant_vars)
           |> Head.apply_request(prepared(opts))
-          |> Map.delete(:pipeline_error)
+          |> Map.drop([:pipeline_error, :tenant_vars])
       end
 
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
@@ -104,7 +105,16 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   @impl true
   def response(response, %{rewrites: rewrites} = opts, context) do
     vars = context |> Map.get(:view, %{}) |> Map.get(:vars, %{})
-    transformed = Head.apply_response(response, prepared(opts), vars, Map.get(context, :error))
+
+    transformed =
+      Head.apply_response(
+        response,
+        prepared(opts),
+        vars,
+        Map.get(context, :error),
+        Map.get(context, :tenant_vars)
+      )
+
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 
@@ -128,6 +138,26 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)
+
+  # Header values and query values take the tenant's variables, secrets
+  # included on the request: both leave the proxy toward the upstream.
+  @impl true
+  def templates(settings) when is_map(settings) do
+    for %{} = rewrite <- List.wrap(Map.get(settings, "rewrites")),
+        Map.get(rewrite, "type") in ["headers", "query"],
+        key <- ~w(add set modify),
+        %{} = values <- [Map.get(rewrite, key)],
+        {_name, value} <- values,
+        is_binary(value),
+        do: {value, kind(settings)}
+  end
+
+  def templates(_settings), do: []
+
+  # A response header goes to the client: a secret there would be handed
+  # to whoever made the request.
+  defp kind(%{"direction" => "response"}), do: :plain
+  defp kind(_settings), do: :secret
 
   @impl true
   def settings_schema do
@@ -249,13 +279,15 @@ defmodule ReactiveProxy.Plugins.Rewrite do
          key: "add",
          type: :map,
          required: false,
-         description: "Parameters to add, name to value."
+         description:
+           "Parameters to add, name to value. A value may hold tenant variables, `{{NAME}}` and `{{secret.NAME}}`."
        },
        %{
          key: "modify",
          type: :map,
          required: false,
-         description: "Parameters to set, name to value."
+         description:
+           "Parameters to set, name to value. A value may hold tenant variables, `{{NAME}}` and `{{secret.NAME}}`."
        },
        %{
          key: "remove",
@@ -274,7 +306,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
       required: false,
       description:
         description <>
-          " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and `${path}`."
+          " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}`, `${path}`, `${var.<name>}` and tenant variables, `{{NAME}}` and, on the request, `{{secret.NAME}}`."
     }
   end
 

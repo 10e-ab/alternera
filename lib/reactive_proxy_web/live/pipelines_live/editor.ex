@@ -194,6 +194,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
@@ -420,6 +421,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       # tenant setting, and both reads are settings-cache lookups.
       |> assign(:body_matching_enabled, Settings.body_matching_enabled?(socket_tenant_id))
       |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(socket_tenant_id))
+      |> assign(:variables_licensed?, TenantVars.licensed?())
+      |> assign_variable_warnings()
       |> refresh_preview()
 
     {:ok, socket}
@@ -430,6 +433,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket
     |> assign(:sections, sections)
     |> assign(:step_errors, %{})
+    |> assign_variable_warnings()
+  end
+
+  # The tenant variables the sections and the match conditions reference
+  # that the tenant does not define (`TenantVars.warnings/3`). Recomputed
+  # only where the sections or the match conditions change; a save does
+  # not refuse them, so they are a note, not an error.
+  defp assign_variable_warnings(socket) do
+    %{sections: sections, pipeline: pipeline} = socket.assigns
+
+    warnings =
+      TenantVars.warnings(
+        stored_sections(sections),
+        convert_map_to_list(Map.get(pipeline, :conditions)),
+        socket.assigns[:tenant_id]
+      )
+
+    assign(socket, :variable_warnings, warnings)
   end
 
   # The pipeline's stored sections, for the step ids save gives and the
@@ -2211,6 +2232,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     socket
     |> assign(form: to_form(changeset), pipeline: pipeline)
+    |> assign_variable_warnings()
     |> refresh_preview()
   end
 
@@ -2672,6 +2694,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :granted_proxy_users, :list, default: []
   attr :pipeline_id, :string, default: nil
   attr :collapsed_sections, :any, required: true
+  attr :variables_licensed?, :boolean, default: false
   attr :myself, :any, required: true
 
   attr :run, :map,
@@ -2719,6 +2742,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           icon="hero-chevron-double-right"
         />
       </div>
+
+      <p
+        :if={@variables_licensed?}
+        id="pipeline-steps-variables-hint"
+        class="-mt-2 mb-4 text-xs text-gray-500 dark:text-gray-400"
+      >
+        Step settings take <code phx-no-curly-interpolation>${…}</code>
+        placeholders and tenant variables as <code phx-no-curly-interpolation>{{NAME}}</code>;
+        <code phx-no-curly-interpolation>{{secret.NAME}}</code>
+        only where the value goes to the upstream. <.help_link topic={:pipeline_variables} />
+      </p>
 
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
@@ -4403,6 +4437,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The tenant variables the pipeline references that the tenant does not
+  # define (`assign_variable_warnings/1`): a note above the form, never a
+  # refusal, since the variable can be added after the pipeline.
+  attr :warnings, :list, required: true
+
+  defp variable_warnings(assigns) do
+    ~H"""
+    <div
+      :if={@warnings != []}
+      id="pipeline-editor-variable-warnings"
+      role="status"
+      class="mb-4 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+    >
+      <div class="flex">
+        <div class="flex-shrink-0">
+          <.icon
+            name="hero-exclamation-triangle"
+            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
+          />
+        </div>
+        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
+          <p class="font-medium">
+            Some tenant variable references do not resolve. The pipeline still saves; a step that reads such a variable fails with <code>unresolved_variable</code>.
+          </p>
+          <ul class="list-disc pl-4">
+            <li :for={warning <- @warnings} data-variable-warning>{warning}</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   # The entries of a stored step that traffic skips, under the step.
   attr :dom, :string, required: true
   attr :skipped, :list, required: true
@@ -4874,6 +4941,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         </div>
       <% end %>
 
+      <.variable_warnings warnings={@variable_warnings} />
+
       <%!-- The preview sits to the right of the form on wide screens, each
            column scrolling on its own so the preview stays in view while
            the form scrolls; below xl it stacks under the form. Without an
@@ -5242,6 +5311,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     granted_proxy_users={@granted_proxy_users}
                     pipeline_id={@pipeline.id}
                     collapsed_sections={@collapsed_sections}
+                    variables_licensed?={@variables_licensed?}
                     myself={@myself}
                     run={
                       %{

@@ -4,6 +4,7 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   host, protocol, path, query and header rewriting.
   """
 
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.Response
 
@@ -65,13 +66,15 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   Applies prepared rewrites (`prepare/1`) to the response: a
   `ReactiveProxy.Proxy.Response` struct, whose header values are lists, or
   a plain map. `vars` are the exchange's variables, for `${var.<name>}` in
-  a value, and `error` the error a catch or On error handles, for
-  `${error.<name>}` (`HttpUtils.resolve_variables/2`).
+  a value, `error` the error a catch or On error handles, for
+  `${error.<name>}` (`HttpUtils.resolve_variables/2`), and `tenant_vars`
+  the tenant's variables, for `{{NAME}}` and `{{secret.NAME}}`
+  (`Pipelines.TenantVars`).
   """
-  @spec apply_response(map(), [prepared()], map(), term()) :: map()
-  def apply_response(response, prepared, vars \\ %{}, error \\ nil)
+  @spec apply_response(map(), [prepared()], map(), term(), map() | nil) :: map()
+  def apply_response(response, prepared, vars \\ %{}, error \\ nil, tenant_vars \\ nil)
 
-  def apply_response(%Response{} = response, prepared, vars, error) do
+  def apply_response(%Response{} = response, prepared, vars, error, tenant_vars) do
     transformed =
       apply_transformations(
         %{
@@ -79,7 +82,10 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
           status: response.status,
           body: response.body,
           pipeline_vars: vars,
-          pipeline_error: error
+          pipeline_error: error,
+          tenant_vars: tenant_vars,
+          # A response header goes to the client: never a secret.
+          allow_secret?: false
         },
         prepared,
         :response_struct
@@ -88,15 +94,17 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     %{response | headers: transformed.headers}
   end
 
-  def apply_response(response, prepared, vars, nil) when map_size(vars) == 0,
+  def apply_response(response, prepared, vars, nil, nil) when map_size(vars) == 0,
     do: apply_transformations(response, prepared, :response)
 
-  def apply_response(response, prepared, vars, error) do
+  def apply_response(response, prepared, vars, error, tenant_vars) do
     response
     |> Map.put(:pipeline_vars, vars)
     |> Map.put(:pipeline_error, error)
+    |> Map.put(:tenant_vars, tenant_vars)
+    |> Map.put(:allow_secret?, false)
     |> apply_transformations(prepared, :response)
-    |> Map.drop([:pipeline_vars, :pipeline_error])
+    |> Map.drop([:pipeline_vars, :pipeline_error, :tenant_vars, :allow_secret?])
   end
 
   # Private Functions
@@ -514,11 +522,17 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   defp apply_query_transformations(request, query_transforms) do
     current_query = HttpUtils.parse_query_string(request[:query_string] || "")
 
+    tenant_vars = request[:tenant_vars]
+
     new_query =
       current_query
-      |> add_query_params(query_transforms["add"] || query_transforms[:add])
+      |> add_query_params(
+        resolve_refs(query_transforms["add"] || query_transforms[:add], tenant_vars)
+      )
       |> remove_query_params(query_transforms["remove"] || query_transforms[:remove])
-      |> modify_query_params(query_transforms["modify"] || query_transforms[:modify])
+      |> modify_query_params(
+        resolve_refs(query_transforms["modify"] || query_transforms[:modify], tenant_vars)
+      )
 
     query_string = HttpUtils.build_query_string(new_query)
 
@@ -536,6 +550,17 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
       updated_request
     end
   end
+
+  # A query value takes the tenant's variables (`{{NAME}}`,
+  # `{{secret.NAME}}`), not the `${…}` placeholders a header value takes.
+  defp resolve_refs(values, tenant_vars) when is_map(values) do
+    Map.new(values, fn
+      {name, value} when is_binary(value) -> {name, TenantVars.resolve!(value, tenant_vars)}
+      pair -> pair
+    end)
+  end
+
+  defp resolve_refs(values, _tenant_vars), do: values
 
   defp add_query_params(params, nil), do: params
 

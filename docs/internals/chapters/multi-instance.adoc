@@ -158,7 +158,12 @@ under Fly. The license snapshot needs each node restarted.
 * MCP sessions are node-local ETS; an MCP client must stick to one node.
 * Test-matcher caches have no TTL or cluster listener; a mock toggled on
   one node is served in its old state elsewhere until a write, a compiled
-  version activation or a restart reaches that node.
+  version activation or a restart reaches that node. The tenant-variable
+  cache they read (`VariableSubstitutor`) is the exception: a variable
+  write broadcasts `{:variables_changed, tenant_id}` on
+  `"pipelines:changes"`, and every node's `Pipelines.Engine` drops the
+  tenant's entries, so a rotated secret takes effect everywhere with the
+  next read.
 * Health notifications flip-flop. Several of the dependencies
   `Workers.HealthCheckWorker` checks are facts about one node — the listener
   process, this BEAM's memory, this node's ETS buffers — but each is filed

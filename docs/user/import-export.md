@@ -264,7 +264,14 @@ A step whose plugin is gated by a feature this installation lacks — a
 Configuration step without `configuration_plugin` — is dropped on
 import and the rest of the pipeline lands; the preview warns about each
 one: `Pipeline "<name>": its configuration step will not be imported
-because this installation is not licensed for it`.
+because this installation is not licensed for it`. A step that
+references [tenant variables](pipelines.md#tenant-variables-and-secrets)
+is dropped the same way when the installation is not licensed for
+variables. A pipeline travels with its references (`{{NAME}}`,
+`{{secret.NAME}}`), never their values; the preview names each variable
+the target tenant does not define (`Pipeline "<name>": references
+{{NAME}}, which this tenant does not define`), and the step fails with
+`unresolved_variable` until it is created there.
 
 Over the API the same two steps are `POST
 /api/tenants/:tenant_id/import/validate` and `POST

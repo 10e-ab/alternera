@@ -124,6 +124,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Pipelines.UnresolvedVariableError
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Sandbox
@@ -599,6 +601,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
             any_phase?: any_phase?,
             stoppable?: optional_flag(module, :stoppable?, opts),
             run_in_task?: optional_flag(module, :run_in_task?, opts),
+            # Whether the step reads the tenant's variables: a reference in
+            # a setting that takes one, or a name only known at run time.
+            tenant_vars?:
+              not TenantVars.none?(var_refs(module, settings)) or
+                optional_flag(module, :tenant_vars?, opts),
             call?: id == "call"
           }
           |> with_saved_output(module, step_id, identity)
@@ -685,6 +692,29 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # settings; false when the plugin does not define it.
   defp optional_flag(module, callback, opts) do
     function_exported?(module, callback, 1) and apply(module, callback, [opts]) == true
+  end
+
+  @doc """
+  The tenant-variable references a step's stored `settings` hold in the
+  settings its plugin says take them (`templates/1`), by kind.
+  """
+  @spec var_refs(module(), map()) :: TenantVars.refs() | :unknown
+  def var_refs(module, settings) do
+    if function_exported?(module, :templates, 1) do
+      module.templates(settings) |> Enum.map(&elem(&1, 0)) |> TenantVars.refs_in()
+    else
+      %{plain: [], secret: []}
+    end
+  rescue
+    # Unknown is not none: the step is given the variables, so a reference
+    # in it still resolves (or fails) when it runs.
+    error ->
+      Logger.error(
+        "Could not read the variable references of #{inspect(module)}'s settings: " <>
+          "#{inspect(error.__struct__)}: #{Exception.message(error)}"
+      )
+
+      :unknown
   end
 
   # A module written against the contract before `load/1` existed (not
@@ -947,10 +977,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The runner's state rides on the request between the pipelines of the
   # request phase and into the exchange (`exchange/1`).
   defp with_state(request, frame) do
-    Map.put(request, :pipeline_state, %{
-      decisions: frame.ex.decisions,
-      budgets: frame.ex.budgets
-    })
+    state = %{decisions: frame.ex.decisions, budgets: frame.ex.budgets}
+    Map.put(request, :pipeline_state, state)
   end
 
   @doc """
@@ -1664,41 +1692,46 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       fail_step(step, frame, error)
     else
-      time_left_ms = min(timeout_ms, max(div(budget_us, 1000), 1))
-
-      # A dry run reaches the pipelines a step calls through the exchange.
-      # The step a preview plays runs for real all the same.
-      dry_run? =
-        Map.get(context, :play?) != true and
-          (Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true)
-
-      frame = if dry_run?, do: %{frame | ex: Map.put(frame.ex, :dry_run?, true)}, else: frame
-
-      context =
-        context
-        |> Map.merge(%{
-          time_left_ms: time_left_ms,
-          call_depth: Map.get(frame.ex, :call_depth, 0),
-          error: frame.ex.error,
-          call_pipeline: call_handler(step, frame),
-          provisional?: provisional?(frame),
-          dry_run?: dry_run?
-        })
-
-      started = System.monotonic_time(:microsecond)
-      {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()
-      elapsed_us = System.monotonic_time(:microsecond) - started
-
-      # A call step's callee charged its own steps to the same budget, and
-      # so did the pipelines a script called (`pipeline.call`).
-      charged_us = if Map.get(step, :call?) == true, do: 0, else: elapsed_us - called_us
-      frame = charge(frame, charged_us)
-
-      outcome
-      |> charge_outcome(charged_us)
-      |> overrun(step, frame, elapsed_us, timeout_ms, time_left_ms)
-      |> settle(step, frame, time_left_ms < timeout_ms)
+      run_step_within(step, context, frame, timeout_ms, budget_us)
     end
+  end
+
+  defp run_step_within(step, context, frame, timeout_ms, budget_us) do
+    time_left_ms = min(timeout_ms, max(div(budget_us, 1000), 1))
+
+    # A dry run reaches the pipelines a step calls through the exchange.
+    # The step a preview plays runs for real all the same.
+    dry_run? =
+      Map.get(context, :play?) != true and
+        (Map.get(context, :dry_run?) == true or Map.get(frame.ex, :dry_run?) == true)
+
+    frame = if dry_run?, do: %{frame | ex: Map.put(frame.ex, :dry_run?, true)}, else: frame
+
+    context =
+      context
+      |> Map.merge(%{
+        time_left_ms: time_left_ms,
+        call_depth: Map.get(frame.ex, :call_depth, 0),
+        error: frame.ex.error,
+        call_pipeline: call_handler(step, frame),
+        provisional?: provisional?(frame),
+        dry_run?: dry_run?
+      })
+      |> with_tenant_vars(step, frame)
+
+    started = System.monotonic_time(:microsecond)
+    {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()
+    elapsed_us = System.monotonic_time(:microsecond) - started
+
+    # A call step's callee charged its own steps to the same budget, and
+    # so did the pipelines a script called (`pipeline.call`).
+    charged_us = if Map.get(step, :call?) == true, do: 0, else: elapsed_us - called_us
+    frame = charge(frame, charged_us)
+
+    outcome
+    |> charge_outcome(charged_us)
+    |> overrun(step, frame, elapsed_us, timeout_ms, time_left_ms)
+    |> settle(step, frame, time_left_ms < timeout_ms)
   end
 
   # The request phase runs provisionally while `Pipelines.BodyMatch` decides
@@ -1814,7 +1847,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     if Map.get(step, :run_in_task?) == true or heap != nil,
       do: invoke_in_task(step, phase, args, context, heap),
-      else: apply(step.module, phase, args)
+      else: apply_plugin(step.module, phase, args)
   end
 
   defp invoke_in_task(step, phase, args, context, heap) do
@@ -1861,7 +1894,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp run_caught(step, phase, args) do
-    {:returned, apply(step.module, phase, args)}
+    {:returned, apply_plugin(step.module, phase, args)}
   catch
     kind, reason -> {:raised, kind, reason, __STACKTRACE__}
   end
@@ -1889,6 +1922,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp heap_limit_words(_step, _phase, _args), do: nil
+
+  @doc """
+  Calls a plugin's phase callback. A tenant-variable reference that does
+  not resolve (`Pipelines.UnresolvedVariableError`, raised wherever the plugin
+  resolves it) is the step's failure of type `unresolved_variable`, not a
+  crash. Every step call goes through it, inline or in a task.
+  """
+  @spec apply_plugin(module(), atom(), list()) :: term()
+  def apply_plugin(module, phase, args) do
+    apply(module, phase, args)
+  rescue
+    error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
+  end
 
   # ── steps that reach outside, in a preview ─────────────────────────────
 
@@ -2078,8 +2124,37 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # Only a step that says it uses the exchange (`exchange?/1`) gets the
   # view, so no other step pays for building it.
-  defp with_view(context, %{exchange?: true}, view_fun), do: Map.put(context, :view, view_fun.())
+  defp with_view(context, %{exchange?: true}, view_fun),
+    do: Map.put(context, :view, put_view_vars(view_fun.(), context))
+
   defp with_view(context, _step, _view_fun), do: context
+
+  defp put_view_vars(view, %{tenant_vars: %{} = scope}), do: Map.put(view, :tenant_vars, scope)
+  defp put_view_vars(view, _context), do: view
+
+  # The tenant's variables, for a step that reads them (`tenant_vars?`), in
+  # the environment its pipeline resolves in (`TenantVars.environment/1`).
+  # An ETS read of `Testing.VariableSubstitutor`'s cache; the database only
+  # after a variable changed. A secret reference resolves to one stamped
+  # with the exchange's token (`secret_token/1`), the only kind the socket
+  # write resolves (`Pipelines.WireSecrets`).
+  defp with_tenant_vars(context, %{tenant_vars?: true}, frame) do
+    case Map.get(context, :tenant_id) || tenant_of(frame) do
+      nil ->
+        context
+
+      tenant_id ->
+        Map.put(
+          context,
+          :tenant_vars,
+          tenant_id
+          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.with_token(secret_token(frame))
+        )
+    end
+  end
+
+  defp with_tenant_vars(context, _step, _frame), do: context
 
   # ── body phases ────────────────────────────────────────────────────────
 
@@ -2398,6 +2473,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_target(%{opts: %{pipeline_id: id}}), do: id
   defp call_target(%{opts: opts}) when is_map(opts), do: Map.get(opts, "pipeline_id")
   defp call_target(_step), do: nil
+
+  # The exchange's token, which the door minted when it read the request
+  # head and put on the request it hands the steps (`:secret_token`).
+  defp secret_token(frame) do
+    case get_in(frame, [:ex, :request]) do
+      %{} = request -> Map.get(request, :secret_token)
+      _none -> nil
+    end
+  end
 
   defp tenant_of(frame) do
     Map.get(frame.pipeline, :tenant_id) ||

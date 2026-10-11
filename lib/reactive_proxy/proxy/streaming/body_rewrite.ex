@@ -27,13 +27,25 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   pipelines that take this side's body phase when one sets a larger
   limit. The reasons name which: "body over the cap" for the tenant's,
   "body over the limit" for a pipeline's.
+
+  The cap applies to the body as it would be sent, with its secret
+  references resolved, as well as to the body the steps left.
+
+  A request body leaves the proxy from here, so the secret references the
+  steps stamped into it are resolved in the copy that is encoded and sent
+  (`Pipelines.WireSecrets`, with the token on the exchange's request). One
+  that cannot be resolved fails the exchange closed, as a failed step does
+  (`{:unchanged, outcomes, exchange}` with the exchange's stop set): the
+  request is not sent, and the codec answers 502.
   """
 
   require Logger
 
   alias ReactiveProxy.Compression
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeldBytesBudget
 
   @over_cap "rewritten body over the cap"
@@ -263,45 +275,21 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
       when is_binary(entity) do
     coding = Compression.normalize_encoding(content_encoding)
-    cap = cap_bytes(hold)
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, hold) do
       result = Runner.run_body(pipelines, phase(side), decoded, content_type, exchange)
 
-      case {result.body, result.outcomes, result.content_type, result.exchange} do
-        # A step answered or failed: the codec acts on the exchange's stop
-        # (`Runner.stop/1`); the body goes nowhere as the steps left it.
-        {_body, outcomes, _type, new_exchange} when result.status != :cont ->
-          {:unchanged, outcomes, new_exchange}
+      # A request body leaves the proxy from here: the secret references
+      # the steps left in it are resolved in the copy that is encoded and
+      # sent, and in no other (`wire_body/2`). The decoded body the result
+      # carries, which the recording and the step outcomes show, keeps them.
+      case wire_body(result, side) do
+        {:ok, wire} ->
+          rewritten(result, wire, entity, decoded, coding, hold, side, content_type, exchange)
 
-        {^decoded, outcomes, ^content_type, new_exchange} ->
-          {:unchanged, outcomes, new_exchange}
-
-        # The cap bounds what is held, so it bounds the result too: a
-        # replace or an append can make the body larger than the one read.
-        # The original goes on, so every change the steps made is undone.
-        {new_body, outcomes, _new_type, _new_exchange} when byte_size(new_body) > cap ->
-          Logger.info(
-            "Body transformation skipped (#{side}): the rewritten body is " <>
-              "#{byte_size(new_body)} bytes, over the #{cap}-byte cap"
-          )
-
-          {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
-
-        # Only the content type changed: the entity goes as it came.
-        {^decoded, outcomes, new_type, new_exchange} ->
-          {:ok, entity, decoded, outcomes, new_type, new_exchange}
-
-        {new_body, outcomes, new_type, new_exchange} ->
-          case encode(new_body, coding) do
-            {:ok, encoded} ->
-              {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type),
-               new_exchange}
-
-            {:skip, reason} ->
-              {:skip, reason}
-          end
+        {:error, reason} ->
+          {:unchanged, result.outcomes, secret_failure(result.exchange, reason, content_type)}
       end
     else
       # Decoded past a refusing hold (a chunked or compressed body the codec
@@ -313,6 +301,126 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
       {:skip, reason} ->
         unheld(pipelines, side, reason, content_type, exchange)
+    end
+  end
+
+  # What the codec does with the steps' result: `wire` is the body as it
+  # would be sent (`wire_body/2`).
+  defp rewritten(result, wire, entity, decoded, coding, hold, side, content_type, exchange) do
+    cap = cap_bytes(hold)
+
+    case {result.body, result.outcomes, result.content_type, result.exchange} do
+      # A step answered or failed: the codec acts on the exchange's stop
+      # (`Runner.stop/1`); the body goes nowhere as the steps left it.
+      {_body, outcomes, _type, new_exchange} when result.status != :cont ->
+        {:unchanged, outcomes, new_exchange}
+
+      {^decoded, outcomes, ^content_type, new_exchange} when wire == decoded ->
+        {:unchanged, outcomes, new_exchange}
+
+      # The cap bounds what is held, so it bounds the result too: a
+      # replace or an append can make the body larger than the one read,
+      # and so can a secret's value in place of its reference. The
+      # original goes on, so every change the steps made is undone.
+      {new_body, outcomes, _new_type, _new_exchange}
+      when byte_size(new_body) > cap or byte_size(wire) > cap ->
+        Logger.info(
+          "Body transformation skipped (#{side}): the rewritten body is " <>
+            "#{max(byte_size(new_body), byte_size(wire))} bytes, over the #{cap}-byte cap"
+        )
+
+        {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
+
+      # Only the content type changed: the entity goes as it came.
+      {^decoded, outcomes, new_type, new_exchange} when wire == decoded ->
+        {:ok, entity, decoded, outcomes, new_type, new_exchange}
+
+      {new_body, outcomes, new_type, new_exchange} ->
+        case encode(wire, coding) do
+          {:ok, encoded} ->
+            {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type), new_exchange}
+
+          {:skip, reason} ->
+            {:skip, reason}
+        end
+    end
+  end
+
+  # The body as it goes to the upstream: a request body the steps let go
+  # on, with the secret references stamped with the exchange's token
+  # resolved (`Pipelines.WireSecrets`). `{:error, reason}` (logged) for one
+  # that cannot be resolved. A response body goes to the client as the
+  # steps left it, and a body after a step answered or failed goes nowhere.
+  defp wire_body(%{status: :cont, body: body, exchange: exchange}, :request) do
+    request = Map.get(exchange, :request) || %{}
+
+    case WireSecrets.resolve_body(
+           body,
+           Map.get(request, :tenant_id),
+           Map.get(request, :secret_token)
+         ) do
+      {:ok, resolved} ->
+        {:ok, resolved}
+
+      {:error, reason} = error ->
+        Logger.error("Secret reference in a request body could not be resolved: #{reason}")
+        error
+    end
+  end
+
+  defp wire_body(result, _side), do: {:ok, result.body}
+
+  # The exchange failed closed for a secret its request body names that
+  # cannot be resolved: the stop a failed step leaves (`Runner.stop/1`), so
+  # the codec sends the fail-closed 502 and contacts no upstream. The error
+  # names the reference, never a value.
+  defp secret_failure(exchange, reason, content_type) do
+    request = Map.get(exchange, :request)
+
+    Map.put(exchange, :stop, %{
+      status: :error,
+      answer: nil,
+      error: %Error{type: "connection", message: reason, status: 502},
+      pipeline_id: nil,
+      step_id: nil,
+      handled_by: nil,
+      fail_closed_type: Runner.fail_closed_type(request, request, content_type)
+    })
+  end
+
+  @doc """
+  A request body no step holds, with the secret references stamped with
+  `token` resolved for `tenant_id` where it is about to leave the proxy
+  (`Pipelines.WireSecrets`): a Request step's call, which arrives over the
+  loopback unresolved (`Proxy.ForwardCall`), stamped with its parent
+  exchange's token, which the call's exchange takes as its own. The entity is decoded within
+  `cap`, resolved and encoded again with the same coding. `:unchanged`
+  when it holds no reference; `{:skip, reason}` when it cannot be decoded
+  or encoded, as `rewrite/7` says it; `{:error, message}` when a
+  reference names a secret that cannot be resolved.
+  """
+  @spec resolve_secrets(
+          binary(),
+          String.t() | nil,
+          pos_integer(),
+          String.t() | nil,
+          WireSecrets.token()
+        ) ::
+          {:ok, binary()} | :unchanged | {:skip, String.t()} | {:error, String.t()}
+  def resolve_secrets(entity, content_encoding, cap, tenant_id, token) when is_binary(entity) do
+    coding = Compression.normalize_encoding(content_encoding)
+
+    with :ok <- rewritable(coding),
+         {:ok, decoded} <- decode(entity, coding, cap) do
+      if WireSecrets.references?(decoded) do
+        case WireSecrets.resolve_body(decoded, tenant_id, token) do
+          {:ok, ^decoded} -> :unchanged
+          {:ok, resolved} -> encode(resolved, coding)
+          {:error, _reason} = error -> error
+        end
+      else
+        :unchanged
+      end
     end
   end
 

@@ -117,13 +117,19 @@ defmodule ReactiveProxy.Plugins.Fail do
 
   defp fail(opts, context) do
     view = Map.get(context, :view) || Location.empty_view()
-    message = Template.resolve(opts.message, view)
+    # The message reaches the error, the logs and the client: plain
+    # variables only, never a secret.
+    message = Template.resolve(opts.message, view, allow_secret?: false)
 
     case opts.status do
       nil -> {:error, opts.type, message}
       status -> {:error, opts.type, message, status}
     end
   end
+
+  @impl true
+  def templates(%{"message" => message}) when is_binary(message), do: [{message, :plain}]
+  def templates(_settings), do: []
 
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor
@@ -143,7 +149,7 @@ defmodule ReactiveProxy.Plugins.Fail do
         type: :string,
         required: false,
         description:
-          "The error message, a template (`${var.<name>}`, `${error.<name>}`, `${path}`), at most #{@max_message_bytes} bytes."
+          "The error message, a template (`${var.<name>}`, `${error.<name>}`, `${path}`, a plain tenant variable `{{NAME}}`; never a secret), at most #{@max_message_bytes} bytes."
       },
       %{
         key: "status",

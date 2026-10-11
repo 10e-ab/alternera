@@ -89,6 +89,7 @@ defmodule ReactiveProxy.Plugins.Request do
   require Logger
 
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
@@ -106,6 +107,9 @@ defmodule ReactiveProxy.Plugins.Request do
 
   # Headers the call is framed with; a step may not set them.
   @framing_headers ForwardCall.framing_headers()
+
+  # A secret reference as `resolve_path/2` percent-encodes it, unstamped.
+  @encoded_reference ~r/%7[Bb]%7[Bb]secret\.([A-Z0-9_]+)%7[Dd]%7[Dd]/
 
   @impl true
   def init(settings) when is_map(settings) do
@@ -161,7 +165,7 @@ defmodule ReactiveProxy.Plugins.Request do
     with url when is_binary(url) <- Map.get(settings, "url"),
          [_, scheme, authority, rest] <-
            Regex.run(~r{\A(https?)://([^/?#]+)(.*)\z}s, url) || :not_http,
-         false <- String.contains?(authority, "${"),
+         false <- String.contains?(authority, ["${", "{{"]),
          false <- String.contains?(authority, "@") && :userinfo,
          {:ok, %URI{host: host}} when is_binary(host) and host != "" <-
            URI.new("#{scheme}://#{authority}/") do
@@ -174,7 +178,8 @@ defmodule ReactiveProxy.Plugins.Request do
         {:error, "url must be an http:// or https:// URL with a host"}
 
       true ->
-        {:error, "the url's scheme, host and port are fixed: only the path and query take ${…}"}
+        {:error,
+         "the url's scheme, host and port are fixed: only the path and query take ${…} and {{…}}"}
 
       :userinfo ->
         {:error,
@@ -442,7 +447,7 @@ defmodule ReactiveProxy.Plugins.Request do
     %{
       "request" => %{
         "method" => request.method,
-        "url" => request.url,
+        "url" => Map.get(request, :shown_url, request.url),
         "headers" => header_pairs(request.headers),
         "body" => copy_body(request.body)
       },
@@ -550,7 +555,8 @@ defmodule ReactiveProxy.Plugins.Request do
     {url, fingerprint, call} =
       case resolve_call(opts, context, view) do
         {:ok, request} ->
-          {request.url, fingerprint(request), %{method: request.method, url: request.url}}
+          {request.shown_url, fingerprint(request),
+           %{method: request.method, url: request.shown_url}}
 
         {:error, _type, message} ->
           {"(#{message})", nil, nil}
@@ -569,20 +575,22 @@ defmodule ReactiveProxy.Plugins.Request do
   The fingerprint of a resolved call (`StepOutputs.fingerprint/1`, a keyed
   HMAC) of its method, URL, headers (names lowercased, sorted with their
   values), body and proxy user. The dry run and the real run compute it from the
-  same request, so equal fingerprints mean the same call.
+  same request, so equal fingerprints mean the same call. A secret reference
+  counts as the setting writes it, without the exchange's token
+  (`Pipelines.WireSecrets.unstamp/1`), which differs on every exchange.
   """
   @spec fingerprint(map()) :: String.t()
   def fingerprint(request) do
     headers =
       request.headers
-      |> Enum.map(fn {name, value} -> {String.downcase(name), value} end)
+      |> Enum.map(fn {name, value} -> {String.downcase(name), WireSecrets.unstamp(value)} end)
       |> Enum.sort()
 
     StepOutputs.fingerprint([
       request.method,
-      request.url,
+      WireSecrets.unstamp(request.url),
       headers,
-      request.body,
+      WireSecrets.unstamp(request.body),
       request.proxy_user_id
     ])
   end
@@ -597,11 +605,17 @@ defmodule ReactiveProxy.Plugins.Request do
        %{
          method: opts.method,
          url: opts.origin <> path,
+         # The URL as the step's records show it: a secret reference as
+         # written where the URL holds it percent-encoded.
+         shown_url: opts.origin <> shown_path(path),
          headers: outgoing_headers(opts.headers, content_type, view),
          body: body,
          tenant_id: Map.get(context, :tenant_id),
          proxy_user_id: opts.proxy_user_id,
          parent_exchange_id: exchange_id(view),
+         # The secret references in the call are stamped with this exchange's
+         # token; the call's exchange resolves them with it (`ForwardCall`).
+         secret_token: secret_token(view),
          depth: Map.get(context, :call_depth, 0) + 1
        }}
     end
@@ -643,11 +657,16 @@ defmodule ReactiveProxy.Plugins.Request do
   # refused (`invalid_request`): encoding its dots would not stop a service
   # that decodes before it resolves them from reaching another path. The
   # text around the templates is sent as written.
+  # A `${…}` placeholder or a tenant variable (`{{NAME}}`,
+  # `{{secret.NAME}}`): each resolved and encoded on its own.
+  @path_template ~r/\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\}/
+
   defp resolve_path(path, view) do
     parts =
-      Regex.split(~r/\$\{[^}]*\}/, path, include_captures: true)
+      Regex.split(@path_template, path, include_captures: true)
       |> Enum.map(fn
         "${" <> _ = template -> {:value, Template.resolve(template, view)}
+        "{{" <> _ = template -> {:value, Template.resolve(template, view)}
         text -> {:text, text}
       end)
 
@@ -663,6 +682,14 @@ defmodule ReactiveProxy.Plugins.Request do
       {:ok, if(String.starts_with?(resolved, ["/", "?"]), do: resolved, else: "/" <> resolved)}
     end
   end
+
+  # The path as the step's records show it: a secret reference percent-
+  # encoded by `resolve_path/2` shown as the setting writes it,
+  # `{{secret.NAME}}`, without the exchange's token. The call itself goes
+  # out stamped and encoded; the door it reaches resolves either form
+  # (`Pipelines.WireSecrets`).
+  defp shown_path(path),
+    do: Regex.replace(@encoded_reference, WireSecrets.unstamp(path), "{{secret.\\1}}")
 
   defp dot_segment?({:value, value}),
     do: Enum.any?(String.split(value, "/"), &(&1 in [".", ".."]))
@@ -700,6 +727,13 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   # The exchange this step runs for: the request's id in every phase.
+  defp secret_token(view) do
+    case Map.get(view, :request) do
+      %{secret_token: token} when is_binary(token) -> token
+      _ -> nil
+    end
+  end
+
   defp exchange_id(view) do
     case Map.get(view, :request) do
       %{id: id} when is_binary(id) -> id
@@ -801,9 +835,10 @@ defmodule ReactiveProxy.Plugins.Request do
       {:ok, _uri} ->
         {:ok, base |> URI.merge(location) |> URI.to_string()}
 
-      {:error, part} ->
+      {:error, _part} ->
+        # The Location is not logged: a service may put a token in it.
         Logger.warning(
-          "[Request] unusable redirect Location #{inspect(location)} at #{inspect(part)}"
+          "[Request] unusable redirect Location (#{byte_size(location)} bytes): not a valid URI"
         )
 
         :error
@@ -811,7 +846,8 @@ defmodule ReactiveProxy.Plugins.Request do
   rescue
     error in ArgumentError ->
       Logger.warning(
-        "[Request] unusable redirect Location #{inspect(location)}: #{Exception.message(error)}"
+        "[Request] unusable redirect Location (#{byte_size(location)} bytes): " <>
+          Exception.message(error)
       )
 
       :error
@@ -824,6 +860,9 @@ defmodule ReactiveProxy.Plugins.Request do
 
   # 303, and 301/302 after a POST, are re-sent as a GET without a body.
   defp redirected(request, url, status) do
+    # The new URL is the service's, not the step's template: shown as it is.
+    request = Map.put(request, :shown_url, url)
+
     if status == 303 or (status in [301, 302] and request.method == "POST"),
       do: %{
         request
@@ -874,7 +913,7 @@ defmodule ReactiveProxy.Plugins.Request do
     %{
       exchange_id: exchange_id,
       method: request.method,
-      url: request.url,
+      url: Map.get(request, :shown_url, request.url),
       status: status,
       time_ms: time_ms,
       attempt: attempt
@@ -891,6 +930,26 @@ defmodule ReactiveProxy.Plugins.Request do
 
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor
+
+  # The URL's path and query and the header values take the tenant's
+  # variables, secrets included: the call goes to the service. The URL as a
+  # whole is checked, so a reference in its authority is refused by `init/1`
+  # rather than reported here.
+  @impl true
+  def templates(settings) when is_map(settings) do
+    url = Map.get(settings, "url")
+
+    headers =
+      for %{"value" => value} <- List.wrap(Map.get(settings, "headers")),
+          is_binary(value),
+          do: value
+
+    [url | headers]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&{&1, :secret})
+  end
+
+  def templates(_settings), do: []
 
   @impl true
   def describe(settings) when is_map(settings) do
@@ -916,14 +975,14 @@ defmodule ReactiveProxy.Plugins.Request do
         type: :string,
         required: true,
         description:
-          "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`)."
+          "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
       },
       %{
         key: "headers",
         type: :list,
         required: false,
         description:
-          "Headers sent with the call; values may hold templates. The framing headers (Host, Content-Length, Connection, …) are the proxy's. The called service's credentials do not belong here: a forward-side pipeline matched on its host and the proxy user adds them.",
+          "Headers sent with the call; values may hold templates and tenant variables, a credential as a secret one (`Bearer {{secret.API_KEY}}`), which the call's recording shows as the reference. The framing headers (Host, Content-Length, Connection, …) are the proxy's. A credential's value does not belong here: name a secret variable, or let a forward-side pipeline matched on the service's host and the proxy user add it.",
         item: %{
           fields: [
             %{key: "name", type: :string, required: true, description: "The header name."},

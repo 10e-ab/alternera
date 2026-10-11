@@ -107,7 +107,7 @@ Every feature falls into one of three categories:
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
-| `variables` | Fully gated | `Variable` Ash resource (all actions incl. read) + UI + MCP | No variables/environments usable |
+| `variables` | Fully gated (management) | `Variable` Ash resource (create, read, update; destroy stays free) + UI + MCP | No managing variables or environments; stored ones keep resolving, since the run time reads them as the system |
 | `reverse_proxy` | Fully gated | Reverse-site & server-cert writes (data-layer validation) + listeners (boot supervisor + SiteCache) | No reverse sites; listeners never serve inbound traffic |
 | `secure_ingress` | Free (in `@free_features`) | TLS + client-certificate auth on the shared proxy port (`Proxy.SecureIngress`, `lib/reactive_proxy/proxy/secure_ingress.ex`); free so unlicensed installs are not pushed into sending `Proxy-Authorization` in cleartext | Free: TLS on the proxy port with password / IP / client-cert auth |
 | `secure_relay` | Fully gated | The companion relay's channel auth: `Proxy.SecureIngress` withholds the `rpsr/1` ALPN token from its offer when unlicensed (`alpn_offer/0`, boot snapshot), and the handshake path refuses an `rpsr/1` channel as a second line of defence | A relay still connects over `http/1.1` (per-request auth, no channel identity or real-client attribution) |
@@ -419,16 +419,18 @@ the Metrics section of [the internals guide's Observability chapter](internals/c
 
 ### `variables` — Fully gated
 
-Gates the Variables/Environments feature at the data layer. A top-level
-`policy always()` with `forbid_unless {FeatureEnabled, feature: :variables}`
-precedes the role policies on the `Variable` resource, so disabling the feature
-forbids **all** non-bypass actions including reads. Bypasses (AshAuthentication
-interaction, `SuperAdminCheck`, system actors) are exempt, so background/system
-actors still function.
+Gates the Variables/Environments feature at the data layer. A policy with
+`forbid_unless {FeatureEnabled, feature: :variables}` precedes the role
+policies on the `Variable` resource for create, read and update, so disabling
+the feature forbids those for every non-bypass actor. Destroy is never gated,
+so a lapsed installation can still remove what it holds. Bypasses
+(AshAuthentication interaction, `SuperAdminCheck`, system actors) are exempt.
 
-The substitution primitive (`Testing.VariableSubstitutor`) is not itself licensed,
-but with no stored variables retrievable the substitution map is empty, so
-`{{VAR}}` tokens don't resolve.
+The substitution primitive (`Testing.VariableSubstitutor`) is not itself
+licensed and reads as the system actor, which the bypass covers. Variables
+already stored therefore keep resolving `{{VAR}}` on live traffic after a
+lapse; only managing them stops. This follows the rule below that a downgraded
+installation is never locked out of what it already runs.
 
 **Free tier:** No Variables tab, no environment selectors in the test editor or
 scenarios; the `Variable` Ash resource and variable MCP tools are fully forbidden

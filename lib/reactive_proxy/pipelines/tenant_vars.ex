@@ -1,0 +1,485 @@
+defmodule ReactiveProxy.Pipelines.TenantVars do
+  @moduledoc """
+  Tenant variables (`ReactiveProxy.Testing.Variable`) as pipeline steps
+  and conditions read them.
+
+  Two kinds of reference, each checked against the variable it names:
+
+    * `{{NAME}}` — a plain variable. Allowed in every step setting that
+      takes references and in pipeline conditions.
+    * `{{secret.NAME}}` — a secret variable (`is_secret`). Allowed only
+      where the value leaves the proxy toward the upstream (a plugin's
+      `templates/1` says which settings those are). A step never sees the
+      value: it writes the reference stamped with its exchange's token
+      (`with_token/2`, `Pipelines.WireSecrets.stamp/2`), which is
+      replaced only where the request is written to a socket
+      (`Pipelines.WireSecrets`); the recording keeps the reference as
+      the setting holds it.
+
+  A plain reference to a secret variable, or a secret reference to a plain
+  one, does not resolve: the kind is a declaration the store checks, so
+  making a variable secret later stops every plain use of it.
+
+  Plain references resolve when the step's phase runs, never earlier: the
+  prepared settings are embedded in the compiled pipelines module and the
+  export, so they must hold the reference text only. A secret reference
+  is checked then (the name must be a secret the tenant defines) and
+  written stamped.
+
+  ## The scope
+
+  `scope/2` reads the variables a pipeline resolves in from
+  `Testing.VariableSubstitutor`'s cache: the tenant's global variables,
+  over which an environment's would go once pipelines have one.
+  `environment/1` answers which environment a pipeline resolves in; it is
+  the one place that decides it, and answers `nil` (globals only) until
+  pipelines get an environment of their own. Every load on the pipeline
+  path goes through those two functions.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.UnresolvedVariableError
+  alias ReactiveProxy.Pipelines.WireSecrets
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Testing.VariableSubstitutor
+
+  @ref ~r/\{\{(secret\.)?([A-Z0-9_]+)\}\}/
+
+  @type scope :: %{
+          required(:tenant_id) => String.t(),
+          required(:environment) => String.t() | nil,
+          required(:values) => %{String.t() => String.t()},
+          required(:secret_keys) => MapSet.t(String.t()),
+          optional(:token) => String.t() | nil
+        }
+
+  @type refs :: %{plain: [String.t()], secret: [String.t()]}
+
+  @type part :: {:text, String.t()} | {:ref, :plain | :secret, String.t(), String.t()}
+
+  @doc "The pattern of a reference: `{{NAME}}` or `{{secret.NAME}}`."
+  @spec pattern() :: Regex.t()
+  def pattern, do: @ref
+
+  @doc """
+  The environment `pipeline` resolves its references in: `nil`, the
+  tenant's global variables, for every pipeline today. The only function
+  that decides it, so giving pipelines an environment changes this one.
+  """
+  @spec environment(map() | nil) :: String.t() | nil
+  def environment(_pipeline), do: nil
+
+  @doc """
+  The variables a step resolves against: the values (secrets decrypted;
+  one that cannot be decrypted is absent) and the names that are secret.
+  `nil` without a tenant.
+  """
+  @spec scope(String.t() | nil, String.t() | nil) :: scope() | nil
+  def scope(nil, _environment), do: nil
+
+  def scope(tenant_id, environment) do
+    {values, secret_keys} =
+      VariableSubstitutor.load_variables_with_secrets(tenant_id, environment)
+
+    %{
+      tenant_id: tenant_id,
+      environment: environment,
+      values: values,
+      secret_keys: MapSet.new(secret_keys)
+    }
+  end
+
+  @doc """
+  `scope` for the exchange whose token is `token`
+  (`Pipelines.WireSecrets.new_token/0`): a secret reference then resolves
+  to the reference stamped with it (`value/4`). Without a token it
+  resolves to `{{secret.NAME}}`, which no socket write resolves.
+  """
+  @spec with_token(scope() | nil, String.t() | nil) :: scope() | nil
+  def with_token(nil, _token), do: nil
+  def with_token(scope, token), do: Map.put(scope, :token, token)
+
+  @doc "Whether `text` holds a reference."
+  @spec references?(term()) :: boolean()
+  def references?(text) when is_binary(text),
+    do: String.contains?(text, "{{") and Regex.match?(@ref, text)
+
+  def references?(_text), do: false
+
+  @doc """
+  The references `text` holds, each name once, by kind.
+
+      iex> ReactiveProxy.Pipelines.TenantVars.refs("{{A}}/{{secret.B}}/{{A}}")
+      %{plain: ["A"], secret: ["B"]}
+  """
+  @spec refs(term()) :: refs()
+  def refs(text) when is_binary(text) do
+    if String.contains?(text, "{{") do
+      Regex.scan(@ref, text)
+      |> Enum.reduce(%{plain: [], secret: []}, fn
+        [_whole, "", name], acc -> add(acc, :plain, name)
+        [_whole, _secret, name], acc -> add(acc, :secret, name)
+      end)
+    else
+      %{plain: [], secret: []}
+    end
+  end
+
+  def refs(_text), do: %{plain: [], secret: []}
+
+  @doc "The references of every text in `texts`, merged."
+  @spec refs_in([String.t()]) :: refs()
+  def refs_in(texts) when is_list(texts) do
+    Enum.reduce(texts, %{plain: [], secret: []}, fn text, acc ->
+      %{plain: plain, secret: secret} = refs(text)
+      %{plain: Enum.uniq(acc.plain ++ plain), secret: Enum.uniq(acc.secret ++ secret)}
+    end)
+  end
+
+  @doc "Whether `refs` names nothing; refs that could not be read (`:unknown`) are not nothing."
+  @spec none?(refs() | :unknown) :: boolean()
+  def none?(%{plain: [], secret: []}), do: true
+  def none?(_refs), do: false
+
+  defp add(acc, kind, name) do
+    if name in acc[kind], do: acc, else: Map.update!(acc, kind, &(&1 ++ [name]))
+  end
+
+  @doc """
+  `text` cut into literal text and references, in order. The literal parts
+  are what a template's other syntax (`${…}`) applies to, so a value a
+  reference resolves to is never read as a template again.
+  """
+  @spec split(String.t()) :: [part()]
+  def split(text) when is_binary(text) do
+    Regex.split(@ref, text, include_captures: true)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn part ->
+      case Regex.run(@ref, part) do
+        [^part, "", name] -> {:ref, :plain, name, part}
+        [^part, _secret, name] -> {:ref, :secret, name, part}
+        _ -> {:text, part}
+      end
+    end)
+  end
+
+  @doc """
+  The text one reference resolves to in `scope` at step time, or why it
+  does not: a plain variable's value; for a secret, the reference stamped
+  with the scope's token (`with_token/2`), once the name is checked to be
+  a secret the tenant defines (`Pipelines.WireSecrets` puts the value in
+  where the request leaves the proxy).
+
+  Options:
+    * `:allow_secret?` (default true) — false refuses a secret reference
+      (a condition, a Fail message, a Respond answer).
+  """
+  @spec value(:plain | :secret, String.t(), scope() | nil, keyword()) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def value(kind, name, scope, opts \\ [])
+
+  def value(:secret, name, scope, opts) do
+    cond do
+      Keyword.get(opts, :allow_secret?, true) == false ->
+        {:error, "a secret reference ({{secret.#{name}}}) cannot be used here"}
+
+      not secret?(scope, name) ->
+        not_secret(name, scope)
+
+      true ->
+        {:ok, WireSecrets.stamp(name, Map.get(scope, :token))}
+    end
+  end
+
+  def value(:plain, name, scope, _opts) do
+    cond do
+      scope != nil and MapSet.member?(scope.secret_keys, name) ->
+        {:error, "{{#{name}}} is a secret variable; reference it as {{secret.#{name}}}"}
+
+      scope != nil and Map.has_key?(scope.values, name) ->
+        {:ok, Map.fetch!(scope.values, name)}
+
+      true ->
+        {:error, "variable {{#{name}}} is not defined"}
+    end
+  end
+
+  @doc """
+  The value of the secret `name` in `scope`, for the code that writes a
+  request to a socket (`Pipelines.WireSecrets`): `:unknown` when `name`
+  is not a secret the tenant defines (the reference is then text, not
+  the proxy's), `{:error, message}` when it is one that cannot be
+  decrypted.
+  """
+  @spec secret_value(String.t(), scope() | nil) ::
+          {:ok, String.t()} | :unknown | {:error, String.t()}
+  def secret_value(name, scope) do
+    if secret?(scope, name), do: decrypted(name, scope), else: :unknown
+  end
+
+  defp secret?(nil, _name), do: false
+  defp secret?(scope, name), do: MapSet.member?(scope.secret_keys, name)
+
+  defp not_secret(name, %{values: values}) when is_map_key(values, name),
+    do:
+      {:error,
+       "{{secret.#{name}}} names a variable that is not secret; reference it as {{#{name}}}"}
+
+  defp not_secret(name, _scope), do: {:error, "variable {{secret.#{name}}} is not defined"}
+
+  defp decrypted(name, scope) do
+    case Map.fetch(scope.values, name) do
+      {:ok, value} -> {:ok, value}
+      :error -> {:error, "secret variable {{secret.#{name}}} cannot be decrypted"}
+    end
+  end
+
+  @doc """
+  `text` with every reference resolved in `scope` (`value/4`), the literal
+  parts passed through `literal` (`${…}` substitution, or the identity).
+  `{:error, message}` at the first reference that does not resolve.
+  """
+  @spec resolve(String.t(), scope() | nil, keyword(), (String.t() -> String.t())) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def resolve(text, scope, opts \\ [], literal \\ & &1)
+
+  def resolve(text, scope, opts, literal) when is_binary(text) do
+    if references?(text) do
+      text
+      |> split()
+      |> Enum.reduce_while({:ok, []}, fn
+        {:text, part}, {:ok, acc} ->
+          {:cont, {:ok, [literal.(part) | acc]}}
+
+        {:ref, kind, name, _raw}, {:ok, acc} ->
+          case value(kind, name, scope, opts) do
+            {:ok, value} -> {:cont, {:ok, [value | acc]}}
+            {:error, message} -> {:halt, {:error, message}}
+          end
+      end)
+      |> case do
+        {:ok, parts} -> {:ok, parts |> Enum.reverse() |> IO.iodata_to_binary()}
+        error -> error
+      end
+    else
+      {:ok, literal.(text)}
+    end
+  end
+
+  @doc "`resolve/4`, raising `Pipelines.UnresolvedVariableError` when a reference does not resolve."
+  @spec resolve!(String.t(), scope() | nil, keyword(), (String.t() -> String.t())) :: String.t()
+  def resolve!(text, scope, opts \\ [], literal \\ & &1) do
+    case resolve(text, scope, opts, literal) do
+      {:ok, resolved} -> resolved
+      {:error, message} -> raise UnresolvedVariableError, message: message
+    end
+  end
+
+  @doc """
+  The problems a step's references have against the tenant's variables, at
+  save: `{errors, warnings}`. `templates` pairs each text with the kind the
+  setting allows (`:secret` allows both kinds, `:plain` plain only). A
+  secret reference where only plain is allowed, and a reference whose kind
+  disagrees with the variable it names, are errors; a name the tenant does
+  not define is a warning (the variable may be created after an import).
+  """
+  @spec check([{String.t(), :plain | :secret}], scope() | nil) :: {[String.t()], [String.t()]}
+  def check(templates, scope) do
+    templates
+    |> Enum.flat_map(fn {text, allowed} ->
+      %{plain: plain, secret: secret} = refs(text)
+
+      Enum.map(plain, &{:plain, &1, allowed}) ++ Enum.map(secret, &{:secret, &1, allowed})
+    end)
+    |> Enum.uniq()
+    |> Enum.reduce({[], []}, fn {kind, name, allowed}, {errors, warnings} ->
+      case problem(kind, name, allowed, scope) do
+        nil -> {errors, warnings}
+        {:error, message} -> {[message | errors], warnings}
+        {:warning, message} -> {errors, [message | warnings]}
+      end
+    end)
+    |> then(fn {errors, warnings} ->
+      {errors |> Enum.reverse() |> Enum.uniq(), warnings |> Enum.reverse() |> Enum.uniq()}
+    end)
+  end
+
+  @doc """
+  The secret references in `templates` that sit where only plain ones are
+  allowed: needs no variables, so it is checked on every write.
+  """
+  @spec placement_errors([{String.t(), :plain | :secret}]) :: [String.t()]
+  def placement_errors(templates) do
+    for {text, :plain} <- templates,
+        name <- refs(text).secret,
+        uniq: true,
+        do: "a secret reference ({{secret.#{name}}}) cannot be used in this setting"
+  end
+
+  @doc """
+  The references in `templates` whose kind disagrees with the variable
+  they name in `scope`. A name `scope` does not define is not one of them
+  (`check/2` warns about it).
+  """
+  @spec kind_errors([{String.t(), :plain | :secret}], scope() | nil) :: [String.t()]
+  def kind_errors(templates, scope) do
+    {errors, _warnings} =
+      check(Enum.map(templates, fn {text, _kind} -> {text, :secret} end), scope)
+
+    errors
+  end
+
+  defp problem(:secret, name, :plain, _scope),
+    do: {:error, "a secret reference ({{secret.#{name}}}) cannot be used in this setting"}
+
+  defp problem(kind, name, _allowed, scope) do
+    defined? =
+      scope != nil and
+        (Map.has_key?(scope.values, name) or MapSet.member?(scope.secret_keys, name))
+
+    secret? = scope != nil and MapSet.member?(scope.secret_keys, name)
+
+    cond do
+      not defined? ->
+        {:warning, "references #{text(kind, name)}, which this tenant does not define"}
+
+      kind == :plain and secret? ->
+        {:error, "{{#{name}}} is a secret variable; reference it as {{secret.#{name}}}"}
+
+      kind == :secret and not secret? ->
+        {:error,
+         "{{secret.#{name}}} names a variable that is not secret; reference it as {{#{name}}}"}
+
+      true ->
+        nil
+    end
+  end
+
+  defp text(:plain, name), do: "{{#{name}}}"
+  defp text(:secret, name), do: "{{secret.#{name}}}"
+
+  # ── a pipeline's references ────────────────────────────────────────────
+
+  @condition_fields ["value", "pattern", "expected_value"]
+
+  @doc "Whether licensing covers tenant variables (`:variables`)."
+  @spec licensed?() :: boolean()
+  def licensed?, do: Licensing.feature_enabled?(:variables)
+
+  @doc """
+  The texts of a pipeline that take references, each with the kind it
+  allows (`check/2`): the settings every step's plugin names
+  (`templates/1`, with the direction its section gives it) and the values
+  of the match conditions and of every branch and catch condition (plain
+  only: a condition must not be a way to test a secret's value).
+  `sections` maps a section to its nodes; `conditions` are the match
+  conditions (nil when not part of the write).
+  """
+  @spec templates_of(map(), list() | nil) :: [{String.t(), :plain | :secret}]
+  def templates_of(sections, conditions \\ nil) do
+    in_sections =
+      Enum.flat_map(sections, fn {section, nodes} ->
+        nodes
+        |> List.wrap()
+        |> Node.walk(section, fn node, _path -> node_templates(node, section) end)
+        |> Enum.concat()
+      end)
+
+    in_sections ++ condition_templates(conditions)
+  end
+
+  @doc "The values of `conditions` that take references, each plain only."
+  @spec condition_templates(list() | nil) :: [{String.t(), :plain}]
+  def condition_templates(conditions) when is_list(conditions) do
+    for %{} = condition <- conditions,
+        field <- @condition_fields,
+        value = Map.get(condition, field),
+        is_binary(value),
+        do: {value, :plain}
+  end
+
+  def condition_templates(_conditions), do: []
+
+  defp node_templates(%{} = node, section) do
+    case Node.type(node) do
+      :step -> step_templates(node, section)
+      :choice -> node |> get(:branches) |> List.wrap() |> when_templates()
+      :try -> node |> get(:catches) |> List.wrap() |> when_templates()
+    end
+  end
+
+  defp node_templates(_node, _section), do: []
+
+  defp when_templates(entries) do
+    Enum.flat_map(entries, fn
+      %{} = entry -> entry |> get(:when) |> condition_templates()
+      _other -> []
+    end)
+  end
+
+  @doc """
+  The texts of one step that take references (its plugin's
+  `templates/1`), with the direction `section` gives a directional
+  plugin, as the runner prepares it.
+  """
+  @spec step_templates(map(), atom() | String.t()) ::
+          [{String.t(), :plain | :secret} | {:unreadable, String.t()}]
+  def step_templates(step, section) do
+    with id when is_binary(id) <- get(step, :plugin),
+         {:ok, plugin} <- Plugins.fetch(id),
+         true <- function_exported?(plugin, :templates, 1),
+         %{} = settings <- get(step, :settings) do
+      settings =
+        if Map.get(plugin.__plugin__(), :directional, false) == true,
+          do: Map.put(settings, "direction", Sections.direction(section) || "request"),
+          else: settings
+
+      plugin.templates(settings)
+    else
+      _ -> []
+    end
+  rescue
+    # Settings the plugin cannot read for references are not taken as
+    # having none: that would let a secret through the save-time checks.
+    # The step is marked unreadable and `ValidateTenantVars` refuses it.
+    error ->
+      id = get(step, :plugin)
+
+      Logger.error(
+        "Could not read the variable references of a #{inspect(id)} step: " <>
+          "#{inspect(error.__struct__)}: #{Exception.message(error)}"
+      )
+
+      [{:unreadable, to_string(id)}]
+  end
+
+  @doc """
+  The plugins of the steps in `templates` (`templates_of/2`) whose settings
+  could not be read for references; a save refuses them.
+  """
+  @spec unreadable([tuple()]) :: [String.t()]
+  def unreadable(templates), do: for({:unreadable, id} <- templates, uniq: true, do: id)
+
+  defp get(map, key), do: Map.get(map, Atom.to_string(key), Map.get(map, key))
+
+  @doc """
+  The warnings for a pipeline's references against its tenant's
+  variables: each name it references that the tenant does not define.
+  For the editor and the validate action; a save does not refuse them.
+  """
+  @spec warnings(map(), list() | nil, String.t() | nil) :: [String.t()]
+  def warnings(sections, conditions, tenant_id) do
+    case templates_of(sections, conditions) do
+      [] ->
+        []
+
+      templates ->
+        {_errors, warnings} = check(templates, scope(tenant_id, environment(nil)))
+        warnings
+    end
+  end
+end

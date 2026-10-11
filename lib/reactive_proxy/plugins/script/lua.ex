@@ -87,6 +87,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   require Record
 
   alias Jason.OrderedObject
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Xml
@@ -137,6 +138,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @encoded :encoded
   @own :own_message
   @incoming :incoming_content_type
+  @tenant_vars :tenant_vars
 
   # The strings `json.encode` and `xml.encode` returned last in a call, so
   # a body returned without a content type can be told apart from one the
@@ -172,7 +174,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           required(:mode) => :string | :value,
           optional(:own) => :req | :res,
           optional(:error) => map() | nil,
-          optional(:call) => %{pid: pid(), ref: reference()} | nil
+          optional(:call) => %{pid: pid(), ref: reference()} | nil,
+          optional(:tenant_vars) => TenantVars.scope() | nil,
+          optional(:allow_secret?) => boolean()
         }
 
   @doc "The global paths a script's state does not have."
@@ -233,11 +237,16 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {call, st} = :luerl.encode(&__MODULE__.lua_pipeline_call/2, st)
     {pipeline, st} = :luerl_heap.alloc_table([{"call", call}], st)
 
+    {tenant_var, st} = :luerl.encode(&__MODULE__.lua_tenant_var/2, st)
+    {tenant_secret, st} = :luerl.encode(&__MODULE__.lua_tenant_secret/2, st)
+    {tenant, st} = :luerl_heap.alloc_table([{"var", tenant_var}, {"secret", tenant_secret}], st)
+
     st =
       [
         {"json", json},
         {"xml", xml},
         {"pipeline", pipeline},
+        {"tenant", tenant},
         {"obj", &__MODULE__.lua_obj/2},
         {"arr", &__MODULE__.lua_arr/2},
         {"map", &__MODULE__.lua_map/2}
@@ -253,6 +262,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@encoded, [], &1))
       |> then(&:luerl.put_private(@own, nil, &1))
       |> then(&:luerl.put_private(@incoming, nil, &1))
+      |> then(&:luerl.put_private(@tenant_vars, nil, &1))
 
     case :luerl.load(source, st) do
       {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
@@ -314,6 +324,14 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     st = :luerl.put_private(@encoded, [], st)
     st = :luerl.put_private(@own, Map.get(env, :own), st)
     st = put_incoming(env, st)
+
+    st =
+      :luerl.put_private(
+        @tenant_vars,
+        %{scope: Map.get(env, :tenant_vars), allow_secret?: Map.get(env, :allow_secret?, false)},
+        st
+      )
+
     call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
   end
 
@@ -385,6 +403,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           "the content type (the second value) must be a string or nil; got " <>
             result_kind(content_type, markers)}}
 
+      {:lua_error, {:unresolved_variable, message}, _st} ->
+        {:error, {:unresolved_variable, message}}
+
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
@@ -411,6 +432,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       {:ok, [value, content_type | _rest], st} ->
         result(value, content_type, st, markers)
+
+      {:lua_error, {:unresolved_variable, message}, _st} ->
+        {:error, {:unresolved_variable, message}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
@@ -752,6 +776,33 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   def lua_pipeline_call(_args, st),
     do: lua_error("pipeline.call: expects the name of a pipeline", st)
+
+  @doc false
+  # `tenant.var(name)`: a plain tenant variable (`Pipelines.TenantVars`).
+  # A name that does not resolve stops the script with an error the step
+  # fails with as `unresolved_variable`.
+  def lua_tenant_var([name | _rest], st) when is_binary(name),
+    do: tenant_value(:plain, name, st)
+
+  def lua_tenant_var(_args, st), do: lua_error("tenant.var: expects a variable's name", st)
+
+  @doc false
+  # `tenant.secret(name)`: a secret tenant variable, on the request side
+  # only (a response step's result goes to the client).
+  def lua_tenant_secret([name | _rest], st) when is_binary(name),
+    do: tenant_value(:secret, name, st)
+
+  def lua_tenant_secret(_args, st), do: lua_error("tenant.secret: expects a variable's name", st)
+
+  defp tenant_value(kind, name, st) do
+    %{scope: scope, allow_secret?: allow_secret?} =
+      :luerl.get_private(@tenant_vars, st) || %{scope: nil, allow_secret?: false}
+
+    case TenantVars.value(kind, name, scope, allow_secret?: allow_secret?) do
+      {:ok, value} -> {[value], st}
+      {:error, message} -> :luerl_lib.lua_error({:unresolved_variable, message}, st)
+    end
+  end
 
   @doc false
   def lua_obj(args, st) do

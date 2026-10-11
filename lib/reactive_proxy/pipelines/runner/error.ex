@@ -139,6 +139,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       source: "step",
       description:
         "A Request step's call was refused before sending: a header with a line break or NUL, a field name that is not a token, a URL value with a . or .. segment, or userinfo in the URL."
+    },
+    %{
+      type: "unresolved_variable",
+      source: "step",
+      description:
+        "A step's {{NAME}} or {{secret.NAME}} reference has no value: the tenant defines no such variable, the variable's kind does not match the reference, or a secret cannot be decrypted."
     }
   ]
 

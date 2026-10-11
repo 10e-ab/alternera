@@ -261,6 +261,7 @@ its time. Each failure has a **type**:
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
+| `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |
 | any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
 
 What follows is the step's **On failure** (`on_error` in the stored step):
@@ -437,6 +438,113 @@ tenant's header [masking](recording.md#masking) and
 to its name. The [preview](#previewing-against-the-recorded-exchange)
 and the [executions](#step-outcomes) list, under a step that wrote, the
 variables as they stood after it.
+
+### Tenant variables and secrets [pro]
+
+A step can use the tenant's own
+[variables](variables-and-auth-profiles.md), stored once on the
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) tab, so a
+service's address or credential lives there instead of in the pipeline.
+A reference names the variable in double braces, and its kind says which
+kind of variable it reads:
+
+| Reference | Reads | Where it goes |
+|-----------|-------|---------------|
+| `{{NAME}}` | a plain variable | every setting that takes references, and conditions |
+| `{{secret.NAME}}` | a secret variable | only what is sent toward the upstream |
+
+A plain reference resolves when the step runs, never when the pipeline
+is saved: the pipeline itself, its versions, its export and the compiled
+pipelines module keep the reference text, never a value. A secret
+reference is checked when the step runs and otherwise left exactly as
+written: no step ever holds a secret's value. The value goes in at the
+last moment, as the proxy writes the request to the upstream, after
+everything it records has been taken from the request. A reference of
+the wrong kind does not resolve: `{{TOKEN}}` naming a secret variable is
+refused when the pipeline is saved ("{{TOKEN}} is a secret variable;
+reference it as {{secret.TOKEN}}"), and the other way round, so making
+a variable secret stops every plain use of it. A name the tenant does not
+define is saved with a warning, since an imported pipeline arrives before
+its variables (the editor lists such names above its form as you type);
+when the step runs it fails with `unresolved_variable`
+("variable {{NAME}} is not defined") and nothing is sent in its place,
+and so does a secret that can no longer be decrypted. Pipelines read the
+tenant's global variables: environments do not apply to them.
+
+The settings that take references:
+
+| Plugin | Settings | Plain | Secret |
+|--------|----------|-------|--------|
+| Rewrite | header values, query values (Add, Modify) | yes | on the request only |
+| Transform | the values of Replace, Append, Prepend, Regex replace (its replacement), JSON set and JSON merge | yes | yes |
+| Request | the URL's path and query, header values | yes | yes |
+| Respond | status, header values, body | yes | no |
+| Fail | message | yes | no |
+| Script | `tenant.var("NAME")`, `tenant.secret("NAME")` | yes | yes |
+| Conditions | match, branch and catch condition values | yes | no |
+
+A secret never goes to the client. A setting whose result certainly
+does (a response header, a Respond answer, a Fail message, a condition,
+which could be used to test guesses) refuses a secret reference. A
+Transform or Script may hold one in either section, so an On send step
+can build the body or variable a Request step then sends; one that
+writes the reference into the response instead, or a step that copies
+text a reference sits in toward the client, sends the reference text,
+not the value, because that is all it ever had.
+
+**Where the value goes in.** Only the bytes the proxy writes to the
+upstream carry the value: the request head and body it forwards for the
+client, the call a Request step makes (resolved by the forward side the
+call goes through, as it writes the call to the service), and the
+request the preview's **Call upstream now** sends. Everything else the
+proxy keeps or shows has the reference, for every viewer, whatever the
+tenant's [masking](recording.md#masking) and
+[redaction](recording.md#redaction) settings say: the recorded
+exchange's headers, query, URLs and rewritten body, the
+[executions](#executions), the [preview](#previewing-against-the-recorded-exchange),
+the [match tester](#the-match-tester), a played Request step's kept
+copy, and the exchange a Request step's call makes. A rewrite of
+`Authorization: Bearer {{secret.TOKEN}}` is recorded as exactly that; a
+header a later step copied it into, a body field a JSON set put it in
+and a variable a script built from it all show the reference, because
+the reference is what travelled.
+
+**Only a step's reference is resolved.** The value goes in only for a
+reference a pipeline step of the same exchange wrote from its settings.
+A `{{secret.NAME}}` that a client puts in its own request (a header, the
+URL or the body) reaches the upstream as the text it wrote, so a client
+of the proxy cannot have a tenant secret sent to a host it chose. To use
+a secret, put the reference in a step's setting.
+
+Three things follow. The proxy never looks for a value: text that
+happens to equal a secret is recorded as it is, so nobody can learn a
+secret by sending guesses and watching for a mask. A step cannot compute
+with a secret: a script that base64-encodes `tenant.secret("TOKEN")` for
+a Basic credential, or a regex that reshapes it, works on the reference
+text and sends the service the result of that, which it refuses; put the
+reference where the service reads it, as it stands. And a service that
+echoes a credential back (an error page quoting the request, a redirect
+with the token in it) is recorded as it answered, so keep its
+`Authorization` in the tenant's masking or redaction lists too. A secret
+reference that cannot be resolved as the request is sent (its variable
+deleted since the step ran, or a value a header cannot carry) fails the
+exchange with a 502, the call with `connection`, naming the reference
+and no value.
+
+A test or mock created from such an exchange copies the reference text
+into its condition, where it is compared literally, and matches the
+requests the pipeline goes on sending. Replaying the exchange through
+the proxy runs the pipeline again: a step that sets the header or field
+writes the reference afresh, and the value goes in. A reference that is
+only in the recorded text the replay sends goes out as that text, as a
+client's would; so does every reference in a replay direct to the
+upstream.
+
+Saving a pipeline with a new reference needs the variables licence
+feature; a pipeline saved earlier keeps its references and resolves them
+after a licence lapses, and can still be edited and saved around them.
+An import on an installation not licensed for variables leaves out every
+step that references one, with a warning.
 
 ## Conditions
 
@@ -629,9 +737,9 @@ What each one does exactly:
   values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}`, `${path}` and `${var.<name>}`, an exchange
   [variable](#sources-targets-and-variables) an earlier step set (a JSON
-  value as JSON text, nothing when no step set it); these are the only
-  placeholders pipelines support, and they are not the `{{VAR}}` syntax
-  of [tenant variables](variables-and-auth-profiles.md). A header name has to be a
+  value as JSON text, nothing when no step set it), and the tenant's own
+  [variables](#tenant-variables-and-secrets) as `{{NAME}}` and
+  `{{secret.NAME}}`. A header name has to be a
   valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
   colon — or the pipeline is refused with "is not a valid header name". A
   step cannot change `Content-Length` or `Transfer-Encoding` of a
@@ -865,6 +973,7 @@ globals:
 | `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`. On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
+| `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
 
 A body is a Lua string: its bytes as they are, whatever the content type
 (Lua strings hold any bytes). It is the one the proxy holds for body
@@ -1171,8 +1280,8 @@ and for text with characters XML cannot hold.
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
 `loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
-`collectgarbage` and `string.dump`: it sees `req`, `res`, `vars` and, in
-a catch or On error, `err`, and nothing else, not the method, the path
+`collectgarbage` and `string.dump`: it sees `req`, `res`, `vars`,
+`tenant` and, in a catch or On error, `err`, and nothing else, not the method, the path
 or the status; it writes its **To** and, for a body, the content type,
 and may [call another pipeline](#calling-another-pipeline-from-a-script). Each
 call starts from the prepared script, so a global one request sets is
@@ -1506,8 +1615,9 @@ response into the exchange:
 ```
 
 The URL's scheme, host and port are fixed in the step; its path and
-query may hold templates (`${var.lang}`, `${path}`), and so may header
-values. A template's value in the path or query is percent-encoded, all
+query may hold templates (`${var.lang}`, `${path}`) and
+[tenant variables](#tenant-variables-and-secrets) (`{{VERSION}}`,
+`{{secret.API_KEY}}`), and so may header values. A template's value in the path or query is percent-encoded, all
 but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
 cannot end the path or add a query parameter. A value with a `.` or
 `..` segment (`../admin`) fails the step with `invalid_request`, so it
@@ -1528,11 +1638,14 @@ forward side as that user's own traffic would: the forward-side
 pipelines matched on the service's host and that user run on it, mocks
 and spies apply, the tenant's outbound protocols and the SSRF guard
 apply, and the call is recorded as an exchange of its own, with
-**Auth method** `pipeline`. So the step needs no credentials for the
-service: a forward-side pipeline matched on the service's host and the
-proxy user adds them, with a Rewrite step that sets the header the
-service reads. The call does not leave the proxy to reach the forward
-side, so it takes no client connection of the tenant.
+**Auth method** `pipeline`. So the step needs no credential value for
+the service: either a forward-side pipeline matched on the service's
+host and the proxy user adds it, with a Rewrite step that sets the header
+the service reads from a secret variable (`Bearer {{secret.API_KEY}}`),
+or the step's own header names the secret. Either way the call's own
+exchange records the reference, not the value. The call does not leave
+the proxy to reach the forward side, so it takes no client connection of
+the tenant.
 
 The proxy user must be one a tenant admin has granted to pipelines with
 **Pipelines may act as this user** ([proxy users](members-and-proxy-users.md));

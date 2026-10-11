@@ -81,8 +81,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, StepOutputs, StepVars}
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, Sections}
+  alias ReactiveProxy.Pipelines.{StepOutputs, StepVars, WireSecrets}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -142,11 +142,30 @@ defmodule ReactiveProxy.Pipelines.Preview do
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
+    pipeline
+    |> do_run(exchange, opts)
+    # The steps stamped their secret references with the run's token
+    # (`Pipelines.WireSecrets`); what the preview shows holds them as the
+    # settings write them.
+    |> WireSecrets.unstamp_term()
+  end
+
+  defp do_run(pipeline, exchange, opts) do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
     prepared = prepare(pipeline, tenant_id, Keyword.get(opts, :play))
 
     request_body = stored_body(exchange, :request)
-    request = request_from_exchange(exchange, tenant_id, request_body)
+
+    # The run's own token, as a door mints one per exchange: a step played
+    # for real, and "call upstream now", resolve what the steps stamped
+    # with it.
+    token = WireSecrets.new_token()
+
+    request =
+      exchange
+      |> request_from_exchange(tenant_id, request_body)
+      |> Map.put(:secret_token, token)
+
     request_result = Runner.run_request(prepared, request)
     after_request = Map.drop(request_result.message, [:pipeline_state])
     directives = request_result.directives
@@ -173,10 +192,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # The upstream call: the request as the request side leaves it, and
     # what the response side runs on (`PreviewUpstream`): the recorded
     # response, a played one, or one played now.
-    forwarded = forwarded_request(after_request, shared, request_body, request_body_result)
+    forwarded =
+      after_request
+      |> forwarded_request(shared, request_body, request_body_result)
+      |> PreviewUpstream.with_wire(token)
 
     {source, upstream, upstream_played} =
-      upstream(pipeline, exchange, source, forwarded, request_body, request_result, opts)
+      upstream(
+        pipeline,
+        exchange,
+        source,
+        forwarded,
+        request_body,
+        request_result,
+        opts
+      )
 
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
@@ -654,7 +684,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
         then = saved_forwarded(saved)
 
         if then,
-          do: PreviewUpstream.changed(then, PreviewUpstream.redacted(forwarded, tenant_id)),
+          do:
+            PreviewUpstream.changed(
+              then,
+              PreviewUpstream.redacted(forwarded, tenant_id)
+            ),
           else: shown.changed
       else
         []

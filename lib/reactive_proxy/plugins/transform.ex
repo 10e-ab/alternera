@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Plugins.Transform do
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
     feature: nil
 
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Transform.Body
@@ -214,7 +215,9 @@ defmodule ReactiveProxy.Plugins.Transform do
   @impl true
   def response_body(body, opts, context), do: body(body, opts, context)
 
-  defp body(body, %{actions: actions} = opts, context) do
+  defp body(body, %{actions: stored} = opts, context) do
+    actions = resolve_actions(stored, context)
+
     if in_place?(opts) do
       {:ok, new_body, summary} = run(body, actions)
 
@@ -257,6 +260,8 @@ defmodule ReactiveProxy.Plugins.Transform do
   # The source's value with the actions applied: `{:ok, value, summary}`,
   # or `{:skip, reason}` when there is nothing to read.
   defp transform_source(%{source: source, target: target, actions: actions}, context) do
+    actions = resolve_actions(actions, context)
+
     # A phase the settings do not ask for is called without a view.
     case Location.read(source, Map.get(context, :view) || Location.empty_view()) do
       {:ok, value} ->
@@ -276,6 +281,59 @@ defmodule ReactiveProxy.Plugins.Transform do
         {:skip, "the #{Location.describe(source)} cannot be read: #{reason}"}
     end
   end
+
+  # The values an action writes take the tenant's variables (`{{NAME}}`,
+  # `{{secret.NAME}}`), resolved as the step runs; nothing else of an
+  # action does (a pattern, a field path). A reference that does not
+  # resolve fails the step (`Pipelines.UnresolvedVariableError`).
+  defp resolve_actions(actions, context) do
+    case Map.get(context, :tenant_vars) do
+      nil ->
+        if Enum.any?(actions, &(action_templates(&1) != [])),
+          do: Enum.map(actions, &resolve_action(&1, nil)),
+          else: actions
+
+      scope ->
+        Enum.map(actions, &resolve_action(&1, scope))
+    end
+  end
+
+  @value_keys ~w(value replacement)
+
+  defp resolve_action(%{} = action, scope) do
+    Enum.reduce(@value_keys, action, fn key, acc ->
+      case Map.get(acc, key) do
+        value when is_binary(value) -> Map.put(acc, key, TenantVars.resolve!(value, scope))
+        _ -> acc
+      end
+    end)
+  end
+
+  defp resolve_action(action, _scope), do: action
+
+  defp action_templates(%{} = action) do
+    for key <- @value_keys,
+        value = Map.get(action, key),
+        is_binary(value) and TenantVars.references?(value),
+        do: value
+  end
+
+  defp action_templates(_action), do: []
+
+  # The values an action writes take references, secrets included on both
+  # sides: what a step writes may feed a Request step's call, and a
+  # reference that reaches the client instead goes as text, never a value
+  # (`Pipelines.WireSecrets` resolves toward the upstream only).
+  @impl true
+  def templates(settings) when is_map(settings) do
+    for %{} = action <- List.wrap(Map.get(settings, "actions")),
+        key <- @value_keys,
+        value = Map.get(action, key),
+        is_binary(value),
+        do: {value, :secret}
+  end
+
+  def templates(_settings), do: []
 
   defp apply_actions(value, []), do: {value, []}
   defp apply_actions(value, actions) when is_binary(value), do: Body.apply(value, actions)
@@ -380,7 +438,8 @@ defmodule ReactiveProxy.Plugins.Transform do
          key: "replacement",
          type: :string,
          required: false,
-         description: "The replacement; `\\1` refers to a group. Empty when absent."
+         description:
+           "The replacement; `\\1` refers to a group. Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
        }
      ]}
   end
@@ -394,7 +453,7 @@ defmodule ReactiveProxy.Plugins.Transform do
          type: :string,
          required: false,
          description:
-           "Read as JSON (`42` is a number, `\"42\"` a string); text that is not JSON is set as a string."
+           "Read as JSON (`42` is a number, `\"42\"` a string); text that is not JSON is set as a string. Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve first."
        }
      ]}
   end
@@ -409,7 +468,8 @@ defmodule ReactiveProxy.Plugins.Transform do
          key: "value",
          type: :string,
          required: true,
-         description: "A JSON object, as text."
+         description:
+           "A JSON object, as text; tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it first."
        }
      ]}
   end
@@ -419,7 +479,9 @@ defmodule ReactiveProxy.Plugins.Transform do
       key: "value",
       type: :string,
       required: false,
-      description: description <> " Empty when absent."
+      description:
+        description <>
+          " Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
     }
 
   defp json_field do
