@@ -124,10 +124,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
              |> element("#replay-auth-manage-link")
              |> render() =~ "tenants_tab=authorization"
 
-      # A non-admin member sees the indicator but no link (the Authorization
-      # tab's page would bounce them at mount).
-      viewer = create_user(%{name: "Replay Viewer"})
-      create_membership(viewer, tenant, "log_viewer")
+      # A test admin may replay but is no tenant admin: they see the
+      # indicator but no link (the Authorization tab's page would bounce them
+      # at mount).
+      viewer = create_user(%{name: "Replay Test Admin"})
+      create_membership(viewer, tenant, "test_admin")
 
       {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
       assert has_element?(viewer_view, "#replay-auth-indicator")
@@ -194,10 +195,11 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAuthTest do
     } do
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      viewer = create_user(%{name: "Replay Viewer"})
-      create_membership(viewer, tenant, "log_viewer")
+      viewer = create_user(%{name: "Replay Test Admin"})
+      create_membership(viewer, tenant, "test_admin")
 
       {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
+      assert has_element?(viewer_view, "#replay-modal-form")
       refute has_element?(viewer_view, "#replay-auth-nomatch-link")
 
       create_profile(tenant, %{host_pattern: "api.example.com"})

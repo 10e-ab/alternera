@@ -47,7 +47,7 @@ roles; a dash means the surface does not offer it.
 |----------------------------------------------|-----------------|----------------|----------------|
 | Read recorded traffic, search it             | Any             | Any            | Any            |
 | See [masked](recording.md#masking) values as recorded | `tenant_admin`, or **May see masked values** | the same | the same |
-| Replay an exchange                           | Any             | —              | —              |
+| Replay an exchange                           | `test_admin`    | —              | —              |
 | Read pipelines                               | Any             | Any            | Any            |
 | Create, edit and delete pipelines            | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Compile pipelines, choose the active version | `tenant_admin`  | `tenant_admin` | `tenant_admin` |

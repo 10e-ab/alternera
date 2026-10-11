@@ -45,8 +45,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
     admin = MaskingFixtures.member(tenant, "tenant_admin")
     viewer = MaskingFixtures.member(tenant, "log_viewer")
+    # Replays take the test admin role, which may not see masked values either.
+    tester = MaskingFixtures.member(tenant, "test_admin")
 
-    {:ok, conn: conn, tenant: tenant, admin: admin, viewer: viewer}
+    {:ok, conn: conn, tenant: tenant, admin: admin, viewer: viewer, tester: tester}
   end
 
   defp exchange(tenant, attrs \\ %{}) do
@@ -971,8 +973,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       |> Enum.find_index(&(&1.key == name))
     end
 
-    test "carries no masked value and no button for a log viewer", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+    test "carries no masked value and no button for a test admin", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
 
       html = open_replay(view, ctx.ex)
       assert html =~ "shown-header"
@@ -1045,7 +1047,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
 
   describe "replay modal, sending masked values" do
     # The modal holds the recorded values of masked rows server-side and sends
-    # them. A viewer who may not see them may still replay them, to where
+    # them. A test admin who may not see them may still replay them, to where
     # they were recorded for: the recorded scheme, host and port.
     setup ctx do
       body = ~s({"card": "#{@card}", "note": "lunch"})
@@ -1093,8 +1095,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       {modal(view).replay_summary != nil, html}
     end
 
-    test "a log viewer is refused a replay to another host", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+    test "a test admin is refused a replay to another host", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       open_replay(view, ctx.ex)
       change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
 
@@ -1106,7 +1108,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "nor to the recorded host on another scheme or port", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       open_replay(view, ctx.ex)
 
       for url <- [
@@ -1118,8 +1120,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
       end
     end
 
-    test "a log viewer replays to the recorded host, on any path", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+    test "a test admin replays to the recorded host, on any path", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       open_replay(view, ctx.ex)
 
       assert {true, _html} = send_replay(view)
@@ -1129,7 +1131,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "another host is allowed once no masked value would be sent", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       open_replay(view, ctx.ex)
 
       # The masked query parameter is taken out of the URL; the masked header
@@ -1142,7 +1144,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "a body with masked content is not sent to another host", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
       open_replay(view, ctx.with_body)
 
       change_url(view, "https://elsewhere.example.test/pay?room=shown-param")
@@ -1201,8 +1203,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
     defp modal_button(view, state, ref),
       do: element(view, "#monitor-replay-modal [data-peek=#{state}][phx-value-row='#{ref}']")
 
-    test "stays masked, without a button, for a log viewer", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.viewer), "/monitor")
+    test "stays masked, without a button, for a test admin", ctx do
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
 
       html = with_response(view, ctx.ex)
       assert html =~ "shown-header"

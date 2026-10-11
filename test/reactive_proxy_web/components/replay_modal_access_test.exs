@@ -1,11 +1,11 @@
-defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
+defmodule ReactiveProxyWeb.Components.ReplayModalAccessTest do
   @moduledoc """
-  Re-authorizing a replay fetches a token with the stored credentials of the
-  tenant's auth profile and sends it in a request whose URL the sender can
-  edit, so it needs the tenant admin or test admin role. A `log_viewer` gets
-  no control, their replay goes out as recorded, and a send that asks for
-  re-authorization anyway is refused. A test admin gets the control, on by
-  default when a profile matches.
+  Replaying an exchange takes the tenant admin or test admin role: a replay
+  sends recorded credentials, runs the tenant's pipelines, mocks and spies,
+  and can create or delete tests with the `REACTIVE-PROXY-TEST-*` headers.
+  A `log_viewer` is refused when the modal opens and on any send they push
+  anyway. A test admin gets the form, with re-authorization on by default
+  when a profile matches, and a recorded control header starts unchecked.
 
   Nothing here leaves the machine. The profile holds a static token that has
   expired, so a replay that re-authorizes stops at the token with "expired".
@@ -28,8 +28,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
   # TEST-NET-1 (RFC 5737): a direct replay to it is refused without a lookup.
   @host "192.0.2.10"
   @not_sent "Destination not permitted"
-  @denied "You don't have permission to re-authorize a replay. Nothing was sent: " <>
-            "send again to replay the request without re-authorizing."
+  @denied "You don't have permission to replay a request"
   @async_timeout 5_000
 
   defmodule HostLive do
@@ -107,7 +106,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
     {user, membership}
   end
 
-  defp open_modal(ctx, user) do
+  defp mount(ctx, user) do
     {:ok, view, _html} =
       live_isolated(build_conn(), HostLive,
         session: %{
@@ -116,6 +115,12 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
           "exchange_id" => ctx.exchange.id
         }
       )
+
+    view
+  end
+
+  defp open_modal(ctx, user) do
+    view = mount(ctx, user)
 
     # Direct mode, through the form as it is drawn: a control that is there
     # and checked rides along, one that is not drawn does not.
@@ -144,69 +149,39 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
     do: AuthTokenCache.status(ctx.tenant.id, ctx.profile.id, nil).last_result != nil
 
   describe "a log viewer" do
-    test "gets no re-authorize control, and the replay is sent without re-authorizing", ctx do
+    test "is refused when the modal opens, and it is logged", ctx do
       {viewer, _membership} = member(ctx.tenant, "log_viewer")
-      view = open_modal(ctx, viewer)
 
-      assert has_element?(view, "#replay-auth-indicator")
-      refute has_element?(view, "#replay-reauthorize")
-      refute modal(view).reauthorize
+      {view, log} = with_log(fn -> mount(ctx, viewer) end)
 
-      sent = send_replay(view)
-
-      assert sent.replay_summary != nil
-      assert sent.response_error == @not_sent
-      refute token_asked_for?(ctx)
+      refute has_element?(view, "#replay-modal-form")
+      assert modal(view).load_error == @denied
+      assert modal(view).exchange_record == nil
+      assert log =~ "ReplayModal replay refused for user \"#{viewer.id}\""
+      assert log =~ ctx.tenant.id
     end
 
-    test "is refused a send that asks for re-authorization, and it is logged", ctx do
+    test "is refused a send pushed without the form, and it is logged", ctx do
       {viewer, _membership} = member(ctx.tenant, "log_viewer")
-      view = open_modal(ctx, viewer)
+      view = mount(ctx, viewer)
 
       log =
         capture_log(fn ->
           view
           |> with_target("#replay-modal")
-          |> render_submit("send_replay", %{"reauthorize" => "true"})
+          |> render_submit("send_replay", %{"mode" => "direct"})
         end)
 
       refused = modal(view)
       assert refused.replay_summary == nil
-      assert refused.response_error == @denied
+      assert refused.load_error == @denied
       refute token_asked_for?(ctx)
-
-      assert log =~ "ReplayModal send_replay refused for user \"#{viewer.id}\""
-      assert log =~ ctx.tenant.id
-
-      # The send the form itself makes still goes out, as recorded.
-      assert send_replay(view).response_error == @not_sent
-      refute token_asked_for?(ctx)
-    end
-
-    test "is refused after switching the option on with a change event of their own", ctx do
-      {viewer, _membership} = member(ctx.tenant, "log_viewer")
-      view = open_modal(ctx, viewer)
-
-      view
-      |> with_target("#replay-modal")
-      |> render_change("form_changed", %{
-        "mode" => "direct",
-        "reauthorize" => "true",
-        "_target" => ["reauthorize"]
-      })
-
-      refute has_element?(view, "#replay-reauthorize")
-
-      log = capture_log(fn -> view |> form("#replay-modal-form") |> render_submit() end)
-
-      assert modal(view).response_error == @denied
-      assert log =~ "refused for user \"#{viewer.id}\""
-      refute token_asked_for?(ctx)
+      assert log =~ "ReplayModal replay refused for user \"#{viewer.id}\""
     end
   end
 
   describe "a test admin" do
-    test "gets the control, on by default, and the replay is re-authorized", ctx do
+    test "gets the form and the re-authorize control, on by default", ctx do
       {test_admin, _membership} = member(ctx.tenant, "test_admin")
       view = open_modal(ctx, test_admin)
 
@@ -220,7 +195,28 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
       assert token_asked_for?(ctx)
     end
 
-    test "who lost the role while the modal was open is refused, and the control goes", ctx do
+    test "sends as recorded once re-authorization is switched off", ctx do
+      {test_admin, _membership} = member(ctx.tenant, "test_admin")
+      view = open_modal(ctx, test_admin)
+
+      view
+      |> with_target("#replay-modal")
+      |> render_change("form_changed", %{
+        "mode" => "direct",
+        "reauthorize" => "false",
+        "_target" => ["reauthorize"]
+      })
+
+      refute has_element?(view, "#replay-reauthorize[checked]")
+
+      sent = send_replay(view)
+
+      assert sent.replay_summary != nil
+      assert sent.response_error == @not_sent
+      refute token_asked_for?(ctx)
+    end
+
+    test "who lost the role while the modal was open is refused, and the form goes", ctx do
       {test_admin, membership} = member(ctx.tenant, "test_admin")
       view = open_modal(ctx, test_admin)
       assert has_element?(view, "#replay-reauthorize[checked]")
@@ -236,13 +232,56 @@ defmodule ReactiveProxyWeb.Components.ReplayModalReauthorizeAccessTest do
 
       log = capture_log(fn -> view |> form("#replay-modal-form") |> render_submit() end)
 
-      assert modal(view).response_error == @denied
+      refused = modal(view)
+      assert refused.load_error == @denied
+      assert refused.replay_summary == nil
       assert log =~ "refused for user \"#{test_admin.id}\""
-      refute has_element?(view, "#replay-reauthorize")
+      refute has_element?(view, "#replay-modal-form")
       refute token_asked_for?(ctx)
 
-      assert send_replay(view).response_error == @not_sent
-      refute token_asked_for?(ctx)
+      # Nothing of the exchange is kept once the form goes.
+      assert refused.exchange_record == nil
+      assert refused.headers == []
+      assert refused.url == ""
+    end
+
+    test "gets recorded control headers unchecked and the test id checked", ctx do
+      {test_admin, _membership} = member(ctx.tenant, "test_admin")
+
+      exchange =
+        ReactiveProxy.Proxy.HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          method: "GET",
+          url: "http://#{@host}/orders/8",
+          status_code: 200,
+          request_headers: %{
+            "REACTIVE-PROXY-TEST-ID" => "cart-42",
+            "REACTIVE-PROXY-TEST-CREATE" => "true",
+            "REACTIVE-PROXY-TEST-UPDATE" => "true",
+            "REACTIVE-PROXY-TEST-DELETE" => "true",
+            "REACTIVE-PROXY-SCENARIO-EXECUTION-ID" => "scenario-1",
+            "REACTIVE-PROXY-REQUEST-TEST-ID" => "probe-1"
+          },
+          response_headers: %{},
+          response_time_us: 50_000,
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      view = mount(%{ctx | exchange: exchange}, test_admin)
+
+      enabled = Map.new(modal(view).headers, &{&1.key, &1.enabled})
+
+      assert enabled == %{
+               "REACTIVE-PROXY-TEST-ID" => true,
+               "REACTIVE-PROXY-TEST-CREATE" => false,
+               "REACTIVE-PROXY-TEST-UPDATE" => false,
+               "REACTIVE-PROXY-TEST-DELETE" => false,
+               "REACTIVE-PROXY-SCENARIO-EXECUTION-ID" => false,
+               "REACTIVE-PROXY-REQUEST-TEST-ID" => true
+             }
     end
   end
 end

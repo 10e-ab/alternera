@@ -458,9 +458,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
 
     # In HTTP/2 the host is carried by the :authority pseudo-header (Mint
     # sets it from the connection); a redundant "host" header is dropped.
-    downcased in @stripped_headers or
-      String.starts_with?(downcased, "reactive-proxy-") or
-      (http2? and downcased == "host")
+    downcased in @stripped_headers or (http2? and downcased == "host")
   end
 
   defp normalize_body(nil), do: nil

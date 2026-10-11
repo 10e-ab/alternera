@@ -59,17 +59,24 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
     }
   end
 
-  defp actions_dropdown do
-    render_component(&HttpExchangeComponents.actions_dropdown/1, %{
-      exchange: exchange(),
-      id_prefix: "detail",
-      target: nil,
-      show_ignore_buttons: true,
-      show_extract_cert_button: true,
-      show_file_storage_buttons: true,
-      probes_enabled: true,
-      recording_mode: :record_all
-    })
+  defp actions_dropdown(attrs \\ %{}) do
+    render_component(
+      &HttpExchangeComponents.actions_dropdown/1,
+      Map.merge(
+        %{
+          exchange: exchange(),
+          id_prefix: "detail",
+          target: nil,
+          show_ignore_buttons: true,
+          show_extract_cert_button: true,
+          show_file_storage_buttons: true,
+          probes_enabled: true,
+          recording_mode: :record_all,
+          can_create_test: true
+        },
+        attrs
+      )
+    )
   end
 
   describe "actions dropdown markup contract" do
@@ -102,6 +109,10 @@ defmodule ReactiveProxyWeb.Components.DropdownHookContractTest do
 
       assert html =~ ~s(phx-click="replay_exchange")
       assert html =~ ~s(phx-value-request_id="#{exchange().id}")
+    end
+
+    test "Replay is offered only to whoever may create tests" do
+      refute actions_dropdown(%{can_create_test: false}) =~ ~s(phx-click="replay_exchange")
     end
 
     test "the menu is offered to the command palette as an Actions section" do

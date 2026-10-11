@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :can_create_test, :boolean,
     default: false,
     doc:
-      "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Create Mock, Create Spy and Create Probe items render only when true"
+      "Whether the viewer may create tests (ReactiveProxyWeb.TestWriteAccess); the Replay, Create Mock, Create Spy and Create Probe items render only when true"
 
   attr :can_create_pipeline, :boolean,
     default: false,
@@ -111,7 +111,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               addressed through the dropdown's id and their phx-click. --%>
         <div class="py-1">
           <button
-            :if={replayable_exchange?(@exchange)}
+            :if={@can_create_test && replayable_exchange?(@exchange)}
             type="button"
             phx-click="replay_exchange"
             phx-value-request_id={@exchange.id}

@@ -13,6 +13,13 @@ Every HTTP exchange in the [monitor](recording.md#the-http-tab) and in
 **Replay**. WebSocket upgrades and CONNECT tunnels cannot be replayed
 and do not offer it.
 
+Replaying needs the `test_admin` or `tenant_admin` role, the same as
+creating a mock. A replay sends recorded credentials, runs the tenant's
+pipelines, mocks and spies, and can create or delete tests, so a
+`log_viewer` gets no **Replay** item. The role is checked again on every
+**Send**: someone who loses it while the modal is open is refused, and
+nothing is sent.
+
 **Replay Request** opens with the recorded request on the left and an
 empty response panel on the right. A value a pipeline step sent from a
 [secret variable](pipelines.md#tenant-variables-and-secrets) was
@@ -39,10 +46,7 @@ direct to the upstream sends every reference as text.
   fetches a token and writes it over the recorded credential. Once you
   untick the box it stays unticked while you go on editing the URL,
   instead of coming back on at the next match; a URL whose host no
-  profile matches removes the option, and nothing is re-authorized. Re-authorizing spends the
-  tenant's stored credentials, so it needs the `test_admin` or `tenant_admin` role: for everyone
-  else the modal names the matching profile but leaves the option out, and the replay goes out
-  with the recorded header. A replay has no environment, so
+  profile matches removes the option, and nothing is re-authorized. A replay has no environment, so
   `{{VARS}}` in the profile resolve from global
   [variables](variables-and-auth-profiles.md#variables) only.
 
@@ -87,7 +91,12 @@ recorded casing (their original order on the wire is not recorded, so
 the order may differ from the original request), and keeps the recorded `Host` and
 `User-Agent`. `Content-Length` is recomputed for the body you send;
 `Transfer-Encoding`, `Connection`, `Proxy-Authorization` and the other
-hop-by-hop headers are dropped.
+hop-by-hop headers are dropped. `REACTIVE-PROXY-*` headers are sent like
+any other, recorded or added, so a `REACTIVE-PROXY-TEST-ID` reaches the
+mock or spy it names. The recorded headers that make the proxy act —
+`REACTIVE-PROXY-TEST-CREATE`, `-TEST-UPDATE` and `-TEST-DELETE`, and the
+scenario run id `REACTIVE-PROXY-SCENARIO-EXECUTION-ID` — start
+unchecked: tick one to send it.
 
 **Direct to upstream** sends straight to the origin: no pipelines, mocks,
 spies or recording. The connection is verified with the tenant's
