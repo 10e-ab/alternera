@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
+  alias ReactiveProxy.Settings.Defaults
 
   defmodule Thrower do
     use ReactiveProxy.Plugin,
@@ -587,6 +588,68 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
         assert result.error.message =~ "body boom"
       end)
     end
+  end
+
+  # The limit is sized for real steps, not only for the test-only Hog: a
+  # step that decodes and re-encodes a JSON body just under the ceiling
+  # (`Defaults.pipeline_body_max_bytes_ceiling/0`) fits under it.
+  # Many small objects is the costly shape: each one is a map on the heap.
+  describe "a real body step on a JSON body just under the ceiling" do
+    setup do
+      body = json_body_under(Defaults.pipeline_body_max_bytes_ceiling())
+      %{body: body, items: length(Jason.decode!(body)["items"])}
+    end
+
+    test "a Transform json_set fits under its memory limit", %{body: body, items: items} do
+      set = %{"action" => "json_set", "field" => "patched", "value" => "true"}
+
+      steps =
+        Runner.prepare(%{
+          on_receive: [%{"plugin" => "transform", "settings" => %{"actions" => [set]}}]
+        }).on_receive
+
+      result = Runner.run_body([pipeline(%{on_receive: steps})], :request_body, body)
+
+      assert result.status == :cont, inspect(result.error)
+      assert [[%{outcome: :applied}]] = result.outcomes
+      decoded = Jason.decode!(result.body)
+      assert decoded["patched"] == true
+      assert length(decoded["items"]) == items
+    end
+
+    test "a Lua script that parses the body and writes it back fits under its limit",
+         %{body: body, items: items} do
+      source = """
+      local payload = json.decode(req.body)
+      payload.patched = true
+      return json.encode(payload)
+      """
+
+      script = %{
+        "plugin" => "script",
+        "settings" => %{"direction" => "request", "language" => "lua", "source" => source}
+      }
+
+      steps = Runner.prepare(%{on_receive: [script]}).on_receive
+      result = Runner.run_body([pipeline(%{on_receive: steps})], :request_body, body)
+
+      assert result.status == :cont, inspect(result.error)
+      assert [[%{outcome: :applied}]] = result.outcomes
+      decoded = Jason.decode!(result.body)
+      assert decoded["patched"] == true
+      assert length(decoded["items"]) == items
+    end
+  end
+
+  # `{"items":[…]}` with as many small objects as fit in `limit` bytes; the
+  # ids all have seven digits, so every item is the same size.
+  defp json_body_under(limit) do
+    item = fn i -> %{"id" => i, "name" => "item-#{i}", "active" => true, "tags" => ["a", "b"]} end
+    per_item = byte_size(Jason.encode!(item.(1_000_000))) + 1
+    count = div(limit - 64, per_item)
+    body = Jason.encode!(%{"items" => Enum.map(1_000_000..(1_000_000 + count - 1), item)})
+    true = byte_size(body) < limit
+    body
   end
 
   # Here rather than in `step_ids_test.exs`, whose tests are async: the
