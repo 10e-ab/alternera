@@ -378,6 +378,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   defp send_parts(socket, head, body) when is_binary(body),
     do: :gen_tcp.send(socket, [head, body])
 
+  # A held body's file is the caller's exchange's until its phase ends, so
+  # it is there while the step runs; one that cannot be read fails the call
+  # rather than the step's process.
   defp send_parts(socket, head, body) do
     [head]
     |> Stream.concat(Body.stream(body))
@@ -387,6 +390,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         error -> {:halt, error}
       end
     end)
+  rescue
+    error in File.Error ->
+      Logger.error("[ForwardCall] could not read the call's body: #{Exception.message(error)}")
+      {:error, {:body_unreadable, error.reason}}
   end
 
   # Errors carry the spool as it stands, for the caller to discard.

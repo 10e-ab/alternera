@@ -1114,7 +1114,10 @@ connection:
 error at the forward door sees that type too.
 
 The request body goes after the head: a binary in one write, a
-`Pipelines.Body` handle a chunk at a time (`send_parts/3`). The
+`Pipelines.Body` handle a chunk at a time (`send_parts/3`). A handle
+whose file cannot be read is logged and fails the call `connection`; the
+file is the caller's exchange's until its phase ends, so it is there
+while the step runs. The
 response is read to the close into a `BodySpool` (side `call-raw`, the
 tenant's spool threshold; a Configuration step's does not apply), at
 most the cap plus 64 KiB for the head. The cap is `opts[:cap]` (bytes

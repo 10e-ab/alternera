@@ -588,6 +588,18 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       assert sent == bytes
     end
 
+    # The file is the exchange's until its phase ends, so it is there while
+    # the step runs; if it is not, the call fails instead of crashing.
+    test "one whose file is gone fails connection", ctx do
+      {:file, path, _} = body = source_file(ctx, "gone")
+      File.rm!(path)
+
+      assert {{:error, "connection", message}, _} =
+               via_call(ctx, "/gone", %{method: "POST", body: body})
+
+      assert message =~ "enoent"
+    end
+
     # A forward-side Respond answers on the head, while the call is still
     # writing a body the handler will never read.
     test "an answer that comes before the body is written is the call's response", ctx do
