@@ -258,9 +258,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
         </h1>
 
         <%= if @error do %>
-          <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 text-yellow-800 dark:text-yellow-300">
+          <.callout kind={:warning}>
             {@error}
-          </div>
+          </.callout>
         <% end %>
 
         <%= if @run1 && @run2 do %>
@@ -271,18 +271,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
           </div>
 
           <%!-- Cross-target warning --%>
-          <div
+          <.callout
             :if={cross_target?(@run1, @run2)}
             id="cross-target-warning"
-            class="mb-6 flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-4 py-2"
+            kind={:warning}
+            class="mb-6"
           >
-            <.icon name="hero-exclamation-triangle" class="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              These runs executed against different targets ({target_name(@run1)} vs {target_name(
-                @run2
-              )}) — differences include network distance, not just proxy performance.
-            </span>
-          </div>
+            These runs executed against different targets ({target_name(@run1)} vs {target_name(@run2)}) — differences include network distance, not just proxy performance.
+          </.callout>
 
           <%!-- System Test Comparison --%>
           <%= if @comparison && @comparison.type == :system do %>

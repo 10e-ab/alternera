@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   use Phoenix.Component
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
@@ -1626,7 +1627,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
 
   def body_truncation_warning(assigns) do
     ~H"""
-    <div class="mb-2 p-2 bg-yellow-100 dark:bg-yellow-900 border border-yellow-300 dark:border-yellow-700 rounded text-sm text-yellow-800 dark:text-yellow-200">
+    <.callout kind={:warning} size={:sm} icon={nil} class="mb-2">
       <%= if @storage_type == :file do %>
         📄 Large content stored as file - Total size: {format_size(@body_size)}
         <span class="ml-2">
@@ -1648,7 +1649,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           (Domain not configured for file storage)
         </span>
       <% end %>
-    </div>
+    </.callout>
     """
   end
 
@@ -1782,7 +1783,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   def body_binary_display(assigns) do
     ~H"""
     <div class="binary-body-display">
-      <div class="mb-2 p-2 bg-blue-100 dark:bg-blue-900 border border-blue-300 dark:border-blue-700 rounded text-sm text-blue-800 dark:text-blue-200">
+      <.callout kind={:info} size={:sm} icon={nil} class="mb-2">
         📁 Binary content ({format_size(@body_size)}) - {@content_type}
         <span :if={@storage_type == :file} class="ml-2">
           <button
@@ -1797,7 +1798,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
             </span>
           </button>
         </span>
-      </div>
+      </.callout>
 
       <div class="text-xs text-gray-500 dark:text-gray-300 mb-2">
         Hex preview (first 1024 bytes):

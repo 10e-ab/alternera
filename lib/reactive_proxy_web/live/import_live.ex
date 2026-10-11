@@ -167,9 +167,7 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Error display --%>
         <%= if @error do %>
-          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6">
-            <p class="text-sm text-red-700 dark:text-red-300">{@error}</p>
-          </div>
+          <.callout kind={:error} class="mb-6">{@error}</.callout>
         <% end %>
 
         <%!-- Step 1: Upload --%>
@@ -299,28 +297,20 @@ defmodule ReactiveProxyWeb.ImportLive do
             </div>
 
             <%= if @preview.errors != [] do %>
-              <div
-                id="import-preview-errors"
-                class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6"
-              >
-                <p class="text-sm font-semibold text-red-800 dark:text-red-300 mb-1">
-                  This file cannot be imported
-                </p>
-                <ul class="list-disc pl-5 text-sm text-red-700 dark:text-red-300 space-y-1">
+              <.callout id="import-preview-errors" kind={:error} class="mb-6">
+                <:title>This file cannot be imported</:title>
+                <ul class="list-disc pl-5 space-y-1">
                   <li :for={error <- @preview.errors}>{error}</li>
                 </ul>
-              </div>
+              </.callout>
             <% end %>
 
             <%= if @preview.warnings != [] do %>
-              <div
-                id="import-preview-warnings"
-                class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 mb-6"
-              >
-                <ul class="list-disc pl-5 text-sm text-yellow-800 dark:text-yellow-300 space-y-1">
+              <.callout id="import-preview-warnings" kind={:warning} class="mb-6">
+                <ul class="list-disc pl-5 space-y-1">
                   <li :for={warning <- @preview.warnings}>{warning}</li>
                 </ul>
-              </div>
+              </.callout>
             <% end %>
 
             <%= if @preview.valid and total_create == 0 and total_update == 0 and
@@ -513,31 +503,33 @@ defmodule ReactiveProxyWeb.ImportLive do
             </h2>
 
             <div class="grid grid-cols-2 gap-4 mb-6">
-              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
-                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">Tests</h3>
-                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Tests
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p>Created: {Map.get(@results.tests, :created, 0)}</p>
                   <p>Updated: {Map.get(@results.tests, :updated, 0)}</p>
                   <p>Skipped: {Map.get(@results.tests, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.tests, :failed, 0)}</p>
                 </div>
               </div>
-              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
-                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
                   Pipelines
                 </h3>
-                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p>Created: {Map.get(@results.pipelines, :created, 0)}</p>
                   <p>Updated: {Map.get(@results.pipelines, :updated, 0)}</p>
                   <p>Skipped: {Map.get(@results.pipelines, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.pipelines, :failed, 0)}</p>
                 </div>
               </div>
-              <div class="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
-                <h3 class="text-sm font-semibold text-green-800 dark:text-green-300 mb-2">
+              <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
                   Settings
                 </h3>
-                <div class="text-xs text-green-700 dark:text-green-400 space-y-1">
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p id="import-results-settings">
                     Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
                   </p>

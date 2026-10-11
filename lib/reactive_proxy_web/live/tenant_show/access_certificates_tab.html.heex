@@ -37,14 +37,13 @@
     </:action>
 
     <div :if={!@licensed} class="mb-4">
-      <.reactive_alert_box
-        variant="warning"
-        message="The secure proxy ingress feature is not licensed for this installation. Registered certificates are listed read-only."
-      />
+      <.callout kind={:warning}>
+        The secure proxy ingress feature is not licensed for this installation. Registered certificates are listed read-only.
+      </.callout>
     </div>
 
     <div :if={@list_error} id="access-certificates-error">
-      <.reactive_alert_box variant="error" class="mb-4" message={@list_error} />
+      <.callout kind={:error} class="mb-4">{@list_error}</.callout>
     </div>
 
     <.reactive_simple_table
@@ -198,7 +197,7 @@
         class="space-y-4"
       >
         <div :if={@certificate_form_error} id="access-certificate-form-error">
-          <.reactive_alert_box variant="error" message={@certificate_form_error} />
+          <.callout kind={:error}>{@certificate_form_error}</.callout>
         </div>
 
         <.reactive_input
@@ -300,7 +299,7 @@
         class="space-y-4"
       >
         <div :if={@generate_form_error} id="generate-access-certificate-form-error">
-          <.reactive_alert_box variant="error" message={@generate_form_error} />
+          <.callout kind={:error}>{@generate_form_error}</.callout>
         </div>
 
         <p class="text-sm text-gray-600 dark:text-gray-300">
@@ -409,7 +408,7 @@
   >
     <:body>
       <div class="space-y-4">
-        <.reactive_alert_box variant="warning">
+        <.callout kind={:warning}>
           This is your
           <span class="font-bold uppercase tracking-wide text-red-700 dark:text-red-300">
             only chance
@@ -418,7 +417,7 @@
           and the PKCS#12 bundle below both contain it, so store those files as secrets.
           Nothing here can be retrieved later: if the key is lost, delete this certificate and
           generate a new one.
-        </.reactive_alert_box>
+        </.callout>
 
         <div>
           <div class="flex items-center justify-between mb-1">

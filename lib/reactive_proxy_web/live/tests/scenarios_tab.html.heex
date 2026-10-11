@@ -505,20 +505,10 @@
 
           <%!-- Failure Reason (if any) --%>
           <%= if @selected_execution.failure_reason do %>
-            <div class="mb-6 p-4 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg">
-              <div class="flex items-start gap-2">
-                <.icon
-                  name="hero-exclamation-triangle"
-                  class="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5"
-                />
-                <div>
-                  <div class="font-medium text-red-800 dark:text-red-200">Failure Reason</div>
-                  <div class="text-sm text-red-700 dark:text-red-300 mt-1">
-                    {@selected_execution.failure_reason}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <.callout kind={:error} icon="hero-exclamation-triangle" class="mb-6">
+              <:title>Failure Reason</:title>
+              {@selected_execution.failure_reason}
+            </.callout>
           <% end %>
 
           <%!-- Steps Timeline --%>
@@ -635,9 +625,9 @@
                   <div class="p-3 bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-700 text-sm">
                     <%!-- Error Message --%>
                     <%= if step_result["error_message"] do %>
-                      <div class="mb-3 p-2 bg-red-50 dark:bg-red-900/30 rounded text-red-700 dark:text-red-300 text-sm font-mono">
+                      <.callout kind={:error} size={:sm} class="mb-3 font-mono">
                         {step_result["error_message"]}
-                      </div>
+                      </.callout>
                     <% end %>
 
                     <%!-- Simplified step details - just show key info --%>

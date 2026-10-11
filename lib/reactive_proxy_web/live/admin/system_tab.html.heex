@@ -235,18 +235,20 @@
               >
                 A client secret is stored. Leave this empty to keep it.
               </p>
-              <p
+              <.callout
                 :if={
                   not @secret_typed? and
                     (not @saved.oauth_client_secret_set? or
                        @form[:clear_oauth_client_secret].value == "true")
                 }
                 id="system-email-oauth-secret-missing"
-                class="mt-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+                kind={:warning}
+                size={:sm}
+                class="mt-2"
               >
                 No client secret is stored. The settings can be saved, but sending will fail until
                 one is saved.
-              </p>
+              </.callout>
               <div :if={@saved.oauth_client_secret_set?} class="mt-2">
                 <input type="hidden" name="email[clear_oauth_client_secret]" value="false" />
                 <.reactive_checkbox

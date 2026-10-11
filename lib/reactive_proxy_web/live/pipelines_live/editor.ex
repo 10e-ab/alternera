@@ -2583,60 +2583,47 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assign(assigns, :body?, Enum.any?(conditions, &Pipelines.Matcher.body_condition?/1))
 
     ~H"""
-    <div
+    <.callout
       :if={@body? and not @enabled}
       id="pipeline-body-matching-off-note"
       role="alert"
-      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+      kind={:warning}
+      size={:sm}
+      class="mt-3"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Body matching is off for this tenant, so a body condition never holds and this pipeline never applies.
-          </p>
-          <p>
-            Turn on
-            <.link
-              :if={@tenant_id}
-              id="pipeline-body-matching-settings-link"
-              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-              class="font-medium underline"
-            >
-              Allow body matching
-            </.link>
-            <span :if={!@tenant_id}>Allow body matching</span>
-            in the tenant's Proxy Settings to use body conditions.
-          </p>
-        </div>
-      </div>
-    </div>
-    <div
+      <:title>
+        Body matching is off for this tenant, so a body condition never holds and this pipeline never applies.
+      </:title>
+      Turn on
+      <.link
+        :if={@tenant_id}
+        id="pipeline-body-matching-settings-link"
+        navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+        class="font-medium underline"
+      >
+        Allow body matching
+      </.link>
+      <span :if={!@tenant_id}>Allow body matching</span>
+      in the tenant's Proxy Settings to use body conditions.
+    </.callout>
+    <.callout
       :if={@body? and @enabled}
       id="pipeline-body-matching-cost-note"
-      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+      kind={:info}
+      size={:sm}
+      class="mt-3"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
-        </div>
-        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
-          <p>
-            To evaluate a body condition the proxy reads the request body, up to the tenant's body matching cap ({format_kb(
-              @max_bytes
-            )}), before it applies pipelines.
-          </p>
-          <p>
-            This happens for every request that matches this pipeline's other conditions, and holds each of those requests until the client has sent the whole body, so keep those conditions narrow.
-          </p>
-        </div>
+      <div class="space-y-1">
+        <p>
+          To evaluate a body condition the proxy reads the request body, up to the tenant's body matching cap ({format_kb(
+            @max_bytes
+          )}), before it applies pipelines.
+        </p>
+        <p>
+          This happens for every request that matches this pipeline's other conditions, and holds each of those requests until the client has sent the whole body, so keep those conditions narrow.
+        </p>
       </div>
-    </div>
+    </.callout>
     """
   end
 
@@ -4379,17 +4366,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   def step_errors(assigns) do
     ~H"""
-    <div
+    <.callout
       :if={@errors != []}
       id={@id}
       role="alert"
-      class="mb-2 flex items-start gap-2 p-2 rounded border border-red-300 bg-red-50 text-sm text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200"
+      kind={:error}
+      size={:sm}
+      icon="hero-exclamation-triangle"
+      class="mb-2"
     >
-      <.icon name="hero-exclamation-triangle" class="mt-0.5 h-4 w-4 shrink-0" />
       <ul class="space-y-1 break-words">
         <li :for={error <- @errors}>{error}</li>
       </ul>
-    </div>
+    </.callout>
     """
   end
 
@@ -4401,39 +4390,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp body_transformations_off_note(assigns) do
     ~H"""
-    <div
+    <.callout
       id={"#{@dom}-body-transformation-off-note"}
       data-note="body-transformation-off"
       role="alert"
-      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+      kind={:warning}
+      size={:sm}
+      class="mt-3"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Body transformations are off for this tenant, so what this step does with a body is skipped: the execution records it as skipped and the body goes through untouched.
-          </p>
-          <p>
-            Turn on
-            <.link
-              :if={@tenant_id}
-              id={"#{@dom}-body-transformation-settings-link"}
-              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-              class="font-medium underline"
-            >
-              Allow body transformations
-            </.link>
-            <span :if={!@tenant_id}>Allow body transformations</span>
-            in the tenant's Proxy Settings to apply it.
-          </p>
-        </div>
-      </div>
-    </div>
+      <:title>
+        Body transformations are off for this tenant, so what this step does with a body is skipped: the execution records it as skipped and the body goes through untouched.
+      </:title>
+      Turn on
+      <.link
+        :if={@tenant_id}
+        id={"#{@dom}-body-transformation-settings-link"}
+        navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+        class="font-medium underline"
+      >
+        Allow body transformations
+      </.link>
+      <span :if={!@tenant_id}>Allow body transformations</span>
+      in the tenant's Proxy Settings to apply it.
+    </.callout>
     """
   end
 
@@ -4444,29 +4423,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp variable_warnings(assigns) do
     ~H"""
-    <div
+    <.callout
       :if={@warnings != []}
       id="pipeline-editor-variable-warnings"
       role="status"
-      class="mb-4 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+      kind={:warning}
+      size={:sm}
+      class="mb-4"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Some tenant variable references do not resolve. The pipeline still saves; a step that reads such a variable fails with <code>unresolved_variable</code>.
-          </p>
-          <ul class="list-disc pl-4">
-            <li :for={warning <- @warnings} data-variable-warning>{warning}</li>
-          </ul>
-        </div>
-      </div>
-    </div>
+      <:title>
+        Some tenant variable references do not resolve. The pipeline still saves; a step that reads such a variable fails with <code>unresolved_variable</code>.
+      </:title>
+      <ul class="list-disc pl-4">
+        <li :for={warning <- @warnings} data-variable-warning>{warning}</li>
+      </ul>
+    </.callout>
     """
   end
 
@@ -4936,9 +4907,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       </p>
 
       <%= if @form_error do %>
-        <div class="bg-red-50 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+        <.callout kind={:error} class="mb-4">
           {@form_error}
-        </div>
+        </.callout>
       <% end %>
 
       <.variable_warnings warnings={@variable_warnings} />

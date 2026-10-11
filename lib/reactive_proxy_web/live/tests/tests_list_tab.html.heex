@@ -863,13 +863,13 @@
             mid-click. --%>
       <div
         :if={@failure_review_complete}
-        class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
+        class="p-6 text-center rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500"
       >
-        <.icon name="hero-check-circle" class="w-8 h-8 text-green-600 dark:text-green-400" />
-        <p class="mt-2 text-sm font-medium text-green-800 dark:text-green-200">
+        <.icon name="hero-check-circle" class="w-8 h-8 text-emerald-700 dark:text-emerald-400" />
+        <p class="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
           All failures handled
         </p>
-        <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+        <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
           Nothing left in this review.
         </p>
       </div>
@@ -1563,13 +1563,13 @@
             banner always gets seen first. --%>
       <div
         :if={@review_complete}
-        class="p-6 text-center rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800"
+        class="p-6 text-center rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500"
       >
-        <.icon name="hero-check-circle" class="w-8 h-8 text-green-600 dark:text-green-400" />
-        <p class="mt-2 text-sm font-medium text-green-800 dark:text-green-200">
+        <.icon name="hero-check-circle" class="w-8 h-8 text-emerald-700 dark:text-emerald-400" />
+        <p class="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-400">
           All updates handled
         </p>
-        <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+        <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
           Nothing left in this review.
         </p>
       </div>
@@ -1663,10 +1663,12 @@
                Read off the candidate, where the staleness run recorded it — the
                rebuilt diff view regenerates its summary and does not carry it. --%>
           <% match = candidate_match(@diff_candidate) %>
-          <div
+          <.callout
             :if={match}
             id="candidate-match-explanation"
-            class="p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-xs text-blue-800 dark:text-blue-200"
+            kind={:info}
+            size={:sm}
+            icon={nil}
           >
             <span class="font-semibold">Paired on:</span>
             {Enum.join(Map.get(match, "conditions") || [], ", ")}
@@ -1676,7 +1678,7 @@
             <span :if={Map.get(match, "body_identity")}>
               &middot; {body_identity_label(match["body_identity"])}
             </span>
-          </div>
+          </.callout>
           <%!-- Paths whose values also differ between live responses: the diff
                below flags them, but they are churn, not drift. Each chip is the
                same per-path ignore shortcut as the input in the body section;
@@ -1685,9 +1687,9 @@
           <div
             :if={volatile_paths != []}
             id="volatile-path-chips"
-            class="p-3 rounded-lg bg-amber-50 dark:bg-gray-900/60 border border-amber-200 dark:border-gray-700 dark:border-l-4 dark:border-l-amber-500"
+            class="p-3 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500"
           >
-            <p class="text-xs text-amber-800 dark:text-gray-200 mb-1.5">
+            <p class="text-xs text-gray-700 dark:text-gray-300 mb-1.5">
               These values also differ between live responses — likely volatile, consider ignoring them:
             </p>
             <div class="flex flex-wrap gap-1.5">
@@ -1712,12 +1714,9 @@
                for it — its own panel below carries the evidence instead. --%>
           <%= cond do %>
             <% @diff_candidate.applied_at -> %>
-              <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
-                <p class="text-sm font-medium text-green-800 dark:text-green-200">
-                  <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
-                  Nothing left to review — this update was applied.
-                </p>
-              </div>
+              <.callout kind={:success}>
+                <span class="font-medium">Nothing left to review — this update was applied.</span>
+              </.callout>
             <% @diff_candidate.dismissed_at -> %>
               <div class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60 border border-gray-300 dark:border-gray-700">
                 <p class="text-sm font-medium text-gray-700 dark:text-gray-200">
@@ -1732,15 +1731,12 @@
                 </p>
               </div>
             <% not drift_finding?(@diff_candidate) && diff_resolved?(states) -> %>
-              <div class="p-4 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
-                <p class="text-sm font-medium text-green-800 dark:text-green-200">
-                  <.icon name="hero-check-circle" class="w-4 h-4 inline mr-1" />
-                  Nothing left to review.
-                </p>
-                <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+              <.callout kind={:success}>
+                <:title>Nothing left to review.</:title>
+                <span class="text-xs">
                   Every section is either accepted or covered by ignore rules.
-                </p>
-              </div>
+                </span>
+              </.callout>
             <% true -> %>
           <% end %>
 
@@ -1754,9 +1750,9 @@
             <% sampled = Map.get(summary, "sampled") %>
             <div
               id={"drift-review-#{@diff_candidate.id}"}
-              class="p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20"
+              class="p-4 rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-purple-500"
             >
-              <h3 class="font-semibold text-purple-800 dark:text-purple-200 mb-2">
+              <h3 class="font-semibold text-purple-700 dark:text-purple-400 mb-2">
                 Endpoint Drift
               </h3>
               <p class="text-sm text-gray-700 dark:text-gray-300">
@@ -1766,13 +1762,15 @@
                 compared against the shape this mock records ({Map.get(summary, "recorded_paths")} paths).
                 The response shape has drifted:
               </p>
-              <p
+              <.callout
                 :if={drift_low_sample?(summary)}
                 id="drift-low-sample-notice"
-                class="mt-2 px-3 py-2 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-sm font-semibold text-amber-800 dark:text-amber-200"
+                kind={:warning}
+                size={:sm}
+                class="mt-2"
               >
-                Low evidence — based on {sampled} responses.
-              </p>
+                <span class="font-semibold">Low evidence — based on {sampled} responses.</span>
+              </.callout>
               <div class="mt-3 space-y-1.5">
                 <div
                   :for={{path, count} <- drift_paths(summary, "paths_added")}

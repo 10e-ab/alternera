@@ -40,9 +40,9 @@ defmodule ReactiveProxyWeb.StatisticsPanel do
           <.reactive_stat_card label="Queue" value={@queue} unit="pending" />
         </:stat>
         <:alerts>
-          <.reactive_alert_box variant="warning">
+          <.callout kind={:warning}>
             High queue detected
-          </.reactive_alert_box>
+          </.callout>
         </:alerts>
       </.statistics_panel>
   """

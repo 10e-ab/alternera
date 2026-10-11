@@ -252,15 +252,9 @@ defmodule ReactiveProxyWeb.SignInLive do
               <span class="text-2xl font-bold text-gray-900 dark:text-white">Reactive Proxy</span>
             </div>
 
-            <div
-              :if={@auth_failed?}
-              id="sign-in-error"
-              class="bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
-            >
-              <span class="text-red-700 dark:text-red-200 text-sm">
-                {@throttle_message || "Incorrect username or password"}
-              </span>
-            </div>
+            <.callout :if={@auth_failed?} id="sign-in-error" kind={:error} class="mb-4">
+              {@throttle_message || "Incorrect username or password"}
+            </.callout>
 
             <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8">
               <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Sign in</h1>

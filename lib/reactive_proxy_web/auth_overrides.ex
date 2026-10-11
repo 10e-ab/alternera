@@ -38,9 +38,9 @@ defmodule ReactiveProxyWeb.AuthOverrides do
     set :strategy_class, "mx-auto w-full max-w-md"
 
     set :authentication_error_container_class,
-        "bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
+        "bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 rounded-lg p-4 mb-4 text-center"
 
-    set :authentication_error_text_class, "text-red-700 dark:text-red-200 text-sm"
+    set :authentication_error_text_class, "text-gray-700 dark:text-gray-300 text-sm"
   end
 
   # Custom banner with Reactive Proxy branding

@@ -525,20 +525,10 @@
           phx-target={@myself}
         >
           <div class="space-y-4">
-            <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md p-4">
-              <div class="flex">
-                <div class="flex-shrink-0">
-                  <.icon name="hero-information-circle" class="h-5 w-5 text-blue-400" />
-                </div>
-                <div class="ml-3">
-                  <p class="text-sm text-blue-700 dark:text-blue-300">
-                    Certificate extracted from
-                    <strong>{@extracted_cert_info.extracted_from}</strong>
-                    . Review the details below and provide a name before saving.
-                  </p>
-                </div>
-              </div>
-            </div>
+            <.callout kind={:info}>
+              Certificate extracted from <strong>{@extracted_cert_info.extracted_from}</strong>
+              . Review the details below and provide a name before saving.
+            </.callout>
 
             <div class="grid grid-cols-1 gap-4">
               <div>

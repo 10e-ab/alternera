@@ -852,18 +852,23 @@ defmodule ReactiveProxyWeb.Layouts do
     ~H"""
     <div
       id="new-version-strip"
-      class="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm border-b bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200"
+      class="px-4 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm border-b border-l-4 bg-white dark:bg-gray-900/60 border-gray-200 dark:border-gray-700 border-l-blue-500 text-gray-700 dark:text-gray-300"
       role="status"
     >
-      <.icon name="hero-arrow-path" class="w-4 h-4 flex-shrink-0" />
-      <span class="font-medium">A new version of the app is available</span>
-      <span class="text-blue-700 dark:text-blue-300">
+      <.icon
+        name="hero-arrow-path"
+        class={["w-4 h-4 flex-shrink-0", ReactiveProxyWeb.Components.Callout.accent(:info)]}
+      />
+      <span class={["font-medium", ReactiveProxyWeb.Components.Callout.accent(:info)]}>
+        A new version of the app is available
+      </span>
+      <span>
         — reload to use it. Moving to another page loads it too.
       </span>
       <button
         type="button"
         phx-click={JS.dispatch("rp:reload")}
-        class="ml-auto px-2 py-0.5 rounded border border-blue-300 dark:border-blue-700 font-medium hover:bg-blue-100 dark:hover:bg-blue-900/40"
+        class="ml-auto px-2 py-0.5 rounded border border-gray-300 dark:border-gray-600 font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
       >
         Reload
       </button>

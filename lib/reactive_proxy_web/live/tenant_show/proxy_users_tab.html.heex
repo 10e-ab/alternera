@@ -1,7 +1,7 @@
 <div id={@id}>
   <%!-- Loading indicator --%>
   <%= if @loading do %>
-    <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6 -ml-1">
+    <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4 mb-6 -ml-1">
       <div class="flex items-center">
         <svg
           class="animate-spin h-5 w-5 text-blue-500 mr-3"
@@ -18,7 +18,7 @@
           >
           </path>
         </svg>
-        <span class="text-sm text-blue-700 dark:text-blue-300">
+        <span class="text-sm text-gray-700 dark:text-gray-300">
           Loading proxy users...
         </span>
       </div>
@@ -43,36 +43,36 @@
     <%= if @new_proxy_user do %>
       <div
         id="new-proxy-user-credentials"
-        class="mb-6 p-4 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg"
+        class="mb-6 p-4 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg"
       >
         <div class="flex items-start justify-between">
           <div class="flex-1">
-            <p class="text-sm font-medium text-green-800 dark:text-green-200 mb-2">
+            <p class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
               {@new_proxy_user.message}
             </p>
             <div class="space-y-2">
               <div>
                 <span class="text-sm text-gray-600 dark:text-gray-300">Display Name:</span>
-                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm">
+                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm">
                   {@new_proxy_user.display_name}
                 </code>
               </div>
               <div>
                 <span class="text-sm text-gray-600 dark:text-gray-300">Authentication:</span>
-                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm">
+                <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm">
                   {format_auth_summary(@new_proxy_user.auth_methods, @new_proxy_user.auth_match)}
                 </code>
               </div>
               <%= if @new_proxy_user.password do %>
                 <div>
                   <span class="text-sm text-gray-600 dark:text-gray-300">Username:</span>
-                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm font-mono">
+                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm font-mono">
                     {@new_proxy_user.username}
                   </code>
                 </div>
                 <div>
                   <span class="text-sm text-gray-600 dark:text-gray-300">Password:</span>
-                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-green-300 dark:border-green-700 rounded text-sm font-mono">
+                  <code class="ml-2 px-2 py-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded text-sm font-mono">
                     <%= if @show_proxy_password do %>
                       {@new_proxy_user.password}
                     <% else %>
@@ -113,7 +113,7 @@
             id="close-new-proxy-user"
             phx-click="close_new_proxy_user"
             phx-target={@myself}
-            class="ml-4 text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-200"
+            class="ml-4 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
           >
             <.icon name="hero-x-mark" class="w-5 h-5" />
           </button>
@@ -121,15 +121,16 @@
       </div>
     <% end %>
 
-    <div
+    <.callout
       :if={any_lapsed_version_pins?(@all_proxy_users, @compiled_versions_licensed?)}
       id="proxy-users-lapsed-pins-notice"
-      class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-200"
+      kind={:warning}
+      class="mb-4"
     >
       Licensing no longer covers per-user version pins. A pin that is already set keeps
       applying to that user's traffic until it is cleared: choose "Tenant Default" in the
       user's row to clear it. New pins cannot be set.
-    </div>
+    </.callout>
 
     <%!-- Existing proxy users --%>
     <.reactive_simple_table
@@ -511,9 +512,9 @@
       >
         <div class="space-y-4">
           <%= if @create_proxy_user_error do %>
-            <div id="create-proxy-user-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
-              <p class="text-sm text-red-800 dark:text-red-200">{@create_proxy_user_error}</p>
-            </div>
+            <.callout id="create-proxy-user-error" kind={:error} size={:sm}>
+              {@create_proxy_user_error}
+            </.callout>
           <% end %>
 
           <div>
@@ -606,9 +607,9 @@
         >
           <div class="space-y-4">
             <%= if @edit_proxy_user_error do %>
-              <div id="edit-proxy-user-error" class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
-                <p class="text-sm text-red-800 dark:text-red-200">{@edit_proxy_user_error}</p>
-              </div>
+              <.callout id="edit-proxy-user-error" kind={:error} size={:sm}>
+                {@edit_proxy_user_error}
+              </.callout>
             <% end %>
 
             <div>
@@ -753,27 +754,9 @@
             {ip_claim_refused_message()}
           </p>
           <%= if @ip_error do %>
-            <div
-              id="ip-error"
-              class="mt-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md"
-            >
-              <div class="flex">
-                <div class="flex-shrink-0">
-                  <svg class="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
-                    <path
-                      fill-rule="evenodd"
-                      d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"
-                      clip-rule="evenodd"
-                    />
-                  </svg>
-                </div>
-                <div class="ml-3">
-                  <p class="text-sm text-red-800 dark:text-red-200">
-                    {@ip_error}
-                  </p>
-                </div>
-              </div>
-            </div>
+            <.callout id="ip-error" kind={:error} size={:sm} class="mt-2">
+              {@ip_error}
+            </.callout>
           <% else %>
             <p :if={@can_claim_ip} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
               Maximum 10 IP addresses per proxy user. Each IP can only be assigned once across all users.

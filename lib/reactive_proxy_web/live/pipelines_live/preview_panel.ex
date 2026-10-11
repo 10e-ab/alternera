@@ -66,6 +66,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   require Logger
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
+  import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+  alias ReactiveProxyWeb.Components.Callout
 
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.MaskingAccess
@@ -529,37 +531,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       )
 
     ~H"""
-    <div
+    <.callout
       :if={@stop && @stop.status == :respond}
       id={@id}
       data-stop="respond"
-      class="p-2 rounded-md border border-teal-300 bg-teal-50 text-xs text-teal-900 dark:border-teal-700 dark:bg-teal-900/30 dark:text-teal-100"
+      kind={:info}
+      size={:sm}
     >
-      <p class="font-medium">
+      <:title>
         Answered on the {@phase}{if @responder, do: " by step #{@responder}", else: ""}: {answer_status(
           @stop.answer
         )}
-      </p>
-      <p class="mt-0.5 text-teal-800 dark:text-teal-200">
-        {answer_details(@stop.answer)}{if @phase == "request",
-          do: " The upstream would not be contacted.",
-          else: " The answer replaces the upstream's response."}
-      </p>
-    </div>
-    <div
+      </:title>
+      {answer_details(@stop.answer)}{if @phase == "request",
+        do: " The upstream would not be contacted.",
+        else: " The answer replaces the upstream's response."}
+    </.callout>
+    <.callout
       :if={@stop && @stop.status == :error}
       id={@id}
       data-stop="error"
       role="alert"
-      class="p-2 rounded-md border border-red-300 bg-red-50 text-xs text-red-800 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200"
+      kind={:error}
+      size={:sm}
     >
-      <p class="font-medium">
-        Failed on the {@phase}: {error_line(@stop.error)}
-      </p>
-      <p class="mt-0.5">
-        No try caught it, and On error did not answer: the exchange would fail.
-      </p>
-    </div>
+      <:title>Failed on the {@phase}: {error_line(@stop.error)}</:title>
+      No try caught it, and On error did not answer: the exchange would fail.
+    </.callout>
     """
   end
 
@@ -941,7 +939,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   state as one sentence with a muted second line: the recorded response in
   use ("<status> from the upstream on <time>", View exchange unless
   `recorded` has no `exchange_id`), the response of a call ("<status>
-  when you called the upstream at <time>"), either one stale (an amber box: what differs, the
+  when you called the upstream at <time>"), either one stale (a warning callout: what differs, the
   calls now and then when the method or URL changed, and `stale_tail`), or
   no call because a step answered. `hint` is a muted line under a recorded
   response; `inner_block` goes last (the error line, the call's copy).
@@ -989,17 +987,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         </span>
       </div>
 
-      <div
-        :if={@state}
-        class={[
-          "mt-1.5 flex items-start gap-2 text-xs",
-          @state == "stale" && "rounded bg-amber-50 p-2 dark:bg-amber-900/30"
-        ]}
-      >
+      <.callout :if={@state == "stale"} kind={:warning} size={:sm} class="mt-1.5">
+        <p
+          id={"#{@prefix}-summary"}
+          data-state={@state}
+          class={["font-medium", Callout.accent(:warning)]}
+        >
+          {upstream_summary(@upstream)}
+        </p>
+        <p id={"#{@prefix}-stale-reason"} class="break-all">
+          {upstream_stale_reason(@upstream)}{if @stale_tail, do: " " <> @stale_tail}
+        </p>
+      </.callout>
+
+      <div :if={@state && @state != "stale"} class="mt-1.5 flex items-start gap-2 text-xs">
         <.icon
           name={
             case @state do
-              "stale" -> "hero-exclamation-triangle"
               "called" -> "hero-play"
               "answered" -> "hero-arrow-uturn-left"
               _recorded -> "hero-clock"
@@ -1007,33 +1011,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           }
           class={[
             "w-4 h-4 mt-px flex-shrink-0",
-            case @state do
-              "stale" -> "text-amber-600 dark:text-amber-400"
-              "answered" -> "text-gray-500 dark:text-gray-400"
-              _in_use -> "text-blue-600 dark:text-blue-400"
-            end
+            if(@state == "answered",
+              do: "text-gray-500 dark:text-gray-400",
+              else: "text-blue-600 dark:text-blue-400"
+            )
           ]}
         />
         <div class="min-w-0">
           <p
             id={"#{@prefix}-summary"}
             data-state={@state}
-            class={[
-              "font-medium",
-              if(@state == "stale",
-                do: "text-amber-900 dark:text-amber-200",
-                else: "text-gray-800 dark:text-gray-200"
-              )
-            ]}
+            class="font-medium text-gray-800 dark:text-gray-200"
           >
             {upstream_summary(@upstream)}
-          </p>
-          <p
-            :if={@state == "stale"}
-            id={"#{@prefix}-stale-reason"}
-            class="text-amber-800 dark:text-amber-300 break-all"
-          >
-            {upstream_stale_reason(@upstream)}{if @stale_tail, do: " " <> @stale_tail}
           </p>
           <p
             :if={@state in ["recorded", "called"]}

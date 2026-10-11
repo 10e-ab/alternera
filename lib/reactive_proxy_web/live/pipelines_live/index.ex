@@ -3907,7 +3907,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   def compilation_progress(assigns) do
     ~H"""
     <div
-      class="bg-blue-50 dark:bg-blue-900/20 rounded-lg shadow mb-4 compilation-status"
+      class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg shadow mb-4 compilation-status"
       data-compilation-status="compiling"
     >
       <div class="p-4">
@@ -3935,10 +3935,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             </svg>
           </div>
           <div class="ml-3">
-            <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
+            <h3 class="text-sm font-medium text-blue-700 dark:text-blue-400">
               Compilation in progress...
             </h3>
-            <div class="mt-2 text-sm text-blue-700 dark:text-blue-300">
+            <div class="mt-2 text-sm text-gray-700 dark:text-gray-300">
               <p>Compiling pipelines for optimal performance</p>
             </div>
           </div>

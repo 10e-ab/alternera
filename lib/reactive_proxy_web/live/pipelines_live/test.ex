@@ -328,17 +328,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
         <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">Test Results</h4>
 
         <div :if={@test_result.success}>
-          <div class={[
-            "mb-3 px-3 py-2 rounded-md text-sm",
-            if(@test_result.matched,
-              do: "bg-green-50 text-green-800",
-              else: "bg-yellow-50 text-yellow-800"
-            )
-          ]}>
+          <.callout
+            kind={if(@test_result.matched, do: :success, else: :warning)}
+            size={:sm}
+            icon={nil}
+            class="mb-3"
+          >
             {if @test_result.matched,
               do: "✓ Pipeline matched and applied",
               else: "⚠ Pipeline did not match"}
-          </div>
+          </.callout>
 
           <div :if={@test_result.matched} class="space-y-3">
             <div>
@@ -422,9 +421,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
           </div>
         </div>
 
-        <div :if={!@test_result.success} class="bg-red-50 text-red-800 p-3 rounded-md text-sm">
+        <.callout :if={!@test_result.success} kind={:error}>
           <strong>Error:</strong> {@test_result.error}
-        </div>
+        </.callout>
       </div>
     </div>
     """

@@ -872,7 +872,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             <.icon name="hero-x-circle" class="h-3.5 w-3.5" />
             <span class="text-xs font-medium">Mismatch</span>
           </span>
-          <div class="text-xs text-gray-600 dark:text-gray-300 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded border border-red-200 dark:border-red-800">
+          <div class="text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-900/60 px-2 py-1 rounded border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500">
             <span class="font-semibold">Linked exchange has:</span>
             <span class="font-mono">
               {String.slice(@actual, 0, 150)}{if String.length(@actual) > 150, do: "..."}
@@ -4360,66 +4360,57 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     assigns = assign(assigns, :state, body_condition_state(assigns.conditions))
 
     ~H"""
-    <div
+    <.callout
       :if={@state != :none and not @enabled}
       id="body-matching-off-note"
       role="alert"
-      class="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-300 dark:border-yellow-800 rounded-md"
+      kind={:warning}
+      size={:sm}
+      class="mt-3"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon
-            name="hero-exclamation-triangle"
-            class="h-5 w-5 text-yellow-600 dark:text-yellow-400"
-          />
-        </div>
-        <div class="ml-3 text-xs text-yellow-800 dark:text-yellow-300 space-y-1">
-          <p class="font-medium">
-            Body matching is off for this tenant, so this condition never matches and the test never matches.
-            <.help_link topic={:body_conditions} />
-          </p>
-          <p>
-            Turn on
-            <.link
-              id="body-matching-settings-link"
-              navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
-              class="font-medium underline"
-            >
-              Allow body matching
-            </.link>
-            in the tenant's Proxy Settings to use body conditions.
-          </p>
-          <p :if={@state == :body_only} id="body-matching-needs-other-condition">
-            A body condition also needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
-          </p>
-        </div>
+      <:title>
+        Body matching is off for this tenant, so this condition never matches and the test never matches.
+        <.help_link topic={:body_conditions} />
+      </:title>
+      <div class="space-y-1">
+        <p>
+          Turn on
+          <.link
+            id="body-matching-settings-link"
+            navigate={~p"/tenants/#{@tenant_id}?tenants_tab=settings"}
+            class="font-medium underline"
+          >
+            Allow body matching
+          </.link>
+          in the tenant's Proxy Settings to use body conditions.
+        </p>
+        <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+          A body condition also needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
+        </p>
       </div>
-    </div>
-    <div
+    </.callout>
+    <.callout
       :if={@state != :none and @enabled}
       id="body-matching-cost-note"
-      class="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md"
+      kind={:info}
+      size={:sm}
+      class="mt-3"
     >
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <.icon name="hero-information-circle" class="h-5 w-5 text-blue-600 dark:text-blue-400" />
-        </div>
-        <div class="ml-3 text-xs text-blue-800 dark:text-blue-200 space-y-1">
-          <p>
-            To evaluate a body condition the proxy holds the request body in memory, up to the tenant's body matching cap ({format_integer(
-              @max_bytes
-            )} bytes), and the upstream does not see the request until the client has finished sending it.
-          </p>
-          <p>
-            This happens for every request that matches the test's other conditions, so keep those narrow. A body larger than the cap is not matched: the request is forwarded, and this test does not match it.
-            <.help_link topic={:body_conditions} />
-          </p>
-          <p :if={@state == :body_only} id="body-matching-needs-other-condition">
-            A body condition needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
-          </p>
-        </div>
+      <div class="space-y-1">
+        <p>
+          To evaluate a body condition the proxy holds the request body in memory, up to the tenant's body matching cap ({format_integer(
+            @max_bytes
+          )} bytes), and the upstream does not see the request until the client has finished sending it.
+        </p>
+        <p>
+          This happens for every request that matches the test's other conditions, so keep those narrow. A body larger than the cap is not matched: the request is forwarded, and this test does not match it.
+          <.help_link topic={:body_conditions} />
+        </p>
+        <p :if={@state == :body_only} id="body-matching-needs-other-condition">
+          A body condition needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
+        </p>
       </div>
-    </div>
+    </.callout>
     """
   end
 

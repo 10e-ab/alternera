@@ -75,23 +75,13 @@ defmodule ReactiveProxyWeb.ChangePasswordLive do
             <span class="text-2xl font-bold text-gray-900 dark:text-white">Reactive Proxy</span>
           </div>
 
-          <div
-            :if={@forced?}
-            id="change-password-notice"
-            class="bg-blue-100 dark:bg-blue-900/50 border border-blue-400 dark:border-blue-500 rounded-lg p-4 mb-4 text-center"
-          >
-            <span class="text-blue-700 dark:text-blue-200 text-sm">
-              The current password was generated for setup or recovery — set your own to continue.
-            </span>
-          </div>
+          <.callout :if={@forced?} id="change-password-notice" kind={:info} class="mb-4">
+            The current password was generated for setup or recovery — set your own to continue.
+          </.callout>
 
-          <div
-            :if={@error_message}
-            id="change-password-error"
-            class="bg-red-100 dark:bg-red-900/50 border border-red-400 dark:border-red-500 rounded-lg p-4 mb-4 text-center"
-          >
-            <span class="text-red-700 dark:text-red-200 text-sm">{@error_message}</span>
-          </div>
+          <.callout :if={@error_message} id="change-password-error" kind={:error} class="mb-4">
+            {@error_message}
+          </.callout>
 
           <div class="bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-gray-200 dark:border-slate-700 p-8">
             <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">Change password</h1>

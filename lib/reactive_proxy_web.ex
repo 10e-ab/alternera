@@ -97,13 +97,13 @@ defmodule ReactiveProxyWeb do
       # of the compile's critical path — it earns its length back in wall time.
       import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
       import ReactiveProxyWeb.Components.InputField, only: [input: 1, error: 1]
+      import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
 
       # This project's own component set, which the generated bundle used to
       # pull in on its way past.
       import ReactiveProxyWeb.ReactiveCoreComponents
       # Variable input with autocomplete
       # Reusable custom components
-      import ReactiveProxyWeb.ReactiveAlertBox
       import ReactiveProxyWeb.ReactiveStatCard
       import ReactiveProxyWeb.ReactiveButton
       import ReactiveProxyWeb.StatisticsPanel

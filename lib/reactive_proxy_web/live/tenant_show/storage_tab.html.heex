@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <%!-- Loading indicator for data stats --%>
     <%= if @data_stats_loading do %>
-      <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
+      <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-4">
         <div class="flex items-center">
           <svg
             class="animate-spin h-5 w-5 text-blue-500 mr-3"
@@ -26,7 +26,7 @@
             >
             </path>
           </svg>
-          <span class="text-sm text-blue-700 dark:text-blue-300">
+          <span class="text-sm text-gray-700 dark:text-gray-300">
             Loading storage statistics...
           </span>
         </div>
@@ -35,35 +35,26 @@
 
     <%!-- Default Partition Warning Banner --%>
     <%= if @default_partition_rows && Enum.any?(@default_partition_rows, fn {_k, v} -> v > 0 end) do %>
-      <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4">
-        <div class="flex items-start">
-          <div class="flex-shrink-0">
-            <.icon name="hero-exclamation-triangle" class="h-5 w-5 text-amber-500" />
-          </div>
-          <div class="ml-3">
-            <h2 class="text-sm font-medium text-amber-800 dark:text-amber-200">
-              Rows in default partitions
-            </h2>
-            <p class="mt-1 text-sm text-amber-700 dark:text-amber-300">
-              Some rows landed in default (catch-all) partitions instead of their time partitions.
-              This usually means a partition was missing at insert time. These rows are safe but
-              won't be cleaned up by retention policies until moved to the correct partitions.
-            </p>
-            <ul class="mt-2 text-sm text-amber-700 dark:text-amber-300 list-disc list-inside">
-              <%= for {table_type, count} <- @default_partition_rows, count > 0 do %>
-                <li>
-                  <strong>{table_type |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()}</strong>: {count} {if count ==
-                                                                                                                                      1,
-                                                                                                                                    do:
-                                                                                                                                      "row",
-                                                                                                                                    else:
-                                                                                                                                      "rows"}
-                </li>
-              <% end %>
-            </ul>
-          </div>
-        </div>
-      </div>
+      <.callout kind={:warning}>
+        <:title>Rows in default partitions</:title>
+        <p class="text-sm">
+          Some rows landed in default (catch-all) partitions instead of their time partitions.
+          This usually means a partition was missing at insert time. These rows are safe but
+          won't be cleaned up by retention policies until moved to the correct partitions.
+        </p>
+        <ul class="mt-2 text-sm list-disc list-inside">
+          <%= for {table_type, count} <- @default_partition_rows, count > 0 do %>
+            <li>
+              <strong>{table_type |> Atom.to_string() |> String.replace("_", " ") |> String.capitalize()}</strong>: {count} {if count ==
+                                                                                                                                  1,
+                                                                                                                                do:
+                                                                                                                                  "row",
+                                                                                                                                else:
+                                                                                                                                  "rows"}
+            </li>
+          <% end %>
+        </ul>
+      </.callout>
     <% end %>
 
     <%!-- Manual Cleanup Trigger (super admin, or tenant admin of this tenant) --%>
@@ -142,17 +133,9 @@
 
           <%!-- Pending partition-interval transition banner --%>
           <%= if @interval_transition_banner do %>
-            <.reactive_alert_box
-              id="partition-interval-transition-banner"
-              variant="info"
-              icon="hero-information-circle"
-              border
-              class="mb-4"
-            >
-              <h3 class="text-sm font-medium text-blue-800 dark:text-blue-200">
-                Partition interval change not yet in effect
-              </h3>
-              <p class="mt-1 text-sm text-blue-700 dark:text-blue-300">
+            <.callout id="partition-interval-transition-banner" kind={:info} class="mb-4">
+              <:title>Partition interval change not yet in effect</:title>
+              <p>
                 This tenant is configured for {@interval_transition_banner.configured_label} partitions,
                 but {@interval_transition_banner.old_label} partitions were already created ahead of
                 time and cover dates through {@interval_transition_banner.covers_through}. Partitions
@@ -160,7 +143,7 @@
                 on {@interval_transition_banner.begins_on}. Until then, new data continues to be
                 stored in the existing {@interval_transition_banner.old_label} partitions.
               </p>
-            </.reactive_alert_box>
+            </.callout>
           <% end %>
 
           <%= if @editing_section == "retention_policies" do %>
@@ -174,9 +157,9 @@
               on_cancel_target={@myself}
               class="space-y-4"
             >
-              <div :if={@error} class="rounded-md bg-red-50 dark:bg-red-900/20 p-3">
-                <p class="text-sm text-red-800 dark:text-red-200">{@error}</p>
-              </div>
+              <.callout :if={@error} id="retention-policies-error" kind={:error} size={:sm}>
+                {@error}
+              </.callout>
               <%= if @advanced_retention do %>
                 <% editing_interval = @editing_partition_interval || @tenant.partition_interval %>
                 <% unit = retention_unit(editing_interval) %>

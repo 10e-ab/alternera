@@ -2993,12 +2993,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 >
                   <div class="min-w-[260px] p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
-                    <div
+                    <.callout
                       :if={@runner_available? and not @conformance_runner_available?}
-                      class="mb-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300"
+                      kind={:warning}
+                      size={:sm}
+                      class="mb-2"
                     >
                       The conformance runner is not bundled with this deployment.
-                    </div>
+                    </.callout>
                     <div class="mb-2">
                       <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
                         Target
@@ -3134,12 +3136,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 >
                   <div class="min-w-[300px] p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
-                    <div
+                    <.callout
                       :if={@runner_available? and not @download_runner_available?}
-                      class="mb-2 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300"
+                      kind={:warning}
+                      size={:sm}
+                      class="mb-2"
                     >
                       The download suite is not bundled with this deployment.
-                    </div>
+                    </.callout>
                     <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
                       Resolves a large Maven dependency tree twice — direct and through the
                       proxy — and SHA-256 compares every artifact. Maven runs in a docker
@@ -4701,10 +4705,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp runner_unavailable_banner(assigns) do
     ~H"""
-    <div class="mb-2 flex items-start gap-2 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-      <.icon name="hero-exclamation-triangle" class="w-4 h-4 shrink-0 mt-0.5" />
-      <span>Runner not available — tests cannot execute on this deployment.</span>
-    </div>
+    <.callout kind={:warning} size={:sm} class="mb-2">
+      Runner not available — tests cannot execute on this deployment.
+    </.callout>
     """
   end
 
