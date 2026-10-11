@@ -130,6 +130,7 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
 
     if held > tables.limit do
       :ets.update_counter(tables.counts, :held, {2, -bytes})
+      warn_exhausted(tables, bytes, held - bytes)
 
       :telemetry.execute(
         @exhausted_event,
@@ -144,6 +145,22 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
       :ets.insert(tables.ledger, {ref, pid, bytes})
       GenServer.cast(budget, {:watch, pid})
       {:ok, {budget, ref}}
+    end
+  end
+
+  # One line a second, whichever claimant gets there first: under the
+  # overload that exhausts the budget every exchange is refused, and a line
+  # per refusal would be the log. The telemetry event above fires for each.
+  defp warn_exhausted(tables, bytes, held) do
+    bucket = div(System.monotonic_time(:millisecond), 1_000)
+
+    if :ets.insert_new(tables.counts, {{:warned, bucket}, true}) do
+      :ets.delete(tables.counts, {:warned, bucket - 1})
+
+      Logger.warning(
+        "[HeldBytesBudget] body not held for the pipelines' body steps: #{bytes} bytes " <>
+          "asked with #{held} held of #{tables.limit}; further refusals this second are not logged"
+      )
     end
   end
 

@@ -122,7 +122,14 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
     cond do
       line =~ " /slow " ->
-        Process.sleep(10_000)
+        # Never answers, and never closes either while the test runs: a
+        # fixed sleep ended in a close, which the forwarder answered with a
+        # 502, finishing the call under a test that still expected it open.
+        ref = Process.monitor(parent)
+
+        receive do
+          {:DOWN, ^ref, :process, ^parent, _reason} -> :ok
+        end
 
       # The entity's length, no body: a HEAD's answer, and a 304's.
       line =~ " /head-only " ->

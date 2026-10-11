@@ -144,7 +144,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   known and within the cap, the cap otherwise. `{:error, :budget_exhausted}`
   means the codec does not hold the body: it goes through untouched and the
   pipelines record `budget_reason/0`. The claim is released with
-  `HeldBytesBudget.release/1` when the codec drops the buffer.
+  `HeldBytesBudget.release/1` when the codec drops the buffer. The budget
+  logs a refusal itself, once a second, and emits one telemetry event per
+  refusal; the execution's reason is the per-exchange record.
   """
   @spec claim_hold(hold(), non_neg_integer() | nil) ::
           {:ok, HeldBytesBudget.claim()} | {:error, :budget_exhausted}
@@ -154,18 +156,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
         do: min(content_length, cap),
         else: cap
 
-    case HeldBytesBudget.claim(bytes) do
-      {:ok, _claim} = ok ->
-        ok
-
-      {:error, :budget_exhausted} = error ->
-        Logger.warning(
-          "Body not held for the pipelines' body steps: #{bytes} more bytes would pass " <>
-            "the instance's held-bytes budget"
-        )
-
-        error
-    end
+    HeldBytesBudget.claim(bytes)
   end
 
   @doc """

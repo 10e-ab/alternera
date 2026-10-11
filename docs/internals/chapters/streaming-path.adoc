@@ -1001,8 +1001,9 @@ steps, summed over the instance rather than per tenant: a pipeline's
 alone no longer bound a burst (<<body-hold>>). A codec claims the bytes
 a hold may take before it holds the body; a claim that would pass the
 limit is refused, the body goes through untouched and the pipelines
-record "held-bytes budget", and
-`[:reactive_proxy, :held_bytes_budget, :exhausted]` is emitted. The limit
+record "held-bytes budget";
+`[:reactive_proxy, :held_bytes_budget, :exhausted]` is emitted for every
+refusal and a warning is logged for at most one a second. The limit
 is the proxy setting `held_bytes_budget_bytes`
 (`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
