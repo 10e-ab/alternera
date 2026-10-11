@@ -64,6 +64,18 @@ defmodule ReactiveProxy.Pipelines.WireSecretsTest do
                {:ok, "/v1/a%20b%2Fc%26d%3De/x?k=a%20b%2Fc%26d%3De"}
     end
 
+    test "takes either case only in the escapes, as the precheck does", %{scope: scope} do
+      target =
+        "/{{secret.TOKEN}}?a=%7B%7bsecret.TOKEN%7d%7D&b=%7B%7BSECRET.TOKEN%7D%7D&c=%7B%7Bsecret.token%7D%7D"
+
+      assert WireSecrets.resolve_target(target, scope) ==
+               {:ok,
+                "/s3cr3t-value?a=s3cr3t-value&b=%7B%7BSECRET.TOKEN%7D%7D&c=%7B%7Bsecret.token%7D%7D"}
+
+      refute WireSecrets.references_target?("/x?b=%7B%7BSECRET.TOKEN%7D%7D")
+      assert WireSecrets.references_target?("/x?a=%7b%7Bsecret.TOKEN%7D%7d")
+    end
+
     test "resolve_url/2 reads the tenant's variables itself", %{tenant: tenant} do
       assert WireSecrets.resolve_url("https://h/x?k=%7b%7bsecret.TOKEN%7d%7d", tenant.id) ==
                {:ok, "https://h/x?k=s3cr3t-value"}

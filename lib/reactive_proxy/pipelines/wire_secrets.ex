@@ -53,7 +53,10 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   alias ReactiveProxy.Pipelines.TenantVars
 
   @raw ~r/\{\{secret\.([A-Z0-9_]+)\}\}/
-  @encoded ~r/%7B%7Bsecret\.([A-Z0-9_]+)%7D%7D/i
+  # Only the hex digits of the escapes take either case: `secret` and the
+  # name are matched as `@raw` matches them, and the four marks below are
+  # exactly the prefixes this pattern can start with.
+  @encoded ~r/%7[Bb]%7[Bb]secret\.([A-Z0-9_]+)%7[Dd]%7[Dd]/
   @raw_mark "{{secret."
   @encoded_marks ["%7B%7Bsecret.", "%7b%7bsecret.", "%7B%7bsecret.", "%7b%7Bsecret."]
 
