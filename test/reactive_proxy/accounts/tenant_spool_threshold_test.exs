@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Accounts.TenantSpoolThresholdTest do
   @moduledoc """
   `spool_threshold_bytes`: above it, a body a pipeline holds is written to
   the body storage directory while the steps run (`Proxy.BodySpool`).
-  1 MiB by default, at least 64 KiB.
+  1 MiB by default, at least 64 KiB, at most 1 GiB.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -54,6 +54,13 @@ defmodule ReactiveProxy.Accounts.TenantSpoolThresholdTest do
     assert {:error, error} = save(tenant, %{spool_threshold_bytes: 65_535})
     assert Enum.any?(error.errors, &(Map.get(&1, :field) == :spool_threshold_bytes))
     assert {:ok, _} = save(tenant, %{spool_threshold_bytes: 65_536})
+  end
+
+  test "above 1 GiB is refused on that field", %{tenant: tenant} do
+    assert Defaults.spool_threshold_max_bytes() == 1_073_741_824
+    assert {:error, error} = save(tenant, %{spool_threshold_bytes: 1_073_741_825})
+    assert Enum.any?(error.errors, &(Map.get(&1, :field) == :spool_threshold_bytes))
+    assert {:ok, _} = save(tenant, %{spool_threshold_bytes: 1_073_741_824})
   end
 
   test "an unknown tenant reads the default" do

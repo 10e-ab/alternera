@@ -226,7 +226,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :spool_threshold_bytes, :integer do
-        description "Above this many bytes a body a pipeline holds is written to the body storage directory while its steps run. Default 1048576 (1 MiB), minimum 65536."
+        description "Above this many bytes a body a pipeline holds is written to the body storage directory while its steps run. Default 1048576 (1 MiB), minimum 65536, maximum 1073741824 (1 GiB)."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do

@@ -14,13 +14,19 @@ defmodule ReactiveProxy.TempFileCleanup do
   exchange's process releases them, so one is left only when that process
   died first. They are written to the tenants' date directories
   (`BodyStorage.date_dir/3`) on the day they are made, so the pass reads
-  today's and yesterday's directories, not the whole storage tree.
+  today's and yesterday's directories, not the whole storage tree; older
+  date directories go with partition retention and tenant deletion. A
+  file is a held body when `Proxy.BodySpool.held_file?/1` says so. Its
+  age is its mtime, which every reader refreshes while it sends the body
+  (`Pipelines.Body.keep_fresh/2`), so a body still being sent to a slow
+  peer is never taken.
   """
 
   use GenServer
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.BodySpool
 
   # Configuration
   @cleanup_interval_ms :timer.hours(1)
@@ -143,6 +149,7 @@ defmodule ReactiveProxy.TempFileCleanup do
     files =
       for date <- [today, Date.add(today, -1)],
           path <- Path.wildcard(Path.join(held_dir_pattern(date), "*-held-*")),
+          BodySpool.held_file?(path),
           do: path
 
     sweep(files, cutoff_time, "held body")

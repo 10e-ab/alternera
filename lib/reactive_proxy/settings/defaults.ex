@@ -93,6 +93,14 @@ defmodule ReactiveProxy.Settings.Defaults do
   def spool_threshold_min_bytes, do: 65_536
 
   @doc """
+  Largest value a tenant or a Configuration step may set for
+  `spool_threshold_bytes`: 1 GiB. A sanity bound, not a memory budget: it
+  keeps a typo from turning spooling off.
+  """
+  @spec spool_threshold_max_bytes() :: pos_integer()
+  def spool_threshold_max_bytes, do: 1_073_741_824
+
+  @doc """
   Largest value a tenant may set for `body_match_max_bytes`: 1 MiB.
 
   The request body is held in memory, up to this size, before the request

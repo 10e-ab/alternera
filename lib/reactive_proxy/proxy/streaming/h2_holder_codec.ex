@@ -2695,7 +2695,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp upload_chunks(upload, high, sid) do
     case read_source(upload, min(@source_chunk, upload.remaining)) do
-      {:ok, bytes} ->
+      {{:ok, bytes}, upload} ->
         remaining = upload.remaining - byte_size(bytes)
         end_stream? = remaining == 0 and is_nil(upload.trailers)
         upload_send(upload.sink, bytes, end_stream?)
@@ -2703,7 +2703,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         upload = %{upload | remaining: remaining, in_flight: upload.in_flight + byte_size(bytes)}
         upload_chunks(upload, high, sid)
 
-      other ->
+      {other, upload} ->
         # The holder's stream is reset with the release that follows the
         # upstream's answer or its own error event.
         Logger.error("[H2HolderCodec] held body read failed sid=#{sid}: #{inspect(other)}")
@@ -4051,10 +4051,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # A held body as something to read from: a file (opened here; the file
   # itself is the stream's, released with it, `held_bodies`) or a binary
-  # (sliced).
+  # (sliced). A file's mtime is refreshed as it is read
+  # (`Body.keep_fresh/2`), so a slow peer never lets it age into
+  # `TempFileCleanup`'s sweep.
   defp open_source({:file, path, size} = body) do
     case :file.open(path, [:read, :raw, :binary]) do
-      {:ok, fd} -> {:ok, %{fd: fd, body: body, remaining: size}}
+      {:ok, fd} -> {:ok, %{fd: fd, body: body, remaining: size, touched_at: nil}}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -4064,10 +4066,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp open_source(bytes) when is_binary(bytes),
     do: {:ok, %{data: bytes, remaining: byte_size(bytes)}}
 
-  defp read_source(%{fd: fd}, n), do: :file.read(fd, n)
+  # The next `n` bytes and the source to read on from.
+  defp read_source(%{fd: fd, body: {:file, path, _size}} = source, n) do
+    {:file.read(fd, n), %{source | touched_at: Body.keep_fresh(path, source.touched_at)}}
+  end
 
-  defp read_source(%{data: data, remaining: remaining}, n),
-    do: {:ok, binary_part(data, byte_size(data) - remaining, n)}
+  defp read_source(%{data: data, remaining: remaining} = source, n),
+    do: {{:ok, binary_part(data, byte_size(data) - remaining, n)}, source}
 
   defp close_source(%{fd: fd}) do
     _ = :file.close(fd)
@@ -4103,7 +4108,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp pump_chunk(state, sid, source) do
     case read_source(source, min(@source_chunk, source.remaining)) do
-      {:ok, bytes} ->
+      {{:ok, bytes}, source} ->
         remaining = source.remaining - byte_size(bytes)
         last? = remaining == 0
 
@@ -4121,7 +4126,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           true -> state
         end
 
-      other ->
+      {other, _source} ->
         Logger.error("[H2HolderCodec] held body read failed sid=#{sid}: #{inspect(other)}")
         state = state |> drop_source(sid) |> send_inbound_rst(sid, @h2_internal_error)
         release_stream(state, sid, termination: {:proxy_error, :internal_error})

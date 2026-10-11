@@ -41,7 +41,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabSpoolThresholdTest do
     Tenant.update!(tenant, %{spool_threshold_bytes: value}, authorize?: false)
   end
 
-  test "the input renders with the tenant's value, its minimum and step", %{
+  test "the input renders with the tenant's value, its bounds and step", %{
     conn: conn,
     tenant: tenant
   } do
@@ -52,10 +52,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabSpoolThresholdTest do
              view,
              "#edit-proxy-form input#tenant-settings-spool-threshold-bytes" <>
                "[name='form[spool_threshold_bytes]'][value='524288']" <>
-               "[min='#{Defaults.spool_threshold_min_bytes()}'][step='1024']"
+               "[min='#{Defaults.spool_threshold_min_bytes()}']" <>
+               "[max='#{Defaults.spool_threshold_max_bytes()}'][step='1024']"
            )
 
-    refute has_element?(view, "#tenant-settings-spool-threshold-bytes[max]")
     assert has_element?(view, "#tenant-settings-spool-threshold-bytes-help", "65,536")
   end
 

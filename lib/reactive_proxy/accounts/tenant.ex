@@ -899,9 +899,11 @@ defmodule ReactiveProxy.Accounts.Tenant do
       allow_nil? false
       default Defaults.spool_threshold_bytes()
       public? true
-      constraints min: Defaults.spool_threshold_min_bytes()
 
-      description "Above this many bytes, a request or response body that a pipeline holds for its body steps is written to the body storage directory (the tenant's date directory, a `<exchange>-held-<side>` file) while the steps run, instead of kept in memory; at or below it the body stays in memory. A Configuration step's `spool_threshold_bytes` replaces it for the requests its pipeline matches. Default 1048576 (1 MiB), at least 65536 (64 KiB)."
+      constraints min: Defaults.spool_threshold_min_bytes(),
+                  max: Defaults.spool_threshold_max_bytes()
+
+      description "Above this many bytes, a request or response body that a pipeline holds for its body steps is written to the body storage directory (the tenant's date directory, a `<exchange>-held-<side>` file) while the steps run, instead of kept in memory; at or below it the body stays in memory. A Configuration step's `spool_threshold_bytes` replaces it for the requests its pipeline matches. Default 1048576 (1 MiB), at least 65536 (64 KiB), at most 1073741824 (1 GiB)."
     end
 
     # T109: Bridge operator controls (FR-013).

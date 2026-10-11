@@ -89,7 +89,41 @@ defmodule ReactiveProxy.Pipelines.BodyTest do
       assert {:inline, ""} |> Body.stream() |> Enum.to_list() == []
       assert dir |> file_body("") |> Body.stream() |> Enum.to_list() == []
     end
+
+    test "reading a file refreshes its modification time", %{dir: dir} do
+      {:file, path, _} = body = file_body(dir, "held")
+      File.touch!(path, System.os_time(:second) - 7_200)
+
+      assert body |> Body.stream() |> Enum.to_list() == ["held"]
+      assert age_s(path) < 60
+    end
   end
+
+  describe "keep_fresh/2" do
+    test "touches a file at once, then at most once a minute", %{dir: dir} do
+      {:file, path, _} = file_body(dir, "held")
+      File.touch!(path, System.os_time(:second) - 7_200)
+
+      touched_at = Body.keep_fresh(path, nil)
+      assert age_s(path) < 60
+
+      File.touch!(path, System.os_time(:second) - 7_200)
+      assert Body.keep_fresh(path, touched_at) == touched_at
+      assert age_s(path) >= 7_200
+
+      later = Body.keep_fresh(path, touched_at - 60_000)
+      assert later > touched_at
+      assert age_s(path) < 60
+    end
+
+    test "a file already released is left alone", %{dir: dir} do
+      assert is_integer(Body.keep_fresh(Path.join(dir, "gone"), nil))
+      refute File.exists?(Path.join(dir, "gone"))
+    end
+  end
+
+  defp age_s(path),
+    do: System.os_time(:second) - File.stat!(path, time: :posix).mtime
 
   describe "release/1" do
     test "removes a file body's file", %{dir: dir} do

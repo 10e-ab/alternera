@@ -316,7 +316,10 @@ which holds a body a pipeline's body steps take, in `:memory` mode with
 `on_overflow: :spill_to_file` at the exchange's spool threshold, and reads
 the result back as a `Pipelines.Body` (<<body-hold>>). Its files are the
 same date tree's, named `<exchange>-held-<side>`, and written without a
-cipher.
+cipher. The spool passes `file_mode: 0o600`, which `BodyTee` sets on the
+file before the first byte is written: a held body may carry credentials,
+so only the proxy's own user reads it. A failed `chmod` fails the spill
+like a failed open. The recording's own files keep the umask's mode.
 
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
@@ -489,12 +492,25 @@ are released by the exchange's process when it is done. One is left
 behind only when that process dies first, and `TempFileCleanup` is the
 safety net. Its hourly sweep removes `proxy_body_*.tmp` files older than
 an hour from `System.tmp_dir!()`, and a second pass
-(`cleanup_held_bodies/1`) removes `*-held-*` files older than the same
+(`cleanup_held_bodies/1`) removes held-body files older than the same
 age from today's and yesterday's date directory of every tenant (UTC
 dates, the directory `BodyStorage.date_dir/3` gives with the tenant
 segment as a wildcard), not the whole storage tree: a spool is written
 on the day it is made. Partition retention and tenant deletion take any
-older one with the date tree.
+older one with the date tree. A file is a held body when
+`BodySpool.held_file?/1` says so: its name up to the first `_` (the
+record id, which has none) ends in `-held-` and a side (`request`,
+`response`, `call`, optionally `-raw`, `-decoded` or `-entity`). A
+recorded body whose URL-derived endpoint contains `-held-` has it after
+that `_` and is kept.
+
+The age is the file's modification time. A body written long ago can
+still be in use: a large response sent at the pace of a slow client, or
+an upload paced by the upstream. Every reader of a held file therefore
+refreshes its mtime at most once a minute as it reads
+(`Pipelines.Body.keep_fresh/2`, called by `Body.stream/2` and by the
+`H2HolderCodec`'s paced send source), so only a file nobody has read for
+an hour looks orphaned.
 
 Every decode of a recorded body is bounded on its *output*.
 `Compression.decompress_capped/3` and

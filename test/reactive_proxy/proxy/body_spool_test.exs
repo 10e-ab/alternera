@@ -76,6 +76,31 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
     end
   end
 
+  describe "held_file?/1" do
+    test "names every spool file and its links, never a recorded body" do
+      for name <- [
+            "ex1-held-request_api.bin",
+            "ex1-held-response_api.json",
+            "ex1-held-call_api.bin",
+            "ex1-held-call-raw_api.bin",
+            "ex1-held-request-decoded_api.bin",
+            "ex1-held-request-entity_api.bin",
+            "ex1-held-response_api.bin.link-42"
+          ] do
+        assert BodySpool.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
+      end
+
+      for name <- [
+            "ex2_api-held-request_v1.json",
+            "ex2-rewritten-request_api.bin",
+            "ex2-held-other_api.bin",
+            "ex2-held-request.bin"
+          ] do
+        refute BodySpool.held_file?(name), name
+      end
+    end
+  end
+
   describe "over the threshold" do
     test "the body is written to one file, byte for byte" do
       bytes = :crypto.strong_rand_bytes(5 * @threshold + 3)
@@ -96,6 +121,14 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
 
       assert Path.basename(path) =~ ~r/^0192f0aa-0000-7000-8000-00000000abcd-held-response_/
       assert Path.dirname(path) == BodyStorage.date_dir(@tenant_id, Date.utc_today())
+      assert BodySpool.held_file?(path)
+    end
+
+    test "the file is readable by the proxy's own user only" do
+      spool = feed_all(open(), [:binary.copy("x", @threshold + 1)])
+      {:ok, {:file, path, _}} = BodySpool.to_body(spool)
+
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
     end
 
     test "spools whatever the tenant's save_large_payload_to_file_domains say" do

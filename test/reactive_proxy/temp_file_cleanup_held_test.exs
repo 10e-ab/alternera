@@ -46,6 +46,20 @@ defmodule ReactiveProxy.TempFileCleanupHeldTest do
     assert stats.deleted_count == 2
   end
 
+  test "only spool files and their links are swept, not a recorded body named like one" do
+    today = Date.utc_today()
+    entity = held_file(today, "ex6-held-request-entity_x.bin", 7_200)
+    link = held_file(today, "ex7-held-response_x.bin.link-12", 7_200)
+    recorded = held_file(today, "ex8_api-held-request_v1.json", 7_200)
+
+    stats = TempFileCleanup.cleanup_held_bodies(:timer.hours(1))
+
+    refute File.exists?(entity)
+    refute File.exists?(link)
+    assert File.exists?(recorded)
+    assert stats.deleted_count == 2
+  end
+
   # Tenant deletion removes the tenant's whole tree (`rm_rf`), held files
   # with it; partition retention removes whole date directories likewise
   # (`Partition.FileCleanup`).

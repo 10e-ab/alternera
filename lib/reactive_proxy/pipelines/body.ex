@@ -14,10 +14,17 @@ defmodule ReactiveProxy.Pipelines.Body do
   """
 
   require Logger
+  require Record
+
+  Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
 
   @type t :: {:inline, binary()} | {:file, Path.t(), non_neg_integer()}
 
   @chunk_bytes 65_536
+
+  # How often a reader refreshes a held file's modification time
+  # (`keep_fresh/2`): far under `TempFileCleanup`'s one-hour age.
+  @touch_interval_ms 60_000
 
   @doc "A binary or a body handle: what `wrap/1` takes."
   defguard is_body(term)
@@ -74,7 +81,7 @@ defmodule ReactiveProxy.Pipelines.Body do
   @doc """
   The body in chunks of `chunk_bytes` (64 KiB by default), the last one
   shorter; nothing for an empty body. A file is read as the stream is
-  consumed.
+  consumed, and kept fresh while it is (`keep_fresh/2`).
   """
   @spec stream(t(), pos_integer()) :: Enumerable.t()
   def stream(body, chunk_bytes \\ @chunk_bytes)
@@ -87,7 +94,59 @@ defmodule ReactiveProxy.Pipelines.Body do
     end)
   end
 
-  def stream({:file, path, _size}, chunk_bytes), do: File.stream!(path, chunk_bytes, [:raw])
+  def stream({:file, path, _size}, chunk_bytes) do
+    Stream.resource(
+      fn -> {File.open!(path, [:read, :binary, :raw]), nil} end,
+      fn {fd, touched_at} = acc ->
+        case :file.read(fd, chunk_bytes) do
+          {:ok, chunk} -> {[chunk], {fd, keep_fresh(path, touched_at)}}
+          :eof -> {:halt, acc}
+          {:error, reason} -> raise File.Error, reason: reason, action: "read file", path: path
+        end
+      end,
+      fn {fd, _touched_at} -> File.close(fd) end
+    )
+  end
+
+  @doc """
+  Refreshes the modification time of a held file a reader is still
+  sending, at most once a minute: `TempFileCleanup` takes a held file by
+  its age, so a body written long ago and sent slowly (a client reading a
+  large response at its own pace) must not look orphaned. `touched_at` is
+  the monotonic time (ms) this returned last, nil before the first read,
+  which touches at once. Returns the time of the last touch.
+  """
+  @spec keep_fresh(Path.t(), integer() | nil) :: integer()
+  def keep_fresh(path, touched_at) do
+    now = System.monotonic_time(:millisecond)
+
+    if is_integer(touched_at) and now - touched_at < @touch_interval_ms do
+      touched_at
+    else
+      touch(path)
+      now
+    end
+  end
+
+  # Sets the times of a file that exists; never creates one (`File.touch/1`
+  # would bring a released file back, for the sweep to take an hour later).
+  defp touch(path) do
+    now = System.os_time(:second)
+
+    case :file.write_file_info(path, file_info(atime: now, mtime: now), [{:time, :posix}]) do
+      :ok ->
+        :ok
+
+      # Released already: the reader's open fd still reads it, and there
+      # is nothing left for the sweep to take.
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Pipelines.Body could not refresh #{path}: #{inspect(reason)}")
+        :ok
+    end
+  end
 
   @doc """
   Removes a file body's file; a no-op for an inline body, nil and a file

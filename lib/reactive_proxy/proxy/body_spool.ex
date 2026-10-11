@@ -8,7 +8,8 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   (`BodyStorage.generate_file_path/4`), named `<exchange>-held-<side>_…`, so
   partition and tenant cleanup take it with the recorded bodies and the
   recorder's `-rewritten-` copies never collide with it. It is written
-  as it is fed, without a cipher. A held body spools whatever the tenant's
+  as it is fed, without a cipher, readable by the proxy's own user only
+  (mode `0600`, set before the first byte). A held body spools whatever the tenant's
   `save_large_payload_to_file_domains` say: the domains decide where a
   recorded body goes, not whether a held one spills.
 
@@ -68,11 +69,25 @@ defmodule ReactiveProxy.Proxy.BodySpool do
         record_id: record_id,
         tenant_id: Keyword.get(opts, :tenant_id),
         url: Keyword.get(opts, :url) || "",
-        content_type: Keyword.get(opts, :content_type) || "application/octet-stream"
+        content_type: Keyword.get(opts, :content_type) || "application/octet-stream",
+        file_mode: 0o600
       )
 
     %__MODULE__{tee: tee, record_id: record_id}
   end
+
+  # `<exchange>-held-<side>` and the suffixes the codecs add to a side
+  # (`-raw`, `-decoded`, `-entity`), then `generate_file_path/4`'s `_`
+  # before the URL's endpoint. The record id has no `_`, so a recorded
+  # body whose endpoint happens to contain `-held-` never matches.
+  @held_file ~r/\A[^_]*-held-(?:request|response|call)(?:-raw|-decoded|-entity)?_/
+
+  @doc """
+  Whether `path` names a spool's file (or a `Pipelines.Body.link/1` of
+  one): what `TempFileCleanup` may sweep.
+  """
+  @spec held_file?(Path.t()) :: boolean()
+  def held_file?(path), do: Regex.match?(@held_file, Path.basename(path))
 
   @doc """
   Appends `bytes`. `{:error, :spool_failed, recovered}` when the file could

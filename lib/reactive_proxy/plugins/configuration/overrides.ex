@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   """
 
   alias ReactiveProxy.Proxy.Streaming.RetryPolicy
+  alias ReactiveProxy.Settings.Defaults
 
   @feature :configuration_plugin
 
@@ -41,11 +42,11 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes)
 
   # The integer keys and their inclusive bounds. The spool threshold's
-  # minimum is the tenant setting's (`Settings.Defaults`); 1 GiB is a
-  # sanity bound, not a memory budget.
+  # are the tenant setting's (`Settings.Defaults`).
   @integer_bounds %{
     "timeout_ms" => {1_000, 600_000},
-    "spool_threshold_bytes" => {65_536, 1_073_741_824}
+    "spool_threshold_bytes" =>
+      {Defaults.spool_threshold_min_bytes(), Defaults.spool_threshold_max_bytes()}
   }
 
   # Today's values are `RetryPolicy`'s own list, so the policies a step may

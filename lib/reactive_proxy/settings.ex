@@ -261,13 +261,19 @@ defmodule ReactiveProxy.Settings do
   The `spool_threshold_bytes` of a tenant: above it, a body a pipeline holds
   is spooled to the body storage directory (`Proxy.BodySpool`). The default
   (`Defaults.spool_threshold_bytes/0`, 1 MiB) when the setting is absent;
-  never below `Defaults.spool_threshold_min_bytes/0`.
+  kept between `Defaults.spool_threshold_min_bytes/0` and
+  `Defaults.spool_threshold_max_bytes/0`.
   """
   @spec get_spool_threshold_bytes(String.t() | nil) :: pos_integer()
   def get_spool_threshold_bytes(tenant_id) do
     case Map.get(get_settings(tenant_id), :spool_threshold_bytes) do
-      n when is_integer(n) -> max(n, Defaults.spool_threshold_min_bytes())
-      _ -> Defaults.spool_threshold_bytes()
+      n when is_integer(n) ->
+        n
+        |> max(Defaults.spool_threshold_min_bytes())
+        |> min(Defaults.spool_threshold_max_bytes())
+
+      _ ->
+        Defaults.spool_threshold_bytes()
     end
   end
 
