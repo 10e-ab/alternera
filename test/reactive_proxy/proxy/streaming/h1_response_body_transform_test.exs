@@ -1017,6 +1017,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert spy_result(head) == "success"
     end
 
+    # The spool keeps the body as sent for the recording only: when it
+    # cannot write, the client still gets every byte.
+    test "a spool that cannot write loses only the recording's copy", %{tenant: tenant} do
+      %{scratch: scratch} = spool_storage()
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+      break_storage(scratch)
+      big = :binary.copy("s", 200_000)
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == big <> "!"
+      assert_no_held_files(scratch)
+    end
+
     test "a content type a step sets goes on the head", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [], %{
         steps: [

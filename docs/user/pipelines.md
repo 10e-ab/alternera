@@ -879,6 +879,13 @@ marks which steps stream and why the others hold, and
 `validate_pipeline` says it per side. A streamed request body is never
 re-sent to the upstream.
 
+Since the head goes out before the body, a streamed body that breaks off
+partway (the client or the upstream stops sending, or a connection drops)
+cannot get an error status any more. A response is cut off where it
+stopped. A request's upstream gets a body that ends early, and the client,
+unless it is the one that left, gets the proxy's error. A held body has no such window: it is complete
+before anything is sent.
+
 Body transformations are applied only while the tenant's **Allow body
 transformations** is on in
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
