@@ -976,6 +976,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert declared_length(head) == 4
     end
 
+    # Decided before streaming is considered (`response_skip_reason/5`): a
+    # response without a body by the protocol never streams or gets one.
+    test "a response without a body is not streamed", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+
+      for status <- ["204 No Content", "304 Not Modified"] do
+        {head, body} = exchange(tenant, "HTTP/1.1 #{status}\r\nConnection: close\r\n\r\n")
+        assert head =~ "HTTP/1.1 #{status}"
+        refute head =~ ~r/transfer-encoding/i
+        assert body == ""
+      end
+    end
+
     test "replace sends only the value", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [
         body_op("replace", %{"value" => "new"})
