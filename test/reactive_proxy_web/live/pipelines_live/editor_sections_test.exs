@@ -388,22 +388,86 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
       assert stored(pipeline, tenant).body_max_bytes == nil
     end
 
-    test "a limit over the ceiling is shown as an error and not saved", %{
+    test "a limit above the in-memory hold saves with refuse", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      over = Defaults.in_memory_hold_max_bytes() + 1
+
+      assert has_element?(view, "#pipeline_body_max_bytes[min='0']")
+      refute has_element?(view, "#pipeline_body_max_bytes[max]")
+
+      view
+      |> form("#pipeline-editor-form", %{
+        "pipeline" => %{"body_max_bytes" => "#{over}", "over_limit" => "refuse"}
+      })
+      |> render_change()
+
+      refute has_element?(view, "#pipeline_body_max_bytes-error")
+      refute has_element?(view, "#pipeline_over_limit-error")
+
+      save(view, pipeline, %{"body_max_bytes" => "#{over}", "over_limit" => "refuse"})
+
+      stored = stored(pipeline, tenant)
+      assert stored.body_max_bytes == over
+      assert stored.over_limit == "refuse"
+    end
+
+    test "0 saves as no limit", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "0"}})
+      |> render_change()
+
+      refute has_element?(view, "#pipeline_body_max_bytes-error")
+
+      save(view, pipeline, %{"body_max_bytes" => "0"})
+
+      assert stored(pipeline, tenant).body_max_bytes == 0
+    end
+
+    test "a negative limit is shown as an error and not saved", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "-1"}})
+      |> render_change()
+
+      assert has_element?(view, "#pipeline_body_max_bytes-error", "Body limit")
+
+      capture_log(fn -> save(view, pipeline, %{"body_max_bytes" => "-1"}) end)
+      assert stored(pipeline, tenant).body_max_bytes == 4096
+    end
+
+    test "a limit above the in-memory hold with bypass is shown as an error and not saved", %{
       conn: conn,
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-      over = Defaults.pipeline_body_max_bytes_ceiling() + 1
+      over = Defaults.in_memory_hold_max_bytes() + 1
+      params = %{"body_max_bytes" => "#{over}", "over_limit" => "bypass"}
+
+      # The test env runs at `level: :none`.
+      Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :error)
+      on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
 
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "#{over}"}})
+      |> form("#pipeline-editor-form", %{"pipeline" => params})
       |> render_change()
 
-      assert has_element?(view, "#pipeline_body_max_bytes-error", "Body limit")
+      assert has_element?(view, "#pipeline_over_limit-error", "Over the limit")
 
-      capture_log(fn -> save(view, pipeline, %{"body_max_bytes" => "#{over}"}) end)
-      assert stored(pipeline, tenant).body_max_bytes == 4096
+      log = capture_log(fn -> save(view, pipeline, params) end)
+
+      assert log =~ "Failed to update pipeline"
+      assert has_element?(view, "#pipeline-editor-save-error", "Over limit")
+
+      stored = stored(pipeline, tenant)
+      assert stored.body_max_bytes == 4096
+      assert stored.over_limit == "refuse"
     end
   end
 end

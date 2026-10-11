@@ -79,6 +79,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     :content_type,
     :file_path,
     :fd,
+    :file_mode,
     acc: [],
     acc_size: 0,
     total_size: 0,
@@ -95,6 +96,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           url: String.t() | nil,
           content_type: String.t() | nil,
           file_path: String.t() | nil,
+          file_mode: non_neg_integer() | nil,
           fd: :file.io_device() | nil,
           acc: iodata(),
           acc_size: non_neg_integer(),
@@ -114,6 +116,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     * `:url`           — used for the on-disk filename + extension
     * `:content_type`  — used for the on-disk extension
     * `:threshold`     — defaults to `BodyStorage.inline_threshold()`
+    * `:file_mode`     — permission bits set on the file right after it is
+      created (with the umask's mode) and before the first byte is written
+      (`Proxy.BodySpool`: `0o600`); the umask's when absent
 
   When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
   except for size accounting and `finalize/1` returns `{:discarded, size}`.
@@ -138,7 +143,8 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           tenant_id: Keyword.get(opts, :tenant_id),
           record_id: Keyword.get(opts, :record_id),
           url: Keyword.get(opts, :url),
-          content_type: Keyword.get(opts, :content_type)
+          content_type: Keyword.get(opts, :content_type),
+          file_mode: Keyword.get(opts, :file_mode)
         }
     end
   end
@@ -302,9 +308,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         tee.content_type || "application/octet-stream"
       )
 
-    case File.open(path, [:write, :binary, :raw]) do
-      {:ok, fd} -> {:ok, fd, path}
-      {:error, reason} -> {:error, reason}
+    with {:ok, fd} <- File.open(path, [:write, :binary, :raw]),
+         :ok <- restrict_mode(fd, path, tee.file_mode) do
+      {:ok, fd, path}
     end
   rescue
     e ->
@@ -313,6 +319,20 @@ defmodule ReactiveProxy.Proxy.BodyTee do
       )
 
       {:error, :path_generation_failed}
+  end
+
+  defp restrict_mode(_fd, _path, nil), do: :ok
+
+  defp restrict_mode(fd, path, mode) do
+    case File.chmod(path, mode) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        _ = File.close(fd)
+        _ = File.rm(path)
+        {:error, {:chmod, reason}}
+    end
   end
 
   @doc """

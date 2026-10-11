@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Licensing do
     advanced_retention:
       "Per-table retention periods, a daily or monthly partition interval and the cleanup cadence.",
     configuration_plugin:
-      "The Configuration plugin: a pipeline step that replaces the tenant's retry policy, read timeout and upstream protocol for the requests the pipeline matches.",
+      "The Configuration plugin: a pipeline step that replaces the tenant's retry policy, read timeout, upstream protocol and spool threshold for the requests the pipeline matches.",
     masking_access:
       "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks."
   }

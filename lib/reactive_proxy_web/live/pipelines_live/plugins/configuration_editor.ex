@@ -2,8 +2,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   @moduledoc """
   Editor for a Configuration step's settings
   (`ReactiveProxy.Plugins.Configuration`), mounted by the pipeline editor
-  once per step: the retry policy, the read timeout and the upstream
-  protocol preference, each optional ("Use Tenant Default" leaves the key
+  once per step: the retry policy, the read timeout, the upstream
+  protocol preference and the spool threshold, each optional ("Use Tenant Default" leaves the key
   out). Values and ranges are `Plugins.Configuration.Overrides`'.
 
   The pipeline editor mounts it only while the plugin's licence feature is
@@ -15,9 +15,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   `settings`, `errors`, `tenant_id`, `read_only` and `notify` (it ignores
   the others the pipeline
   editor passes every step editor). Each field reports its change on its
-  own, the timeout as it is typed (debounced 300 ms); the new settings go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`. A timeout that is
-  not a whole number is kept as typed, and the save names it at this step.
+  own, the timeout and the spool threshold as they are typed (debounced
+  300 ms); the new settings go to the pipeline editor with
+  `PipelinesLive.Editor.notify_step_settings_changed/2`. A timeout or spool
+  threshold that is not a whole number is kept as typed, and the save names
+  it at this step.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
@@ -28,8 +30,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   @fields [
     {"retry_policy", "retry-policy"},
     {"timeout_ms", "timeout-ms"},
-    {"protocol_preference", "protocol-preference"}
+    {"protocol_preference", "protocol-preference"},
+    {"spool_threshold_bytes", "spool-threshold-bytes"}
   ]
+
+  # The fields typed as whole numbers. A value that is not one is kept as
+  # typed, and the save names it at this step.
+  @integer_fields ["timeout_ms", "spool_threshold_bytes"]
 
   @impl true
   def update(assigns, socket) do
@@ -80,10 +87,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
   defp put_setting(settings, key, value) when value in ["", nil], do: Map.delete(settings, key)
 
-  defp put_setting(settings, "timeout_ms", value) do
+  defp put_setting(settings, key, value) when key in @integer_fields do
     case Integer.parse(String.trim(value)) do
-      {ms, ""} -> Map.put(settings, "timeout_ms", ms)
-      _ -> Map.put(settings, "timeout_ms", value)
+      {number, ""} -> Map.put(settings, key, number)
+      _ -> Map.put(settings, key, value)
     end
   end
 
@@ -93,13 +100,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   def render(assigns) do
     {overrides, invalid} = Overrides.parse(assigns.settings || %{})
     {timeout_min, timeout_max} = Overrides.timeout_bounds()
+    {spool_min, spool_max} = Overrides.spool_threshold_bounds()
 
     assigns =
       assign(assigns,
         overrides: overrides,
         invalid: invalid,
         timeout_min: timeout_min,
-        timeout_max: timeout_max
+        timeout_max: timeout_max,
+        spool_min: spool_min,
+        spool_max: spool_max
       )
 
     ~H"""
@@ -111,7 +121,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Replace the tenant's retry policy, read timeout and upstream protocol preference for requests matching this pipeline.
+            Replace the tenant's retry policy, read timeout, upstream protocol preference and spool threshold for requests matching this pipeline.
           </p>
           <p
             :if={@invalid != []}
@@ -169,7 +179,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 phx-change="change"
                 phx-debounce="300"
                 phx-target={@myself}
-                value={@overrides[:timeout_ms] || timeout_as_typed(@settings)}
+                value={@overrides[:timeout_ms] || as_typed(@settings, "timeout_ms")}
                 min={@timeout_min}
                 max={@timeout_max}
                 placeholder="Leave empty for tenant default"
@@ -200,6 +210,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 </option>
               </select>
             </div>
+
+            <div>
+              <label
+                for={"#{@prefix}-spool-threshold-bytes"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Spool threshold (bytes)
+              </label>
+              <input
+                type="number"
+                id={"#{@prefix}-spool-threshold-bytes"}
+                name={"#{@prefix}-spool-threshold-bytes"}
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                value={
+                  @overrides[:spool_threshold_bytes] || as_typed(@settings, "spool_threshold_bytes")
+                }
+                min={@spool_min}
+                max={@spool_max}
+                step="1024"
+                placeholder="Leave empty for tenant default"
+                aria-describedby={"#{@prefix}-spool-threshold-bytes-help"}
+                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+              <p
+                id={"#{@prefix}-spool-threshold-bytes-help"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+              >
+                Above this size, a body this pipeline holds for its body steps is written to the body storage directory instead of kept in memory. At least 65,536 (64&nbsp;KiB); empty uses the tenant's spool threshold.
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -207,13 +249,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     """
   end
 
-  # A timeout the parser refused is shown as typed, so it can be corrected.
-  defp timeout_as_typed(settings) when is_map(settings) do
-    case Map.get(settings, "timeout_ms") do
+  # A number the parser refused is shown as typed, so it can be corrected.
+  defp as_typed(settings, key) when is_map(settings) do
+    case Map.get(settings, key) do
       value when is_binary(value) -> value
       _ -> ""
     end
   end
 
-  defp timeout_as_typed(_settings), do: ""
+  defp as_typed(_settings, _key), do: ""
 end

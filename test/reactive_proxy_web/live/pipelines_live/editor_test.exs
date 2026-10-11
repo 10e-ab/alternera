@@ -293,6 +293,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
       assert settings["timeout_ms"] == 2000
     end
 
+    test "a spool threshold is saved as a number, and clearing it removes the key", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      name = "pipeline-step-on_receive-0-spool-threshold-bytes"
+      assert has_element?(view, "##{name}[min='65536'][value='']")
+
+      save = fn view ->
+        view
+        |> form("form[phx-submit='save']", %{
+          "pipeline" => %{
+            "name" => pipeline.name,
+            "host_pattern" => pipeline.host_pattern,
+            "priority" => "50"
+          }
+        })
+        |> render_submit()
+
+        assert [%{"plugin" => "configuration", "settings" => settings}] =
+                 Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive
+
+        settings
+      end
+
+      view
+      |> element("##{name}")
+      |> render_change(%{"_target" => [name], name => "262144"})
+
+      settings = save.(view)
+      assert settings["spool_threshold_bytes"] == 262_144
+      assert settings["timeout_ms"] == 2000
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "##{name}[value='262144']")
+
+      view
+      |> element("##{name}")
+      |> render_change(%{"_target" => [name], name => ""})
+
+      settings = save.(view)
+      refute Map.has_key?(settings, "spool_threshold_bytes")
+      assert settings["timeout_ms"] == 2000
+    end
+
     test "unlicensed: the step's form is hidden and a save keeps the step", %{
       conn: conn,
       tenant: tenant,

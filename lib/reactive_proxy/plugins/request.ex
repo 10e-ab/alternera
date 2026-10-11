@@ -88,6 +88,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.JsonPath
@@ -465,6 +466,24 @@ defmodule ReactiveProxy.Plugins.Request do
   # A body as text, cut at the copy's cap on a whole UTF-8 character, or as
   # base64 when it is not text; with its size and whether it was cut.
   defp copy_body(nil), do: copy_body(<<>>)
+  defp copy_body({:inline, body}), do: copy_body(body)
+
+  # A spooled body: only what the copy keeps is read.
+  defp copy_body({:file, _path, size} = body) do
+    max = ExchangeSnapshot.max_body_size()
+    prefix = Body.read_prefix(body, max + 1)
+    text = ExchangeSnapshot.cut_body(prefix)
+
+    if String.valid?(text) do
+      %{"text" => text, "size" => size, "truncated" => size > max}
+    else
+      %{
+        "base64" => Base.encode64(binary_part(prefix, 0, min(byte_size(prefix), max))),
+        "size" => size,
+        "truncated" => size > max
+      }
+    end
+  end
 
   defp copy_body(body) when is_binary(body) do
     max = ExchangeSnapshot.max_body_size()
@@ -626,6 +645,7 @@ defmodule ReactiveProxy.Plugins.Request do
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
     with {:ok, request} <- resolve_call(opts, context, view) do
+      opts = Map.put(opts, :response_cap, response_cap(opts.target, context))
       {result, calls} = attempts(request, opts, deadline, 1, [])
 
       summary = %{
@@ -741,11 +761,40 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
-  # A whole body takes the response as it came; a JSON path or a variable
-  # takes JSON when the body is JSON.
+  # The most of the response body the call reads. A whole-body target
+  # becomes the body the exchange holds (spooled past the threshold), so
+  # the step's pipeline's body limit raises it (0: no limit); a JSON path
+  # or a variable is read whole into memory, so it stays at
+  # `ForwardCall.max_response_bytes/0` (16 MiB), as does a pipeline
+  # without a limit or with a smaller one.
+  defp response_cap(target, context) do
+    default = ForwardCall.max_response_bytes()
+
+    case {whole_body?(target), Map.get(context, :body_max_bytes)} do
+      {true, 0} -> :infinity
+      {true, limit} when is_integer(limit) -> max(limit, default)
+      _ -> default
+    end
+  end
+
+  defp whole_body?(%{in: kind, path: nil}) when kind in [:request_body, :response_body],
+    do: true
+
+  defp whole_body?(_target), do: false
+
+  # A whole body takes the response as it came (a spooled one as its file,
+  # `Pipelines.Body`, which the exchange then holds); a JSON path or a
+  # variable takes JSON when the body is JSON, a spooled one read whole,
+  # bounded by the call's cap, and its file removed.
   defp written_value(%{in: kind, path: nil}, response)
        when kind in [:request_body, :response_body],
        do: response.body
+
+  defp written_value(target, %{body: {:file, _path, _size} = body} = response) do
+    bytes = Body.read(body)
+    Body.release(body)
+    written_value(target, %{response | body: bytes})
+  end
 
   defp written_value(_target, %{body: body}) do
     case JsonPath.decode(body) do
@@ -781,7 +830,9 @@ defmodule ReactiveProxy.Plugins.Request do
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
-        result = forward_call().request(Map.put(request, :timeout_ms, left), [])
+        result =
+          forward_call().request(Map.put(request, :timeout_ms, left), cap: opts.response_cap)
+
         time_ms = System.monotonic_time(:millisecond) - started
         calls = [call_record(request, result, attempt, time_ms) | calls]
 
@@ -792,18 +843,25 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
+  # A response that is not the step's result gives up its body: one the
+  # call spooled to a file (`Proxy.ForwardCall`) is removed.
   defp settle(%{status: status} = response, request, opts, deadline, attempt, hops, calls) do
     cond do
       success?(status, opts.success_statuses) ->
         {{:ok, response}, calls}
 
       status in @redirect_statuses and opts.follow_redirects ->
+        release_body(response)
         redirect(response, request, opts, deadline, attempt, hops, calls)
 
       true ->
+        release_body(response)
         {{:error, "http_status", "the call answered #{status}", status}, calls}
     end
   end
+
+  defp release_body(%{body: {:file, _path, _size} = body}), do: Body.release(body)
+  defp release_body(_response), do: :ok
 
   defp redirect(response, request, opts, deadline, attempt, hops, calls) do
     with true <- hops < @max_redirects,

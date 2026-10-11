@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Proxy.Response
+  alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
@@ -2022,47 +2023,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,
-  # decoded), stored next to the originals so the exchange can show the body
-  # before and after the rules: `%{"request" | "response" => entry}`. A
-  # small text body is kept inline; anything else is written to a file in the
-  # exchange's own date directory (`BodyStorage.generate_file_path/4`), which
-  # partition retention deletes with the originals
-  # (`Partition.FileCleanup`). Body redaction applies as to the originals.
+  # decoded), stored next to the originals (`RewrittenBodies.store/4`): a
+  # body held in a file is renamed into place.
   defp store_rewritten_bodies(prepared_request, record_id, tenant_id) do
     case Map.get(prepared_request, :rewritten_bodies) do
       %{} = bodies when map_size(bodies) > 0 ->
-        Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
-          {to_string(side),
-           store_rewritten_body(
-             DataRedactor.redact_body(body, tenant_id),
-             content_type,
-             "#{record_id}-rewritten-#{side}",
-             tenant_id,
-             prepared_request.url
-           )}
-        end)
+        RewrittenBodies.store(bodies, record_id, tenant_id, prepared_request.url)
 
       _ ->
         nil
-    end
-  end
-
-  defp store_rewritten_body(body, content_type, file_id, tenant_id, url) do
-    base = %{"size" => byte_size(body), "content_type" => content_type}
-
-    if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
-      Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
-    else
-      path = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
-
-      case File.write(path, body) do
-        :ok ->
-          Map.merge(base, %{"storage_type" => "file", "file_path" => path})
-
-        {:error, reason} ->
-          Logger.error("Failed to store a rewritten body at #{path}: #{inspect(reason)}")
-          Map.put(base, "storage_type", "capture_failed")
-      end
     end
   end
 

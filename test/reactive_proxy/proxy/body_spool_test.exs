@@ -1,0 +1,207 @@
+defmodule ReactiveProxy.Proxy.BodySpoolTest do
+  # async: false: the storage directory is the global :storage_paths config
+  # (see body_tee_test.exs).
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Proxy.BodySpool
+
+  @tenant_id "11111111-2222-4333-8444-555555555555"
+  @threshold 1024
+
+  setup do
+    scratch =
+      Path.join(System.tmp_dir!(), "body_spool_test_#{System.unique_integer([:positive])}")
+
+    File.mkdir_p!(scratch)
+    prev = Application.get_env(:reactive_proxy, :storage_paths, [])
+
+    Application.put_env(
+      :reactive_proxy,
+      :storage_paths,
+      Keyword.put(prev, :body_storage_dir, scratch)
+    )
+
+    # config/test.exs silences the logger; the failure log is the contract.
+    Logger.put_module_level(BodySpool, :error)
+
+    on_exit(fn ->
+      Logger.delete_module_level(BodySpool)
+      Application.put_env(:reactive_proxy, :storage_paths, prev)
+      File.chmod(scratch, 0o755)
+      _ = File.rm_rf(scratch)
+    end)
+
+    {:ok, scratch: scratch}
+  end
+
+  defp open(opts \\ []) do
+    [
+      exchange_id: "0192f0aa-0000-7000-8000-00000000abcd",
+      side: :request,
+      threshold: @threshold,
+      tenant_id: @tenant_id,
+      url: "http://api.example.com/upload",
+      content_type: "application/json"
+    ]
+    |> Keyword.merge(opts)
+    |> BodySpool.open()
+  end
+
+  defp feed_all(spool, chunks) do
+    Enum.reduce(chunks, spool, fn chunk, spool ->
+      {:ok, spool} = BodySpool.feed(spool, chunk)
+      spool
+    end)
+  end
+
+  describe "under or at the threshold" do
+    test "the body stays in memory" do
+      spool = feed_all(open(), ["abc", "def"])
+      assert BodySpool.size(spool) == 6
+      assert BodySpool.to_body(spool) == {:ok, {:inline, "abcdef"}}
+    end
+
+    test "a body of exactly the threshold is inline" do
+      bytes = :binary.copy("a", @threshold)
+      spool = feed_all(open(), [bytes])
+      assert BodySpool.to_body(spool) == {:ok, {:inline, bytes}}
+    end
+
+    test "an empty body is inline" do
+      assert BodySpool.to_body(open()) == {:ok, {:inline, ""}}
+    end
+  end
+
+  test "an exchange id with a `_` is refused: the sweep could not match its file" do
+    assert_raise ArgumentError, fn -> open(exchange_id: "ex_1") end
+  end
+
+  describe "held_file?/1" do
+    test "names every spool file and its links, never a recorded body" do
+      for name <- [
+            "ex1-held-request_api.bin",
+            "ex1-held-response_api.json",
+            "ex1-held-call_api.bin",
+            "ex1-held-call-raw_api.bin",
+            "ex1-held-request-decoded_api.bin",
+            "ex1-held-request-entity_api.bin",
+            "ex1-held-response_api.bin.link-42"
+          ] do
+        assert BodySpool.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
+      end
+
+      for name <- [
+            "ex2_api-held-request_v1.json",
+            "ex2-rewritten-request_api.bin",
+            "ex2-held-other_api.bin",
+            "ex2-held-request.bin"
+          ] do
+        refute BodySpool.held_file?(name), name
+      end
+    end
+  end
+
+  describe "over the threshold" do
+    test "the body is written to one file, byte for byte" do
+      bytes = :crypto.strong_rand_bytes(5 * @threshold + 3)
+      chunks = for <<chunk::binary-size(700) <- bytes>>, do: chunk
+      rest = binary_part(bytes, 700 * length(chunks), byte_size(bytes) - 700 * length(chunks))
+
+      spool = feed_all(open(), chunks ++ [rest])
+      assert BodySpool.size(spool) == byte_size(bytes)
+
+      assert {:ok, {:file, path, size}} = BodySpool.to_body(spool)
+      assert size == byte_size(bytes)
+      assert File.read!(path) == bytes
+    end
+
+    test "the file carries <exchange>-held-<side> and lives in the tenant's date directory" do
+      spool = feed_all(open(side: :response), [:binary.copy("x", @threshold + 1)])
+      {:ok, {:file, path, _}} = BodySpool.to_body(spool)
+
+      assert Path.basename(path) =~ ~r/^0192f0aa-0000-7000-8000-00000000abcd-held-response_/
+      assert Path.dirname(path) == BodyStorage.date_dir(@tenant_id, Date.utc_today())
+      assert BodySpool.held_file?(path)
+    end
+
+    test "the file is readable by the proxy's own user only" do
+      spool = feed_all(open(), [:binary.copy("x", @threshold + 1)])
+      {:ok, {:file, path, _}} = BodySpool.to_body(spool)
+
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+    end
+
+    test "spools whatever the tenant's save_large_payload_to_file_domains say" do
+      # The spool is not a recording: the domains decide where a recorded
+      # body goes, never whether a held one spills.
+      spool = feed_all(open(url: "http://not-listed.example/"), [:binary.copy("x", 2000)])
+      assert {:ok, {:file, _path, 2000}} = BodySpool.to_body(spool)
+    end
+
+    test "spilling emits a telemetry event naming the file" do
+      ref = make_ref()
+      test_pid = self()
+
+      :telemetry.attach(
+        ref,
+        [:reactive_proxy, :body_spool, :spilled],
+        fn _event, measurements, metadata, _ -> send(test_pid, {ref, measurements, metadata}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(ref) end)
+
+      spool = feed_all(open(), ["small", :binary.copy("x", 2000), "more"])
+      {:ok, {:file, path, _}} = BodySpool.to_body(spool)
+
+      assert_received {^ref, %{threshold: @threshold}, %{path: ^path, record_id: record_id}}
+      assert record_id =~ "-held-request"
+      refute_received {^ref, _, _}
+    end
+
+    test "Body.release/1 removes the file" do
+      spool = feed_all(open(), [:binary.copy("x", 2000)])
+      {:ok, {:file, path, _} = body} = BodySpool.to_body(spool)
+      assert Body.release(body) == :ok
+      refute File.exists?(path)
+    end
+  end
+
+  describe "discard/1" do
+    test "removes a partial file" do
+      spool = feed_all(open(), [:binary.copy("x", 2000)])
+      [path] = Path.wildcard(Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*"))
+      assert File.exists?(path)
+
+      assert BodySpool.discard(spool) == :ok
+      refute File.exists?(path)
+    end
+
+    test "is a no-op for a spool still in memory" do
+      assert open() |> feed_all(["abc"]) |> BodySpool.discard() == :ok
+    end
+  end
+
+  describe "a spool that cannot write" do
+    test "an unwritable storage directory fails the feed that spills, with an error log",
+         %{scratch: scratch} do
+      File.chmod!(scratch, 0o500)
+
+      log =
+        capture_log(fn ->
+          {:ok, spool} = BodySpool.feed(open(), "abc")
+          more = :binary.copy("x", 2000)
+
+          # The failure came at the spill: every byte fed is handed back.
+          assert BodySpool.feed(spool, more) == {:error, :spool_failed, "abc" <> more}
+        end)
+
+      assert log =~ "spool failed"
+      assert Path.wildcard(Path.join(scratch, "**/*-held-*")) == []
+    end
+  end
+end

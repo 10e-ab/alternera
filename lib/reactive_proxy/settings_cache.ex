@@ -700,13 +700,15 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   # Spec 023-streaming-proxy: the inspection cap, the explicit body-matching
-  # switch and its cap, and the body-transformations switch.
+  # switch and its cap, and the body-transformations switch; spec 046: the
+  # threshold above which a held body is spooled.
   defp body_settings(tenant) do
     %{
       body_inspect_max_bytes: tenant.body_inspect_max_bytes || 1_048_576,
       body_matching_enabled: tenant.body_matching_enabled || false,
       body_transformations_enabled: tenant.body_transformations_enabled || false,
-      body_match_max_bytes: tenant.body_match_max_bytes || 65_536
+      body_match_max_bytes: tenant.body_match_max_bytes || 65_536,
+      spool_threshold_bytes: tenant.spool_threshold_bytes || Defaults.spool_threshold_bytes()
     }
   end
 

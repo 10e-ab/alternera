@@ -56,15 +56,27 @@ worst-case headroom — but in practice most exchanges complete well below the
 cap and release the buffer immediately on stream end.
 
 A pipeline may raise the cap for the bodies its steps transform
-(`Pipeline.body_max_bytes`, at most 16 MiB), so for exchanges such a
-pipeline matches the per-buffer figure above is that limit instead. The
-instance-wide `held_bytes_budget_bytes` proxy setting
+(`Pipeline.body_max_bytes`, no maximum, 0 for no limit). Such a body is not
+held in memory past the tenant's `spool_threshold_bytes` (default 1 MiB): the
+rest is written to the body storage directory while the steps run, so for
+exchanges such a pipeline matches the per-buffer figure above is at most
+`spool_threshold_bytes`, plus the step's result, which is in memory (a step
+returns its rewritten body whole). The disk is then the bound on the body
+itself. The instance-wide `held_bytes_budget_bytes` proxy setting
 (`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`, default a quarter of system
-memory, 0 = off) bounds the sum of those pipeline-held bodies across all
-tenants: a hold that would pass it is not taken and the body goes through
-untouched. A body step over 64 KiB also runs in its own process under a heap
-limit of 16 words per body byte (at least 128 MiB), so a step that parses a
-large body cannot grow the connection's process.
+memory, 0 = off) bounds the sum of the in-memory parts of those held bodies
+across all tenants: a hold that would pass it is not taken and the body goes
+through untouched. A body step over 64 KiB also runs in its own process under
+a heap limit of 16 words per body byte (at least 128 MiB): the step reads the
+whole body into that process, so a step that parses a large body cannot grow
+the connection's process. Three places still hold up to 16 MiB in memory
+(`Defaults.in_memory_hold_max_bytes/0`): a body a hold cannot spool (a mock's
+answer, the pipeline preview), the part already read of a body that crosses
+a limit which bypasses (so a limit above 16 MiB must refuse), and what one
+chunk of a compressed body decodes to.
+
+The tenant's own `body_inspect_max_bytes` keeps its 2 MiB ceiling: it also
+sizes the spy and bridged-recording buffers, which do not spool.
 
 A non-positive `body_inspect_max_bytes` falls back to
 `BodyStorage.inline_threshold()` rather than disabling buffering outright.

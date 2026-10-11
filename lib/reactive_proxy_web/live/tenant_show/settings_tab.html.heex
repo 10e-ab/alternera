@@ -960,6 +960,31 @@
                   </p>
                 </div>
               </div>
+
+              <div>
+                <label
+                  for="tenant-settings-spool-threshold-bytes"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Spool threshold (bytes)
+                </label>
+                <input
+                  type="number"
+                  id="tenant-settings-spool-threshold-bytes"
+                  name="form[spool_threshold_bytes]"
+                  value={@form_data["spool_threshold_bytes"]}
+                  min={Defaults.spool_threshold_min_bytes()}
+                  max={Defaults.spool_threshold_max_bytes()}
+                  step="1024"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <p
+                  id="tenant-settings-spool-threshold-bytes-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+                >
+                  Above this size, a body a pipeline holds for its body steps is written to the body storage directory while the steps run, instead of kept in memory. At least 65,536 (64&nbsp;KiB), at most 1,073,741,824 (1&nbsp;GiB); an empty box writes the default (1,048,576, 1&nbsp;MiB) back. A pipeline's Configuration step can set its own.
+                </p>
+              </div>
             </div>
 
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>

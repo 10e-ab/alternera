@@ -628,6 +628,7 @@ defmodule ReactiveProxyWeb.SystemController do
       # Streaming proxy tunables.
       "body_inspect_max_bytes",
       "body_match_max_bytes",
+      "spool_threshold_bytes",
       "streaming_h1_pool_size"
     ]
 

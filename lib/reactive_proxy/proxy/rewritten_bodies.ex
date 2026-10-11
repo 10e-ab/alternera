@@ -8,11 +8,98 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   the client and the upstream sent them; these are what the rules turned
   them into, decoded. Displaying one is subject to the same masking as the
   originals: callers run the result through it.
+
+  `store/4` writes them, for the recorder.
   """
 
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Settings.Defaults
+
+  @doc """
+  Stores the rewritten bodies of one exchange (`%{side => %{body:,
+  content_type:}}`, `BodyRewrite.put_rewritten/4`) for the recorder:
+  `%{"request" | "response" => entry}`. A small text body is kept inline;
+  anything else is a file in the exchange's own date directory
+  (`BodyStorage.generate_file_path/4`, id `"<record_id>-rewritten-<side>"`),
+  which partition retention deletes with the originals. Body redaction
+  applies as to the originals.
+
+  A body held in a file (`Pipelines.Body`, a spool the codec handed over)
+  is renamed into place: same storage directory, no copy. Under body
+  redaction it is read, redacted and written instead, unless it is larger
+  than `Defaults.max_decompressed_body_bytes/0`, which is renamed
+  unredacted as an original body that size is stored. One that cannot be
+  renamed is logged and stored as `capture_failed`.
+  """
+  @spec store(map(), String.t(), String.t() | nil, String.t() | nil) :: map()
+  def store(bodies, record_id, tenant_id, url) do
+    Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
+      file_id = "#{record_id}-rewritten-#{side}"
+      {to_string(side), store_body(body, content_type, file_id, tenant_id, url || "")}
+    end)
+  end
+
+  defp store_body({:inline, body}, content_type, file_id, tenant_id, url),
+    do: store_body(body, content_type, file_id, tenant_id, url)
+
+  defp store_body({:file, path, size} = held, content_type, file_id, tenant_id, url) do
+    if DataRedactor.redaction_enabled?(tenant_id) and
+         size <= Defaults.max_decompressed_body_bytes() do
+      case File.read(path) do
+        {:ok, body} ->
+          Body.release(held)
+          store_body(body, content_type, file_id, tenant_id, url)
+
+        {:error, reason} ->
+          Logger.error("Failed to read a rewritten body at #{path}: #{inspect(reason)}")
+          %{"size" => size, "content_type" => content_type, "storage_type" => "capture_failed"}
+      end
+    else
+      rename(held, content_type, file_id, tenant_id, url)
+    end
+  end
+
+  defp store_body(body, content_type, file_id, tenant_id, url) when is_binary(body) do
+    body = DataRedactor.redact_body(body, tenant_id)
+    base = %{"size" => byte_size(body), "content_type" => content_type}
+
+    if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
+      Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
+    else
+      path = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
+
+      case File.write(path, body) do
+        :ok ->
+          Map.merge(base, %{"storage_type" => "file", "file_path" => path})
+
+        {:error, reason} ->
+          Logger.error("Failed to store a rewritten body at #{path}: #{inspect(reason)}")
+          Map.put(base, "storage_type", "capture_failed")
+      end
+    end
+  end
+
+  defp rename({:file, source, size} = held, content_type, file_id, tenant_id, url) do
+    base = %{"size" => size, "content_type" => content_type}
+    target = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
+
+    case File.rename(source, target) do
+      :ok ->
+        Map.merge(base, %{"storage_type" => "file", "file_path" => target})
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to move a rewritten body from #{source} to #{target}: #{inspect(reason)}"
+        )
+
+        Body.release(held)
+        Map.put(base, "storage_type", "capture_failed")
+    end
+  end
 
   @type side :: :request | :response
 

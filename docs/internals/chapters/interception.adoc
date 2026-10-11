@@ -28,6 +28,11 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | Walks a matched pipeline's sections; the only caller of plugin phases;
   On error, budgets and pipeline calls.
 
+| `Pipelines.Body`, `Proxy.BodySpool`
+| A body the steps hold, in memory or in a file, and the spool that
+  keeps it in memory up to the spool threshold and on disk past it
+  (<<body-hold>>).
+
 | `Streaming.LocalAnswer`
 | What every codec sends for a pipeline's answer or for a failure that
   fails closed.
@@ -1108,11 +1113,37 @@ connection:
 `:dns_resolution_failed`) and a self-loop refusal as `blocked`, so On
 error at the forward door sees that type too.
 
-The response is read whole, at most `ForwardCall.max_response_bytes/0`
-(16 MiB), framed by `content-length`, chunked
-(`H1ChunkedDecoder`) or the close; a response over it, or one that
-cannot be read, is `connection`. The step's time left bounds the whole
-call; the runner's task kill is the backstop.
+The request body goes after the head: a binary in one write, a
+`Pipelines.Body` handle a chunk at a time (`send_parts/3`). The
+response is read to the close into a `BodySpool` (side `call-raw`, the
+tenant's spool threshold; a Configuration step's does not apply), at
+most the cap plus 64 KiB for the head. The cap is `opts[:cap]` (bytes
+or `:infinity`), else `ForwardCall.max_response_bytes/0` (16 MiB). The
+Request plugin passes one per call (`response_cap/2`): for a whole-body
+target, which the exchange then holds as its body, the step's pipeline's
+`body_max_bytes` (the runner puts it in every step's context) when it is
+above 16 MiB, `:infinity` for 0; for a JSON path or a variable, which is
+read whole into memory, and for a pipeline without a larger limit,
+16 MiB. A response that stayed in memory is parsed whole as before. One read into a file has its head
+parsed from the file's first 128 KiB (`Body.read_prefix/2`) and its body
+taken by its framing, a `content-length` range copied, a chunked body
+decoded through `H1ChunkedDecoder`, or the rest to the close, into a
+second spool (side `call`); the raw file is released either way. A body
+over the spool threshold comes back as `{:file, path, size}`, which the
+caller releases, a smaller one as a binary. A response over the cap, or
+one that cannot be read, is `connection`; a spool that cannot write is
+`unavailable`. The step's time left bounds the whole call; the runner's
+task kill is the backstop.
+
+The plugin's `target` takes a spooled response body as it is when it is
+a whole body (`request_body` or `response_body` without a path): the
+handle goes into the exchange, which holds it from then on. A JSON path
+or a variable target reads it whole and removes the file. A redirect or
+a status outside `success_statuses` releases the response's file. A
+`source` naming a spooled body reaches the call as a binary: the runner
+reads the view's bodies in the step's task (<<body-hold>>). A response
+file that a later step replaces in the exchange is not released by the
+exchange; `TempFileCleanup` removes it.
 
 The plugin turns a status outside `success_statuses` into `http_status`
 with the status as the error's, follows at most five same-origin
@@ -1990,12 +2021,15 @@ opens the upstream stream, on the holder or through the H2→H1 bridge.
 ==== How much is held, and what a larger body gets
 
 The cap above is the tenant's. A pipeline may raise it for the exchanges
-it matches: `Pipeline.body_max_bytes` (nullable, at most
-`Defaults.pipeline_body_max_bytes_ceiling/0`, 16 MiB) and `over_limit`
-(`"refuse"`, the default, or `"bypass"`). `BodyRewrite.hold_cap/3` gives
-each codec the hold for one side: the tenant's cap, unless a pipeline in
-`pipelines_for/2` for that side sets a larger limit, in which case the
-largest one. A limit at or below the tenant's cap leaves the tenant's.
+it matches: `Pipeline.body_max_bytes` (nullable, `min: 0` and no
+maximum) and `over_limit` (`"refuse"`, the default, or `"bypass"`).
+`BodyRewrite.hold_cap/3` gives each codec the hold for one side: the
+tenant's cap, unless a pipeline in `pipelines_for/2` for that side sets a
+larger limit, in which case the largest one. A limit of 0 is no limit:
+the hold's cap is `:infinity`, which wins over every other limit, and
+every codec comparison is `size > cap`, which an integer never passes
+against the atom. A limit at or below the tenant's cap leaves the
+tenant's.
 The hold refuses (`over_limit: :refuse`) when any pipeline whose limit
 raised it says `"refuse"`, and bypasses when all of them say `"bypass"`;
 a hold that is the tenant's cap always bypasses, as before pipelines had
@@ -2003,13 +2037,114 @@ limits. The reasons name which hold a body was over: "body over the cap"
 for the tenant's, "body over the limit" (and "rewritten body over the
 limit") for a pipeline's.
 
-The ceiling is HTTP/2's. A held body is written to its peer in one go,
-and `H2HolderCodec` and `H2ConnectionHolder` reset a stream once more
-than 16 MiB of it waits for the peer's flow-control window
-(`@max_pending_send_per_stream`). A body no larger never queues more than
-that. The 4 MiB receive windows are no bound: every hold credits what it
-consumes (the request hold on receipt, the response holds on
-accumulation), so a hold larger than the window still fills.
+A held body is kept in memory up to the exchange's spool threshold and
+past it in a file (`Proxy.BodySpool`, below), so a hold's size is not
+bounded by memory. The threshold is `BodySpool.threshold/2`: a
+Configuration step's `spool_threshold_bytes` when one set it
+(`pipeline_meta.overrides`, 65,536 to 1,073,741,824), else the tenant's
+`spool_threshold_bytes` (`Settings.get_spool_threshold_bytes/1`, default
+`Defaults.spool_threshold_bytes/0`, 1 MiB, and never below
+`Defaults.spool_threshold_min_bytes/0`, 64 KiB, the inline threshold
+under which a body step runs in the exchange's own process). Each codec
+reads it there when it builds the hold's `spool` options (its
+`spool_opts`), which ride on the hold as `hold.spool`.
+
+`BodySpool` is `Proxy.BodyTee`'s spill path read back: `open/1` starts a
+tee in `:memory` mode with `on_overflow: :spill_to_file` at the
+threshold, `feed/2` appends, and `to_body/1` closes the file and returns
+a `Pipelines.Body` handle, `{:inline, binary}` at or under the threshold
+and `{:file, path, size}` over it. The file is
+`BodyStorage.generate_file_path/4`'s, in the tenant's date directory,
+under the record id `"<exchange>-held-<side>"` (`request`, `response`,
+`request-entity` for an H1 chunked body unwrapped, `request-decoded` and
+`response-decoded` for a coded body decoded, `call-raw` and `call` for a
+Request step's response), so partition and tenant cleanup take it with
+the recorded bodies and it never collides with the recorder's
+`-rewritten-` copies. It is written as it is fed, without a cipher,
+whatever the tenant's `save_large_payload_to_file_domains` say. The first
+spill emits `[:reactive_proxy, :body_spool, :spilled]` (measurement
+`threshold`; metadata `record_id`, `path`, `tenant_id`). Whoever spooled a
+body releases it (`Body.release/1`) when the exchange is done, and a
+spool given up before that is `discard/1`ed; `TempFileCleanup` sweeps
+what a dead process left (<<recording>>).
+
+A coded body is decoded into a spool of its own when the hold has one
+(`BodyRewrite.decode/3`): chunk by chunk, each input chunk's output
+capped at what the hold leaves, and at `Defaults.in_memory_hold_max_bytes/0`
+(16 MiB) under an unlimited hold, past which the body is not decoded
+(`:inflates_too_far`). A small entity that inflates past the threshold
+spools too. The decoded file is released unless the result returns it
+or the exchange keeps it as its request body. Without `hold.spool` the
+body is decoded in memory (`Compression.decompress_capped/3`).
+
+The steps get the handle. `Pipelines.Runner` reads a file-backed body
+inside the step's task (`run_materialized/3`, below), so the exchange's
+process never holds a spooled body; a step that returns the very bytes
+it was given hands back the handle, and a body no step changed goes on
+from its file. A step's result is a binary, since plugins return
+binaries: a rewritten body is in memory, in the step's task and then in
+the codec until it is written, up to the hold's cap. The spool bounds
+the held input, not the output.
+
+Where a hold cannot spool, its body stays in memory and
+`BodyRewrite.cap_bytes/1` bounds it: an `:infinity` cap stays unlimited
+only with `hold.spool`, and is `Defaults.in_memory_hold_max_bytes/0`
+(16 MiB) otherwise. That covers a mock's answer
+(`MockResponseSteps.apply/4`), a bridge started without `spool:`, and
+the preview, which shows a recorded body over that bound as not held,
+never as refused. `claim_hold/2` and the bridge's spy cap read
+`cap_bytes/1` too.
+
+A `body_max_bytes` above `Defaults.in_memory_hold_max_bytes/0` must
+refuse: `Pipelines.Validations.BypassBodyLimit` refuses
+`over_limit: "bypass"` with it (an error on `:over_limit`, both values
+read as they will be after the write), and `ApiActions.preview/2` refuses
+the same pair. A bypass sends on what was read of the body before it
+crossed the hold, and four holds read that prefix back into memory to
+send it ahead of the rest: the H1 chunked request (pushed back into
+`recv_buffer`), the H2 request (`held_prefix/1`), the H2 response
+(`held_spool_bytes/1`) and the bridge (`buffered_prefix/1`); the H1
+response streams it from the spool (`send_buffered/2`). An all-bypass
+hold is therefore at most 16 MiB, and a hold of 0 never crosses.
+
+A held body goes to an HTTP/2 peer paced by the peer's window.
+`H2HolderCodec` and `H2ConnectionHolder` reset a stream once more than
+the per-stream cap of it waits for the window: the
+`:h2_max_pending_send_per_stream` app setting, 16 MiB when unset
+(`H2HolderCodec.max_pending_send_per_stream/0`; the holder reads the
+same key). A held body larger than `source_high_water/1`, the smaller
+of 1 MiB and a quarter of that cap, is therefore never handed over whole.
+To a client, `send_body_source/4` makes it the stream's source (a file
+opened for reading, or a step's binary sliced) and `pump_source/2`
+refills the stream's send queue `@source_chunk` (64 KiB) at a time while
+less than the high water is queued; `drain_pending_for_stream/2` pumps
+again as the window opens, `stream_fully_drained?/2` counts an
+unfinished source, and `release_stream/3` drops it. To the upstream,
+`start_upload/5` does the same against `{:holder, handle}`, continued on
+the holder's `{:data_sent, n}`, or against `{:bridge, translator}`,
+continued on the H2→H1 translator's `{:ack_recv, n}`, so at most the high
+water waits in the holder's queue or the translator's mailbox; END_STREAM
+rides on the last chunk or on the trailers after it, and the request is
+recorded before the upload starts. A source closes its file descriptor
+when done; the file is released with the stream's `held_bodies`. The
+over-the-hold prefixes above still go whole, since they must precede the
+live DATA, and the 16 MiB rule bounds them. The 4 MiB receive windows
+are no bound: every hold credits what it consumes (the request hold on
+receipt, the response holds on accumulation), so a hold larger than the
+window still fills.
+
+A spool that cannot write (a full disk, an unwritable directory) fails
+the `feed/2` that hit it, logged with `Logger.error`, its partial file
+removed. When the failure came at the spill, every byte fed is still in
+memory: `feed/2` returns them (`{:error, :spool_failed, recovered}`), the
+codec sends them on untouched and the steps are bypassed with the reason
+"spool failed". When a write to the open file failed, the bytes already
+written are lost (`recovered` is nil): the H1 request is answered 503 and
+recorded as `{:proxy_error, :internal_error}` (`fail_request_body_read/4`
+with `:spool_failed`), the H1 response fails with 502 before its head is
+sent, an H2 stream is reset with `INTERNAL_ERROR`, and the bridge
+translator exits `{:shutdown, :spool_failed}`, which its owner answers
+as for a translator that died.
 
 One buffer serves the spy and the response-body pipelines on H1, H2 and
 the bridge: its cap is the response hold (`response_hold/2` in each
@@ -2057,15 +2192,25 @@ in a task of its own (`Runner.invoke/4`, the same
 per body byte, at least 16 Mi words) with `kill: true` and
 `include_shared_binaries: true`; a kill is the step error `memory_limit`,
 and the step's time left now stops it instead of being measured after it
-returns. A raise, throw or exit in the task is re-raised in the exchange's
-process, so it is reported as an inline step's is. A Script step stays
-inline: its call already runs in a limited process of its own. The task
-gets the caller's `SettingsCache.instance_pdict_entries/0`.
+returns. The size is `Body.size/1` of the step's body plus, for a
+response body step whose view carries the request body the exchange
+kept, that body's size (`heap_limit_words/3`), so a file-backed body is
+sized without being read. The bodies are read inside the task
+(`run_materialized/3`), the step's own body and the bodies of its view,
+the step's own only once. A raise, throw or exit in the task is re-raised
+in the exchange's process, so it is reported as an inline step's is. A
+Script step gets no heap limit, since its call already runs in a limited
+process of its own; it runs inline unless its body or a view body is a
+file, which always puts the step in a task. The task gets the caller's
+`SettingsCache.instance_pdict_entries/0`.
 
 The other guard is instance-wide: `Proxy.HeldBytesBudget`
 (<<held-bytes-budget>>). Before holding a body for the steps each codec
 claims `min(Content-Length, cap)`, or the cap when the length is not
-declared (`BodyRewrite.claim_hold/2`); a refused claim skips the phase
+declared, and a hold that spools claims no more than its spool
+threshold, the most it keeps in memory (`BodyRewrite.claim_hold/2`; the
+cap is `cap_bytes/1`'s, so an unlimited hold without a spool claims at
+most 16 MiB); a refused claim skips the phase
 with the reason "held-bytes budget" and the body goes on untouched. The
 claim is released where the codec drops the buffer: on H1 when
 `rewrite_request_body/3` and the buffered response path return, on H2 at
@@ -2109,15 +2254,32 @@ the steps, as on traffic) rather than from the column.
 
 * Request, H1: `transform_request_body/2` runs after the mock check, on a
   request no mock answered. It reads the body off the socket unless
-  matching already read it (`:prebuffered_body`), and rewrites the head:
+  matching already read it (`:prebuffered_body`, a binary bounded by
+  `body_match_max_bytes`), and rewrites the head:
   `Transfer-Encoding` goes, `Content-Length` is set, keeping the client's
-  name case. The H1→H2 bridge then forwards the rewritten body as is.
+  name case. `read_request_entity/3` reads the raw wire bytes into the
+  hold's spool (`read_n_raw` and `read_chunked_raw` take the `BodySpool`
+  as their accumulator), so a body the steps leave as it was goes on as
+  it came; a chunked body's entity is unwrapped into a second spool
+  (`request_entity/3`, side `request-entity`) for the steps.
+  `:prebuffered_body` may then be a handle, which `send_prebuffered/2`,
+  the recording capture and the bridge feed stream from. The files go
+  into `parsed.held_bodies` and `release_held_bodies/1` removes them,
+  with a request body a response step kept, after the forward
+  (`forward_transformed/2`) and after a pipeline's answer. The H1→H2 bridge then
+  forwards the rewritten body as is.
 * Request, H2: a matched stream with a step asking for the request body is held
-  until END_STREAM (`body_match: :transform`), bounded by an identity
-  `InspectionBuffer` with no time limit of its own (the body rate floor
-  guards a slow upload); `flush_deferred_to_upstream/5` rewrites it and
-  updates a `content-length` the client sent. A request framed by
-  END_STREAM alone stays that way.
+  until END_STREAM (`body_match: :transform`) with no time limit of its
+  own (the body rate floor guards a slow upload). The hold has no
+  `InspectionBuffer`: `defer_phase_b/5` puts a `BodySpool` and the
+  `hold_cap` on the stream entry, `handle_deferred_data/5` feeds each
+  DATA frame to it, and the spool's size is the check against the hold.
+  `flush_deferred_to_upstream/5` rewrites the body and updates a
+  `content-length` the client sent. A request framed by END_STREAM alone
+  stays that way. The stream keeps its files in `held_bodies`;
+  `release_held_claims/1` discards a spool still being fed, and
+  `release_held_bodies/1` removes the files in `release_stream/3`, after
+  the stream's recording was emitted.
 * Response: the hold-back spies with body assertions use
   (`recv_spy_buffered_body/6` on H1, `begin_spy_buffering/4` on H2, the
   `spy_buffer` of `H1ToH2Translator`) also holds a body a pipeline rewrites.
@@ -2138,6 +2300,16 @@ the steps, as on traffic) rather than from the column.
   way the upstream frames it (`response_without_content?/2`).
   The translator reports the outcome on its `:exchange_done` summary
   (`response_body_rewrite`) because it runs in a process of its own.
+  When response body steps hold the body (and only then; a spy alone
+  keeps its in-memory buffer), it goes into a spool: on H1 the fold's
+  `spool` (`response_spool/2`, fed by `spool_chunk/6`), which
+  `finalize_spy_buffered/7` turns into the body and `finalize_spy_body/7`
+  releases with the exchange's other `held_bodies` once the response is
+  out; on H2 the entry's `response_spool`, whose files join the stream's
+  `held_bodies`; in the bridge the `spy_buffer`'s `spool`, from the
+  `spool:` start option the H1 forwarder passes, written to the H1 socket
+  from the file. A spy on a spooled body evaluates its first `threshold`
+  bytes (`spy_view/2`), the most the exchange keeps in memory.
 * Mock: a mock's answer is whole in memory, so nothing is held back;
   `Streaming.MockResponseSteps.apply/4` runs the header phase and then the
   body phase on it under the same gates (<<mock-response-steps>>).
@@ -2152,11 +2324,26 @@ pipeline execution can show the body before and after the pipelines: the
 codec puts it in `pipeline_meta` with `BodyRewrite.put_rewritten/4` (the H1→H2
 translator returns it on its summary as `response_rewritten_body`),
 `Streaming.Recording` passes it on, and
-`HttpExchangeRecorder.store_rewritten_bodies/3` writes it, body-redacted
+`HttpExchangeRecorder.store_rewritten_bodies/3` hands it to
+`RewrittenBodies.store/4`, which writes it, body-redacted
 like the original, into the `http_exchanges.rewritten_bodies` map: inline
 for a text body within the inline threshold, otherwise as a file in the
-exchange's own date directory, which `Partition.FileCleanup` deletes with
-the partition. None is kept for an exchange recorded with credential
+exchange's own date directory (record id `"<record>-rewritten-<side>"`),
+which `Partition.FileCleanup` deletes with the partition. A rewritten
+body can be a file when a step changed only the content type of a
+spooled body. The codec releases its spool files when the exchange is
+done, so `Streaming.Recording.linked_bodies/1` gives such a body a name
+of its own first: in `do_emit`, in the codec's process and before the
+codec's release, it hard-links the file (`Body.link/1`, `<path>.link-<n>`;
+a link that cannot be made leaves that side unrecorded, logged). The
+bridge's translator links its own in `recorded_rewritten/3`, and the H1
+owner releases that name after `emit_bridge_recording/4`.
+`RewrittenBodies.store/4` renames the link into place (`File.rename/2`,
+no copy). Under body redaction a file no larger than
+`max_decompressed_body_bytes` is read, redacted and written instead, and
+a larger one is renamed unredacted, as an original body that size is
+stored; a rename or read that fails is logged and stored as
+`capture_failed`. None is kept for an exchange recorded with credential
 redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
 inside the tenant's storage. The body before the pipelines is the
 exchange's own body, which the Changes panel (`Components.ExchangeChanges`)
@@ -2253,7 +2440,9 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 [[body-rewrite-outcomes]]
 A body is forwarded untouched when it is over the cap or a bypassing
 limit, or the transformations would make it so, when the held-bytes
-budget refused the hold ("held-bytes budget"), when its
+budget refused the hold ("held-bytes budget"), when the spool could
+not write it and every byte read was still in memory ("spool failed",
+<<body-hold>>), when its
 coding cannot be decoded (an unknown coding or several), when it is not a
 complete encoded stream, for a request without a body, and for a 206, a
 HEAD, 204 or 304 response or a `text/event-stream` response. A JSON

@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Proxy.HttpExchange
 
   # 64KB
@@ -252,8 +253,15 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
   `body` cut at `max_body_size/0` bytes on a whole UTF-8 character, unmarked;
   nil for nil.
   """
-  @spec cut_body(binary() | nil) :: binary() | nil
+  @spec cut_body(binary() | Body.t() | nil) :: binary() | nil
   def cut_body(nil), do: nil
+  def cut_body({:inline, body}), do: cut_body(body)
+
+  # A spooled body: read only what the cut can keep, and the byte after it
+  # that says whether the cut ends inside a character.
+  def cut_body({:file, _path, _size} = body),
+    do: body |> Body.read_prefix(@max_body_size + 1) |> cut_body()
+
   def cut_body(body) when byte_size(body) <= @max_body_size, do: body
 
   def cut_body(body) do

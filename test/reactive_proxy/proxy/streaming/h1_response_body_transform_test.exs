@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   # tenant's settings from the global cache.
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.BodySpoolHelpers
   import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
 
   @moduletag :use_traffic_repo
@@ -737,6 +738,120 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       # (`ResponsePipelineTransforms`).
       assert head =~ ~r/\r\nx-added: 1\r\n/i
       refute head =~ "\r\nx-custom-header:"
+    end
+  end
+
+  # Over the exchange's spool threshold a response body held for the steps
+  # is written to the body storage directory while they run
+  # (`Proxy.BodySpool`); the file is gone once the response is sent.
+  describe "a response body over the spool threshold" do
+    setup do
+      spool_storage()
+    end
+
+    defp spooling_pipeline(tenant, transformations) do
+      create_pipeline(tenant, [path_condition("/orders")], transformations, %{
+        body_max_bytes: 1_048_576,
+        over_limit: "refuse"
+      })
+
+      allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+    end
+
+    test "is spooled, rewritten, and the file is gone after", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      big = :binary.copy("x", 200_000)
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      assert body == big <> "!"
+      assert declared_length(head) == 200_001
+
+      assert_received {:spilled, %{path: path, record_id: record_id}}
+      assert record_id =~ "-held-response"
+      refute File.exists?(path)
+      assert_no_held_files(scratch)
+    end
+
+    test "a body the steps leave as it was goes out from the file byte for byte", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("json_remove", %{"field" => "missing"})])
+      big = ~s({"data":") <> :binary.copy("y", 200_000) <> ~s("})
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      # Sent as it came, re-framed as chunked like any buffered body.
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == big
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
+    test "a chunked, gzip response is decoded into a spool and compressed again", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      plain = :binary.copy("abcdefgh", 25_000)
+      gzipped = :zlib.gzip(plain)
+      size = Integer.to_string(byte_size(gzipped), 16)
+
+      {head, body} =
+        exchange(
+          tenant,
+          "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n" <>
+            "Connection: close\r\n\r\n#{size}\r\n" <> gzipped <> "\r\n0\r\n\r\n"
+        )
+
+      assert declared_length(head) == byte_size(body)
+      assert :zlib.gunzip(body) == plain <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-response-decoded"
+      assert_no_held_files(scratch)
+    end
+
+    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      break_storage(scratch)
+      big = :binary.copy("x", 200_000)
+
+      {_head, body} = exchange(tenant, upstream_response(big))
+      assert dechunk(body) == big
+
+      assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
+               await_body_outcome(tenant.id, :response)
+    end
+
+    test "a spy evaluates the start of a spooled body", %{tenant: tenant, scratch: scratch} do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      create_spy(tenant, [body_contains("START")])
+      big = "START" <> :binary.copy("x", 200_000)
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      assert body == big <> "!"
+      assert spy_result(head) == "success"
+      assert_no_held_files(scratch)
+    end
+  end
+
+  defp dechunk(body), do: dechunk(body, [])
+
+  defp dechunk(body, acc) do
+    [size_line, rest] = :binary.split(body, "\r\n")
+
+    case String.to_integer(size_line, 16) do
+      0 ->
+        IO.iodata_to_binary(Enum.reverse(acc))
+
+      size ->
+        <<chunk::binary-size(^size), "\r\n", rest::binary>> = rest
+        dechunk(rest, [chunk | acc])
     end
   end
 end

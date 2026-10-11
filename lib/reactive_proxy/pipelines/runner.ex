@@ -116,6 +116,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.CallTargets
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
@@ -133,6 +134,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
+
+  require Body
 
   @phases [:request, :response, :request_body, :response_body]
   @default_timeout_ms 10_000
@@ -221,7 +224,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @type exchange :: %{
           required(:vars) => map(),
           required(:request) => map() | nil,
-          required(:request_body) => binary() | nil,
+          required(:request_body) => binary() | Body.t() | nil,
           required(:response) => map() | nil,
           optional(:decisions) => map(),
           optional(:budgets) => map(),
@@ -1102,11 +1105,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   fails with that error (`body_too_large`, status 413 or 502), so its
   policy, a try or On error decides what the client gets; every other
   pipeline runs as for `unheld:`.
+
+  `body` is a binary or a `Pipelines.Body` handle, and the result's `body`
+  (and the request body kept for the response) comes back in the form
+  given. A file-backed body is read in the step's own process, never in
+  the caller's (`invoke/4`), and comes back as the same handle when no
+  step changed it.
   """
   @spec run_body(
           [pipeline()],
           :request_body | :response_body,
-          binary(),
+          binary() | Body.t(),
           String.t() | nil,
           exchange() | nil,
           keyword()
@@ -1122,13 +1131,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
         Map.merge(frame, %{
-          body: body,
+          body: Body.wrap(body),
           content_type: content_type,
           unheld: unheld,
           bodiless?: bodiless?,
           refused: refused
         })
       end)
+
+    result = %{result | body: in_form(result.body, body)}
 
     exchange =
       if phase == :request_body and keep_request_body?(pipelines),
@@ -1137,6 +1148,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     %{result | exchange: exchange}
   end
+
+  # A body phase's result in the form its caller gave the body: a handle
+  # for a handle, a binary for a binary (an inline handle then, since only
+  # a file handle given comes back as one).
+  defp in_form(body, given) when is_binary(given) and is_tuple(body), do: Body.read(body)
+  defp in_form(body, _given), do: body
 
   defp normalize_exchange(nil), do: exchange(nil)
   defp normalize_exchange(exchange), do: Map.merge(exchange(nil), exchange)
@@ -1389,7 +1406,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp put_current(frame, :request, request), do: %{frame | msg: request}
   defp put_current(frame, :response, response), do: %{frame | msg: response}
-  defp put_current(frame, _body_phase, body) when is_binary(body), do: %{frame | body: body}
+
+  defp put_current(frame, _body_phase, body) when Body.is_body(body),
+    do: %{frame | body: Body.wrap(body)}
+
   defp put_current(frame, _body_phase, _other), do: frame
 
   @doc """
@@ -1712,6 +1732,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.merge(%{
         time_left_ms: time_left_ms,
         call_depth: Map.get(frame.ex, :call_depth, 0),
+        body_max_bytes: Map.get(frame.pipeline, :body_max_bytes),
         error: frame.ex.error,
         call_pipeline: call_handler(step, frame),
         provisional?: provisional?(frame),
@@ -1838,16 +1859,68 @@ defmodule ReactiveProxy.Pipelines.Runner do
   #
   # A body step whose body is over the inline threshold
   # (`BodyStorage.inline_threshold/0`, 64 KiB) runs in such a task too, under
-  # a heap limit sized from the body (`heap_limit_words/2`), so a step that
+  # a heap limit sized from the body (`heap_limit_words/3`), so a step that
   # parses or copies a large body is stopped (`memory_limit`) instead of
   # growing the exchange's process. A Script step is left inline: its call
   # already runs in a limited process of its own (`Plugins.Script.Sandbox`).
+  #
+  # The body and the bodies in the step's view are `Pipelines.Body` handles
+  # until here: they are read where the step runs (`run_materialized/3`),
+  # and a file-backed one always runs the step in a task, so the exchange's
+  # process never holds a spooled body.
   defp invoke(step, phase, args, context) do
     heap = heap_limit_words(step, phase, args)
 
-    if Map.get(step, :run_in_task?) == true or heap != nil,
+    if Map.get(step, :run_in_task?) == true or heap != nil or holds_file?(args),
       do: invoke_in_task(step, phase, args, context, heap),
-      else: apply_plugin(step.module, phase, args)
+      else: run_materialized(step, phase, args)
+  end
+
+  # The plugin's call on its arguments read into binaries. A body step that
+  # returns the very body it was given hands back the handle it came as, so
+  # a spooled body no step changed is never copied back.
+  defp run_materialized(step, phase, [body | rest])
+       when phase in [:request_body, :response_body] do
+    read = materialize(body)
+
+    step.module
+    |> apply_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
+    |> same_body(read, body)
+  end
+
+  defp run_materialized(step, phase, args),
+    do: apply_plugin(step.module, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+
+  defp materialize(body) when is_tuple(body), do: Body.read(body)
+  defp materialize(body), do: body
+
+  defp materialize_context(%{view: %{} = view} = context, body, read),
+    do: %{context | view: materialize_view(view, body, read)}
+
+  defp materialize_context(other, _body, _read), do: other
+
+  # The view's bodies read too; the step's own body, which the view carries
+  # as well, only once.
+  defp materialize_view(view, body \\ nil, read \\ nil) do
+    Enum.reduce([:request_body, :response_body], view, fn key, view ->
+      case Map.get(view, key) do
+        ^body when is_tuple(body) -> Map.put(view, key, read)
+        held when is_tuple(held) -> Map.put(view, key, Body.read(held))
+        _ -> view
+      end
+    end)
+  end
+
+  defp same_body({:ok, read, summary}, read, given), do: {:ok, given, summary}
+  defp same_body({:ok, read, summary, extras}, read, given), do: {:ok, given, summary, extras}
+  defp same_body(result, _read, _given), do: result
+
+  defp holds_file?(args) do
+    Enum.any?(args, fn
+      body when is_tuple(body) -> Body.file?(body)
+      %{view: %{} = view} -> Body.file?(view.request_body) or Body.file?(view.response_body)
+      _ -> false
+    end)
   end
 
   defp invoke_in_task(step, phase, args, context, heap) do
@@ -1894,7 +1967,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp run_caught(step, phase, args) do
-    {:returned, apply_plugin(step.module, phase, args)}
+    {:returned, run_materialized(step, phase, args)}
   catch
     kind, reason -> {:raised, kind, reason, __STACKTRACE__}
   end
@@ -1914,14 +1987,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp heap_limit_words(%{plugin: "script"}, _phase, _args), do: nil
 
-  defp heap_limit_words(_step, phase, [body | _])
-       when phase in [:request_body, :response_body] and is_binary(body) do
-    if byte_size(body) > BodyStorage.inline_threshold(),
-      do: Sandbox.max_heap_words(byte_size(body)),
+  # Sized from every body the step will hold: its own and, for a response
+  # step that reads the exchange, the request body kept for the response.
+  defp heap_limit_words(_step, phase, [body | rest])
+       when phase in [:request_body, :response_body] and Body.is_body(body) do
+    size = Body.size(Body.wrap(body)) + kept_request_bytes(phase, rest)
+
+    if size > BodyStorage.inline_threshold(),
+      do: Sandbox.max_heap_words(size),
       else: nil
   end
 
   defp heap_limit_words(_step, _phase, _args), do: nil
+
+  defp kept_request_bytes(:response_body, [_opts, %{view: %{request_body: body}}])
+       when Body.is_body(body),
+       do: Body.size(Body.wrap(body))
+
+  defp kept_request_bytes(_phase, _rest), do: 0
 
   @doc """
   Calls a plugin's phase callback. A tenant-variable reference that does
@@ -2263,7 +2346,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp body_required?(_step), do: false
 
   defp call_held_body(step, context, frame) do
-    body = frame.body || <<>>
+    body = frame.body || {:inline, <<>>}
 
     # The prepared context is a literal shared by every exchange; the
     # content type is this message's, as the earlier steps left it.
@@ -2276,11 +2359,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
       step |> invoke(frame.phase, [body, step.opts, context], context) |> outside(step, context)
 
     case result do
-      {:ok, new_body, %{} = summary} when is_binary(new_body) ->
-        {:applied, %{frame | body: new_body}, outcome(step, frame, :applied, summary, nil)}
+      {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
+        {:applied, %{frame | body: Body.wrap(new_body)},
+         outcome(step, frame, :applied, summary, nil)}
 
-      {:ok, new_body, %{} = summary, %{} = extras} when is_binary(new_body) ->
-        applied_body(step, frame, new_body, summary, extras)
+      {:ok, new_body, %{} = summary, %{} = extras}
+      when Body.is_body(new_body) ->
+        applied_body(step, frame, Body.wrap(new_body), summary, extras)
 
       {:skip, reason} ->
         {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
@@ -2346,7 +2431,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     case write_all(with_limits(body_view(frame, new_body), frame), writes, frame.phase) do
       {:ok, view} ->
         ex = %{frame.ex | vars: view.vars, request: view.request, response: view.response}
-        body = Map.fetch!(view, body_key(frame.phase))
+        body = view |> Map.fetch!(body_key(frame.phase)) |> Body.wrap()
         frame = %{frame | body: body, content_type: new_type, ex: ex}
         applied = outcome(step, frame, :applied, summary, nil)
         {:ok, frame, with_vars(applied, view.vars)}
@@ -2619,12 +2704,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_view(%{phase: phase} = frame) when phase in [:request, :response],
     do: %{view: head_view(frame, frame.msg), current: frame.msg}
 
-  defp call_view(frame),
-    do: %{
-      view: body_view(frame, frame.body || <<>>),
-      current: frame.body,
+  # Read here: the caller is a script, in the process its step runs in
+  # (`invoke/4`).
+  defp call_view(frame) do
+    body = frame.body || {:inline, <<>>}
+
+    %{
+      view: materialize_view(body_view(frame, body)),
+      current: Body.read(body),
       content_type: frame.content_type
     }
+  end
 
   # The frame after the pipelines a script called, the step's own result
   # applied on it; their outcomes nest under the step.
@@ -2692,36 +2782,39 @@ defmodule ReactiveProxy.Pipelines.Runner do
         end
       end
 
-    case outcome do
-      {:applied, frame, out} ->
-        %Result{
-          status: :cont,
-          message: frame.msg,
-          body: frame.body,
-          outcomes: [out],
-          exchange: frame.ex
-        }
+    result =
+      case outcome do
+        {:applied, frame, out} ->
+          %Result{
+            status: :cont,
+            message: frame.msg,
+            body: frame.body,
+            outcomes: [out],
+            exchange: frame.ex
+          }
 
-      {:respond, answer, frame, out} ->
-        %Result{
-          status: :respond,
-          answer: answer,
-          message: frame.msg,
-          body: frame.body,
-          outcomes: [out],
-          exchange: frame.ex
-        }
+        {:respond, answer, frame, out} ->
+          %Result{
+            status: :respond,
+            answer: answer,
+            message: frame.msg,
+            body: frame.body,
+            outcomes: [out],
+            exchange: frame.ex
+          }
 
-      {:failed, error, frame} ->
-        %Result{
-          status: :error,
-          error: error,
-          message: frame.msg,
-          body: frame.body,
-          outcomes: Enum.reverse(frame.outcomes),
-          exchange: frame.ex
-        }
-    end
+        {:failed, error, frame} ->
+          %Result{
+            status: :error,
+            error: error,
+            message: frame.msg,
+            body: frame.body,
+            outcomes: Enum.reverse(frame.outcomes),
+            exchange: frame.ex
+          }
+      end
+
+    %{result | body: in_form(result.body, current)}
   end
 
   # ── writes ─────────────────────────────────────────────────────────────

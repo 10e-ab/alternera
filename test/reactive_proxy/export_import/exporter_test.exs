@@ -205,6 +205,11 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert is_map(result["reverse_proxy"])
     end
 
+    test "carries the spool threshold in the protocol section", %{tenant: tenant} do
+      result = Exporter.export_settings(tenant)
+      assert result["protocol"]["spool_threshold_bytes"] == 1_048_576
+    end
+
     test "redaction pipelines travel in their own section, apart from the masking lists", %{
       tenant: tenant
     } do

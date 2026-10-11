@@ -591,12 +591,13 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
   end
 
   # The limit is sized for real steps, not only for the test-only Hog: a
-  # step that decodes and re-encodes a JSON body just under the ceiling
-  # (`Defaults.pipeline_body_max_bytes_ceiling/0`) fits under it.
-  # Many small objects is the costly shape: each one is a map on the heap.
+  # step that decodes and re-encodes a JSON body of 16 MiB
+  # (`Defaults.in_memory_hold_max_bytes/0`, the former pipeline ceiling)
+  # fits under it. Many small objects is the costly shape: each one is a
+  # map on the heap.
   describe "a real body step on a JSON body just under the ceiling" do
     setup do
-      body = json_body_under(Defaults.pipeline_body_max_bytes_ceiling())
+      body = json_body_under(Defaults.in_memory_hold_max_bytes())
       %{body: body, items: length(Jason.decode!(body)["items"])}
     end
 

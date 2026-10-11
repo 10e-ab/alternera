@@ -16,7 +16,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   every write and `Pipelines.Runner` runs them. `deadline_ms` is the
   pipeline's budget of step time per exchange. `body_max_bytes` is the
   largest body its body steps take and `over_limit` what happens to a
-  body over it (refuse or bypass).
+  body over it (refuse or bypass; bypass only up to 16 MiB, since it
+  sends on what was read from memory).
   """
 
   use Ash.Resource,
@@ -29,7 +30,6 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.Calculations
   alias ReactiveProxy.Pipelines.Catalogue
-  alias ReactiveProxy.Settings.Defaults
 
   postgres do
     table "pipelines"
@@ -571,6 +571,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     validate ReactiveProxy.Pipelines.Validations.HostPattern
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
     validate one_of(:over_limit, ["refuse", "bypass"])
+    validate ReactiveProxy.Pipelines.Validations.BypassBodyLimit
   end
 
   multitenancy do
@@ -662,9 +663,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
     attribute :body_max_bytes, :integer do
       allow_nil? true
       public? true
-      constraints min: 1, max: Defaults.pipeline_body_max_bytes_ceiling()
+      constraints min: 0
 
-      description "The largest request or response body, in bytes, this pipeline's body steps take (at most 16 MiB). Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange. Over it, over_limit decides."
+      description "The largest request or response body, in bytes, this pipeline's body steps take; 0 is no limit. Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange (0 above all). Past the tenant's spool threshold a held body is written to the body storage directory while the steps run. Over the limit, over_limit decides; a limit above 16777216 bytes (16 MiB) must refuse."
     end
 
     attribute :over_limit, :string do
@@ -672,7 +673,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       default "refuse"
       public? true
 
-      description "What happens to a body over body_max_bytes: refuse (default) fails the body phase with body_too_large, 413 for a request body and 502 for a response body, which an On error section can catch; bypass sends the body on untouched without running the body steps. Has no effect without body_max_bytes."
+      description "What happens to a body over body_max_bytes: refuse (default) fails the body phase with body_too_large, 413 for a request body and 502 for a response body, which an On error section can catch; bypass sends the body on untouched without running the body steps. Has no effect without body_max_bytes. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
     end
 
     # Key-value labels for organizing and filtering pipelines

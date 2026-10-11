@@ -1229,14 +1229,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # The body is held as the codecs hold it (`BodyRewrite.hold_cap/3`): the
   # tenant's cap, or the pipeline's `body_max_bytes` when that is larger.
   # Over a pipeline's limit that refuses, the body steps fail as on traffic
-  # (`BodyRewrite.refused/5`).
+  # (`BodyRewrite.refused/5`). The preview holds the body in memory, so a
+  # pipeline without a limit (0) is previewed up to
+  # `Defaults.in_memory_hold_max_bytes/0`; a larger recorded body is shown
+  # as not held, never as refused.
   defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: tenant_cap} = opts, shared) do
     side = if phase == :request_body, do: :request, else: :response
     hold = BodyRewrite.hold_cap([prepared], side, tenant_cap)
 
     cond do
-      byte_size(body) <= hold.cap ->
+      byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
         held_body(prepared, phase, body, content_type, hold, shared)
+
+      hold.cap == :infinity ->
+        reason = over_hold(hold, "recorded body is")
+        without_body(prepared, phase, reason, content_type, opts, shared)
 
       hold.over_limit == :refuse ->
         {:unchanged, [outcomes], new_shared} =
@@ -1253,7 +1260,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
     end
   end
 
-  defp held_body(prepared, phase, body, content_type, %{cap: cap} = hold, shared) do
+  defp held_body(prepared, phase, body, content_type, hold, shared) do
+    cap = BodyRewrite.cap_bytes(hold)
+
     case Runner.run_body([prepared], phase, body, content_type, shared) do
       %{body: new_body} when byte_size(new_body) > cap ->
         {{:skipped, over_hold(hold, "rewritten body would be")}, shared}
@@ -1272,6 +1281,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp over_hold(%{source: :tenant, cap: cap}, what), do: "the #{what} over the #{cap}-byte cap"
+
+  defp over_hold(%{cap: :infinity} = hold, what),
+    do: "the #{what} over the preview's #{BodyRewrite.cap_bytes(hold)}-byte bound"
 
   defp over_hold(%{cap: cap}, what),
     do: "the #{what} over the pipeline's #{cap}-byte limit"

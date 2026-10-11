@@ -39,10 +39,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias Plug.Conn.Status
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.WireSecrets
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
@@ -691,7 +693,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             forward_transformed(state, parsed)
 
           stop ->
-            serve_pipeline_answer(state, parsed, stop, {:read, request_body_read(parsed)})
+            result =
+              serve_pipeline_answer(state, parsed, stop, {:read, request_body_read(parsed)})
+
+            release_held_bodies(parsed)
+            result
         end
 
       :failed ->
@@ -701,8 +707,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp request_body_read(parsed), do: Map.get(parsed, :prebuffered_body) || <<>>
 
+  # The bodies the exchange held are released once it is done, before the
+  # connection loops to its next request.
   defp forward_transformed(state, parsed) do
-    case forward(state, parsed) do
+    result = forward(state, parsed)
+    release_held_bodies(parsed)
+
+    case result do
       {:ok, :keep_alive, state} ->
         incr_counter(state, @ctr_requests, 1)
         loop(state)
@@ -1040,7 +1051,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           acc =
             state
             |> start_mock_recording(parsed)
-            |> Recording.capture_request_data(
+            |> capture_request_body(
               recordable_request_body(parsed, raw_body),
               Map.get(parsed, :body_received_mono)
             )
@@ -1450,7 +1461,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp rewrite_request_body(state, parsed, pipelines) do
     # The tenant's cap, or the largest body limit of the pipelines that
     # take the body (`BodyRewrite.hold_cap/3`).
-    hold = BodyRewrite.hold_cap(pipelines, :request, inspection_buf_cap(state))
+    hold =
+      pipelines
+      |> BodyRewrite.hold_cap(:request, inspection_buf_cap(state))
+      |> Map.put(:spool, spool_opts(state, parsed, :request))
 
     # The body is held only when the instance's held-bytes budget takes the
     # claim; it is released once the steps ran (the rewritten body is then
@@ -1490,6 +1504,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # Where a body held for this exchange spools (`Proxy.BodySpool`): the
+  # threshold a Configuration step set, else the tenant's.
+  defp spool_opts(state, parsed, side, headers \\ nil) do
+    [
+      exchange_id: exchange_record_id(parsed),
+      side: side,
+      threshold: BodySpool.threshold(Map.get(parsed, :pipeline_meta), state.tenant_id),
+      tenant_id: state.tenant_id,
+      url: "#{parsed.host}#{parsed.target}",
+      content_type: header_value(headers || parsed.headers, "content-type")
+    ]
+  end
+
   defp apply_request_rewrite(state, parsed, entity, pipelines, hold) do
     encoding = header_value(parsed.headers, "content-encoding")
     content_type = header_value(parsed.headers, "content-type")
@@ -1500,6 +1527,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         changes = request_head_changes(exchange, new_exchange)
 
         parsed
+        |> hold_body(rewritten)
         |> keep_original_request(state, if(changes == [], do: new_type, else: :head))
         |> put_rewritten_request_body(entity, new_entity, new_type)
         |> put_request_head_changes(changes)
@@ -1542,7 +1570,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # streams on untouched: nothing the proxy holds is scanned for it.
   defp resolve_forward_call_body(%{forward_call: %{}} = state, %{body_mode: mode} = parsed)
        when mode != :none do
-    hold = BodyRewrite.hold_cap([], :request, inspection_buf_cap(state))
+    hold =
+      []
+      |> BodyRewrite.hold_cap(:request, inspection_buf_cap(state))
+      |> Map.put(:spool, spool_opts(state, parsed, :request))
 
     case read_request_entity(state, parsed, hold) do
       {:ok, state, parsed, entity} ->
@@ -1657,7 +1688,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The recording keeps the client's own body.
   defp put_rewritten_request_body(parsed, original_entity, new_entity, new_type) do
     case_map = original_header_case_map(parsed.headers_block)
-    length = Integer.to_string(byte_size(new_entity))
+    size = Body.size(Body.wrap(new_entity))
+    length = Integer.to_string(size)
 
     kept =
       parsed.headers
@@ -1676,13 +1708,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       headers: headers,
       headers_block: rebuild_headers_block(headers),
       body_mode: :content_length,
-      content_length: byte_size(new_entity),
+      content_length: size,
       prebuffered_body: new_entity,
       original_request_body: original_entity
     })
   end
 
   # The rewritten body, decoded, for the recording (`BodyRewrite.put_rewritten/4`).
+  # One held in a file (a step changed only the content type of a spooled
+  # body) goes as its handle: the recording links it before the exchange's
+  # held files are released (`Streaming.Recording`).
+  defp put_rewritten_meta(parsed, side, {:inline, body}, content_type),
+    do: put_rewritten_meta(parsed, side, body, content_type)
+
   defp put_rewritten_meta(parsed, side, body, content_type) do
     case Map.get(parsed, :pipeline_meta) do
       %{} = pipeline_meta ->
@@ -1735,38 +1773,138 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        when is_integer(n) and n > cap,
        do: {:over_hold, state, BodyRewrite.over_body_reason(hold)}
 
-  defp read_request_entity(state, parsed, %{cap: cap} = hold) do
+  # The body is read into a spool (`Proxy.BodySpool`): in memory up to the
+  # exchange's spool threshold, past it in a file in the body storage
+  # directory. The raw wire bytes are held, so a body the steps leave as it
+  # was goes on as it came; a chunked body's entity is unwrapped into a
+  # spool of its own for the steps. Every held body is released once the
+  # exchange is done (`release_held_bodies/1`).
+  defp read_request_entity(state, parsed, %{cap: cap, spool: spool_opts} = hold) do
+    spool = BodySpool.open(spool_opts)
+
     result =
       case parsed.body_mode do
         :content_length ->
-          read_n_raw(start_body_floor(state), parsed.content_length, [])
+          read_n_raw(start_body_floor(state), parsed.content_length, spool)
 
         :chunked ->
           state = start_body_floor(state)
-          read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, [], 0, cap)
+          read_chunked_raw(state, H1ChunkedDecoder.new(), state.recv_buffer, spool, 0, cap)
       end
 
     case result do
-      {:ok, state, raw} ->
-        parsed =
-          parsed
-          |> Map.put(:prebuffered_body, raw)
-          |> Map.put(:body_received_mono, System.monotonic_time(:microsecond))
+      {:ok, state, spool} ->
+        held_request_entity(state, parsed, spool, spool_opts)
 
-        {:ok, state, parsed, recordable_request_body(parsed, raw)}
-
-      {:over_cap, state, prefix_raw} ->
+      {:over_cap, state, spool} ->
         # Put the consumed prefix back; the body streams on unread.
+        prefix_raw = spooled_bytes(spool)
+
         {:over_hold, %{state | recv_buffer: prefix_raw <> state.recv_buffer},
          BodyRewrite.over_body_reason(hold)}
 
-      {:error, reason, state, partial_raw} ->
+      {:spool_failed, state, recovered} when is_binary(recovered) ->
+        # The spool could not take the body; what was read goes back, and
+        # the body streams on untouched.
+        {:skip, %{state | recv_buffer: recovered <> state.recv_buffer}, "spool failed"}
+
+      {:spool_failed, state, nil} ->
+        # Bytes written to the spool's file before it failed are lost: the
+        # request cannot be forwarded as it came.
+        fail_request_body_read(state, parsed, :spool_failed, <<>>)
+
+      {:error, reason, state, spool} ->
+        partial_raw = spooled_bytes(spool)
+
         partial =
           if parsed.body_mode == :chunked, do: unwrap_chunked_body(partial_raw), else: partial_raw
 
         fail_request_body_read(state, parsed, reason, partial)
     end
   end
+
+  defp held_request_entity(state, parsed, spool, spool_opts) do
+    with {:ok, raw} <- BodySpool.to_body(spool),
+         parsed = held_raw(parsed, raw),
+         {:ok, entity} <- request_entity(parsed, raw, spool_opts) do
+      parsed = parsed |> Map.put(:request_entity, entity) |> hold_body(entity)
+      {:ok, state, parsed, recordable_request_body(parsed, raw)}
+    else
+      {:error, :spool_failed} -> fail_request_body_read(state, parsed, :spool_failed, <<>>)
+    end
+  end
+
+  defp held_raw(parsed, raw) do
+    parsed
+    |> Map.put(:prebuffered_body, raw)
+    |> Map.put(:body_received_mono, System.monotonic_time(:microsecond))
+    |> hold_body(raw)
+  end
+
+  # The entity (chunked framing removed) of a held raw body: the raw body
+  # itself for a Content-Length body, else unwrapped, into a spool of its
+  # own when the raw body is a file.
+  defp request_entity(%{body_mode: :chunked}, {:file, _path, _size} = raw, spool_opts) do
+    side = Keyword.fetch!(spool_opts, :side)
+    spool = BodySpool.open(Keyword.put(spool_opts, :side, "#{side}-entity"))
+
+    raw
+    |> Body.stream()
+    |> Enum.reduce_while({H1ChunkedDecoder.new(unwrap: true), spool}, fn chunk, {dec, spool} ->
+      case H1ChunkedDecoder.feed(dec, chunk) do
+        {:more, decoded, dec} -> feed_entity(spool, decoded, dec)
+        {:done, decoded, _leftover, _trailers} -> feed_entity(spool, decoded, :done)
+        {:error, _reason} -> {:halt, {:done, spool}}
+      end
+    end)
+    |> elem(1)
+    |> BodySpool.to_body()
+  end
+
+  defp request_entity(%{body_mode: :chunked}, raw, _spool_opts),
+    do: {:ok, {:inline, unwrap_chunked_body(Body.read(raw))}}
+
+  defp request_entity(_parsed, raw, _spool_opts), do: {:ok, raw}
+
+  defp feed_entity(spool, decoded, next) do
+    case BodySpool.feed(spool, decoded) do
+      {:ok, spool} when next == :done -> {:halt, {:done, spool}}
+      {:ok, spool} -> {:cont, {next, spool}}
+      {:error, :spool_failed, _recovered} -> {:halt, {:done, spool}}
+    end
+  end
+
+  # A spool's bytes as one binary, the spool given up: what was read of a
+  # body that is not held after all (over the hold, a failed read). Bounded
+  # by the hold's cap.
+  defp spooled_bytes(%BodySpool{} = spool) do
+    case BodySpool.to_body(spool) do
+      {:ok, body} ->
+        bytes = Body.read(body)
+        Body.release(body)
+        bytes
+
+      {:error, :spool_failed} ->
+        BodySpool.discard(spool)
+        <<>>
+    end
+  end
+
+  # A body this exchange holds on disk, released with it.
+  defp hold_body(parsed, {:file, _path, _size} = body),
+    do: Map.update(parsed, :held_bodies, [body], &[body | &1])
+
+  defp hold_body(parsed, _body), do: parsed
+
+  # Every body file the exchange held: the spools and the request body a
+  # response step kept (`Runner.keep_request_body?/1`).
+  defp release_held_bodies(parsed) do
+    kept = exchange_of(parsed) |> Map.get(:request_body)
+    Enum.each([kept | Map.get(parsed, :held_bodies, [])], &release_if_file/1)
+  end
+
+  defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
+  defp release_if_file(_body), do: :ok
 
   # Read the complete request body off the inbound socket WITHOUT contacting
   # upstream. Returns `{:ok, state, raw_body, fed_buf}` where `raw_body` is
@@ -1822,13 +1960,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # silent (and, before the floor existed, 502'd any upload slower than 64 KiB
   # per read timeout). Over-read is safe: the bytes land in `recv_buffer` and
   # the clause below takes only `remaining`, leaving pipelined bytes in place.
-  defp read_n_raw(state, 0, acc), do: {:ok, state, IO.iodata_to_binary(acc)}
+  #
+  # `acc` is iodata, or a `BodySpool` the bytes are fed to (a body held for
+  # the steps); a spool that fails returns `{:spool_failed, state,
+  # recovered}` (`BodySpool.feed/2`).
+  defp read_n_raw(state, 0, acc), do: {:ok, state, acc_done(acc)}
 
   defp read_n_raw(state, remaining, acc) when byte_size(state.recv_buffer) > 0 do
     take = min(remaining, byte_size(state.recv_buffer))
     chunk = binary_part(state.recv_buffer, 0, take)
     rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
-    read_n_raw(%{state | recv_buffer: rest}, remaining - take, [acc | chunk])
+
+    case acc_add(acc, chunk) do
+      {:ok, acc} -> read_n_raw(%{state | recv_buffer: rest}, remaining - take, acc)
+      {:error, recovered} -> {:spool_failed, %{state | recv_buffer: rest}, recovered}
+    end
   end
 
   defp read_n_raw(state, remaining, acc) do
@@ -1841,9 +1987,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # gone from the connection either way, so a caller that re-read the
         # body for recording would both wait again and stitch a gap into the
         # captured bytes.
-        {:error, reason, state, IO.iodata_to_binary(acc)}
+        {:error, reason, state, acc_done(acc)}
     end
   end
+
+  defp acc_add(%BodySpool{} = spool, bytes) do
+    case BodySpool.feed(spool, bytes) do
+      {:ok, spool} -> {:ok, spool}
+      {:error, :spool_failed, recovered} -> {:error, recovered}
+    end
+  end
+
+  defp acc_add(acc, bytes), do: {:ok, [acc | bytes]}
+
+  defp acc_done(%BodySpool{} = spool), do: spool
+  defp acc_done(acc), do: IO.iodata_to_binary(acc)
 
   # Read the complete chunked body, accumulating the RAW wire bytes (framing
   # included) for verbatim replay. Uses the framing-preserving decoder so
@@ -1851,29 +2009,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp read_chunked_raw(state, decoder, buffer, acc, size, cap) do
     case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _trailers} ->
-        {:ok, %{state | recv_buffer: leftover}, IO.iodata_to_binary([acc | consumed])}
-
-      {:more, consumed, new_decoder} ->
-        new_size = size + byte_size(consumed)
-
-        if new_size > cap do
-          # Over the inspection cap. Stop buffering and hand the consumed RAW
-          # prefix back (framing-on mode forwards every input byte verbatim, so
-          # `[acc | consumed]` is the exact wire prefix). The caller re-streams
-          # it via `recv_buffer` (prefix-then-stream) — no OOM, no 413.
-          {:over_cap, %{state | recv_buffer: <<>>}, IO.iodata_to_binary([acc | consumed])}
-        else
-          case recv_body(%{state | recv_buffer: <<>>}, 0) do
-            {:ok, more, state} ->
-              read_chunked_raw(state, new_decoder, more, [acc | consumed], new_size, cap)
-
-            {:error, reason} ->
-              {:error, reason, state, IO.iodata_to_binary([acc | consumed])}
-          end
+        case acc_add(acc, consumed) do
+          {:ok, acc} -> {:ok, %{state | recv_buffer: leftover}, acc_done(acc)}
+          {:error, recovered} -> {:spool_failed, %{state | recv_buffer: leftover}, recovered}
         end
 
+      {:more, consumed, new_decoder} ->
+        read_chunked_more(state, new_decoder, acc, consumed, size + byte_size(consumed), cap)
+
       {:error, reason} ->
-        {:error, reason, state, IO.iodata_to_binary(acc)}
+        {:error, reason, state, acc_done(acc)}
+    end
+  end
+
+  defp read_chunked_more(state, decoder, acc, consumed, new_size, cap) do
+    case acc_add(acc, consumed) do
+      {:error, recovered} ->
+        {:spool_failed, %{state | recv_buffer: <<>>}, recovered}
+
+      # Over the inspection cap. Stop buffering and hand the consumed RAW
+      # prefix back (framing-on mode forwards every input byte verbatim, so
+      # the acc is the exact wire prefix). The caller re-streams it via
+      # `recv_buffer` (prefix-then-stream) — no OOM, no 413.
+      {:ok, acc} when new_size > cap ->
+        {:over_cap, %{state | recv_buffer: <<>>}, acc_done(acc)}
+
+      {:ok, acc} ->
+        case recv_body(%{state | recv_buffer: <<>>}, 0) do
+          {:ok, more, state} -> read_chunked_raw(state, decoder, more, acc, new_size, cap)
+          {:error, reason} -> {:error, reason, state, acc_done(acc)}
+        end
     end
   end
 
@@ -1903,7 +2068,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     acc =
       state
       |> start_mock_recording(parsed)
-      |> Recording.capture_request_data(
+      |> capture_request_body(
         recordable_request_body(parsed, raw_body),
         # The mock's response delay was already slept; stamp the moment the
         # prebuffer actually finished or the upload time inflates by it.
@@ -2209,6 +2374,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # a "bad request" on a body-inspecting tenant and a "request timeout"
   # everywhere else.
   defp prebuffer_failure_status(:body_too_large), do: 413
+
+  # The body spool lost bytes it had taken (a write to its file failed): the
+  # proxy's failure, not the client's.
+  defp prebuffer_failure_status(:spool_failed), do: 503
 
   defp prebuffer_failure_status(reason)
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
@@ -5359,7 +5528,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            applied_pipelines: get_in(parsed, [:pipeline_meta, :applied_pipelines]) || [],
            # What the response phases share with the request's
            # (`Pipelines.Runner.exchange/1`), after the request body phase.
-           exchange: exchange_of(parsed)
+           exchange: exchange_of(parsed),
+           # Where a response body the steps hold spools (`Proxy.BodySpool`).
+           spool: spool_opts(state, parsed, :response)
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -5817,20 +5988,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          rec_acc,
          raw_body
        ) do
-    :ok = feed_body(handle, raw_body, true)
-
     rec_acc =
-      if byte_size(raw_body) > 0,
-        do:
-          Recording.capture_request_data(
-            rec_acc,
-            raw_body,
-            # Upload finished at prebuffer time; the upstream dial that
-            # preceded this feed is not upload time.
-            Map.get(parsed, :body_received_mono)
-          ),
-        else: rec_acc
+      raw_body
+      |> prebuffered_chunks()
+      |> Enum.reduce(rec_acc, fn chunk, rec_acc ->
+        :ok = feed_body(handle, chunk, false)
+        # Upload finished at prebuffer time; the upstream dial that
+        # preceded this feed is not upload time.
+        Recording.capture_request_data(rec_acc, chunk, Map.get(parsed, :body_received_mono))
+      end)
 
+    :ok = feed_body(handle, <<>>, true)
     {:ok, state, rec_acc}
   end
 
@@ -5841,18 +6009,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          rec_acc,
          raw_body
        ) do
-    decoder = H1ChunkedDecoder.new(unwrap: true)
+    at = Map.get(parsed, :body_received_mono)
 
-    case H1ChunkedDecoder.feed(decoder, raw_body) do
-      {:done, body, _leftover, request_trailers} ->
-        rec_acc =
-          if byte_size(body) > 0 do
-            :ok = feed_body(handle, body, false)
-            Recording.capture_request_data(rec_acc, body, Map.get(parsed, :body_received_mono))
-          else
-            rec_acc
-          end
+    result =
+      raw_body
+      |> prebuffered_chunks()
+      |> Enum.reduce_while({H1ChunkedDecoder.new(unwrap: true), rec_acc}, fn chunk,
+                                                                             {dec, rec_acc} ->
+        case H1ChunkedDecoder.feed(dec, chunk) do
+          {:more, body, dec} ->
+            {:cont, {dec, feed_entity_chunk(handle, rec_acc, body, at)}}
 
+          {:done, body, _leftover, trailers} ->
+            {:halt, {:done, feed_entity_chunk(handle, rec_acc, body, at), trailers}}
+
+          other ->
+            {:halt, {:error, other}}
+        end
+      end)
+
+    case result do
+      {:done, rec_acc, request_trailers} ->
         case request_trailers do
           [] -> :ok = feed_body(handle, <<>>, true)
           trailers -> :ok = feed_trailers(handle, trailers)
@@ -5861,15 +6038,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, state, rec_acc}
 
       other ->
-        # `prebuffer_request_body/3` only returns complete chunked bodies, so
-        # a non-`:done` re-decode means the buffer was corrupted in flight.
+        # `prebuffer_request_body/3` and `read_request_entity/3` only keep
+        # complete chunked bodies, so a body that does not re-decode to its
+        # end was corrupted in flight.
         Logger.error(
           "[H1PoolForwarder] prebuffered chunked body failed to re-decode " <>
-            "for bridge: #{inspect(other)}"
+            "for bridge: #{inspect(other, limit: 5)}"
         )
 
         {:error, :invalid_prebuffered_body, state, rec_acc}
     end
+  end
+
+  defp feed_entity_chunk(_handle, rec_acc, <<>>, _at), do: rec_acc
+
+  defp feed_entity_chunk(handle, rec_acc, body, at) do
+    :ok = feed_body(handle, body, false)
+    Recording.capture_request_data(rec_acc, body, at)
+  end
+
+  # A prebuffered body in the pieces it is sent in: a binary whole, a held
+  # body (`Pipelines.Body`) 64 KiB at a time, read as it is sent.
+  defp prebuffered_chunks(<<>>), do: []
+  defp prebuffered_chunks(body) when is_binary(body), do: [body]
+  defp prebuffered_chunks(body), do: Body.stream(body)
+
+  defp send_prebuffered(conn, body) do
+    body
+    |> prebuffered_chunks()
+    |> Enum.reduce_while({:ok, conn}, fn chunk, {:ok, conn} ->
+      case H1Connection.send_body_chunk(conn, chunk) do
+        {:ok, conn} -> {:cont, {:ok, conn}}
+        {:error, _reason, _conn} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp feed_body(handle, bytes, end_stream?) do
@@ -5992,10 +6194,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           put_original_response(parsed, original, Map.get(summary, :response_h1_headers))
       end
 
+    # A rewritten body the translator held in a file comes as a link of its
+    # own (`H1ToH2Translator`): the recording links it again, and the
+    # exchange releases this name with its other held files.
     parsed =
       case Map.get(summary, :response_rewritten_body) do
         %{body: body, content_type: content_type} ->
-          put_rewritten_meta(parsed, :response, body, content_type)
+          parsed
+          |> hold_body(body)
+          |> put_rewritten_meta(:response, body, content_type)
 
         _ ->
           parsed
@@ -6019,13 +6226,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     failure? = summary.reason != :complete
     passthrough? = passthrough_host?(state, parsed)
 
-    if passthrough? and not failure? do
-      # Same `ignored_hosts` gate as the H1→H1 `emit_recording/4`: no
-      # `http_exchanges` row for passthrough hosts, aggregate stats only.
-      emit_passthrough_stats(state, parsed, rec_acc, status || 0)
-    else
-      do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
-    end
+    result =
+      if passthrough? and not failure? do
+        # Same `ignored_hosts` gate as the H1→H1 `emit_recording/4`: no
+        # `http_exchanges` row for passthrough hosts, aggregate stats only.
+        emit_passthrough_stats(state, parsed, rec_acc, status || 0)
+      else
+        do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
+      end
+
+    # The translator's link to a rewritten body it held (above): recorded
+    # (linked again) or not, this name goes now.
+    parsed |> Map.get(:held_bodies, []) |> Enum.each(&release_if_file/1)
+    result
   end
 
   # A pipeline's answer or failure replaced the upstream's response in the
@@ -6815,7 +7028,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc =
           case parsed do
             %{prebuffered_body: raw_body} ->
-              Recording.capture_request_data(
+              capture_request_body(
                 acc,
                 recordable_request_body(parsed, raw_body),
                 # Upload finished at prebuffer time; the failed dial that
@@ -6966,10 +7179,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
-    case H1Connection.send_body_chunk(conn, raw_body) do
+    case send_prebuffered(conn, raw_body) do
       {:ok, conn} ->
         acc =
-          Recording.capture_request_data(
+          capture_request_body(
             acc,
             recordable_request_body(parsed, raw_body),
             # Upload finished at prebuffer time; the upstream dial + send
@@ -7319,7 +7532,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # One fold accumulator for both callbacks: the sink maintains the
     # eval buffer (`buf`/`size`/`head_sent?`, capped at `cap`), the tee
     # feeds the decoded bytes into the recording acc (`rec`) per chunk.
-    fold0 = %{buf: [], size: 0, head_sent?: false, rec: acc}
+    #
+    # A body the pipelines hold goes into a spool (`Proxy.BodySpool`, the
+    # hold's `spool` options): in memory up to the threshold, past it in a
+    # file; `buf` is then unused.
+    fold0 = %{
+      buf: [],
+      size: 0,
+      head_sent?: false,
+      rec: acc,
+      spool: response_spool(parsed, hold),
+      skip_reason: nil
+    }
 
     # Bytes arriving from the upstream are liveness here as well: while the
     # body is being buffered for the spy nothing reaches `send_inbound/2`.
@@ -7352,11 +7576,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, refused, fold, conn}
       when refused in [:response_body_refused, {:inbound_send_failed, :response_body_refused}] ->
+        discard_spool(fold)
         refused = refused_response_body(parsed, parsed.response_rewrite, hold, resp_headers)
         stop = Runner.stop(exchange_of(refused))
         answer_response(state, conn, refused, fold.rec, status, resp_headers, stop)
 
       {:error, reason, fold, _conn} ->
+        discard_spool(fold)
+
         # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that the
         # chunked head hit the wire in the same collector call that then
         # failed — `fold.head_sent?` is stale (pre-call) in that case.
@@ -7430,10 +7657,47 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       fold.size + byte_size(bytes) > cap ->
         spy_overflow(state, parsed, resp_headers, status, bytes, fold)
 
+      fold.spool != nil ->
+        spool_chunk(state, parsed, resp_headers, status, bytes, fold)
+
       true ->
         {:ok, %{fold | buf: [bytes | fold.buf], size: fold.size + byte_size(bytes)}}
     end
   end
+
+  # A body the pipelines hold: into the spool, nothing kept in `buf` (a spy
+  # reads the start of what is sent, `spy_view/2`). A spool that fails at the spill hands back
+  # every byte fed: they go out as they came (the overflow leg) and the
+  # steps are bypassed; one that lost bytes fails the response before its
+  # head is sent (502).
+  defp spool_chunk(state, parsed, resp_headers, status, bytes, fold) do
+    case BodySpool.feed(fold.spool, bytes) do
+      {:ok, spool} ->
+        {:ok,
+         %{
+           fold
+           | spool: spool,
+             buf: [],
+             size: fold.size + byte_size(bytes)
+         }}
+
+      {:error, :spool_failed, recovered} when is_binary(recovered) ->
+        fold = %{fold | spool: nil, buf: [], skip_reason: "spool failed"}
+        spy_overflow_leg(state, parsed, resp_headers, status, recovered, fold)
+
+      {:error, :spool_failed, nil} ->
+        {:error, :spool_failed}
+    end
+  end
+
+  defp response_spool(parsed, %{spool: opts}) when is_list(opts) do
+    if Map.get(parsed, :response_rewrite, []) != [], do: BodySpool.open(opts)
+  end
+
+  defp response_spool(_parsed, _hold), do: nil
+
+  defp discard_spool(%{spool: %BodySpool{} = spool}), do: BodySpool.discard(spool)
+  defp discard_spool(_fold), do: :ok
 
   # The chunk that takes the buffer past the cap. Over a refusing hold,
   # nothing sent yet: the receive stops here and `recv_spy_buffered_body/6`
@@ -7453,10 +7717,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     head = build_buffered_response_head(parsed, status, head_headers)
 
-    buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
-
     case send_inbound(state, head) do
       {:error, _} = err ->
+        discard_spool(fold)
         err
 
       :ok ->
@@ -7466,14 +7729,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # call"), i.e. head_sent?: false — so a bare {:error, _} would
         # make the recv error branch misclassify this as "nothing sent
         # yet" and splice a 502 after the head. Tag the reason instead.
-        with :ok <- send_chunk_if_any(state, buffered),
+        with :ok <- send_buffered(state, fold),
              :ok <- send_chunk_if_any(state, bytes) do
-          {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec}}
+          {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec, spool: nil}}
         else
           {:error, reason} -> {:error, {:head_sent, reason}}
         end
     end
   end
+
+  # What was held before the overflow, as chunks: from the spool (its file
+  # read as it is sent, then removed) or the in-memory buffer.
+  defp send_buffered(state, %{spool: %BodySpool{} = spool}) do
+    case BodySpool.to_body(spool) do
+      {:ok, body} ->
+        result =
+          body
+          |> Body.stream()
+          |> Enum.reduce_while(:ok, fn chunk, :ok ->
+            case send_chunk_if_any(state, chunk) do
+              :ok -> {:cont, :ok}
+              error -> {:halt, error}
+            end
+          end)
+
+        Body.release(body)
+        result
+
+      {:error, :spool_failed} ->
+        {:error, :spool_failed}
+    end
+  end
+
+  defp send_buffered(state, fold),
+    do: send_chunk_if_any(state, fold.buf |> Enum.reverse() |> IO.iodata_to_binary())
 
   # Emit the response once the upstream body is fully read.
   #
@@ -7482,21 +7771,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   #   * buffered leg — full body in hand: evaluate against the real bytes,
   #     then send head + single chunk + terminator in one write.
   defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, bufstate) do
-    if bufstate.head_sent? do
-      finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status)
-    else
-      body = bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
-      finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body)
+    cond do
+      bufstate.head_sent? ->
+        reason =
+          bufstate.skip_reason || BodyRewrite.over_body_reason(response_hold(state, parsed))
+
+        finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, reason)
+
+      bufstate.spool != nil ->
+        case BodySpool.to_body(bufstate.spool) do
+          {:ok, body} ->
+            finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body)
+
+          {:error, :spool_failed} ->
+            emit_failure_recording_with_status(state, parsed, acc, :spool_failed)
+            {:error, :spool_failed}
+        end
+
+      true ->
+        body = buffered_bytes(bufstate)
+        finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body)
     end
   end
 
+  defp buffered_bytes(bufstate), do: bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
+
   # Overflow leg: head and leading chunks are on the wire; end the stream.
-  defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status) do
-    parsed =
-      skip_response_body_rewrite(
-        parsed,
-        BodyRewrite.over_body_reason(response_hold(state, parsed))
-      )
+  defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, reason) do
+    parsed = skip_response_body_rewrite(parsed, reason)
 
     case send_inbound(state, "0\r\n\r\n") do
       :ok ->
@@ -7523,12 +7825,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # A step that set the content type changes the head the client gets and
   # the headers recorded, the ones before kept as `original_response`
   # unless a response step already kept the upstream's.
+  #
+  # `body` is a binary, or a `Pipelines.Body` the pipelines held in a spool;
+  # every held body is released once the response is out.
   defp finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body) do
     {parsed, acc, sent_body, eval_headers, resp_headers} =
       case rewrite_response_body(state, parsed, resp_headers, body) do
         {:rewritten, parsed, new_body, nil} ->
           {parsed, acc, {:rewritten, new_body},
-           SpyInjection.with_content_length(resp_headers, byte_size(new_body)), resp_headers}
+           SpyInjection.with_content_length(resp_headers, body_bytes(new_body)), resp_headers}
 
         {:rewritten, parsed, new_body, new_type} ->
           headers = BodyRewrite.put_content_type(resp_headers, new_type)
@@ -7536,7 +7841,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           acc = Recording.put_response_content_type(acc, new_type)
 
           {parsed, acc, {:rewritten, new_body},
-           SpyInjection.with_content_length(headers, byte_size(new_body)), headers}
+           SpyInjection.with_content_length(headers, body_bytes(new_body)), headers}
 
         {:as_is, parsed} ->
           {parsed, acc, {:as_is, body}, resp_headers, resp_headers}
@@ -7545,18 +7850,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {parsed, acc, eval_headers, resp_headers} =
       apply_response_head_changes(parsed, acc, eval_headers, resp_headers)
 
-    case Runner.stop(exchange_of(parsed)) do
-      nil ->
-        send_spy_body(state, conn, parsed, acc, eval_headers, resp_headers, status, sent_body)
+    result =
+      case Runner.stop(exchange_of(parsed)) do
+        nil ->
+          send_spy_body(state, conn, parsed, acc, eval_headers, resp_headers, status, sent_body)
 
-      stop ->
-        answer_response(state, conn, parsed, acc, status, resp_headers, stop)
-    end
+        stop ->
+          answer_response(state, conn, parsed, acc, status, resp_headers, stop)
+      end
+
+    Enum.each([body, elem(sent_body, 1) | Map.get(parsed, :held_bodies, [])], &release_if_file/1)
+    result
   end
+
+  defp body_bytes(body) when is_binary(body), do: byte_size(body)
+  defp body_bytes(body), do: Body.size(body)
+
+  # What a spy evaluates of a body sent from a spool: its first `threshold`
+  # bytes, the most of a body the exchange keeps in memory.
+  defp spy_view(_parsed, body) when is_binary(body), do: body
+  defp spy_view(_parsed, {:inline, body}), do: body
+
+  defp spy_view(%{response_hold: %{spool: opts}}, {:file, _path, _size} = body),
+    do: Body.read_prefix(body, Keyword.fetch!(opts, :threshold))
 
   defp send_spy_body(state, conn, parsed, acc, eval_headers, resp_headers, status, sent_body) do
     {head_headers, acc, spied?} =
-      evaluate_buffered_spy(parsed, acc, eval_headers, status, elem(sent_body, 1))
+      evaluate_buffered_spy(
+        parsed,
+        acc,
+        eval_headers,
+        status,
+        spy_view(parsed, elem(sent_body, 1))
+      )
 
     # The head goes out with the framing `buffered_payload/4` writes and the
     # `Connection` decided here, not the upstream's; the recording carries
@@ -7569,7 +7895,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     payload = buffered_payload(parsed, status, head_headers, sent_body)
 
-    case send_inbound(state, payload) do
+    case send_payload(state, payload) do
       :ok ->
         if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
@@ -7601,19 +7927,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A rewritten body goes out with its Content-Length, one as forwarded
   # re-framed as chunked (see `recv_spy_buffered_body/6`).
+  #
+  # A body held in a file is `{:stream, head, chunks}`: the head, then the
+  # file 64 KiB at a time, read as it is sent.
   defp buffered_payload(parsed, status, head_headers, {:rewritten, new_body}) do
     head =
       build_buffered_response_head(parsed, status, head_headers,
-        content_length: byte_size(new_body)
+        content_length: body_bytes(new_body)
       )
 
-    [head, new_body]
+    case new_body do
+      {:file, _path, _size} -> {:stream, head, Body.stream(new_body)}
+      _ -> [head, payload_bytes(new_body)]
+    end
+  end
+
+  defp buffered_payload(parsed, status, head_headers, {:as_is, {:file, _path, _size} = body}) do
+    head = build_buffered_response_head(parsed, status, head_headers)
+    chunks = body |> Body.stream() |> Stream.map(&chunk_frame/1)
+    {:stream, head, Stream.concat(chunks, ["0\r\n\r\n"])}
   end
 
   defp buffered_payload(parsed, status, head_headers, {:as_is, body}) do
+    body = payload_bytes(body)
     head = build_buffered_response_head(parsed, status, head_headers)
     [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
   end
+
+  defp payload_bytes({:inline, body}), do: body
+  defp payload_bytes(body) when is_binary(body), do: body
+
+  defp send_payload(state, {:stream, head, chunks}) do
+    Enum.reduce_while([head] |> Stream.concat(chunks), :ok, fn part, :ok ->
+      case send_inbound(state, part) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp send_payload(state, payload), do: send_inbound(state, payload)
 
   # The headers `build_buffered_response_head/4` writes itself, named as it
   # writes them, for the recording: the `Connection` it decides and the
@@ -7621,7 +7974,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp buffered_sent_headers(parsed, headers, status, sent_body) do
     framing =
       case sent_body do
-        {:rewritten, new_body} -> {"Content-Length", Integer.to_string(byte_size(new_body))}
+        {:rewritten, new_body} -> {"Content-Length", Integer.to_string(body_bytes(new_body))}
         {:as_is, _body} -> {"Transfer-Encoding", "chunked"}
       end
 
@@ -7675,7 +8028,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # claim is released when the buffered response is done
   # (`recv_phase_continue/7`).
   defp claim_response_hold(state, parsed, pipelines, resp_headers) do
-    hold = BodyRewrite.hold_cap(pipelines, :response, SpyInjection.body_cap(state.tenant_id))
+    hold =
+      pipelines
+      |> BodyRewrite.hold_cap(:response, SpyInjection.body_cap(state.tenant_id))
+      |> Map.put(:spool, spool_opts(state, parsed, :response, resp_headers))
 
     declared = BodyRewrite.declared_length(resp_headers)
 
@@ -7688,7 +8044,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {refused_response_body(parsed, pipelines, hold, resp_headers), []}
 
       {:ok, claim} ->
-        {Map.put(parsed, :response_held_claim, claim), pipelines}
+        {parsed |> Map.put(:response_held_claim, claim) |> Map.put(:response_hold, hold),
+         pipelines}
 
       {:error, :budget_exhausted} ->
         {unheld_response_body(parsed, pipelines, BodyRewrite.budget_reason(), resp_headers), []}
@@ -7800,6 +8157,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
             parsed =
               parsed
+              |> hold_body(rewritten)
               |> record_body_outcome(:response, {:applied, skipped})
               |> put_rewritten_meta(:response, rewritten, new_type || content_type)
               |> put_exchange(new_exchange)
@@ -8483,6 +8841,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # socket — `read_chunked_raw/6` reads it directly — so they are the
   # client's, not an upstream's.
   defp body_read_termination(:body_too_large), do: {:proxy_refused, :request_too_large}
+  defp body_read_termination(:spool_failed), do: {:proxy_error, :internal_error}
   defp body_read_termination(:timeout), do: {:client_aborted, :inbound_body_timeout}
 
   defp body_read_termination(reason) when reason in [:closed, :econnreset, :tls_closed, :epipe],
@@ -8935,10 +9294,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (`put_rewritten_request_body/3`).
   def recordable_request_body(%{original_request_body: original}, _raw_body), do: original
 
+  # A body held for the steps: its entity, unwrapped when it was read
+  # (`request_entity/3`), a handle when it was spooled.
+  def recordable_request_body(%{request_entity: entity}, _raw_body), do: entity
+
   def recordable_request_body(%{body_mode: :chunked}, raw_body),
     do: unwrap_chunked_body(raw_body)
 
   def recordable_request_body(_parsed, raw_body), do: raw_body
+
+  # The request body into the recording: a binary at once, a held body
+  # (`Pipelines.Body`) chunk by chunk, never whole in memory.
+  defp capture_request_body(acc, body, at) when is_binary(body),
+    do: Recording.capture_request_data(acc, body, at)
+
+  defp capture_request_body(acc, body, at),
+    do: body |> Body.stream() |> Enum.reduce(acc, &Recording.capture_request_data(&2, &1, at))
 
   ## ── response receive ──────────────────────────────────────────────────
 

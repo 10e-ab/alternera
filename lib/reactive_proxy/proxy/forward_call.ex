@@ -35,14 +35,24 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       off for a call: the step retries (one level).
 
   The call is sent with `connection: close`, so the handler serves one
-  request and closes, and the response is read to the close.
+  request and closes, and the response is read to the close: into a spool
+  (`Proxy.BodySpool`, record `"<exchange>-held-call-raw"`), in memory up to
+  the tenant's spool threshold, past it in the body storage directory. A
+  response read into a file comes back with its body as a file too
+  (`Pipelines.Body`, `"<exchange>-held-call"`), which the caller releases;
+  a smaller one as a binary. The body is bounded by the caller's `:cap`
+  (bytes, or `:infinity`; the Request step passes its pipeline's body
+  limit for a whole-body target), else `max_response_bytes/0`.
   """
 
   require Logger
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
+  alias ReactiveProxy.Settings
 
   @typedoc "One call, as the Request step builds it."
   @type call :: %{
@@ -52,7 +62,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
           required(:proxy_user_id) => String.t(),
           required(:timeout_ms) => pos_integer(),
           optional(:headers) => [{String.t(), String.t()}],
-          optional(:body) => binary(),
+          optional(:body) => binary() | Body.t(),
           optional(:parent_exchange_id) => String.t() | nil,
           optional(:secret_token) => String.t() | nil,
           optional(:depth) => non_neg_integer()
@@ -81,8 +91,12 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # before forwarding.
   @depth_header "x-reactive-proxy-depth"
 
-  # A response read into a step is held whole; this bounds it.
+  # A response read into a step is held whole; this bounds it unless the
+  # caller passes its own `:cap`.
   @max_response_bytes 16 * 1024 * 1024
+
+  # The most of a spooled response read back to find its head.
+  @head_window 131_072
 
   # How long the handler may take to close after the response is read, for
   # its failure report to arrive.
@@ -127,7 +141,19 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
          :ok <- check_headers(Map.get(call, :headers) || []),
          {:ok, user} <- granted_user(call) do
       exchange_id = Keyword.get_lazy(opts, :exchange_id, &Uniq.UUID.uuid7/0)
-      serve(call, uri, user, depth, exchange_id, deadline)
+
+      read = %{
+        cap: Keyword.get(opts, :cap, @max_response_bytes),
+        spool: [
+          exchange_id: exchange_id,
+          threshold: Settings.get_spool_threshold_bytes(call.tenant_id),
+          tenant_id: call.tenant_id,
+          url: call.url,
+          content_type: nil
+        ]
+      }
+
+      serve(call, uri, user, depth, exchange_id, deadline, read)
     end
   end
 
@@ -227,11 +253,11 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     }
   end
 
-  defp serve(call, uri, user, depth, exchange_id, deadline) do
+  defp serve(call, uri, user, depth, exchange_id, deadline, read) do
     case :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 1]) do
       {:ok, listen} ->
         try do
-          serve_on(listen, call, uri, user, depth, exchange_id, deadline)
+          serve_on(listen, call, uri, user, depth, {exchange_id, read}, deadline)
         after
           :gen_tcp.close(listen)
         end
@@ -242,7 +268,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     end
   end
 
-  defp serve_on(listen, call, uri, user, depth, exchange_id, deadline) do
+  defp serve_on(listen, call, uri, user, depth, {exchange_id, read}, deadline) do
     with {:ok, port} <- listen_port(listen),
          ref = make_ref(),
          {:ok, handler} <- start_handler(listen, call, uri, user, exchange_id, ref, deadline) do
@@ -251,13 +277,13 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       result =
         with {:ok, socket} <- connect(port, deadline) do
           try do
-            exchange(socket, request_bytes(call, uri, depth), deadline)
+            exchange(socket, request_parts(call, uri, depth), deadline, read)
           after
             :gen_tcp.close(socket)
           end
         end
 
-      finish(result, handler, monitor, ref, {exchange_id, call.method}, deadline)
+      finish(result, handler, monitor, ref, {exchange_id, call.method, read}, deadline)
     end
   end
 
@@ -327,10 +353,21 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     end
   end
 
-  defp exchange(socket, bytes, deadline) do
-    case :gen_tcp.send(socket, bytes) do
+  # The head, then the body: a binary at once, a held body (`Pipelines.Body`)
+  # a chunk at a time, read as it is sent.
+  defp exchange(socket, {head, body}, deadline, read) do
+    case send_parts(socket, head, body) do
       :ok ->
-        read_to_close(socket, [], 0, deadline)
+        spool = BodySpool.open(Keyword.put(read.spool, :side, "call-raw"))
+
+        case read_to_close(socket, spool, deadline, read.cap) do
+          {:read, _spool} = done ->
+            done
+
+          {:error, type, message, spool} ->
+            BodySpool.discard(spool)
+            {:error, type, message}
+        end
 
       {:error, reason} ->
         Logger.warning("[ForwardCall] could not send the call: #{inspect(reason)}")
@@ -338,36 +375,63 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     end
   end
 
-  defp read_to_close(socket, acc, size, deadline) do
+  defp send_parts(socket, head, body) when is_binary(body),
+    do: :gen_tcp.send(socket, [head, body])
+
+  defp send_parts(socket, head, body) do
+    [head]
+    |> Stream.concat(Body.stream(body))
+    |> Enum.reduce_while(:ok, fn part, :ok ->
+      case :gen_tcp.send(socket, part) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  # Errors carry the spool as it stands, for the caller to discard.
+  defp read_to_close(socket, spool, deadline, cap) do
     case remaining(deadline) do
       0 ->
-        {:error, "timeout", "no complete response within the step's timeout"}
+        {:error, "timeout", "no complete response within the step's timeout", spool}
 
       wait ->
         case :gen_tcp.recv(socket, 0, wait) do
-          {:ok, data} when size + byte_size(data) > @max_response_bytes + 65_536 ->
-            {:error, "connection", "the response is larger than #{@max_response_bytes} bytes"}
-
           {:ok, data} ->
-            read_to_close(socket, [acc | data], size + byte_size(data), deadline)
+            read_more(socket, spool, data, deadline, cap)
 
           {:error, :closed} ->
-            {:read, IO.iodata_to_binary(acc)}
+            {:read, spool}
 
           {:error, :timeout} ->
-            {:error, "timeout", "no complete response within the step's timeout"}
+            {:error, "timeout", "no complete response within the step's timeout", spool}
 
           {:error, reason} ->
             Logger.warning("[ForwardCall] reading the response failed: #{inspect(reason)}")
-            {:error, "connection", "reading the response failed: #{inspect(reason)}"}
+            {:error, "connection", "reading the response failed: #{inspect(reason)}", spool}
         end
+    end
+  end
+
+  # The head is allowed 64 KiB past the body's cap.
+  defp read_more(socket, spool, data, deadline, cap) do
+    if cap != :infinity and BodySpool.size(spool) + byte_size(data) > cap + 65_536 do
+      {:error, "connection", "the response is larger than #{cap} bytes", spool}
+    else
+      case BodySpool.feed(spool, data) do
+        {:ok, spool} ->
+          read_to_close(socket, spool, deadline, cap)
+
+        {:error, :spool_failed, _recovered} ->
+          {:error, "unavailable", "the response could not be held: spool failed", spool}
+      end
     end
   end
 
   # The handler's failure report, when it sent one, is the result: the
   # bytes it wrote are the proxy's own answer for a client. It reports
   # before it answers, so once it has exited the report is in the mailbox.
-  defp finish(result, handler, monitor, ref, {exchange_id, method}, deadline) do
+  defp finish(result, handler, monitor, ref, {exchange_id, method, read}, deadline) do
     # Even past the deadline the handler gets a moment, so a failure report
     # it is about to send still arrives.
     wait = min(max(remaining(deadline), @handler_min_grace_ms), @handler_exit_grace_ms)
@@ -396,9 +460,18 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     flush_reports(ref)
 
     case {report, result} do
-      {{:error, _, _} = error, _} -> error
-      {nil, {:read, bytes}} -> parse_response(bytes, exchange_id, method)
-      {nil, error} -> error
+      {{:error, _, _} = error, {:read, spool}} ->
+        BodySpool.discard(spool)
+        error
+
+      {{:error, _, _} = error, _} ->
+        error
+
+      {nil, {:read, spool}} ->
+        read_response(spool, exchange_id, method, read)
+
+      {nil, error} ->
+        error
     end
   end
 
@@ -406,7 +479,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # it may be mid-recording, and killing it can leave the call's exchange
   # row incomplete. After a timeout or a failed read it is expected to be
   # still waiting on its upstream.
-  defp log_handler_kill({:read, _bytes}, wait, exchange_id) do
+  defp log_handler_kill({:read, _spool}, wait, exchange_id) do
     Logger.warning(
       "[ForwardCall] the call's handler had not exited #{wait} ms after the response; " <>
         "killed (exchange #{exchange_id})"
@@ -431,7 +504,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   ## The request
 
-  defp request_bytes(call, uri, depth) do
+  defp request_parts(call, uri, depth) do
     body = Map.get(call, :body) || <<>>
     headers = Map.get(call, :headers) || []
 
@@ -449,16 +522,14 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         [name, ": ", value, "\r\n"]
       end)
 
-    IO.iodata_to_binary([
-      call.method,
-      " ",
-      URI.to_string(uri),
-      " HTTP/1.1\r\n",
-      lines,
-      "\r\n",
-      body
-    ])
+    head =
+      IO.iodata_to_binary([call.method, " ", URI.to_string(uri), " HTTP/1.1\r\n", lines, "\r\n"])
+
+    {head, unwrap(body)}
   end
+
+  defp unwrap({:inline, body}), do: body
+  defp unwrap(body), do: body
 
   # The step's headers, without the ones this module frames the call with.
   @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
@@ -476,8 +547,13 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     Enum.reject(headers, fn {name, _value} -> String.downcase(name) in @framing_headers end)
   end
 
-  defp content_length(method, <<>>) when method in ["GET", "HEAD", "DELETE", "OPTIONS"], do: []
-  defp content_length(_method, body), do: [{"content-length", Integer.to_string(byte_size(body))}]
+  defp content_length(method, body) do
+    size = if is_binary(body), do: byte_size(body), else: Body.size(body)
+
+    if size == 0 and method in ["GET", "HEAD", "DELETE", "OPTIONS"],
+      do: [],
+      else: [{"content-length", Integer.to_string(size)}]
+  end
 
   defp authority(%URI{host: host, port: port, scheme: scheme}) do
     host = if String.contains?(host, ":"), do: "[#{host}]", else: host
@@ -490,6 +566,175 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   end
 
   ## The response
+
+  # A response read into memory is parsed whole; one read into a file has
+  # its head parsed from the file's start and its body taken from the file
+  # by its framing into a spool of its own. The raw file goes either way.
+  defp read_response(spool, exchange_id, method, read) do
+    case BodySpool.to_body(spool) do
+      {:ok, {:inline, bytes}} ->
+        case parse_response(bytes, exchange_id, method) do
+          {:ok, %{body: body}} when byte_size(body) > read.cap ->
+            {:error, "connection", "the response is larger than #{read.cap} bytes"}
+
+          result ->
+            result
+        end
+
+      {:ok, {:file, _path, _size} = raw} ->
+        result = read_spooled(raw, exchange_id, method, read)
+        Body.release(raw)
+        result
+
+      {:error, :spool_failed} ->
+        {:error, "unavailable", "the response could not be held: spool failed"}
+    end
+  end
+
+  defp read_spooled(raw, exchange_id, method, read) do
+    prefix = Body.read_prefix(raw, @head_window)
+
+    with {:ok, status, headers, rest} <- parse_head(prefix),
+         {:ok, body} <-
+           spooled_body(method, status, headers, raw, byte_size(prefix) - byte_size(rest), read) do
+      {:ok, %{status: status, headers: headers, body: body, exchange_id: exchange_id}}
+    else
+      {:error, reason} ->
+        Logger.warning("[ForwardCall] unreadable response: #{inspect(reason)}")
+        {:error, "connection", "the response could not be read: #{inspect(reason)}"}
+
+      {:error, type, message} ->
+        {:error, type, message}
+    end
+  end
+
+  defp spooled_body("HEAD", _status, _headers, _raw, _offset, _read), do: {:ok, <<>>}
+
+  defp spooled_body(_method, status, _headers, _raw, _offset, _read) when status in [204, 304],
+    do: {:ok, <<>>}
+
+  defp spooled_body(_method, _status, headers, raw, offset, read) do
+    {:file, _path, size} = raw
+    spool = BodySpool.open(Keyword.put(read.spool, :side, "call"))
+
+    result =
+      case framing(headers, size - offset) do
+        :invalid -> {:error, :invalid_content_length}
+        {:length, n} when n > size - offset -> {:error, :incomplete_body}
+        {:length, n} -> copy_range(raw, offset, n, spool, read.cap)
+        :chunked -> decode_chunked(raw, offset, spool, read.cap)
+      end
+
+    case result do
+      {:ok, spool} ->
+        spooled_result(spool)
+
+      {:error, :too_large} ->
+        BodySpool.discard(spool)
+        {:error, "connection", "the response is larger than #{read.cap} bytes"}
+
+      {:error, reason} ->
+        BodySpool.discard(spool)
+        {:error, reason}
+    end
+  end
+
+  # How the body after the head is framed; read to the close (`rest`
+  # bytes) without a length.
+  defp framing(headers, rest) do
+    cond do
+      chunked?(headers) -> :chunked
+      content_length_of(headers) == :invalid -> :invalid
+      length = content_length_of(headers) -> {:length, length}
+      true -> {:length, rest}
+    end
+  end
+
+  defp spooled_result(spool) do
+    case BodySpool.to_body(spool) do
+      {:ok, {:inline, bytes}} ->
+        {:ok, bytes}
+
+      {:ok, body} ->
+        {:ok, body}
+
+      {:error, :spool_failed} ->
+        {:error, "unavailable", "the response could not be held: spool failed"}
+    end
+  end
+
+  # `n` bytes of the raw file from `offset`, into `spool`.
+  defp copy_range(raw, offset, n, spool, cap) do
+    if n > cap do
+      {:error, :too_large}
+    else
+      raw
+      |> stream_from(offset, n)
+      |> Enum.reduce_while({:ok, spool}, fn chunk, {:ok, spool} -> feed(spool, chunk) end)
+    end
+  end
+
+  # The raw file from `offset` through its chunked framing, decoded into
+  # `spool`; the body ends at the last chunk.
+  defp decode_chunked({:file, _path, size} = raw, offset, spool, cap) do
+    raw
+    |> stream_from(offset, size - offset)
+    |> Enum.reduce_while({:more, H1ChunkedDecoder.new(unwrap: true), spool}, fn chunk,
+                                                                                {:more, dec,
+                                                                                 spool} ->
+      case H1ChunkedDecoder.feed(dec, chunk) do
+        {:more, decoded, dec} -> decoded_chunk(spool, decoded, cap, {:more, dec})
+        {:done, decoded, _leftover, _trailers} -> decoded_chunk(spool, decoded, cap, :done)
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:done, spool} -> {:ok, spool}
+      {:more, _dec, _spool} -> {:error, :incomplete_chunked_body}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp decoded_chunk(spool, decoded, cap, next) do
+    with {:ok, spool} <- BodySpool.feed(spool, decoded),
+         true <- BodySpool.size(spool) <= cap do
+      case next do
+        :done -> {:halt, {:done, spool}}
+        {:more, dec} -> {:cont, {:more, dec, spool}}
+      end
+    else
+      false -> {:halt, {:error, :too_large}}
+      {:error, :spool_failed, _recovered} -> {:halt, {:error, :spool_failed}}
+    end
+  end
+
+  defp feed(spool, chunk) do
+    case BodySpool.feed(spool, chunk) do
+      {:ok, spool} -> {:cont, {:ok, spool}}
+      {:error, :spool_failed, _recovered} -> {:halt, {:error, :spool_failed}}
+    end
+  end
+
+  defp stream_from({:file, path, _size}, offset, n) do
+    Stream.resource(
+      fn ->
+        {:ok, fd} = :file.open(path, [:read, :raw, :binary])
+        {:ok, _} = :file.position(fd, offset)
+        {fd, n}
+      end,
+      fn
+        {fd, 0} ->
+          {:halt, {fd, 0}}
+
+        {fd, left} ->
+          case :file.read(fd, min(left, 65_536)) do
+            {:ok, bytes} -> {[bytes], {fd, left - byte_size(bytes)}}
+            _eof_or_error -> {:halt, {fd, 0}}
+          end
+      end,
+      fn {fd, _left} -> :file.close(fd) end
+    )
+  end
 
   defp parse_response(bytes, exchange_id, method) do
     with {:ok, status, headers, rest} <- parse_head(bytes),
@@ -572,13 +817,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       true ->
         {:ok, rest}
     end
-    |> within_cap()
   end
-
-  defp within_cap({:ok, body}) when byte_size(body) > @max_response_bytes,
-    do: {:error, :response_too_large}
-
-  defp within_cap(result), do: result
 
   # Chunked when the last transfer coding, across every field, is exactly
   # `chunked` (RFC 9112 §6.3), not when the word appears in one.

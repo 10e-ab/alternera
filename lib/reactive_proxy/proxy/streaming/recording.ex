@@ -71,6 +71,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.CredentialRedaction
@@ -1755,9 +1756,39 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp rewritten_bodies(pipeline_meta, _ctx) do
     case Map.get(pipeline_meta, :rewritten_bodies) do
-      %{} = bodies when map_size(bodies) > 0 -> bodies
+      %{} = bodies when map_size(bodies) > 0 -> linked_bodies(bodies)
       _ -> nil
     end
+  end
+
+  # A rewritten body held in a file (`Pipelines.Body`, a spool the codec
+  # releases once the exchange is done) gets a name of its own for the
+  # recorder (`Body.link/1`), made here, in the codec's process, before the
+  # codec's release; the recorder renames it into place
+  # (`RewrittenBodies.store/4`). A link that cannot be made leaves that side
+  # unrecorded, logged.
+  defp linked_bodies(bodies) do
+    linked =
+      Enum.flat_map(bodies, fn
+        {side, %{body: {:file, path, _size} = held} = entry} ->
+          case Body.link(held) do
+            {:ok, link} ->
+              [{side, %{entry | body: link}}]
+
+            {:error, reason} ->
+              Logger.error(
+                "Recording: the rewritten #{side} body at #{path} cannot be kept: " <>
+                  inspect(reason)
+              )
+
+              []
+          end
+
+        other ->
+          [other]
+      end)
+
+    if linked == [], do: nil, else: Map.new(linked)
   end
 
   defp redact_credential_body(result, %{redact_credentials: true}, headers),

@@ -52,7 +52,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
         2_000 -> raise "inbound accept timeout"
       end
 
-    task = Task.async(fn -> H1PoolForwarder.handle_connection(inbound_sock, opts) end)
+    # The test's settings-cache instance goes with the forwarder, so a
+    # tenant setting the test changed is the one it reads.
+    pdict = ReactiveProxy.SettingsCache.instance_pdict_entries()
+
+    task =
+      Task.async(fn ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+        H1PoolForwarder.handle_connection(inbound_sock, opts)
+      end)
 
     {client_sock, task}
   end
@@ -127,6 +135,101 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
 
   defp get_request(port, path \\ "/") do
     "GET #{path} HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nConnection: close\r\n\r\n"
+  end
+
+  # ── spool_threshold_bytes ───────────────────────────────────────────────
+
+  describe "spool_threshold_bytes" do
+    # A response body the pipeline holds spools past the Configuration
+    # step's threshold, not the tenant's (1 MiB): the spill event carries the
+    # threshold in force. The event is global; only this tenant's count.
+    test "a matched pipeline's threshold spools a body under the tenant's" do
+      tenant = create_tenant()
+
+      tenant
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+      |> then(&ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, &1))
+
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "spool override",
+        host_pattern: "*",
+        enabled: true,
+        priority: 10,
+        body_max_bytes: 1_048_576,
+        steps: [
+          %{
+            "plugin" => "transform",
+            "settings" => %{
+              "direction" => "response",
+              "actions" => [%{"action" => "append", "value" => "!"}]
+            }
+          },
+          %{"plugin" => "configuration", "settings" => %{"spool_threshold_bytes" => 65_536}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(tenant.id)
+
+      tenant_id = tenant.id
+      test_pid = self()
+      handler = {:spool_override, System.unique_integer()}
+
+      :telemetry.attach(
+        handler,
+        [:reactive_proxy, :body_spool, :spilled],
+        fn _event, measurements, %{tenant_id: ^tenant_id}, _ ->
+          send(test_pid, {:spilled, measurements.threshold})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      big = String.duplicate("x", 200_000)
+
+      port =
+        start_upstream(fn sock, _i ->
+          {:ok, _} = read_head(sock)
+
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n" <> big
+          )
+
+          :gen_tcp.close(sock)
+        end)
+
+      # The Configuration feature on top of the installation's, so the
+      # Transform step's own gate stays as configured.
+      base =
+        case Application.get_env(:reactive_proxy, :features) do
+          map when is_map(map) -> map
+          list when is_list(list) -> Map.new(list)
+          _ -> %{}
+        end
+
+      Licensing.put_test_override(:features, Map.put(base, :configuration_plugin, true))
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+      :ok = :gen_tcp.send(client, get_request(port))
+      response = recv_all(client)
+      assert String.ends_with?(response, big <> "!")
+      assert Task.await(task, 3_000) == :ok
+
+      assert_received {:spilled, 65_536}
+    end
+  end
+
+  defp recv_all(sock, acc \\ <<>>) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, bytes} -> recv_all(sock, acc <> bytes)
+      {:error, _} -> acc
+    end
   end
 
   # ── timeout_ms ──────────────────────────────────────────────────────────

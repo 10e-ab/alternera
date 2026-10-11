@@ -257,7 +257,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   }
 
   @default_deadline_ms 10_000
-  @body_max_bytes_ceiling ReactiveProxy.Settings.Defaults.pipeline_body_max_bytes_ceiling()
+  # The largest body limit that may bypass: past it a body is spooled while
+  # the steps run, and only refuse is accepted (the resource's rule, checked
+  # here too so the select shows it before Save).
+  @in_memory_hold_max_bytes ReactiveProxy.Settings.Defaults.in_memory_hold_max_bytes()
   @over_limit_values ["refuse", "bypass"]
 
   @doc """
@@ -1892,9 +1895,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp deadline(ms) when is_integer(ms) and ms >= 1 and ms <= 600_000, do: ms
   defp deadline(_ms), do: @default_deadline_ms
 
-  defp body_limit(bytes)
-       when is_integer(bytes) and bytes >= 1 and bytes <= @body_max_bytes_ceiling,
-       do: bytes
+  # 0 is no limit; any other non-negative whole number is the limit.
+  defp body_limit(bytes) when is_integer(bytes) and bytes >= 0, do: bytes
 
   defp body_limit(_bytes), do: nil
 
@@ -2441,11 +2443,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       greater_than: 0,
       less_than_or_equal_to: 600_000
     )
-    |> Ecto.Changeset.validate_number(:body_max_bytes,
-      greater_than: 0,
-      less_than_or_equal_to: @body_max_bytes_ceiling
-    )
+    |> Ecto.Changeset.validate_number(:body_max_bytes, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
+    |> validate_bypass_limit()
+  end
+
+  # Bypass sends the held body on untouched, so it is held in memory: a
+  # limit above the in-memory hold must refuse.
+  defp validate_bypass_limit(changeset) do
+    limit = Ecto.Changeset.get_field(changeset, :body_max_bytes)
+
+    if Ecto.Changeset.get_field(changeset, :over_limit) == "bypass" and is_integer(limit) and
+         limit > @in_memory_hold_max_bytes do
+      Ecto.Changeset.add_error(
+        changeset,
+        :over_limit,
+        "must be refuse for a limit above 16 MiB"
+      )
+    else
+      changeset
+    end
   end
 
   defp prepare_params(params, tenant_id) do
@@ -4907,7 +4924,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       </p>
 
       <%= if @form_error do %>
-        <.callout kind={:error} class="mb-4">
+        <.callout id="pipeline-editor-save-error" kind={:error} class="mb-4">
           {@form_error}
         </.callout>
       <% end %>
@@ -5089,14 +5106,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       id="pipeline_body_max_bytes"
                       name="pipeline[body_max_bytes]"
                       value={@form[:body_max_bytes].value}
-                      min="1"
-                      max={ReactiveProxy.Settings.Defaults.pipeline_body_max_bytes_ceiling()}
+                      min="0"
                       phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Tenant's body inspection cap"
                     />
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                      The largest body this pipeline's body steps take, at most 16 MiB.
+                      The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
                     </p>
                     <p
                       :for={{message, _opts} <- Keyword.get_values(@form.errors, :body_max_bytes)}
@@ -5107,7 +5123,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     </p>
                   </div>
 
-                  <div :if={@form[:body_max_bytes].value not in [nil, ""]}>
+                  <%!-- The policy applies only to a limit: none while the
+                       field is empty (the tenant's cap) or 0 (no limit). --%>
+                  <div :if={@form[:body_max_bytes].value not in [nil, "", 0, "0"]}>
                     <label
                       for="pipeline_over_limit"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"

@@ -83,6 +83,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     end
   end
 
+  # 200,000 bytes: `x`s, or a JSON object around `y`s on /json.
+  defmodule SpoolSizedPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, opts) do
+      body =
+        case Keyword.get(opts, :kind, :text) do
+          :text -> String.duplicate("x", 200_000)
+          :json -> ~s({"data":") <> String.duplicate("y", 200_000) <> ~s("})
+        end
+
+      Plug.Conn.send_resp(conn, 200, body)
+    end
+  end
+
   defmodule HeadNoCLPlug do
     @behaviour Plug
 
@@ -393,7 +412,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           owner_pid: self(),
           applied_pipelines: [pipeline],
           spy_info: Keyword.get(opts, :spy_info),
-          exchange: Keyword.get(opts, :exchange)
+          exchange: Keyword.get(opts, :exchange),
+          spool: Keyword.get(opts, :spool)
         )
 
       {test_sock, handle.ref}
@@ -664,6 +684,114 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert reason =~ "off"
       :gen_tcp.close(sock)
+    end
+  end
+
+  # Over the spool threshold the bridge's held response body is written to
+  # the body storage directory while the steps run (`Proxy.BodySpool`).
+  describe "a response body over the spool threshold" do
+    import ReactiveProxy.BodySpoolHelpers
+
+    setup do
+      spool_storage()
+    end
+
+    defp spool(tenant),
+      do: [
+        exchange_id: Ecto.UUID.generate(),
+        threshold: 65_536,
+        tenant_id: tenant.id,
+        url: "/rewrite"
+      ]
+
+    defp limit_fields, do: %{body_max_bytes: 1_048_576, over_limit: "refuse", name: "large"}
+
+    test "is spooled, rewritten, and the file is gone after", %{scratch: scratch} do
+      tenant = transforming_tenant()
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "append", "value" => "!"}],
+          plug: {SpoolSizedPlug, kind: :text},
+          fields: limit_fields(),
+          spool: spool(tenant)
+        )
+
+      raw = recv_until(sock, "x!", 5_000)
+      [head, body] = :binary.split(raw, "\r\n\r\n")
+      assert body == String.duplicate("x", 200_000) <> "!"
+      assert head =~ ~r/content-length: 200001/i
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
+                     5_000
+
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-response"
+      assert_no_held_files(scratch)
+      :gen_tcp.close(sock)
+    end
+
+    test "a body the steps leave as it was goes out from the file byte for byte", %{
+      scratch: scratch
+    } do
+      tenant = transforming_tenant()
+
+      {sock, ref} =
+        start_rewriting_translator(
+          tenant,
+          [%{"action" => "json_remove", "field" => "missing"}],
+          plug: {SpoolSizedPlug, kind: :json},
+          fields: limit_fields(),
+          spool: spool(tenant)
+        )
+
+      raw = recv_until(sock, "\r\n0\r\n\r\n", 5_000)
+      [_head, body] = :binary.split(raw, "\r\n\r\n")
+      assert dechunk(body) == ~s({"data":") <> String.duplicate("y", 200_000) <> ~s("})
+
+      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{reason: :complete}}}, 5_000
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+      :gen_tcp.close(sock)
+    end
+
+    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
+      scratch: scratch
+    } do
+      tenant = transforming_tenant()
+      break_storage(scratch)
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "append", "value" => "!"}],
+          plug: {SpoolSizedPlug, kind: :text},
+          fields: limit_fields(),
+          spool: spool(tenant)
+        )
+
+      raw = recv_until(sock, "\r\n0\r\n\r\n", 5_000)
+      [_head, body] = :binary.split(raw, "\r\n\r\n")
+      assert dechunk(body) == String.duplicate("x", 200_000)
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:skipped, "spool failed"}}}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    defp dechunk(body), do: dechunk(body, [])
+
+    defp dechunk(body, acc) do
+      [size_line, rest] = :binary.split(body, "\r\n")
+
+      case String.to_integer(size_line, 16) do
+        0 ->
+          IO.iodata_to_binary(Enum.reverse(acc))
+
+        size ->
+          <<chunk::binary-size(^size), "\r\n", rest::binary>> = rest
+          dechunk(rest, [chunk | acc])
+      end
     end
   end
 

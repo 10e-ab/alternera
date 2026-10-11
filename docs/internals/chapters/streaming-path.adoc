@@ -694,8 +694,9 @@ socket, whether at once or later from its window-blocked `pending` queue.
 The codec credits the client's *stream* window only on those events, so
 one upload has at most its 4 MiB receive window on the way to the holder.
 That covers both ways an upstream can be slow: with its HTTP/2 windows
-(the bytes wait in `pending`, which the holder caps at 16 MiB per stream
-and 64 MiB in total), and by leaving its windows open while not reading its
+(the bytes wait in `pending`, which the holder caps at 16 MiB per stream,
+the default of the `:h2_max_pending_send_per_stream` app setting, and at
+64 MiB in total), and by leaving its windows open while not reading its
 TCP socket, where the holder blocks in `send` and the owner's casts wait in
 its mailbox, out of reach of any cap inside the holder. The client's
 *connection* window is credited on receipt, so one stalled upload does not
@@ -758,7 +759,8 @@ opened its window by one byte inside each timeout hold the stream, and the
 pool worker behind it, for as long as it went on. The codec arms one timer
 per stream with a queue, a drain only stamps the time, and the timer
 re-arms for what is left. And the queues of one connection together hold
-at most 64 MiB, four times the 16 MiB cap of a single stream: the stream
+at most 64 MiB, four times the default 16 MiB cap of a single stream
+(`:h2_max_pending_send_per_stream`, which does not move this sum): the stream
 whose bytes would cross either cap is reset the same way. The sum needs
 its own cap because a stream's `StreamBudget` claim is released when the
 response's `END_STREAM` has been produced, while its bytes may still be
@@ -997,9 +999,12 @@ long-running node leaked one slot per such kill.
 [[held-bytes-budget]]
 `HeldBytesBudget` bounds the bodies held in memory for pipelines' body
 steps, summed over the instance rather than per tenant: a pipeline's
-`body_max_bytes` lets each held body be up to 16 MiB, so the tenant caps
-alone no longer bound a burst (<<body-hold>>). A codec claims the bytes
-a hold may take before it holds the body; a claim that would pass the
+`body_max_bytes` raises a hold past the tenant's cap, without a maximum,
+so the tenant caps alone no longer bound a burst (<<body-hold>>). A codec
+claims the bytes a hold may keep in memory before it holds the body
+(`BodyRewrite.claim_hold/2`): the declared length or the cap, and for a
+hold that spools no more than its spool threshold, since the rest of the
+body goes to a file; a claim that would pass the
 limit is refused, the body goes through untouched and the pipelines
 record "held-bytes budget";
 `[:reactive_proxy, :held_bytes_budget, :exhausted]` is emitted for every
@@ -1039,8 +1044,10 @@ fixed 4 MiB per-stream window to the client, followed by a stream-0
 
 `InspectionBuffer` is the bounded body buffer behind body conditions
 (capped at `body_match_max_bytes`) and body assertions (capped at
-`body_inspect_max_bytes`, or a pipeline's larger `body_max_bytes` for a
-body its steps transform, <<body-hold>>). An HTTP/2 stream held for its body claims its
+`body_inspect_max_bytes`). An HTTP/2 request held only for its steps
+(`body_match: :transform`) allocates none: its body goes into a
+`Proxy.BodySpool`, whose size is the check against the hold
+(<<body-hold>>), so the held bytes are not kept twice. An HTTP/2 stream held for its body claims its
 `StreamBudget` slot when it is held, not when it is forwarded: the forward
 carries the slot over, a mock answer returns it, and a tenant at its
 budget has the stream refused with `RST_STREAM(REFUSED_STREAM)` instead of

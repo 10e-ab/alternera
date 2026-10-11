@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Proxy.Streaming.HoldCapTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
 
   @tenant_cap 1_048_576
@@ -117,6 +118,24 @@ defmodule ReactiveProxy.Proxy.Streaming.HoldCapTest do
 
     assert %{cap: 8_388_608, over_limit: :bypass} =
              BodyRewrite.hold_cap([pipeline], :request, @tenant_cap)
+  end
+
+  test "a limit of 0 is no limit: the hold has no cap and wins over every other" do
+    hold =
+      BodyRewrite.hold_cap(
+        [
+          body_pipeline("unlimited", %{body_max_bytes: 0}),
+          body_pipeline("large", %{body_max_bytes: 4 * @tenant_cap, over_limit: "bypass"})
+        ],
+        :request,
+        @tenant_cap
+      )
+
+    assert hold == %{cap: :infinity, over_limit: :refuse, source: {:pipeline, "unlimited"}}
+
+    # An unlimited hold spools: it claims its threshold from the budget.
+    assert {:ok, claim} = BodyRewrite.claim_hold(Map.put(hold, :spool, threshold: 65_536), nil)
+    HeldBytesBudget.release(claim)
   end
 
   test "non-list input is the tenant's cap" do

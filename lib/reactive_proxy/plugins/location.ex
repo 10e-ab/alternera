@@ -62,6 +62,7 @@ defmodule ReactiveProxy.Plugins.Location do
   write keeps the shape it finds.
   """
 
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
@@ -112,8 +113,8 @@ defmodule ReactiveProxy.Plugins.Location do
   @type view :: %{
           required(:request) => map() | nil,
           required(:response) => map() | nil,
-          required(:request_body) => binary() | nil,
-          required(:response_body) => binary() | nil,
+          required(:request_body) => binary() | Body.t() | nil,
+          required(:response_body) => binary() | Body.t() | nil,
           required(:vars) => map(),
           optional(:error) => map() | nil,
           optional(:limits) => %{var_bytes: pos_integer()}
@@ -402,8 +403,8 @@ defmodule ReactiveProxy.Plugins.Location do
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
       nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
-      body when path == nil -> {:ok, body}
-      body -> read_path(body, path)
+      body when path == nil -> {:ok, as_binary(body)}
+      body -> read_path(as_binary(body), path)
     end
   end
 
@@ -557,16 +558,18 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
+  # A body handle (`Pipelines.Body`, a Request step's spooled response) is
+  # written as it is: the runner carries it on as the body.
   def write(%{in: kind, path: nil} = location, value, view) when kind in @bodies do
     with {:ok, _body} <- held(view, location),
-         {:ok, text} <- text(value) do
+         {:ok, text} <- body_value(value) do
       {:ok, Map.put(view, kind, text)}
     end
   end
 
   def write(%{in: kind, path: path} = location, value, view) when kind in @bodies do
     with {:ok, body} <- held(view, location),
-         {:ok, json} <- body_json(body),
+         {:ok, json} <- body_json(as_binary(body)),
          {:ok, json} <- JsonPath.put(json, path, value),
          {:ok, text} <- encode(json) do
       {:ok, Map.put(view, kind, text)}
@@ -604,6 +607,14 @@ defmodule ReactiveProxy.Plugins.Location do
       body -> {:ok, body}
     end
   end
+
+  defp body_value({:file, _path, _size} = body), do: {:ok, body}
+  defp body_value(value), do: text(value)
+
+  # A body in a view is a binary, or a `Pipelines.Body` handle where the
+  # runner has not read it for the step (`Pipelines.Runner`).
+  defp as_binary(body) when is_binary(body), do: body
+  defp as_binary(body), do: Body.read(body)
 
   # An empty body takes a field as the first key of a new object.
   defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}

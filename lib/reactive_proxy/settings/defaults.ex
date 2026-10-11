@@ -45,8 +45,8 @@ defmodule ReactiveProxy.Settings.Defaults do
   The cap bounds what one exchange makes the proxy hold in memory, a request
   body and a response body each, on every exchange that buffers for a spy,
   a body assertion, a bridged recording or a pipeline's body steps. A
-  pipeline that needs a larger body sets its own `body_max_bytes`
-  (`pipeline_body_max_bytes_ceiling/0`), under the held-bytes budget. The
+  pipeline that needs a larger body sets its own `body_max_bytes`, which
+  spools past the spool threshold, under the held-bytes budget. The
   HTTP/2 receive windows are no bound on it: every buffer credits what it
   takes in (`H2HolderCodec` and `H1ToH2Translator` ack on accumulation, a
   held request body is credited on receipt). Enforced
@@ -57,18 +57,48 @@ defmodule ReactiveProxy.Settings.Defaults do
   def body_inspect_max_bytes_ceiling, do: 2_097_152
 
   @doc """
-  Largest value a pipeline may set for `body_max_bytes`: 16 MiB. A pipeline
-  with a limit holds its bodies up to it, in memory, under the held-bytes
-  budget and a heap-limited step process.
+  The most of a body held in memory where it cannot spool: 16 MiB.
 
-  The bound is HTTP/2's: a held body is written to the peer in one go, and
-  the codec (`H2HolderCodec`) and the upstream holder
-  (`H2ConnectionHolder`) reset a stream once more than 16 MiB of it waits
-  for the peer's flow-control window. A body at most this large never
-  queues more than that.
+  A pipeline's `body_max_bytes` has no maximum (0 is no limit): a held body
+  past the spool threshold is written to disk (`Proxy.BodySpool`) and sent
+  to an HTTP/2 peer paced by its window. Three things still hold bytes in
+  memory, and this bounds them:
+
+    * a hold that cannot spool (a mock's answer, the preview's recorded
+      body, a bridge started without a spool): an unlimited hold there is
+      this large (`BodyRewrite.rewrite/7`, `Pipelines.Preview`);
+    * a body over a limit that bypasses: what was read of it goes on from
+      memory, so a limit above this must refuse (`Pipeline`'s
+      `over_limit` validation);
+    * one input chunk of a compressed body decoded into a spool may not
+      inflate past this (a decompression bomb).
   """
-  @spec pipeline_body_max_bytes_ceiling() :: pos_integer()
-  def pipeline_body_max_bytes_ceiling, do: 16_777_216
+  @spec in_memory_hold_max_bytes() :: pos_integer()
+  def in_memory_hold_max_bytes, do: 16_777_216
+
+  @doc """
+  Default `spool_threshold_bytes`: 1 MiB. Above it, a body a pipeline holds
+  for its body steps is written to the body storage directory while they
+  run (`Proxy.BodySpool`); at or below it the body stays in memory.
+  """
+  @spec spool_threshold_bytes() :: pos_integer()
+  def spool_threshold_bytes, do: 1_048_576
+
+  @doc """
+  Smallest value a tenant may set for `spool_threshold_bytes`: 64 KiB, the
+  inline threshold (`BodyStorage.inline_threshold/0`) below which a body
+  step runs in the exchange's own process.
+  """
+  @spec spool_threshold_min_bytes() :: pos_integer()
+  def spool_threshold_min_bytes, do: 65_536
+
+  @doc """
+  Largest value a tenant or a Configuration step may set for
+  `spool_threshold_bytes`: 1 GiB. A sanity bound, not a memory budget: it
+  keeps a typo from turning spooling off.
+  """
+  @spec spool_threshold_max_bytes() :: pos_integer()
+  def spool_threshold_max_bytes, do: 1_073_741_824
 
   @doc """
   Largest value a tenant may set for `body_match_max_bytes`: 1 MiB.

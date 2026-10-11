@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.TrafficRepo
@@ -142,6 +143,15 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
           sock,
           "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 5\r\n\r\nhello"
         )
+
+      line =~ " /big " ->
+        body = String.duplicate("b", 200_000)
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 200000\r\n\r\n" <> body)
+
+      line =~ " /big-chunked " ->
+        chunk = String.duplicate("c", 50_000)
+        framed = String.duplicate("C350\r\n" <> chunk <> "\r\n", 4) <> "0\r\n\r\n"
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" <> framed)
 
       line =~ " /chunked " ->
         :gen_tcp.send(
@@ -437,6 +447,77 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   test "a chunked response is read whole", ctx do
     assert {{:ok, %{status: 200, body: "hello"}}, _} = via_call(ctx, "/chunked")
+  end
+
+  describe "a response over the spool threshold" do
+    import ReactiveProxy.BodySpoolHelpers
+
+    setup ctx do
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{spool_threshold_bytes: 65_536}, authorize?: false)
+        |> Ash.update!(authorize?: false)
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      spool_storage()
+    end
+
+    test "comes back spooled, its raw read gone", ctx do
+      assert {{:ok, %{status: 200, body: {:file, path, 200_000} = body}}, _} =
+               via_call(ctx, "/big")
+
+      assert File.read!(path) == String.duplicate("b", 200_000)
+      assert path =~ "-held-call"
+      Body.release(body)
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a chunked one is decoded into the spool", ctx do
+      assert {{:ok, %{body: {:file, path, 200_000} = body}}, _} = via_call(ctx, "/big-chunked")
+      assert File.read!(path) == String.duplicate("c", 200_000)
+      Body.release(body)
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "one over the cap the caller passes fails connection, nothing left", ctx do
+      call = %{
+        method: "GET",
+        url: "http://127.0.0.1:#{ctx.upstream.port}/big",
+        headers: [],
+        tenant_id: ctx.tenant.id,
+        proxy_user_id: ctx.user.id,
+        parent_exchange_id: Uniq.UUID.uuid7(),
+        depth: 1,
+        timeout_ms: 5_000
+      }
+
+      assert {:error, "connection", message} = ForwardCall.request(call, cap: 100_000)
+      assert message =~ "larger than 100000"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a small response is still a binary", ctx do
+      assert {{:ok, %{body: "hello"}}, _} = via_call(ctx, "/")
+    end
+
+    test "an unlimited cap reads the whole response", ctx do
+      call = %{
+        method: "GET",
+        url: "http://127.0.0.1:#{ctx.upstream.port}/big-chunked",
+        headers: [],
+        tenant_id: ctx.tenant.id,
+        proxy_user_id: ctx.user.id,
+        parent_exchange_id: Uniq.UUID.uuid7(),
+        depth: 1,
+        timeout_ms: 5_000
+      }
+
+      assert {:ok, %{body: {:file, _path, 200_000} = body}} =
+               ForwardCall.request(call, cap: :infinity)
+
+      Body.release(body)
+      assert_no_held_files(ctx.scratch)
+    end
   end
 
   test "a caller killed mid-call takes the call's handler with it", ctx do
