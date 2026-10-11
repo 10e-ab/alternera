@@ -1983,8 +1983,12 @@ copies the headers after the steps, as shown.
   when the steps left it as it was; **Show full bodies** opens both in
   full. These follow the tenant's [**Allow body
   transformations**](#body-transformations) and its cap as live traffic
-  does; a body that is off, over the cap, stored compressed or not stored
-  says so instead. When a Respond, Fail or Validate step must still run
+  does, and the pipeline's [**Body limit**](#body-size) as it stands in
+  the editor; a body that is off, over the cap or the limit, stored
+  compressed or not stored says so instead. Over a limit set to
+  **Refuse**, the body steps fail with `body_too_large` and the preview
+  shows the 413 or 502 the client would get, or the answer of an On
+  error that catches it. When a Respond, Fail or Validate step must still run
   without the body, it reads **No body to run on** with the reason and the
   steps' outcomes. The body of an answer (a Respond, On error, the 502 of
   a failure), given on the request or on the response, shows in

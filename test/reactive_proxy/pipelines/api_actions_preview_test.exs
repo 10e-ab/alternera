@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TestHelpers
 
   @header %{
@@ -111,6 +112,30 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
              ApiActions.preview(%{host_pattern: "x", on_receive: [@header]}, context)
 
     assert Exception.message(error) =~ "pass exchange_id"
+  end
+
+  # The preview holds the body as live traffic would, so a limit it is
+  # given is checked as a saved one is, never read as a refusal.
+  test "body_max_bytes and over_limit given are checked as the pipeline's are",
+       %{exchange: exchange, context: context} do
+    args = %{exchange_id: exchange.id, host_pattern: "preview.example.test"}
+
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :over_limit}} =
+             ApiActions.preview(Map.put(args, :over_limit, "reject"), context)
+
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :body_max_bytes}} =
+             ApiActions.preview(Map.put(args, :body_max_bytes, 0), context)
+
+    too_large = Defaults.pipeline_body_max_bytes_ceiling() + 1
+
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :body_max_bytes}} =
+             ApiActions.preview(Map.put(args, :body_max_bytes, too_large), context)
+
+    assert {:ok, _result} =
+             ApiActions.preview(
+               Map.merge(args, %{body_max_bytes: 1_024, over_limit: "bypass"}),
+               context
+             )
   end
 
   test "an exchange that is not stored: not found", %{context: context} do

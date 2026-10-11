@@ -87,6 +87,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.RecordedBody
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
 
@@ -802,7 +803,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
         id: Map.get(pipeline, :id),
         name: Map.get(pipeline, :name),
         tenant_id: tenant_id,
-        deadline_ms: Map.get(pipeline, :deadline_ms)
+        deadline_ms: Map.get(pipeline, :deadline_ms),
+        # The hold a body phase takes (`BodyRewrite.hold_cap/3`).
+        body_max_bytes: Map.get(pipeline, :body_max_bytes),
+        over_limit: Map.get(pipeline, :over_limit)
       },
       Runner.prepare(sections, %{
         tenant_id: tenant_id,
@@ -1133,16 +1137,37 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp run_body(prepared, phase, {:error, reason}, content_type, opts, shared),
     do: without_body(prepared, phase, reason, content_type, opts, shared)
 
-  defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: cap} = opts, shared)
-       when byte_size(body) > cap do
-    reason = "the recorded body is over the #{cap}-byte cap"
-    without_body(prepared, phase, reason, content_type, opts, shared)
+  # The body is held as the codecs hold it (`BodyRewrite.hold_cap/3`): the
+  # tenant's cap, or the pipeline's `body_max_bytes` when that is larger.
+  # Over a pipeline's limit that refuses, the body steps fail as on traffic
+  # (`BodyRewrite.refused/5`).
+  defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: tenant_cap} = opts, shared) do
+    side = if phase == :request_body, do: :request, else: :response
+    hold = BodyRewrite.hold_cap([prepared], side, tenant_cap)
+
+    cond do
+      byte_size(body) <= hold.cap ->
+        held_body(prepared, phase, body, content_type, hold, shared)
+
+      hold.over_limit == :refuse ->
+        {:unchanged, [outcomes], new_shared} =
+          BodyRewrite.refused([prepared], side, hold, content_type, shared)
+
+        stop = new_shared |> Runner.stop() |> refused_stop()
+
+        {%{unheld: over_hold(hold, "recorded body is"), outcomes: outcomes, stop: stop},
+         new_shared}
+
+      true ->
+        reason = over_hold(hold, "recorded body is")
+        without_body(prepared, phase, reason, content_type, opts, shared)
+    end
   end
 
-  defp run_body(prepared, phase, {:ok, body}, content_type, %{cap: cap}, shared) do
+  defp held_body(prepared, phase, body, content_type, %{cap: cap} = hold, shared) do
     case Runner.run_body([prepared], phase, body, content_type, shared) do
       %{body: new_body} when byte_size(new_body) > cap ->
-        {{:skipped, "the rewritten body would be over the #{cap}-byte cap"}, shared}
+        {{:skipped, over_hold(hold, "rewritten body would be")}, shared}
 
       %{body: new_body, outcomes: [outcomes], content_type: new_type, exchange: new_shared} =
           result ->
@@ -1156,6 +1181,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
          }, new_shared}
     end
   end
+
+  defp over_hold(%{source: :tenant, cap: cap}, what), do: "the #{what} over the #{cap}-byte cap"
+
+  defp over_hold(%{cap: cap}, what),
+    do: "the #{what} over the pipeline's #{cap}-byte limit"
+
+  # The refusal's stop as the exchange carries it (`Runner.stop/1`; a phase
+  # starts without one), in `stop_of/1`'s shape.
+  defp refused_stop(nil), do: nil
+  defp refused_stop(stop), do: Map.take(stop, [:status, :answer, :error])
 
   # No body to run the steps on (`reason`): the phase runs without one when a
   # step must (a Respond or Fail after a body step, a Validate), as the codecs

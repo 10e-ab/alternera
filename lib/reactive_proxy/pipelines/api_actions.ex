@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
   @doc """
@@ -83,13 +84,33 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   def preview(arguments, context) do
     actor = Map.get(context, :actor)
 
-    with {:ok, tenant_id} <- tenant(context),
+    with :ok <- check_body_limit(arguments),
+         {:ok, tenant_id} <- tenant(context),
          {:ok, stored} <-
            stored_with_copies(Map.get(arguments, :pipeline_id), tenant_id, context),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
       pipeline = preview_pipeline(stored, arguments, tenant_id)
       run_preview(pipeline, exchange, source, actor, tenant_id)
+    end
+  end
+
+  # The preview holds a body by the limit it is given as live traffic would
+  # (`BodyRewrite.hold_cap/3`, which reads anything but "bypass" as a
+  # refusal), so a given limit is checked as the pipeline's attributes are.
+  defp check_body_limit(arguments) do
+    ceiling = Defaults.pipeline_body_max_bytes_ceiling()
+    limit = Map.get(arguments, :body_max_bytes)
+
+    cond do
+      Map.get(arguments, :over_limit) not in [nil, "refuse", "bypass"] ->
+        {:error, invalid(:over_limit, "must be refuse or bypass")}
+
+      not (is_nil(limit) or (is_integer(limit) and limit in 1..ceiling)) ->
+        {:error, invalid(:body_max_bytes, "must be between 1 and #{ceiling} bytes")}
+
+      true ->
+        :ok
     end
   end
 

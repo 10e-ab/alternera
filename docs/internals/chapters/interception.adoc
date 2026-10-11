@@ -1732,10 +1732,18 @@ END_STREAM) goes through `BodyRewrite.bodiless/5` (`run_body/6`'s
 checked. A response body over the cap that a spy-buffered response has
 already started to send cannot fail: its head is out.
 
-The editor's preview (`Pipelines.Preview`) runs the same: a body it cannot
-hold runs the phase without it when `runs_unheld?/3` says so, and the
-result is `%{unheld: reason, outcomes, stop}`, whose stop answers the
-request as a head step's would. The body of an answer the request side
+The editor's preview (`Pipelines.Preview`) runs the same: it holds a
+side's body by `BodyRewrite.hold_cap/3` over the pipeline it previews
+and the tenant's cap, so a `body_max_bytes` above the cap raises it; a
+body it cannot hold runs the phase without it when `runs_unheld?/3` says
+so, and the result is `%{unheld: reason, outcomes, stop}`, whose stop
+answers the request as a head step's would. A body over a refusing
+pipeline's limit goes through `BodyRewrite.refused/5`, so the preview
+shows the `body_too_large` failure and the 413 or 502 (or the On error
+answer) traffic gets. `ApiActions.preview/2` refuses an `over_limit`
+other than `refuse` or `bypass` and a `body_max_bytes` outside the
+attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
+refusal. The body of an answer the request side
 gave (a Respond, the fail-closed 502) that no response body step runs on
 is shown as it is, marked `answer?`; the panel renders it whole and open
 in one pane, not as an "Unchanged" before/after behind a toggle. A
