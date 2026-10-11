@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
@@ -688,8 +689,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   """
   @spec execution_rows([map()]) :: [%{id: term(), execution_data: map()}]
   def execution_rows(applied_pipelines) when is_list(applied_pipelines) do
+    # A step's summary can hold a secret reference it stamped with the
+    # exchange's token; the row keeps it as the setting writes it
+    # (`Pipelines.WireSecrets`).
     for %{execution_data: %{} = data} = pipeline <- applied_pipelines do
-      %{id: Map.get(pipeline, :id), execution_data: data}
+      %{id: Map.get(pipeline, :id), execution_data: WireSecrets.unstamp_term(data)}
     end
   end
 

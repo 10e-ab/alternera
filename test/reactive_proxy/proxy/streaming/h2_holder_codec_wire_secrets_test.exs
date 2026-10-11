@@ -2,7 +2,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
   @moduledoc """
   The HTTP/2 door: a secret reference a Rewrite step puts in a header or
   the query reaches the upstream as the value, through the holder, and the
-  recorded exchange shows the reference (`Pipelines.WireSecrets`).
+  recorded exchange shows the reference, never the exchange's token
+  (`Pipelines.WireSecrets`). A reference the client wrote itself reaches
+  the upstream as the text it wrote.
 
   async: false — the rows are written by the application's recorder buffer,
   which reaches the test's sandbox only in shared mode.
@@ -89,7 +91,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
       H2TestClient.send_request(
         conn,
         1,
-        H2TestClient.get_headers("127.0.0.1:#{upstream_port}", "/orders?page=2")
+        H2TestClient.get_headers(
+          "127.0.0.1:#{upstream_port}",
+          "/orders?page=2&client=%7B%7Bsecret.TOKEN%7D%7D"
+        )
       )
 
     {_conn, status, body, _headers} = H2TestClient.read_response(conn, 1)
@@ -97,10 +102,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
     assert body =~ "auth=Bearer s3cr3t-value"
     assert body =~ "key=s3cr3t-value"
     assert body =~ "page=2"
+    assert body =~ "client=%7B%7Bsecret.TOKEN%7D%7D"
 
     row = await_row(tenant.id)
     serialized = Jason.encode!(row)
     refute serialized =~ "s3cr3t", "the secret was recorded: #{serialized}"
+    refute serialized =~ ~r/secret\.TOKEN\.[A-Za-z0-9_-]{22}/, "a token was recorded"
 
     assert Enum.any?(row.headers, fn {name, value} ->
              String.downcase(name) == "authorization" and value == "Bearer {{secret.TOKEN}}"

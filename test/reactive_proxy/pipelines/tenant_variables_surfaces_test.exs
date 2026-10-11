@@ -3,7 +3,9 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesSurfacesTest do
   What the proxy shows about a pipeline run never carries a secret a step
   sent: the execution record (its transformed URL and the variables the
   steps left) and the match tester show the reference instead; a plain
-  variable in a pipeline's match condition is compared as its value.
+  variable in a pipeline's match condition is compared as its value. A
+  reference a step stamped with the exchange's token is shown without it:
+  in the execution rows and in the preview.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -12,6 +14,8 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesSurfacesTest do
   alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.MatchTest
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.WireSecrets
 
   setup do
     tenant = ReactiveProxy.TestHelpers.create_tenant()
@@ -103,5 +107,61 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesSurfacesTest do
 
     script = Enum.find(data.summary.steps, &(&1.plugin == "script"))
     assert script.vars["tok"] == "{{secret.TOKEN}}"
+  end
+
+  test "the steps stamp the exchange's token; the execution rows do not keep it",
+       %{tenant: tenant} do
+    token = WireSecrets.new_token()
+
+    request = %{
+      method: "GET",
+      url: "https://shop.example.test/cart",
+      scheme: "https",
+      host: "shop.example.test",
+      port: 443,
+      path: "/cart",
+      query_string: "",
+      headers: %{"x-env" => "staging"},
+      tenant_id: tenant.id,
+      client_ip: "127.0.0.1",
+      secret_token: token
+    }
+
+    {:ok, transformed, applied} = Engine.apply_pipelines(request, tenant.id)
+
+    assert transformed.headers["Authorization"] == "Bearer {{secret.TOKEN.#{token}}}"
+
+    [%{execution_data: data}] = Engine.execution_rows(applied)
+    shown = inspect(data, limit: :infinity, printable_limit: :infinity)
+    refute shown =~ token
+    assert URI.decode_www_form(data.transformed_url) =~ "key={{secret.TOKEN}}"
+
+    script = Enum.find(data.summary.steps, &(&1.plugin == "script"))
+    assert script.vars["tok"] == "{{secret.TOKEN}}"
+  end
+
+  test "the preview shows the references without its run's token", %{tenant: tenant} do
+    [pipeline] =
+      Pipeline
+      |> Ash.Query.for_read(:read)
+      |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+    exchange = %{
+      id: Uniq.UUID.uuid7(),
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://shop.example.test/cart",
+      request_headers: %{"x-env" => "staging"},
+      status_code: 200,
+      response_headers: %{"content-type" => "text/plain"},
+      response_text_body: "ok"
+    }
+
+    result = Preview.run(Map.from_struct(pipeline), exchange)
+    shown = inspect(result, limit: :infinity, printable_limit: :infinity)
+
+    assert result.request.after.headers["Authorization"] == "Bearer {{secret.TOKEN}}"
+    refute shown =~ ~r/secret\.TOKEN\.[A-Za-z0-9_-]{22}/
+    refute shown =~ "s3cr3t"
   end
 end

@@ -5,8 +5,10 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingWireSecretsTest do
   in where the request is written to the socket (`Pipelines.WireSecrets`),
   and the recorded exchange shows the reference where it went: the header,
   the query parameter in `query_params` and `forwarded_url`, the rewritten
-  body, with the tenant's redaction switched off. A value a client sends
-  that equals a secret is recorded as sent.
+  body, with the tenant's redaction switched off, never stamped with the
+  exchange's token. A reference the client writes itself, as written or
+  with a token it guessed, reaches the upstream as the text it wrote. A
+  value a client sends that equals a secret is recorded as sent.
 
   async: false: the rows are written by the application's recorder buffer,
   which reaches the test's sandbox only in shared mode.
@@ -212,6 +214,52 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingWireSecretsTest do
     assert Enum.any?(row.headers, fn {_name, value} -> value == "staging" end)
     assert URI.decode_www_form(row.forwarded_url) =~ "key={{secret.TOKEN}}"
     assert row.forwarded_url =~ "page=2"
+    refute serialized =~ ~r/secret\.TOKEN\.[A-Za-z0-9_-]{22}/, "a token was recorded"
+  end
+
+  test "a reference the client writes reaches the upstream as the text it wrote",
+       %{tenant: tenant} do
+    pipeline(tenant, [
+      %{
+        "plugin" => "rewrite",
+        "settings" => %{
+          "rewrites" => [
+            %{"type" => "headers", "set" => %{"Authorization" => "Bearer {{secret.TOKEN}}"}}
+          ]
+        }
+      },
+      %{
+        "plugin" => "transform",
+        "settings" => %{
+          "actions" => [
+            %{"action" => "json_set", "field" => "step", "value" => "{{secret.TOKEN}}"}
+          ]
+        }
+      }
+    ])
+
+    port = start_upstream()
+    guessed = "{{secret.TOKEN.AAAAAAAAAAAAAAAAAAAAAA}}"
+
+    assert exchange(
+             tenant,
+             port,
+             "POST /x?k=%7B%7Bsecret.TOKEN%7D%7D HTTP/1.1\r\n" <>
+               "X-Leak: {{secret.TOKEN}}\r\nX-Guess: #{guessed}\r\n",
+             ~s({"client":"{{secret.TOKEN}}"})
+           ) =~ "200 OK"
+
+    assert_receive {:upstream_received, request}, 2_000
+    [head, body] = :binary.split(request, "\r\n\r\n")
+
+    # The step's own references carry the value...
+    assert head =~ "Bearer s3cr3t-value"
+    assert Jason.decode!(body) == %{"client" => "{{secret.TOKEN}}", "step" => "s3cr3t-value"}
+
+    # ...the client's go as it wrote them.
+    assert head =~ "?k=%7B%7Bsecret.TOKEN%7D%7D"
+    assert head =~ ~r/x-leak: \{\{secret\.TOKEN\}\}\r\n/i
+    assert head =~ "X-Guess: #{guessed}\r\n"
   end
 
   test "a secret a body step writes reaches the upstream; the recorded bodies keep the reference",

@@ -84,6 +84,19 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
     }
   end
 
+  @doc """
+  `forwarded` as the steps stamped it, for a run whose token is `token`
+  (`Pipelines.WireSecrets`): the request with its secret references as
+  the settings write them, which the preview shows, fingerprints and
+  compares, carrying the stamped one under `:wire` for `play/4` to send.
+  """
+  @spec with_wire(map(), WireSecrets.token()) :: map()
+  def with_wire(forwarded, token) do
+    forwarded
+    |> WireSecrets.unstamp_term()
+    |> Map.put(:wire, Map.put(forwarded, :secret_token, token))
+  end
+
   @doc "The fingerprint of a forwarded request (see the module doc)."
   @spec fingerprint(map()) :: String.t()
   def fingerprint(forwarded) do
@@ -244,12 +257,15 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
     timeout = timeout_ms(directives)
 
     # The request leaves the proxy here: the secret references the steps
-    # left in it are resolved now, and nowhere earlier
+    # stamped into it (`with_wire/2`) are resolved now, and nowhere earlier
     # (`Pipelines.WireSecrets`). `forwarded` itself, and so the result and
-    # the kept copy, keep the references.
-    with {:ok, url} <- WireSecrets.resolve_url(forwarded.url, tenant_id),
-         {:ok, headers} <- WireSecrets.resolve_headers(forwarded.headers, tenant_id),
-         {:ok, body} <- WireSecrets.resolve_body(forwarded.body, tenant_id) do
+    # the kept copy, keep the references as the settings write them.
+    wire = Map.get(forwarded, :wire, forwarded)
+    token = Map.get(wire, :secret_token)
+
+    with {:ok, url} <- WireSecrets.resolve_url(wire.url, tenant_id, token),
+         {:ok, headers} <- WireSecrets.resolve_headers(wire.headers, tenant_id, token),
+         {:ok, body} <- WireSecrets.resolve_body(wire.body, tenant_id, token) do
       attrs = %{
         method: forwarded.method,
         url: url,

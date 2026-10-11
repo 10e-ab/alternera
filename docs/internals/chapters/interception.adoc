@@ -1426,8 +1426,12 @@ source mentions `tenant.`, and lists the literal names of its
 *Resolution.* `run_step` puts `TenantVars.scope(tenant_id,
 TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
 step (an ETS read; `environment/1` answers nil, the global variables,
-and is the one place that would give a pipeline an environment), and
-`with_view/3` copies it onto the view. `HttpUtils.resolve_variables/2`
+and is the one place that would give a pipeline an environment), with
+the exchange's secret token from the request's `:secret_token`
+(`TenantVars.with_token/2`), and `with_view/3` copies it onto the view.
+`TenantVars.value/4` resolves a secret reference to the reference
+stamped with that token, `{{secret.NAME.TOKEN}}`
+(`WireSecrets.stamp/2`), or to `{{secret.NAME}}` without one. `HttpUtils.resolve_variables/2`
 splits a text on references first (`TenantVars.split/1`), resolves them
 in `data[:tenant_vars]`, and applies the `${…}` placeholders to the
 literal parts only, so a value is never read as a template;
@@ -1436,10 +1440,13 @@ and `Transform.Head.apply_response/5` for every response header. Rewrite
 query values and Transform action values resolve references only
 (`TenantVars.resolve!/4`), without `${…}`. The Request step tokenises its
 path on both syntaxes and percent-encodes each value, so a secret
-reference in its URL goes out as `%7B%7Bsecret.NAME%7D%7D` (the step's
-summary shows it as written, `shown_url`). Lua gets a `tenant` table
+reference in its URL goes out as `%7B%7Bsecret.NAME.TOKEN%7D%7D` (the
+step's summary shows it as the setting writes it, `shown_url`, and its
+`fingerprint/1` hashes the unstamped text, so a saved output is not
+stale for a new token). Lua gets a `tenant` table
 (`Script.Lua.lua_tenant_var/2`, `lua_tenant_secret/2`) reading the scope
-from the state's private data; `tenant.secret` gives the reference text. A reference that does not resolve raises
+from the state's private data; `tenant.secret` gives the stamped
+reference text. A reference that does not resolve raises
 `Pipelines.UnresolvedVariableError` (Lua raises a tagged error the host maps
 the same way); `Runner.apply_plugin/3`, which every phase call and a
 task-run step go through, turns it into the step's failure of type
@@ -1464,49 +1471,83 @@ reference on an installation not licensed for variables, as it drops a
 gated plugin's. The run reads variables as the system, so a lapse never
 stops a stored reference.
 
-*Where the value goes in.* `Pipelines.WireSecrets` resolves
-`{{secret.NAME}}` at the writes that leave the proxy, after the
-recording has taken the request as the steps left it, and nowhere else:
+*The token.* Each exchange gets a secret token when its request head
+has been read: `WireSecrets.new_token/0`, 16 random bytes as 22
+base64url characters, minted in `H1PoolForwarder.serve_complete_head/3`
+beside the record id (`parsed.secret_token`) and per stream in
+`H2HolderCodec.do_dispatch_new_stream/4` (the stream's arrival and
+pending meta, `stream_ids/1`). The pipeline request carries it as
+`:secret_token`; the steps stamp with it and the writes below resolve
+only references stamped with it. A client cannot know the token, since
+it is minted after the client's head arrived and dies with the exchange,
+so a `{{secret.NAME}}` the client writes itself, or one with a guessed
+token, goes out as text. A Request step passes its exchange's token in
+the call (`secret_token`), `Proxy.ForwardCall` hands it to the child
+handler in its `:forward_call` option, and the child takes it as its own
+(`secret_token_for/1`). The preview mints one per `Preview.run/3`.
+
+*Where the value goes in.* `Pipelines.WireSecrets` resolves the
+references stamped with the exchange's token at the writes that leave
+the proxy, after the recording has taken the request as the steps left
+it, and nowhere else:
 
 * the H1 pool, in `H1PoolForwarder.do_proxy_exchange/3` just before
-  `H1Connection.send_request_head/3` (`resolve_head/3`: the request line
+  `H1Connection.send_request_head/3` (`resolve_head/4`: the request line
   as a target, the headers block as header values); a retry re-enters
   with the same `parsed` and resolves again;
 * the H1→H2 bridge, in `do_forward_via_bridge/3` before
-  `H1ToH2Translator.start/5` (`resolve_url/2` for the `:path`,
-  `resolve_headers/2` for the list);
+  `H1ToH2Translator.start/5` (`resolve_url/3` for the `:path`,
+  `resolve_headers/3` for the list);
 * the H2 door, in `open_holder_stream_upstream/8` on the scrubbed list
   before `H2ConnectionHolder.open_stream/4`, and in
   `start_bridge_translator/8` before `H2ToH1Translator.start/4`
-  (`wire_request_headers/2`); both record from the unresolved
-  `decoded_headers`;
-* the WebSocket upgrade, in `WebSocketUpgrade.upstream_request_bytes/4`;
-* a request body, in `Streaming.BodyRewrite.rewrite/7` (`wire_body/3`):
-  the copy that is encoded again and framed carries the value, the
-  decoded body the result reports (the recording's `rewritten_bodies`,
-  the step outcomes) keeps the reference; a response body is never
-  resolved;
+  (`wire_request_headers/3`, the token from the stream's pending meta);
+  both record from the unresolved `decoded_headers`;
+* the WebSocket upgrade, in `WebSocketUpgrade.upstream_request_bytes/4`,
+  with the token from the H1 `parsed`;
+* a request body, in `Streaming.BodyRewrite.rewrite/7` (`wire_body/2`,
+  the token from the exchange's request): the copy that is encoded again
+  and framed carries the value, the decoded body the result reports
+  keeps the stamped reference; a response body is never resolved. The
+  cap applies to the resolved copy as well as to the steps' body;
 * the preview's "call upstream now", in `PreviewUpstream.play/4` before
-  `ReplayExecutor.replay/2`.
+  `ReplayExecutor.replay/2`, from the stamped copy under the forwarded
+  request's `:wire` (`with_wire/2`).
 
-A Request step sends its call unresolved over the loopback
+A Request step sends its call stamped and unresolved over the loopback
 (`Proxy.ForwardCall`): the child exchange parses and records the
 references as any client's text and resolves them at its own upstream
-write; with no body step to hold the call's body,
+write with its parent's token; with no body step to hold the call's body,
 `H1PoolForwarder.resolve_forward_call_body/2` reads it up to the cap and
-resolves it through `BodyRewrite.resolve_secrets/4`, keeping the
+resolves it through `BodyRewrite.resolve_secrets/5`, keeping the
 original for the recording. The form decides the value: in a header the
 value as it is, refused with a CR, LF or NUL (a header is never dropped
 silently, the request fails as a 502); in a request target or URL, the
 reference as written or percent-encoded, the value percent-encoded with
-unreserved characters kept; in a body as it is. A reference naming no
-secret of the tenant, or a plain variable, is left as text; a secret
-that cannot be decrypted fails the request (a body logs it and goes out
-as written). Nothing depends on which step put the reference there, so
-a client that sends `{{secret.NAME}}` itself gets it resolved too. The
-tenant's variables are read once per request that carries a reference
+unreserved characters kept; in a body as it is. A reference without the
+token, one naming no secret of the tenant, or a plain variable is left
+as text. A secret that cannot be decrypted fails the request: a head as
+a 502, a body through an error stop on the exchange (type `connection`,
+`BodyRewrite`'s `secret_failure/3`), which the door answers with the
+fail-closed 502 without contacting the upstream. The tenant's variables
+are read once per request that carries a reference
 (`TenantVars.scope/2`, an ETS read); a request without `{{secret.`
 costs one `:binary.match/2` per head or body.
+
+*Where the token comes off.* Nothing the proxy keeps or shows holds the
+token: `WireSecrets.unstamp_term/1` puts every stamped reference back to
+`{{secret.NAME}}` in the request the recorder takes
+(`HttpExchangeRecorder.record_exchange_async/4`,
+`build_and_record_async/4`, `record_failed_exchange_async/7`), the
+pending row (`Recording`), the execution rows
+(`Engine.execution_rows/1`), a played step's saved output
+(`StepOutputs.entry/2`) and the preview's result (`Preview.run/3`). The
+request a mock or test is matched against is unstamped by
+`WireSecrets.unstamp_request/1` in `TestExecutor` (`execute_timed/2`,
+`find_match/2`, `find_match_measured/3`, `execute_matched/5`), so a
+condition holding `{{secret.NAME}}` still matches. A term without a
+reference comes back untouched, without allocating. A place that missed
+the strip would show a dead token, never a value.
 
 *Cache.* `Testing.Changes.InvalidateVariableCache` clears the local
 entries and broadcasts `{:variables_changed, tenant_id}` on

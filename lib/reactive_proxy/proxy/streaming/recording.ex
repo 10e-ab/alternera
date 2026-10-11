@@ -71,6 +71,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.CredentialRedaction
   alias ReactiveProxy.Proxy.ForwardedTarget
@@ -845,6 +846,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       request_body_preview: nil,
       direction: Map.get(ctx, :direction, :forward)
     }
+
+    # The head as the steps left it, with their secret references as the
+    # settings write them, never stamped with the exchange's token
+    # (`Pipelines.WireSecrets`); the completed row is unstamped by the
+    # recorder.
+    pending = WireSecrets.unstamp_term(pending)
 
     StreamBuffer.add_message(
       StreamTypes.http_exchanges(tenant_id_str),

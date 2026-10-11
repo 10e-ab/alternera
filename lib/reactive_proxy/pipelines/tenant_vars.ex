@@ -10,9 +10,11 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
     * `{{secret.NAME}}` — a secret variable (`is_secret`). Allowed only
       where the value leaves the proxy toward the upstream (a plugin's
       `templates/1` says which settings those are). A step never sees the
-      value: the reference stays as written through every step and into
-      the recording, and is replaced only where the request is written
-      to a socket (`Pipelines.WireSecrets`).
+      value: it writes the reference stamped with its exchange's token
+      (`with_token/2`, `Pipelines.WireSecrets.stamp/2`), which is
+      replaced only where the request is written to a socket
+      (`Pipelines.WireSecrets`); the recording keeps the reference as
+      the setting holds it.
 
   A plain reference to a secret variable, or a secret reference to a plain
   one, does not resolve: the kind is a declaration the store checks, so
@@ -22,7 +24,7 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
   prepared settings are embedded in the compiled pipelines module and the
   export, so they must hold the reference text only. A secret reference
   is checked then (the name must be a secret the tenant defines) and
-  left as it is.
+  written stamped.
 
   ## The scope
 
@@ -41,16 +43,18 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.VariableSubstitutor
 
   @ref ~r/\{\{(secret\.)?([A-Z0-9_]+)\}\}/
 
   @type scope :: %{
-          tenant_id: String.t(),
-          environment: String.t() | nil,
-          values: %{String.t() => String.t()},
-          secret_keys: MapSet.t(String.t())
+          required(:tenant_id) => String.t(),
+          required(:environment) => String.t() | nil,
+          required(:values) => %{String.t() => String.t()},
+          required(:secret_keys) => MapSet.t(String.t()),
+          optional(:token) => String.t() | nil
         }
 
   @type refs :: %{plain: [String.t()], secret: [String.t()]}
@@ -88,6 +92,16 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
       secret_keys: MapSet.new(secret_keys)
     }
   end
+
+  @doc """
+  `scope` for the exchange whose token is `token`
+  (`Pipelines.WireSecrets.new_token/0`): a secret reference then resolves
+  to the reference stamped with it (`value/4`). Without a token it
+  resolves to `{{secret.NAME}}`, which no socket write resolves.
+  """
+  @spec with_token(scope() | nil, String.t() | nil) :: scope() | nil
+  def with_token(nil, _token), do: nil
+  def with_token(scope, token), do: Map.put(scope, :token, token)
 
   @doc "Whether `text` holds a reference."
   @spec references?(term()) :: boolean()
@@ -155,10 +169,10 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
 
   @doc """
   The text one reference resolves to in `scope` at step time, or why it
-  does not: a plain variable's value; for a secret, the reference as
-  written, once the name is checked to be a secret the tenant defines
-  (`Pipelines.WireSecrets` puts the value in where the request leaves the
-  proxy).
+  does not: a plain variable's value; for a secret, the reference stamped
+  with the scope's token (`with_token/2`), once the name is checked to be
+  a secret the tenant defines (`Pipelines.WireSecrets` puts the value in
+  where the request leaves the proxy).
 
   Options:
     * `:allow_secret?` (default true) — false refuses a secret reference
@@ -177,7 +191,7 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
         not_secret(name, scope)
 
       true ->
-        {:ok, "{{secret.#{name}}}"}
+        {:ok, WireSecrets.stamp(name, Map.get(scope, :token))}
     end
   end
 

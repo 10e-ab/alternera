@@ -729,7 +729,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # are forwarded unchanged; WS upgrades carry no body.
   #
   # The request leaves the proxy here: the secret references a pipeline
-  # step left in the head are resolved now, after the recording took the
+  # step stamped into the head with the exchange's token (`parsed`, from
+  # the H1 door) are resolved now, after the recording took the
   # head as the steps left it (`Pipelines.WireSecrets`). One that cannot
   # be resolved closes the upstream and fails the upgrade as a 502.
   defp upstream_request_bytes(state, parsed, upstream, transport) do
@@ -737,7 +738,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
     headers_block = reverse_upgrade_headers_block(state, parsed)
 
-    case WireSecrets.resolve_head(request_line, headers_block, state.tenant_id) do
+    case WireSecrets.resolve_head(
+           request_line,
+           headers_block,
+           state.tenant_id,
+           Map.get(parsed, :secret_token)
+         ) do
       {:ok, request_line, headers_block} ->
         {:ok, request_line <> headers_block}
 

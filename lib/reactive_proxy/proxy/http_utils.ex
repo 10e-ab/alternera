@@ -285,8 +285,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   `{{NAME}}` and `{{secret.NAME}}` are tenant variables
   (`Pipelines.TenantVars`), checked against `data[:tenant_vars]`: a plain
-  one resolves to its value, a secret one stays as written (the value is
-  put in where the request leaves the proxy, `Pipelines.WireSecrets`);
+  one resolves to its value, a secret one to the reference stamped with
+  the exchange's token (the value is put in where the request leaves the
+  proxy, `Pipelines.WireSecrets`);
   `data[:allow_secret?]` false refuses a secret reference. The `${…}`
   placeholders apply to the text around the references only, so a
   variable's value is never read as a template. A reference that does not

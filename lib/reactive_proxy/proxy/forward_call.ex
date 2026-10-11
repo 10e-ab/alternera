@@ -25,6 +25,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       here so the step can link to it (FR-050);
     * `parent_exchange_id` — the exchange whose pipeline made the call,
       written to the call's row;
+    * `secret_token` — the parent exchange's token, which the secret
+      references the step wrote into the call are stamped with: the call's
+      exchange takes it as its own, so they resolve at its upstream write
+      (`Pipelines.WireSecrets`);
     * `report` — where the handler sends the error type when it fails the
       request with nothing to answer, so a timeout or a refused dial reaches
       the step as such and not as a 502 (FR-055). The forward retry policy is
@@ -50,6 +54,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
           optional(:headers) => [{String.t(), String.t()}],
           optional(:body) => binary(),
           optional(:parent_exchange_id) => String.t() | nil,
+          optional(:secret_token) => String.t() | nil,
           optional(:depth) => non_neg_integer()
         }
 
@@ -279,6 +284,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       forward_call: %{
         exchange_id: exchange_id,
         parent_exchange_id: Map.get(call, :parent_exchange_id),
+        secret_token: Map.get(call, :secret_token),
         report: {self(), ref}
       }
     ]

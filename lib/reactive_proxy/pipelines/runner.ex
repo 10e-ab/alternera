@@ -2135,7 +2135,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The tenant's variables, for a step that reads them (`tenant_vars?`), in
   # the environment its pipeline resolves in (`TenantVars.environment/1`).
   # An ETS read of `Testing.VariableSubstitutor`'s cache; the database only
-  # after a variable changed.
+  # after a variable changed. A secret reference resolves to one stamped
+  # with the exchange's token (`secret_token/1`), the only kind the socket
+  # write resolves (`Pipelines.WireSecrets`).
   defp with_tenant_vars(context, %{tenant_vars?: true}, frame) do
     case Map.get(context, :tenant_id) || tenant_of(frame) do
       nil ->
@@ -2145,7 +2147,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
         Map.put(
           context,
           :tenant_vars,
-          TenantVars.scope(tenant_id, TenantVars.environment(frame.pipeline))
+          tenant_id
+          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.with_token(secret_token(frame))
         )
     end
   end
@@ -2469,6 +2473,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_target(%{opts: %{pipeline_id: id}}), do: id
   defp call_target(%{opts: opts}) when is_map(opts), do: Map.get(opts, "pipeline_id")
   defp call_target(_step), do: nil
+
+  # The exchange's token, which the door minted when it read the request
+  # head and put on the request it hands the steps (`:secret_token`).
+  defp secret_token(frame) do
+    case get_in(frame, [:ex, :request]) do
+      %{} = request -> Map.get(request, :secret_token)
+      _none -> nil
+    end
+  end
 
   defp tenant_of(frame) do
     Map.get(frame.pipeline, :tenant_id) ||

@@ -509,6 +509,13 @@ header a later step copied it into, a body field a JSON set put it in
 and a variable a script built from it all show the reference, because
 the reference is what travelled.
 
+**Only a step's reference is resolved.** The value goes in only for a
+reference a pipeline step of the same exchange wrote from its settings.
+A `{{secret.NAME}}` that a client puts in its own request (a header, the
+URL or the body) reaches the upstream as the text it wrote, so a client
+of the proxy cannot have a tenant secret sent to a host it chose. To use
+a secret, put the reference in a step's setting.
+
 Three things follow. The proxy never looks for a value: text that
 happens to equal a secret is recorded as it is, so nobody can learn a
 secret by sending guesses and watching for a mask. A step cannot compute
@@ -525,10 +532,13 @@ exchange with a 502, the call with `connection`, naming the reference
 and no value.
 
 A test or mock created from such an exchange copies the reference text
-into its condition, where it is compared literally. Replaying the
-exchange through the proxy sends the reference text, which the proxy
-resolves again on the way out, as it does any `{{secret.NAME}}` a client
-sends; a replay direct to the upstream sends the text.
+into its condition, where it is compared literally, and matches the
+requests the pipeline goes on sending. Replaying the exchange through
+the proxy runs the pipeline again: a step that sets the header or field
+writes the reference afresh, and the value goes in. A reference that is
+only in the recorded text the replay sends goes out as that text, as a
+client's would; so does every reference in a replay direct to the
+upstream.
 
 Saving a pipeline with a new reference needs the variables licence
 feature; a pipeline saved earlier keeps its references and resolves them

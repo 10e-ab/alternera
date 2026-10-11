@@ -17,9 +17,11 @@ and do not offer it.
 empty response panel on the right. A value a pipeline step sent from a
 [secret variable](pipelines.md#tenant-variables-and-secrets) was
 recorded as its reference (`Bearer {{secret.TOKEN}}`). A replay through
-the proxy sends that text, and the proxy resolves it again as it writes
-the request to the upstream; a replay direct to the upstream sends the
-text as it is.
+the proxy runs the pipeline again, and a step that sets that header or
+field writes the reference afresh, which the proxy resolves as it writes
+the request to the upstream. A reference only the recorded text holds is
+sent as that text, as a client's own `{{secret.NAME}}` is; a replay
+direct to the upstream sends every reference as text.
 
 ### What you can edit
 

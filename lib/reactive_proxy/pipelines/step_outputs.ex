@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
 
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
@@ -118,6 +119,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   """
   @spec entry(played(), map()) :: entry()
   def entry(played, meta) do
+    # Kept as the settings write a secret reference, without the token of
+    # the run that stamped it (`Pipelines.WireSecrets`).
+    played = WireSecrets.unstamp_term(played)
     tenant_id = Map.get(meta, :tenant_id)
     {writes, kept?, bytes} = played.writes |> redact_writes(tenant_id) |> stored_writes()
     summary = jsonable(played.summary)

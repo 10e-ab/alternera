@@ -1110,10 +1110,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # telemetry name the exchange by it), mock/spy matching hands it to the
     # test execution, and every recording site records the stream under it —
     # one id from HEADERS to the row, whichever way the stream is answered.
+    #
+    # So is its secret token: what the steps stamp their secret references
+    # with, and the only one the upstream write resolves
+    # (`Pipelines.WireSecrets`). Minted after the client's HEADERS were
+    # read, so the client cannot know it.
     arrival = %{
       arrived_at: DateTime.utc_now(),
       arrived_mono: System.monotonic_time(:microsecond),
-      record_id: Uniq.UUID.uuid7()
+      record_id: Uniq.UUID.uuid7(),
+      secret_token: WireSecrets.new_token()
     }
 
     # The target is settled before anything reads the head: what follows
@@ -1144,7 +1150,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # T010: pipeline engine first. The engine may mutate headers or
     # pass through. On mutation we continue with the rewritten headers
     # (used both for TestExecutor matching and for upstream forwarding).
-    case run_pipeline_engine(state, decoded, end_stream?, arrival.record_id) do
+    case run_pipeline_engine(state, decoded, end_stream?, stream_ids(arrival)) do
       {:transformed, new_decoded, pipeline_meta} ->
         state = stash_pending_pipeline_meta(state, sid, pipeline_meta, nil, decoded, arrival)
         dispatch_after_pipelines(state, sid, new_decoded, end_stream?)
@@ -1197,7 +1203,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       state,
       sid,
       decoded,
-      pipelines_with_body(state, decoded, end_stream?, :unavailable, stream_record_id(state, sid))
+      pipelines_with_body(state, decoded, end_stream?, :unavailable, stream_ids(state, sid))
     )
   end
 
@@ -1974,7 +1980,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       original_decoded: original_decoded,
       arrived_at: arrival.arrived_at,
       arrived_mono: arrival.arrived_mono,
-      record_id: arrival.record_id
+      record_id: arrival.record_id,
+      secret_token: arrival.secret_token
     }
 
     %{state | pending_pipeline_meta: Map.put(state.pending_pipeline_meta, sid, entry)}
@@ -2046,13 +2053,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       original_decoded: nil,
       arrived_at: nil,
       arrived_mono: nil,
-      record_id: nil
+      record_id: nil,
+      secret_token: nil
     }
   end
 
   # The exchange id minted with the stream (`do_dispatch_new_stream/4`), or
   # nil for a stream that never got that far.
   defp stream_record_id(state, sid), do: pending_meta_for(state, sid).record_id
+
+  # The stream's exchange id and secret token, for the request its
+  # pipelines see (`pipeline_request_for/4`).
+  defp stream_ids(state, sid), do: stream_ids(pending_meta_for(state, sid))
+
+  defp stream_ids(%{record_id: record_id} = arrival),
+    do: %{record_id: record_id, secret_token: Map.get(arrival, :secret_token)}
+
+  # The token the stream's secret references are stamped with, or nil.
+  defp stream_secret_token(state, sid), do: Map.get(pending_meta_for(state, sid), :secret_token)
 
   # The id a stream records under: its own, or a fresh one for a stream
   # recorded without one (refused before its HEADERS were dispatched).
@@ -2372,7 +2390,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         entry.deferred_headers,
         false,
         match_body,
-        stream_record_id(state, sid)
+        stream_ids(state, sid)
       )
 
     {headers, state} = put_pipeline_outcome(state, sid, entry.deferred_headers, outcome)
@@ -2519,15 +2537,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── Pipelines.Engine integration (T010) ──────────────────────────────
 
-  defp run_pipeline_engine(%{tenant_id: nil}, _headers, _end_stream?, _record_id),
+  defp run_pipeline_engine(%{tenant_id: nil}, _headers, _end_stream?, _ids),
     do: {:unchanged, empty_pipeline_meta()}
 
   # Returns `{:unchanged, pipeline_meta}`, `{:transformed, headers, pipeline_meta}`,
   # or `:read_body` when a rule's body condition decides
   # (`Pipelines.BodyMatch`): the stream is then held for its body and the
   # rules applied at END_STREAM (`pipelines_with_body/4`).
-  defp run_pipeline_engine(state, decoded_headers, end_stream?, record_id) do
-    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, record_id)
+  defp run_pipeline_engine(state, decoded_headers, end_stream?, ids) do
+    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
 
     case PipelinesBodyMatch.decide(
            pipeline_request,
@@ -2557,12 +2575,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          _decoded_headers,
          _end_stream?,
          _match_body,
-         _record_id
+         _ids
        ),
        do: {:unchanged, empty_pipeline_meta()}
 
-  defp pipelines_with_body(state, decoded_headers, end_stream?, match_body, record_id) do
-    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, record_id)
+  defp pipelines_with_body(state, decoded_headers, end_stream?, match_body, ids) do
+    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
 
     pipeline_request
     |> PipelinesBodyMatch.with_body(state.tenant_id, match_body, pipeline_opts(state))
@@ -2581,11 +2599,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # step's log line and telemetry name the exchange by it
   # (`Pipelines.Runner`), in the request phase from the request and in the
   # later ones from the execution data the engine builds from it.
-  defp pipeline_request_for(state, decoded_headers, end_stream?, record_id) do
+  # `secret_token` is what the steps stamp their secret references with.
+  defp pipeline_request_for(state, decoded_headers, end_stream?, ids) do
     state
     |> build_pipeline_request(decoded_headers)
     |> put_has_body(decoded_headers, end_stream?)
-    |> Map.put(:id, record_id)
+    |> Map.put(:id, ids.record_id)
+    |> Map.put(:secret_token, ids.secret_token)
   end
 
   # Per-proxy-user pipeline-version pin — parity with
@@ -5778,8 +5798,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # steps left in it resolved (`Pipelines.WireSecrets`), after the recording
   # takes the head as the steps left it. One that cannot be resolved fails
   # the stream as an unreachable upstream does, naming no value.
-  defp wire_request_headers(state, decoded_headers) do
-    case WireSecrets.resolve_headers(decoded_headers, state.tenant_id) do
+  defp wire_request_headers(state, sid, decoded_headers) do
+    case WireSecrets.resolve_headers(
+           decoded_headers,
+           state.tenant_id,
+           stream_secret_token(state, sid)
+         ) do
       {:ok, headers} ->
         {:ok, headers}
 
@@ -6209,6 +6233,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     with {:ok, upstream_headers} <-
            wire_request_headers(
              state,
+             inbound_sid,
              HeaderTranslator.scrub_h2_request_headers(decoded_headers)
            ),
          {:ok, acquire_opts} <-
@@ -6796,7 +6821,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # The request leaves the proxy through the translator: the secret
     # references the steps left in the head are resolved for it, after the
     # recording below takes the head as the steps left it.
-    with {:ok, wire_headers} <- wire_request_headers(state, decoded_headers),
+    with {:ok, wire_headers} <- wire_request_headers(state, inbound_sid, decoded_headers),
          {:ok, translator_handle} <-
            H2ToH1Translator.start(
              self(),

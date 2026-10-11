@@ -3,8 +3,10 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
   A Request step's URL path and query and header values take tenant
   variables, secrets included: the call carries the references, as does
   the step's summary (the URLs it called, a dry run's "would call") and
-  the kept record of a played call. The door the call reaches resolves
-  them where it writes the request upstream (`Pipelines.WireSecrets`).
+  the kept record of a played call. In an exchange with a secret token the
+  call carries them stamped with it, and the token with them; the summary
+  and the fingerprint do not. The door the call reaches resolves them where
+  it writes the request upstream (`Pipelines.WireSecrets`).
 
   async: false — the forward side is stubbed through the application env.
   """
@@ -14,6 +16,7 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.WireSecrets
 
   defmodule StubCall do
     @moduledoc false
@@ -101,6 +104,32 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
     [called] = outcome.summary.calls
     assert called.url == "https://api.example.com/v2/orders?key={{secret.TOKEN}}&page=1"
     refute inspect(outcome, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
+  end
+
+  test "in an exchange with a token the call is stamped; the summary and fingerprint are not",
+       %{tenant: tenant} do
+    token = WireSecrets.new_token()
+    request = Map.put(request(tenant), :secret_token, token)
+
+    %Runner.Result{status: :cont, outcomes: [outcome]} =
+      Runner.run_request(pipeline(tenant), request)
+
+    assert_receive {:called, call}
+    assert call.secret_token == token
+
+    assert call.url ==
+             "https://api.example.com/v2/orders?key=%7B%7Bsecret.TOKEN.#{token}%7D%7D&page=1"
+
+    assert {"X-Api-Key", "k={{secret.TOKEN.#{token}}}"} in call.headers
+
+    [called] = outcome.summary.calls
+    assert called.url == "https://api.example.com/v2/orders?key={{secret.TOKEN}}&page=1"
+
+    # The fingerprint is the same whatever the exchange's token.
+    %Runner.Result{outcomes: [dry]} =
+      Runner.run_request(pipeline(tenant, %{dry_run?: true}), request(tenant))
+
+    assert outcome.summary.fingerprint == dry.summary.fingerprint
   end
 
   test "a dry run says what it would call with references", %{tenant: tenant} do

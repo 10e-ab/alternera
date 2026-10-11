@@ -1,8 +1,9 @@
 defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
   @moduledoc """
   The upgrade request leaves the proxy in `WebSocketUpgrade`: a secret
-  reference a pipeline step left in it is resolved at the write
-  (`Pipelines.WireSecrets`), in the query and a header.
+  reference a pipeline step stamped into it with the exchange's token is
+  resolved at the write (`Pipelines.WireSecrets`), in the query and a
+  header; one without the token goes out as written.
 
   async: false — the tenant and its variables are read by the upgrade's
   own process, which reaches the test's sandbox only in shared mode.
@@ -11,6 +12,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
 
   import ReactiveProxy.TenantVarFixtures
 
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.Streaming.WebSocketUpgrade
 
   setup do
@@ -34,6 +36,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
   test "reach the upstream as the value, in the query and a header", ctx do
     tenant = ReactiveProxy.TestHelpers.create_tenant()
     create_variable(tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+    token = WireSecrets.new_token()
+    ref = WireSecrets.stamp("TOKEN", token)
 
     headers_block =
       "Host: 127.0.0.1:#{ctx.upstream_port}\r\n" <>
@@ -41,9 +45,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
         "Connection: Upgrade\r\n" <>
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" <>
         "Sec-WebSocket-Version: 13\r\n" <>
-        "Authorization: Bearer {{secret.TOKEN}}\r\n\r\n"
+        "Authorization: Bearer #{ref}\r\n" <>
+        "X-Client: {{secret.TOKEN}}\r\n\r\n"
 
-    target = "/ws?key=%7B%7Bsecret.TOKEN%7D%7D"
+    target = "/ws?key=%7B%7Bsecret.TOKEN.#{token}%7D%7D"
 
     parsed = %{
       raw: "GET #{target} HTTP/1.1\r\n" <> headers_block,
@@ -57,10 +62,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
         {"connection", "Upgrade"},
         {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="},
         {"sec-websocket-version", "13"},
-        {"authorization", "Bearer {{secret.TOKEN}}"}
+        {"authorization", "Bearer #{ref}"},
+        {"x-client", "{{secret.TOKEN}}"}
       ],
       host: "127.0.0.1",
-      port: ctx.upstream_port
+      port: ctx.upstream_port,
+      secret_token: token
     }
 
     state = %{
@@ -77,7 +84,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeWireSecretsTest do
     head = read_until_double_crlf(upstream_sock, <<>>, 5_000)
     assert head =~ "GET /ws?key=s3cr3t-value HTTP/1.1\r\n"
     assert head =~ "Authorization: Bearer s3cr3t-value\r\n"
-    refute head =~ "secret.TOKEN"
+    assert head =~ "X-Client: {{secret.TOKEN}}\r\n"
+    refute head =~ token
 
     :ok =
       :gen_tcp.send(

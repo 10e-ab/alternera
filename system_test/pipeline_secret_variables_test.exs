@@ -17,6 +17,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesTest do
     2. A step referencing a variable the tenant does not define fails the
        exchange closed (502 `pipeline_failed`), and nothing reaches the
        upstream: the literal `{{…}}` text is never sent.
+    3. A `{{secret.KEY}}` the client writes itself, in a header and the
+       query, reaches the upstream as the text it wrote, beside a
+       pipeline that sends the secret in another header: only a step's
+       reference, stamped with the exchange's token, is resolved.
 
   The upstream in 1 echoes what it received, so its response body holds
   the value: an upstream echo is recorded as it came (a documented limit),
@@ -159,6 +163,51 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesTest do
 
     assert response.status == 502
     assert response.body =~ "pipeline_failed"
+  end
+
+  test "3. a reference the client writes reaches the upstream as its text", ctx do
+    {:ok, _} = TestServer.start(scheme: :http)
+    reference = "{{secret.#{@key_prefix}KEY}}"
+
+    create_pipeline!(ctx, "client", "/pv-client", [
+      %{
+        "plugin" => "rewrite",
+        "settings" => %{
+          "rewrites" => [
+            %{"type" => "headers", "set" => %{"X-Partner-Token" => "Bearer #{reference}"}}
+          ]
+        }
+      }
+    ])
+
+    TestServer.add("/pv-client",
+      via: :get,
+      to: fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+
+        body =
+          Jason.encode!(%{
+            token: Plug.Conn.get_req_header(conn, "x-partner-token"),
+            client: Plug.Conn.get_req_header(conn, "x-client-token"),
+            ckey: conn.query_params["ckey"]
+          })
+
+        Plug.Conn.send_resp(conn, 200, body)
+      end
+    )
+
+    {response, _test_id} =
+      SystemTestHelper.make_proxy_request(
+        to: TestServer.url("/pv-client?ckey=" <> URI.encode_www_form(reference)),
+        headers: [{"x-client-token", reference}]
+      )
+
+    assert response.status == 200, "the request must reach the TestServer, got #{response.status}"
+
+    received = Jason.decode!(response.body)
+    assert received["token"] == ["Bearer #{@secret_value}"]
+    assert received["client"] == [reference]
+    assert received["ckey"] == reference
   end
 
   ## helpers

@@ -1548,7 +1548,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, parsed, entity} ->
         encoding = header_value(parsed.headers, "content-encoding")
 
-        case BodyRewrite.resolve_secrets(entity, encoding, hold.cap, state.tenant_id) do
+        case BodyRewrite.resolve_secrets(
+               entity,
+               encoding,
+               hold.cap,
+               state.tenant_id,
+               Map.get(parsed, :secret_token)
+             ) do
           :unchanged ->
             {:ok, state, parsed}
 
@@ -2239,6 +2245,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # The exchange's record id, minted when the head was read: a failing
       # pipeline step's log line and telemetry name the exchange by it.
       id: Map.get(parsed, :exchange_record_id),
+      # What the steps stamp their secret references with (`TenantVars`).
+      secret_token: Map.get(parsed, :secret_token),
       method: parsed.method,
       url:
         "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
@@ -3726,6 +3734,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # pending row and strand the first one, since only the last
           # attempt ever emits a completed exchange.
           |> Map.put(:exchange_record_id, exchange_id_for(state))
+          # The token the steps stamp their secret references with, and the
+          # only one the upstream write resolves (`Pipelines.WireSecrets`).
+          # Minted after the client's head was read, so the client cannot
+          # know it.
+          |> Map.put(:secret_token, secret_token_for(state))
 
         {:ok, parsed, %{forward_call_id_used(state) | recv_buffer: rest}}
 
@@ -3739,6 +3752,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # first request on the connection.
   defp exchange_id_for(%{forward_call: %{exchange_id: id}}) when is_binary(id), do: id
   defp exchange_id_for(_state), do: Uniq.UUID.uuid7()
+
+  # A Request step's call carries its parent exchange's references, stamped
+  # with the parent's token: the call takes that token as its own, for
+  # every request on the loopback connection.
+  defp secret_token_for(%{forward_call: %{secret_token: token}}) when is_binary(token),
+    do: token
+
+  defp secret_token_for(_state), do: WireSecrets.new_token()
 
   defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
     do: %{state | forward_call: Map.delete(call, :exchange_id)}
@@ -5272,8 +5293,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # The request leaves the proxy through the translator: the secret
     # references the steps left in the head are resolved now, after the
     # recording took the head as the steps left it (`Pipelines.WireSecrets`).
-    with {:ok, h2_path} <- WireSecrets.resolve_url(h2_path, state.tenant_id),
-         {:ok, headers} <- WireSecrets.resolve_headers(parsed.headers, state.tenant_id) do
+    token = Map.get(parsed, :secret_token)
+
+    with {:ok, h2_path} <- WireSecrets.resolve_url(h2_path, state.tenant_id, token),
+         {:ok, headers} <- WireSecrets.resolve_headers(parsed.headers, state.tenant_id, token) do
       start_bridge(
         state,
         parsed,
@@ -6691,7 +6714,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # pipeline steps left in the head are resolved now, after the recording
     # took the head as the steps left it (`Pipelines.WireSecrets`). A
     # retry re-enters with the same `parsed` and resolves again.
-    case WireSecrets.resolve_head(parsed.request_line, upstream_headers_block, state.tenant_id) do
+    case WireSecrets.resolve_head(
+           parsed.request_line,
+           upstream_headers_block,
+           state.tenant_id,
+           Map.get(parsed, :secret_token)
+         ) do
       {:ok, request_line, upstream_headers_block} ->
         send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block)
 

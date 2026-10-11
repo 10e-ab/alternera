@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   require Logger
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.Response
 
@@ -79,6 +80,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   """
   def execute_timed(request, tenant_id) do
     telemetry_start = System.monotonic_time(:microsecond)
+    request = WireSecrets.unstamp_request(request)
 
     {result, timing_details, mode} = do_execute_with_timing(request, tenant_id)
 
@@ -99,7 +101,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   `{:ok, test, match_info}` or `{:error, reason}`.
   """
   def find_match(request, tenant_id) do
-    TestMatcher.find_matching_test(request, tenant_id)
+    TestMatcher.find_matching_test(WireSecrets.unstamp_request(request), tenant_id)
   end
 
   @doc """
@@ -133,7 +135,10 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   """
   def find_match_measured(request, tenant_id, opts \\ []) do
     started = System.monotonic_time(:microsecond)
-    {result, mode} = TestMatcher.find_matching_test_with_mode(request, tenant_id)
+
+    {result, mode} =
+      TestMatcher.find_matching_test_with_mode(WireSecrets.unstamp_request(request), tenant_id)
+
     lookup_us = System.monotonic_time(:microsecond) - started
     pass = Keyword.get(opts, :pass, 1)
 
@@ -181,6 +186,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   """
   def execute_matched(test, match_info, request, tenant_id, lookup_us \\ 0) do
     telemetry_start = System.monotonic_time(:microsecond)
+    request = WireSecrets.unstamp_request(request)
 
     {result, timing_details} =
       run_matched_test(test, match_info, request, tenant_id, lookup_us, lookup_us)

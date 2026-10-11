@@ -75,8 +75,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     exchange and returns true; its failure raises; in Lua the handled
     error is err (error is Lua's function). tenant.var("NAME") and
     tenant.secret("NAME") read the tenant's variables: a plain one's
-    value, a secret one's reference text {{secret.NAME}}, which the
-    proxy resolves where it sends a request; a missing
+    value, a secret one's reference text, stamped with the exchange's
+    token, which the proxy resolves where it sends a request; a missing
     name fails the step (unresolved_variable).
     """,
     "configuration" => """
@@ -185,11 +185,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {{secret.NAME}} a secret one (each checked against the variable's
     kind; the variables licence feature is needed to save a new one).
     A plain one resolves when the step runs, never in the stored
-    pipeline. A secret one stays as written through every step: the
-    value goes in only as the proxy writes the request to the upstream,
-    so recordings, executions, previews, step outputs and the match
-    tester show {{secret.NAME}}, never the value, and a step cannot
-    compute with a secret. Plain references go in every template and in
+    pipeline. A secret one stays a reference through every step, stamped
+    with the exchange's token: the value goes in only as the proxy
+    writes the request to the upstream, so recordings, executions,
+    previews, step outputs and the match tester show {{secret.NAME}},
+    never the value, and a step cannot compute with a secret. Only a
+    step's reference resolves: a {{secret.NAME}} the client sends itself
+    goes upstream as text. Plain references go in every template and in
     condition values; secret ones where the text may feed a request:
     Rewrite request header and query values, Transform action values and
     scripts on either side (what they write may feed a Request step; in
