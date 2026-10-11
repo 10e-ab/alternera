@@ -177,6 +177,73 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
     end
   end
 
+  # A plugin that says `body_handles?/1` (the Request step) gets the bodies
+  # as the runner holds them: nothing is read for it.
+  describe "a step that takes handles" do
+    defp handles(opts \\ %{}, extra \\ %{}),
+      do: probe(opts, Map.merge(%{body_handles?: true, run_in_task?: true}, extra))
+
+    test "gets the file and its view's file as handles; the next step still gets bytes",
+         %{dir: dir} do
+      body = file_body(dir, @large)
+      plain = probe(%{}, %{id: "probe-2", path: "on_receive/1"})
+
+      Runner.run_body([pipeline(%{on_receive: [handles(), plain]})], :request_body, body)
+
+      assert_received {:ran, _pid, ^body, %{request_body: ^body}}
+      assert_received {:ran, _pid, @large, %{request_body: @large}}
+    end
+
+    test "a response step gets the response and the kept request body as handles",
+         %{dir: dir} do
+      request_body = file_body(dir, @large)
+      response_body = file_body(dir, @large)
+      exchange = %{Runner.exchange(nil) | request_body: request_body}
+      step = handles(%{}, %{path: "on_send/0", keeps_request_body?: true})
+
+      Runner.run_body(
+        [pipeline(%{on_send: [step]})],
+        :response_body,
+        response_body,
+        nil,
+        exchange
+      )
+
+      assert_received {:ran, _pid, ^response_body,
+                       %{request_body: ^request_body, response_body: ^response_body}}
+    end
+
+    test "runs on a file it cannot read: nothing read it", %{dir: dir} do
+      {:file, path, _size} = body = file_body(dir, @large)
+      File.chmod!(path, 0o000)
+
+      if File.read(path) == {:error, :eacces} do
+        result = Runner.run_body([pipeline(%{on_receive: [handles()]})], :request_body, body)
+        assert result.status == :cont
+        assert result.body == body
+        assert_received {:ran, _pid, ^body, _view}
+      end
+
+      File.chmod!(path, 0o600)
+    end
+
+    test "the handle it hands back goes on, and the runner leaves the file", %{dir: dir} do
+      {:file, path, _size} = body = file_body(dir, @large)
+      result = Runner.run_body([pipeline(%{on_receive: [handles()]})], :request_body, body)
+      assert result.body == body
+      assert File.exists?(path)
+    end
+
+    test "an inline body reaches it inline, given as a binary or as a handle" do
+      Runner.run_body([pipeline(%{on_receive: [handles()]})], :request_body, {:inline, "small"})
+      assert_received {:ran, _pid, {:inline, "small"}, %{request_body: {:inline, "small"}}}
+
+      result = Runner.run_body([pipeline(%{on_receive: [handles()]})], :request_body, "small")
+      assert_received {:ran, _pid, {:inline, "small"}, _view}
+      assert result.body == "small"
+    end
+  end
+
   describe "an inline body" do
     test "under 64 KiB runs the step in the exchange's process" do
       Runner.run_body([pipeline(%{on_receive: [probe(%{})]})], :request_body, {:inline, "small"})

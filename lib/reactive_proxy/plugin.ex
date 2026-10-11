@@ -112,6 +112,15 @@ defmodule ReactiveProxy.Plugin do
   it in a task of its own and kills the task at the step's time left, so
   the step is stopped, not waited for; the Request step).
 
+  `body_handles?/1` (optional, false when absent) says the step takes the
+  bodies as the runner holds them, `Pipelines.Body` handles in memory or
+  in a file, instead of binaries: its body phase gets the body as a
+  handle, its view's bodies are handles, and `Plugins.Location.read/2`
+  hands back a whole body held in a file as it is (a path reads it, at
+  most 16 MiB). The step may return the handle it got, unchanged. The
+  Request step says it, so a large source is sent from its file and never
+  read into the step's memory. Every other step gets binaries.
+
   ## Steps that reach outside
 
   `side_effect?/0` (optional, false when absent) says the plugin's steps
@@ -354,6 +363,7 @@ defmodule ReactiveProxy.Plugin do
   @callback sections() :: [:on_receive | :on_send | :on_error]
   @callback body_required?(opts()) :: boolean()
   @callback run_in_task?(opts()) :: boolean()
+  @callback body_handles?(opts()) :: boolean()
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
@@ -370,6 +380,7 @@ defmodule ReactiveProxy.Plugin do
                       stoppable?: 1,
                       calls: 1,
                       run_in_task?: 1,
+                      body_handles?: 1,
                       replay_recorded: 2,
                       templates: 1,
                       tenant_vars?: 1

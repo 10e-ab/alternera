@@ -1114,7 +1114,10 @@ connection:
 error at the forward door sees that type too.
 
 The request body goes after the head: a binary in one write, a
-`Pipelines.Body` handle a chunk at a time (`send_parts/3`). The
+`Pipelines.Body` handle a chunk at a time (`send_parts/3`). A handle
+whose file cannot be read is logged and fails the call `connection`; the
+file is the caller's exchange's until its phase ends, so it is there
+while the step runs. The
 response is read to the close into a `BodySpool` (side `call-raw`, the
 tenant's spool threshold; a Configuration step's does not apply), at
 most the cap plus 64 KiB for the head. The cap is `opts[:cap]` (bytes
@@ -1140,10 +1143,20 @@ a whole body (`request_body` or `response_body` without a path): the
 handle goes into the exchange, which holds it from then on. A JSON path
 or a variable target reads it whole and removes the file. A redirect or
 a status outside `success_statuses` releases the response's file. A
-`source` naming a spooled body reaches the call as a binary: the runner
-reads the view's bodies in the step's task (<<body-hold>>). A response
-file that a later step replaces in the exchange is not released by the
-exchange; `TempFileCleanup` removes it.
+response file that a later step replaces in the exchange is not released
+by the exchange; `TempFileCleanup` removes it.
+
+The plugin says `body_handles?/1`, so the runner hands it its body and
+its view's bodies as `Pipelines.Body` handles, unread (<<body-hold>>).
+`Location.read/2` returns a whole body held in a file as its handle, and
+`outgoing_body/2` puts that handle in the call: `ForwardCall` writes it a
+chunk at a time with its size as `content-length`, so the body never
+enters the step's memory. A `source` with a JSON path reads the file
+whole, when the handle says it is at most
+`Defaults.in_memory_hold_max_bytes/0` (16 MiB), and is `invalid_source`
+above that without opening it. The file is the exchange's held body,
+released by the codec that spooled it; the call never releases it, and
+each retry writes it again.
 
 The plugin turns a status outside `success_statuses` into `http_status`
 with the status as the error's, follows at most five same-origin
@@ -1189,7 +1202,11 @@ so it does not depend on the runtime's term encoding, and keyed from the
 endpoint's `secret_key_base` so a stored fingerprint cannot confirm a
 guessed secret in a header without that key; in the dry run and the
 real run alike, both computed from the request map `resolve_call/3`
-builds. Its real run's extras carry `record`, a JSON-ready copy of what
+builds. The HMAC is fed part by part, and a body handle is fed from its
+file a chunk at a time, as its bytes with their length, so a body in
+memory and the same body in a file have one fingerprint; a body held in
+a file is not unstamped, since no step stamped it (a step's result is in
+memory). Its real run's extras carry `record`, a JSON-ready copy of what
 it did (Request: the request as built and the final response, bodies cut
 at 64 KB by `ExchangeSnapshot.cut_body/1`, or base64 when not UTF-8).
 What a later preview reuses is its `writes`, nothing else.
@@ -1551,7 +1568,9 @@ references as any client's text and resolves them at its own upstream
 write with its parent's token; with no body step to hold the call's body,
 `H1PoolForwarder.resolve_forward_call_body/2` reads it up to the cap and
 resolves it through `BodyRewrite.resolve_secrets/5`, keeping the
-original for the recording. The form decides the value: in a header the
+original for the recording. A body over the cap streams on as it came; a
+body the step sent from its file is the client's, which no step stamped,
+so it loses nothing there. The form decides the value: in a header the
 value as it is, refused with a CR, LF or NUL (a header is never dropped
 silently, the request fails as a 502); in a request target or URL, the
 reference as written or percent-encoded, the value percent-encoded with
@@ -2081,7 +2100,9 @@ The steps get the handle. `Pipelines.Runner` reads a file-backed body
 inside the step's task (`run_materialized/3`, below), so the exchange's
 process never holds a spooled body; a step that returns the very bytes
 it was given hands back the handle, and a body no step changed goes on
-from its file. A step's result is a binary, since plugins return
+from its file. A step whose plugin says `body_handles?/1` (Request,
+<<request-steps>>) is the exception: it gets the handles unread and
+reads what it needs itself. A step's result is a binary, since plugins return
 binaries: a rewritten body is in memory, in the step's task and then in
 the codec until it is written, up to the hold's cap. The spool bounds
 the held input, not the output.

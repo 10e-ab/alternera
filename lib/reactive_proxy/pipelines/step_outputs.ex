@@ -41,6 +41,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   require Logger
 
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.Location
@@ -66,14 +67,31 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   an HMAC keyed from the endpoint's `secret_key_base`: a stored fingerprint
   cannot confirm a guessed secret without that key. Changing the key makes
   every saved output read as stale once.
-  """
-  @spec fingerprint([String.t() | nil | [{String.t(), String.t()}]]) :: String.t()
-  def fingerprint(parts) do
-    data = parts |> Enum.map(&fingerprint_part/1) |> IO.iodata_to_binary()
 
-    "hmac-sha256:" <>
-      Base.encode16(:crypto.mac(:hmac, :sha256, fingerprint_key(), data), case: :lower)
+  A part may also be a body handle (`Pipelines.Body`, a Request step's
+  source held in a file): it hashes as its bytes would, read from the file
+  a chunk at a time, so a body in memory and the same body in a file have
+  one fingerprint.
+  """
+  @spec fingerprint([String.t() | nil | [{String.t(), String.t()}] | Body.t()]) :: String.t()
+  def fingerprint(parts) do
+    mac =
+      Enum.reduce(parts, :crypto.mac_init(:hmac, :sha256, fingerprint_key()), fn part, mac ->
+        feed_part(mac, part)
+      end)
+
+    "hmac-sha256:" <> Base.encode16(:crypto.mac_final(mac), case: :lower)
   end
+
+  defp feed_part(mac, {:inline, text}), do: feed_part(mac, text)
+
+  defp feed_part(mac, {:file, _path, size} = body) do
+    body
+    |> Body.stream()
+    |> Enum.reduce(:crypto.mac_update(mac, <<size::32>>), &:crypto.mac_update(&2, &1))
+  end
+
+  defp feed_part(mac, part), do: :crypto.mac_update(mac, fingerprint_part(part))
 
   defp fingerprint_key do
     secret =

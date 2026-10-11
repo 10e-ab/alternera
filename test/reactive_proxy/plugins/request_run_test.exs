@@ -143,6 +143,119 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
     end
   end
 
+  describe "the fingerprint of a body held in a file" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "request_fp_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      {:ok, dir: dir}
+    end
+
+    defp call_with(body),
+      do: %{method: "POST", url: "https://h/p", headers: [], body: body, proxy_user_id: @user}
+
+    test "is the fingerprint of its bytes, read from the file", %{dir: dir} do
+      bytes = :binary.copy("f", 200_000) <> "{{secret.KEY}}"
+      path = Path.join(dir, "held")
+      File.write!(path, bytes)
+      file = {:file, path, byte_size(bytes)}
+
+      assert Request.fingerprint(call_with(file)) == Request.fingerprint(call_with(bytes))
+
+      assert Request.fingerprint(call_with({:inline, bytes})) ==
+               Request.fingerprint(call_with(bytes))
+
+      other = Path.join(dir, "other")
+      File.write!(other, :binary.copy("f", 200_000) <> "{{secret.KEZ}}")
+
+      refute Request.fingerprint(call_with({:file, other, byte_size(bytes)})) ==
+               Request.fingerprint(call_with(file))
+
+      empty = Path.join(dir, "empty")
+      File.write!(empty, "")
+
+      assert Request.fingerprint(call_with({:file, empty, 0})) ==
+               Request.fingerprint(call_with(""))
+    end
+
+    test "StepOutputs hashes a handle part as its bytes, and the other parts as before",
+         %{dir: dir} do
+      path = Path.join(dir, "part")
+      File.write!(path, "body bytes")
+
+      assert StepOutputs.fingerprint(["a", {:file, path, 10}, nil]) ==
+               StepOutputs.fingerprint(["a", "body bytes", nil])
+    end
+
+    # The file holds the client's body as it came: a stamp-like token in it
+    # is data, hashed as it is, alike in both runs.
+    test "the dry run and the real run name a file source with a stamp-like token alike",
+         %{dir: dir} do
+      path = Path.join(dir, "stamped")
+      File.write!(path, :binary.copy("d", 100_000) <> "{{secret.KEY.not-a-real-token}}")
+      file = {:file, path, File.stat!(path).size}
+      script([{200, "{}"}])
+
+      fingerprint = fn identity ->
+        pipeline =
+          Map.merge(
+            %{id: "p", name: "t", tenant_id: "tenant-1"},
+            Runner.prepare(
+              %{on_receive: [step("a", settings(%{"source" => %{"in" => "request_body"}}))]},
+              Map.merge(%{tenant_id: "tenant-1"}, identity)
+            )
+          )
+
+        [pipeline]
+        |> Runner.run_body(:request_body, file, nil, Runner.exchange(@request))
+        |> Map.fetch!(:outcomes)
+        |> List.flatten()
+        |> Enum.find(&(Map.get(&1, :id) == "a"))
+        |> then(& &1.summary.fingerprint)
+      end
+
+      dry = fingerprint.(%{dry_run?: true})
+      refute_received {:called, _}
+      real = fingerprint.(%{})
+      assert_received {:called, %{body: ^file}}
+
+      assert "hmac-sha256:" <> _ = dry
+      assert real == dry
+    end
+
+    test "a played call records the source cut at 64 KB, with its whole size", %{dir: dir} do
+      path = Path.join(dir, "played")
+      File.write!(path, :binary.copy("p", 70_000))
+      file = {:file, path, 70_000}
+      script([{200, "{}"}])
+
+      pipeline =
+        Map.merge(
+          %{id: "p", name: "t", tenant_id: "tenant-1"},
+          Runner.prepare(
+            %{on_receive: [step("a", settings(%{"source" => %{"in" => "request_body"}}))]},
+            %{tenant_id: "tenant-1", dry_run?: true, run_step_id: "a"}
+          )
+        )
+
+      result = Runner.run_body([pipeline], :request_body, file, nil, Runner.exchange(@request))
+      assert_received {:called, %{body: ^file}}
+
+      played = result.outcomes |> List.flatten() |> Enum.find(&(Map.get(&1, :id) == "a"))
+      body = played.summary.played.record["request"]["body"]
+      assert body["truncated"]
+      assert body["size"] == 70_000
+      assert byte_size(body["text"]) == 64 * 1024
+    end
+
+    # Computed before the HMAC was fed part by part: a saved output's
+    # fingerprint must not change under it.
+    test "the other parts hash as they always have" do
+      assert StepOutputs.fingerprint(["POST", nil, [{"accept", "a/b"}], "x"]) ==
+               "hmac-sha256:5fccfea463ed0469242398cfab9d11876c66c25f4756c97c009cc3829bddd5d7"
+    end
+  end
+
   describe "running a step" do
     test "the step being run runs for real, the others stay dry, and its writes reach the next step" do
       steps = [

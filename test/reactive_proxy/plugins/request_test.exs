@@ -288,6 +288,92 @@ defmodule ReactiveProxy.Plugins.RequestTest do
     end
   end
 
+  # A source the exchange holds in a file (`Proxy.BodySpool` spools a body
+  # over the tenant's threshold) goes to the call as its handle: the step
+  # never reads it (`body_handles?/1`), `ForwardCall` sends it from the
+  # file, and the file stays the exchange's.
+  describe "a source held in a file" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "request_source_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      {:ok, dir: dir}
+    end
+
+    defp held(dir, bytes) do
+      path = Path.join(dir, "exchange-#{System.unique_integer([:positive])}-held-request")
+      File.write!(path, bytes)
+      {:file, path, byte_size(bytes)}
+    end
+
+    defp run_held(settings, body, exchange \\ Runner.exchange(@request)) do
+      Runner.run_body(
+        [pipeline(:on_receive, settings)],
+        :request_body,
+        body,
+        nil,
+        exchange
+      )
+    end
+
+    @source %{"source" => %{"in" => "request_body"}}
+
+    # The step reads the file once, streamed, for the call's fingerprint
+    # (`fingerprint/1`); the body itself is never read into its memory.
+    test "is sent as the handle and left in place", %{dir: dir} do
+      {:file, path, _} = body = held(dir, :binary.copy("s", 200_000))
+      script([{:ok, 200, "{}"}])
+
+      result = run_held(settings(@source), body)
+
+      assert result.status == :cont
+      assert result.body == body
+      assert_received {:called, %{body: ^body, headers: headers}}
+      refute Enum.any?(headers, fn {name, _} -> String.downcase(name) == "content-type" end)
+      assert File.exists?(path)
+    end
+
+    # Its source is not its side's body, so it runs on the response head.
+    test "a response step sends the request body the exchange kept", %{dir: dir} do
+      request_body = held(dir, :binary.copy("k", 200_000))
+      script([{:ok, 200, "{}"}])
+
+      Runner.run_response(
+        [pipeline(:on_send, settings(@source))],
+        %{status: 200, headers: %{}},
+        %{Runner.exchange(@request) | request_body: request_body}
+      )
+
+      assert_received {:called, %{body: ^request_body}}
+    end
+
+    test "a JSON path reads it, at most 16 MiB", %{dir: dir} do
+      script([{:ok, 200, "{}"}])
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+
+      run_held(settings(by_path), held(dir, ~s({"id":"o-1"})))
+      assert_received {:called, %{body: "o-1"}}
+
+      huge = {:file, Path.join(dir, "never-opened"), 17 * 1024 * 1024}
+
+      assert %Result{status: :error, error: %Error{type: "invalid_source", message: message}} =
+               run_held(settings(by_path), huge)
+
+      assert message =~ "16 MiB"
+      refute_received {:called, _}
+    end
+
+    test "each retry sends the same file again", %{dir: dir} do
+      body = held(dir, :binary.copy("r", 100_000))
+      script([{:ok, 500, "a"}, {:ok, 200, "{}"}])
+      retry = %{"retry" => %{"max_attempts" => 2, "delay_ms" => 0, "on" => ["5xx"]}}
+
+      assert run_held(settings(Map.merge(@source, retry)), body).status == :cont
+      assert_received {:called, %{body: ^body}}
+      assert_received {:called, %{body: ^body}}
+    end
+  end
+
   # The most of the response the call reads (`ForwardCall`'s `:cap`): a
   # whole-body target is held as the exchange's body, so the step's
   # pipeline's limit raises it; anything read whole into memory stays at
