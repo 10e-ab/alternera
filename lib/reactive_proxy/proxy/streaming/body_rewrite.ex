@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @type outcome ::
           {:applied, step_outcomes()}
           | {:unchanged, step_outcomes()}
+          | {:streamed, step_outcomes()}
           | {:skipped, String.t()}
 
   @doc """
@@ -671,6 +672,31 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   end
 
   @doc """
+  Whether a side's body can stream through `pipelines`' body steps instead
+  of being held (`Runner.plan_body/4`): only an uncoded body (no
+  `content-encoding`, or `identity`), since there is no streaming encoder
+  to put a coding back. A hold that refuses a body over a pipeline's
+  limit (`hold:`, from `hold_cap/3`) holds too: a streamed body is never
+  measured against it. `{:stream, plan}` or `{:hold, reason}`; the codec
+  asks this only for a body it would otherwise hold.
+  """
+  @spec stream_or_hold(
+          [map()],
+          side(),
+          String.t() | nil,
+          String.t() | nil,
+          Runner.exchange() | nil,
+          keyword()
+        ) :: {:stream, map()} | {:hold, String.t()}
+  def stream_or_hold(pipelines, side, content_encoding, content_type, exchange, opts \\ []) do
+    case {Compression.normalize_encoding(content_encoding), Keyword.get(opts, :hold)} do
+      {"identity", %{over_limit: :refuse}} -> {:hold, "a pipeline refuses bodies over its limit"}
+      {"identity", _hold} -> Runner.plan_body(pipelines, phase(side), exchange, content_type)
+      {coding, _hold} -> {:hold, "the body is coded (#{coding})"}
+    end
+  end
+
+  @doc """
   Records what became of one side's body in the execution data the
   recorder writes, for every pipeline in `pipelines` with a step that
   asked for that side. `outcome` is what `rewrite/6` returned for
@@ -704,7 +730,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     |> StepOutcomes.record(phase(side), step_outcomes(asking, outcome))
   end
 
-  defp step_outcomes(asking, {status, outcomes}) when status in [:applied, :unchanged] do
+  defp step_outcomes(asking, {status, outcomes})
+       when status in [:applied, :unchanged, :streamed] do
     asking
     |> Enum.zip(outcomes)
     |> Map.new(fn {pipeline, steps} -> {StepOutcomes.key(pipeline), steps} end)
@@ -715,7 +742,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   defp per_pipeline_outcome(asking, {:skipped, reason}),
     do: Map.new(asking, &{pipeline_key(&1), %{status: "skipped", reason: reason}})
 
-  defp per_pipeline_outcome(asking, {status, outcomes}) when status in [:applied, :unchanged] do
+  defp per_pipeline_outcome(asking, {status, outcomes})
+       when status in [:applied, :unchanged, :streamed] do
     asking
     |> Enum.zip(outcomes)
     |> Map.new(fn {pipeline, steps} ->

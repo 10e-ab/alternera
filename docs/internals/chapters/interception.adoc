@@ -26,7 +26,8 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 
 | `Pipelines.Runner`, `Runner.Result`, `Runner.Error`, `Pipelines.CallTargets`
 | Walks a matched pipeline's sections; the only caller of plugin phases;
-  On error, budgets and pipeline calls.
+  On error, budgets and pipeline calls; plans and runs a streamed body
+  (<<streaming-steps>>).
 
 | `Pipelines.Body`, `Proxy.BodySpool`
 | A body the steps hold, in memory or in a file, and the spool that
@@ -686,7 +687,10 @@ documents one.
   the Script's second return value is, and ignored when the target is not
   that body. `describe/1` reads `Rewrite (request): 1
   rewrite`, `Transform (response): 2 actions`, `, as text/csv` appended
-  for a content type. The ids
+  for a content type. An in-place step whose actions are all `replace`,
+  `append` and `prepend`, none of whose values names a secret, streams
+  (`streams?/1`, <<streaming-steps>>): `Transform.Body.filter/1` folds its
+  actions into a prefix, whether the body goes on, and a suffix. The ids
   `request_transform` and `response_transform` of the two direction-split
   plugins Rewrite and Transform replaced are not registered: a stored or
   imported step naming one is an unknown plugin. Migration
@@ -1913,6 +1917,9 @@ both recorded as `upstream_timeout`.
 [[body-transformations]]
 === Body transformations
 
+A side whose body steps all stream is not held at all (<<streaming-steps>>);
+everything below is about a body the codec holds.
+
 A body step whose plugin says the body is required (`body_required?/1`,
 the Validate plugin) is never skipped silently, and neither is a Respond
 or Fail step placed in the body phase (`any_phase?/1`). Wherever a codec
@@ -2458,6 +2465,91 @@ headers and `original_response` take each name the upstream sent back from
 it (`restore_response_header_case/2`). A header a step added keeps the
 transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
+[[streaming-steps]]
+==== Streaming steps
+
+A plugin says per step whether it can work on a body as it passes:
+`streams?/1` answers `true` or `{:holds, reason}`, and
+`ReactiveProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
+plugin that does not export it. A streaming step is a filter of three
+callbacks: `stream_init/2` (the body step's context without the bodies;
+the piece to send before the body, and optionally a content type),
+`stream_chunk/2` (each piece of the decoded body, of whatever size the
+socket or the frame gave) and `stream_finish/1` (the piece after the body
+and the step's summary). They run in the codec's process, in walk order,
+each filter's output the next one's input; a filter's first and last
+pieces pass through the filters after it, so the order of the steps
+composes as on the held path. `prepare/2` records the answer on the step
+as `:streams?`. Only Transform streams today.
+
+Before it holds a side's body, each codec asks
+`BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no
+streaming encoder to put the coding back) and one whose hold refuses a
+body over a pipeline's limit (a streamed body is never measured);
+otherwise it calls `Runner.plan_body/4`, which walks the side's body phase
+as `run_body/6` would (the exchange's head, variables and choices), with
+`:stream_plan` on the exchange. A step that streams adds its filter and
+the outcome `:streamed`; one whose `stream_init/2` skips is `:skipped`;
+the first step that holds marks the plan held and every later step is
+skipped. On the request side a response step that keeps the request body
+(`keep_request_body?/1`) holds the plan. The result is `{:stream, plan}`
+(`filters`, `outcomes`, `exchange`, `content_type`) or `{:hold, reason}`,
+and the codec then holds the body as before. `stream_start/1`,
+`stream_chunk/2` and `stream_finish/1` run the filters;
+`stream_outcomes/2` adds each filter's summary, with the bytes it took and
+gave, to its outcome. `Runner.body_streaming/1` answers the same question
+from the settings alone, per side (`nil`, `true` or `%{holds: reason}`),
+for `Pipelines.Validation`'s `streaming`.
+
+Each codec also holds when it cannot stream:
+
+* H1 response (`recv_phase_continue/7`): under a spy that asserts on the
+  body (it evaluates the body the client gets as a whole). Otherwise
+  `recv_streamed_body/7` sends the head at once with
+  `Transfer-Encoding: chunked` and no `Content-Length`
+  (`build_buffered_response_head/4`, as the over-cap leg frames one), the
+  content type a step set, then each decoded piece through the filters as a
+  chunk, then the last piece and `0\r\n\r\n`. A failure after the head is
+  out records the exchange and closes the connection mid-body.
+* H1 request (`transform_request_body/2`): a body already read to match on
+  (`prebuffered_body`), a request without a body, and a request that goes
+  through the HTTP/2 bridge (`bridging?/2`, the same decision
+  `forward_with_bridge_decision/2` takes), whose body feed has no filters.
+  Otherwise `put_streamed_request/3` replaces the client's framing headers
+  with `Transfer-Encoding: chunked` and `continue_exchange/4` reads the
+  client's body by its own framing (`take_request_bytes/2`, or
+  `H1ChunkedDecoder` with `unwrap: true`), each piece through the filters
+  as a chunk to the upstream; the client's chunked trailers follow the
+  last chunk. Every retry site already requires `body_mode: :none`, so a
+  streamed body is never re-sent.
+* H2 response (`handle_response_headers/4`): under a body-asserting spy.
+  Otherwise `begin_streamed_response/4` sends HEADERS without
+  `content-length` and each DATA payload goes through the filters to
+  `send_data_with_flow_control/4`; the last piece goes before END_STREAM
+  or before the upstream's trailers. The upstream is credited as bytes
+  reach the client (`send_one_data_chunk/5`); what a filter drops never
+  would be, so `handle_response_data/4` credits it at once.
+* H2 request (`open_upstream_or_hold/4`): `open_streamed_request/4` opens
+  the upstream stream at once without `content-length` and
+  `stream_request_data/5` sends each payload through the filters to the
+  holder or the H2-to-H1 translator. The client's stream credit is held for
+  the bytes the upstream will acknowledge (`{:data_sent, n}`, or the
+  translator's `{:ack_recv, n}`); what a filter drops is credited at once.
+* The H1-to-H2 bridge holds.
+
+Nothing streamed is held, so the held-bytes budget, the hold cap and the
+spool threshold do not apply. The recording keeps the body as it came
+(the codec's usual capture) and the body as sent in a spool
+(`<exchange>-held-streamed-<side>`, the exchange's threshold), handed to
+`BodyRewrite.put_rewritten/4` and released with the exchange's held
+bodies, as a held body's rewritten copy is. The side's outcome is
+`streamed` (`BodyRewrite.record_outcome/3`), each step's `:streamed`.
+
+The Transform filter's values are resolved once, at `stream_init/2`. A
+step whose value names a secret holds: a held request body has its
+secret references resolved as it leaves the proxy (`wire_body/2`), a
+streamed one would not.
+
 [[body-rewrite-outcomes]]
 A body is forwarded untouched when it is over the cap or a bypassing
 limit, or the transformations would make it so, when the held-bytes
@@ -2471,7 +2563,7 @@ operation on a body that is not a JSON object is skipped on its own and
 the others still run. What became of a side's body is written, for each
 pipeline with a step that asked for it, into that pipeline's execution
 under `summary.body.request` / `.response`: a `status` of `applied`,
-`unchanged` or `failed` (a body step that failed, with its `error`) with
+`unchanged`, `streamed` (<<streaming-steps>>) or `failed` (a body step that failed, with its `error`) with
 the operations that were `skipped` and why, or `skipped` with the reason
 the body was not rewritten at all; `BodyRewrite.record_outcome/3` writes
 it into the execution data the recorder reads. A skip for any reason

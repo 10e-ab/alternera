@@ -76,7 +76,8 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   name, description, licence `feature` (nil when it has none), whether
   this installation may use it (`licensed`), the `sections` it may sit
   in, whether a timeout stops it (`stoppable`; otherwise a late result is
-  discarded), whether its steps reach outside the proxy (`side_effect`: a
+  discarded), whether some of its steps can stream a body unheld
+  (`streams`), whether its steps reach outside the proxy (`side_effect`: a
   call; the preview can play such a step) and whether it can take its
   output from a call live traffic recorded (`replays_recorded`), the
   `phases` it implements and its `settings`
@@ -98,6 +99,10 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       sections: Enum.map(plugin.sections(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
       side_effect: side_effect?(plugin),
+      # Some steps of it can work on a body as it passes, unheld
+      # (`ReactiveProxy.Plugin`'s "Streaming steps"); which ones, its
+      # `streams?/1` says per step (`Pipelines.Validation`'s `streaming`).
+      streams: function_exported?(plugin, :stream_init, 2),
       replays_recorded: function_exported?(plugin, :replay_recorded, 2),
       phases: phases(plugin),
       settings: plugin |> settings_fields(meta) |> Enum.map(&field/1)

@@ -101,6 +101,18 @@ defmodule ReactiveProxy.PluginContractTest do
     assert ids == Enum.uniq(ids)
   end
 
+  defmodule Silent do
+    @moduledoc false
+    use ReactiveProxy.Plugin, id: "contract_silent", name: "Silent", description: "Says nothing."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "silent"
+  end
+
+  test "a plugin that does not say whether it streams holds the body" do
+    assert ReactiveProxy.Plugin.streams(Silent, %{}) == {:holds, "not streamable"}
+  end
+
   test "fetch/1 finds each plugin by id and refuses an unknown one" do
     for plugin <- Plugins.all() do
       assert {:ok, ^plugin} = Plugins.fetch(plugin.__plugin__().id)
@@ -158,6 +170,22 @@ defmodule ReactiveProxy.PluginContractTest do
       test "names an editor module and describes a step" do
         assert is_atom(call(@plugin, :editor, []))
         assert is_binary(call(@plugin, :describe, [%{}]))
+      end
+
+      # `ReactiveProxy.Plugin.streams/2` answers for every plugin, through
+      # the default `{:holds, "not streamable"}` when it says nothing.
+      test "says whether a step streams, and a streaming one exports its filter" do
+        for opts <- bare_opts(@plugin) do
+          case ReactiveProxy.Plugin.streams(@plugin, opts) do
+            true ->
+              assert function_exported?(@plugin, :stream_init, 2)
+              assert function_exported?(@plugin, :stream_chunk, 2)
+              assert function_exported?(@plugin, :stream_finish, 1)
+
+            {:holds, reason} ->
+              assert is_binary(reason) and reason != ""
+          end
+        end
       end
 
       test "names the sections it may sit in, a non-empty subset of all three" do

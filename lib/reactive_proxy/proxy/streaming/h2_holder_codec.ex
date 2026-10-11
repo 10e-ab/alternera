@@ -1568,11 +1568,185 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       transformations ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
-          hold_for_transform(state, sid, decoded, end_stream?, transformations)
+          case stream_request(state, sid, decoded, transformations) do
+            {:stream, plan} ->
+              open_streamed_request(state, sid, decoded, plan)
+
+            {:hold, _reason} ->
+              hold_for_transform(state, sid, decoded, end_stream?, transformations)
+          end
         else
           reason = "body transformations are off for this tenant"
           unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
         end
+    end
+  end
+
+  # Whether the request body streams through its steps to the upstream
+  # instead of being held (`BodyRewrite.stream_or_hold/6`).
+  defp stream_request(state, sid, decoded, transformations) do
+    BodyRewrite.stream_or_hold(
+      transformations,
+      :request,
+      h2_header_value(decoded, "content-encoding"),
+      h2_header_value(decoded, "content-type"),
+      pending_exchange(state, sid),
+      hold: request_hold(state, sid)
+    )
+  end
+
+  # A request whose body steps all stream: the upstream stream opens now,
+  # without a `content-length` (the body's length is not known yet) and with
+  # the content type a step set; each DATA payload the client sends then
+  # goes through the steps' filters to the upstream (`stream_request_data/5`).
+  # Nothing is held. The recording keeps the body as the client sent it and,
+  # past it, the body as sent, teed into a spool (`streamed-request`).
+  defp open_streamed_request(state, sid, decoded, plan) do
+    headers =
+      decoded
+      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> BodyRewrite.put_content_type(plan.content_type)
+
+    recorded_type = plan.content_type || h2_header_value(decoded, "content-type")
+
+    state =
+      state
+      |> keep_original_request(sid, decoded, plan.content_type)
+      |> put_pending_exchange(sid, plan.exchange)
+      |> open_upstream_stream(sid, headers, false)
+
+    case Map.get(state.streams, sid) do
+      %{} = entry ->
+        {first, filters} = Runner.stream_start(plan.filters)
+
+        spool =
+          if entry.rec,
+            do: BodySpool.open(spool_opts(state, sid, "streamed-request", decoded))
+
+        state
+        |> update_stream_entry(
+          sid,
+          &Map.merge(&1, %{
+            request_filters: filters,
+            request_plan: Map.put(plan, :recorded_type, recorded_type),
+            streamed_request_spool: spool
+          })
+        )
+        |> send_streamed_request_piece(sid, first, false)
+
+      nil ->
+        state
+    end
+  end
+
+  # One DATA payload of a streamed request: recorded as the client sent it,
+  # through the filters, to the upstream. The client gets stream credit for
+  # what reaches the upstream (`{:data_sent, n}`); what the steps dropped
+  # never will, so it is credited now.
+  defp stream_request_data(state, sid, entry, payload, end_stream?) do
+    {out, filters} = Runner.stream_chunk(entry.request_filters, payload)
+    sent = min(byte_size(out), byte_size(payload))
+
+    bridge? = bridge_stream?(state, sid)
+
+    entry =
+      %{entry | rec: Recording.capture_request_data(entry.rec, payload)}
+      |> Map.put(:request_filters, filters)
+      |> progress_body_floor(byte_size(payload), end_stream?)
+      |> then(&if(bridge?, do: &1, else: hold_stream_credit(&1, sent)))
+
+    state = %{state | streams: Map.put(state.streams, sid, entry)}
+    state = credit_dropped(state, sid, byte_size(payload) - sent, bridge?)
+
+    if end_stream?,
+      do: finish_streamed_request(state, sid, out),
+      else: send_streamed_request_piece(state, sid, out, false)
+  end
+
+  # A bridge stream is credited as the translator writes (`{:ack_recv, n}`),
+  # a holder stream as the holder sends (`{:data_sent, n}`).
+  defp credit_dropped(state, _sid, 0, _bridge?), do: state
+
+  defp credit_dropped(state, sid, bytes, true) do
+    state = %{state | flow: H2FlowControl.ack_recv(state.flow, sid, bytes)}
+    state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)
+  end
+
+  defp credit_dropped(state, sid, bytes, false) do
+    state = %{state | flow: H2FlowControl.credit_held(state.flow, sid, bytes)}
+    maybe_send_window_update(state, sid)
+  end
+
+  defp finish_streamed_request(state, sid, out) do
+    entry = Map.fetch!(state.streams, sid)
+    {last, summaries} = Runner.stream_finish(entry.request_filters)
+    plan = entry.request_plan
+    state = send_streamed_request_piece(state, sid, out <> last, true)
+    spool = get_in(state.streams, [sid, :streamed_request_spool])
+    outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+    body = spool && BodySpool.to_body(spool)
+
+    update_stream_entry(state, sid, fn entry ->
+      pipeline_meta =
+        entry.pipeline_meta
+        |> Map.update(
+          :applied_pipelines,
+          [],
+          &BodyRewrite.record_outcome(&1, :request, {:streamed, outcomes})
+        )
+        |> Map.update(
+          :matching_pipelines,
+          [],
+          &BodyRewrite.record_outcome(&1, :request, {:streamed, outcomes})
+        )
+
+      {pipeline_meta, held} =
+        case body do
+          {:ok, body} ->
+            {BodyRewrite.put_rewritten(pipeline_meta, :request, body, plan.recorded_type),
+             hold_body(Map.get(entry, :held_bodies, []), body)}
+
+          _none ->
+            {pipeline_meta, Map.get(entry, :held_bodies, [])}
+        end
+
+      entry
+      |> Map.drop([:request_filters, :request_plan, :streamed_request_spool])
+      |> Map.merge(%{pipeline_meta: pipeline_meta, held_bodies: held})
+    end)
+  end
+
+  # One piece to the upstream (the holder, or the H2→H1 bridge) and into
+  # the recording's spool. END_STREAM goes on the last, even when empty.
+  defp send_streamed_request_piece(state, _sid, <<>>, false), do: state
+
+  defp send_streamed_request_piece(state, sid, bytes, end_stream?) do
+    case Map.get(state.streams, sid) do
+      %{} = entry ->
+        case entry do
+          %{bridge_translator: translator} when not is_nil(translator) ->
+            H2ToH1Translator.feed_body(translator, bytes, end_stream?)
+
+          %{handle: handle} when not is_nil(handle) ->
+            :ok = H2ConnectionHolder.send_data_async(handle, bytes, end_stream?)
+        end
+
+        spool =
+          case {Map.get(entry, :streamed_request_spool), bytes} do
+            {%BodySpool{} = spool, bytes} when bytes != <<>> ->
+              case BodySpool.feed(spool, bytes) do
+                {:ok, spool} -> spool
+                {:error, :spool_failed, _recovered} -> nil
+              end
+
+            {spool, _bytes} ->
+              spool
+          end
+
+        update_stream_entry(state, sid, &Map.put(&1, :streamed_request_spool, spool))
+
+      nil ->
+        state
     end
   end
 
@@ -1645,7 +1819,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     HeldBytesBudget.release(Map.get(entry, :request_held_claim))
     HeldBytesBudget.release(Map.get(entry, :response_held_claim))
 
-    for key <- [:spool, :response_spool] do
+    for key <- [:spool, :response_spool, :streamed_spool, :streamed_request_spool] do
       case Map.get(entry, key) do
         %BodySpool{} = spool -> BodySpool.discard(spool)
         _ -> :ok
@@ -3274,25 +3448,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         finish_spy_buffering_with_trailers(state, sid, decoded)
 
       end_stream? ->
-        emit_response_headers_without_body(state, sid, decoded)
+        emit_end_stream_headers(state, sid, decoded)
 
       true ->
         # A pipeline's response body transformation holds the body the way a
         # body-assertion spy does (`response_body_rewrite/3`); the spy, if
         # any, evaluates the rewritten body (`flush_spy_buffer/7`).
         {state, rewrite} = response_body_rewrite(state, sid, decoded)
+        emit_or_hold_response(state, sid, decoded, rewrite)
+    end
+  end
 
-        cond do
-          # A step that requires the body failed because it could not be held.
-          stop = Runner.stop(stream_exchange(state, sid)) ->
-            answer_response_stream(state, sid, decoded, stop, true)
+  # Trailers after a streamed body: the steps' last piece goes first.
+  defp emit_end_stream_headers(state, sid, decoded) do
+    if streaming_response?(state, sid),
+      do:
+        state
+        |> finish_streamed_response(sid, <<>>, false)
+        |> emit_response_headers_without_body(sid, decoded),
+      else: emit_response_headers_without_body(state, sid, decoded)
+  end
 
-          rewrite != [] or spy_needs_body_buffering?(state, sid) ->
-            begin_spy_buffering(state, sid, decoded, rewrite)
+  defp emit_or_hold_response(state, sid, decoded, rewrite) do
+    cond do
+      # A step that requires the body failed because it could not be held.
+      stop = Runner.stop(stream_exchange(state, sid)) ->
+        answer_response_stream(state, sid, decoded, stop, true)
 
-          true ->
-            do_emit_response_headers(state, sid, decoded, false)
-        end
+      plan = get_in(state.streams, [sid, :response_stream]) ->
+        begin_streamed_response(state, sid, decoded, plan)
+
+      rewrite != [] or spy_needs_body_buffering?(state, sid) ->
+        begin_spy_buffering(state, sid, decoded, rewrite)
+
+      true ->
+        do_emit_response_headers(state, sid, decoded, false)
     end
   end
 
@@ -3313,7 +3503,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       transformations ->
         case response_skip_reason(state, sid, decoded) do
           nil ->
-            claim_response_hold(state, sid, decoded, transformations)
+            case stream_response(state, sid, decoded, transformations) do
+              {:stream, plan} ->
+                {update_stream_entry(state, sid, &Map.put(&1, :response_stream, plan)), []}
+
+              {:hold, _reason} ->
+                claim_response_hold(state, sid, decoded, transformations)
+            end
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
@@ -3323,6 +3519,128 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           reason ->
             {unheld_response_body(state, sid, decoded, transformations, reason), []}
         end
+    end
+  end
+
+  # Whether the response body streams through its steps instead of being
+  # held (`BodyRewrite.stream_or_hold/6`): never under a spy that checks the
+  # body, which evaluates the body the client gets as a whole.
+  defp stream_response(state, sid, decoded, transformations) do
+    if spy_needs_body_buffering?(state, sid) do
+      {:hold, "a spy checks the body"}
+    else
+      BodyRewrite.stream_or_hold(
+        transformations,
+        :response,
+        h2_header_value(decoded, "content-encoding"),
+        h2_header_value(decoded, "content-type"),
+        stream_exchange(state, sid),
+        hold: response_hold(state, %{response_rewrite: transformations})
+      )
+    end
+  end
+
+  defp streaming_response?(state, sid),
+    do: Map.has_key?(Map.get(state.streams, sid) || %{}, :response_filters)
+
+  # A response whose body steps all stream: the HEADERS go out at once
+  # without a `content-length` (the body's length is not known yet), with
+  # the content type a step set; each DATA payload then goes through the
+  # steps' filters to the client (`handle_response_data/4`). Nothing is
+  # held. The recording keeps the body as it came and, past it, the body as
+  # sent, teed into a spool (`streamed-response`).
+  defp begin_streamed_response(state, sid, decoded, plan) do
+    typed =
+      decoded
+      |> Enum.reject(fn {name, _value} -> String.downcase(name) == "content-length" end)
+      |> BodyRewrite.put_content_type(plan.content_type)
+
+    {first, filters} = Runner.stream_start(plan.filters)
+    rec? = get_in(state.streams, [sid, :rec]) != nil
+    recorded_type = plan.content_type || h2_header_value(decoded, "content-type")
+
+    spool =
+      if rec?, do: BodySpool.open(spool_opts(state, sid, "streamed-response", decoded))
+
+    state
+    |> record_response_content_type(sid, decoded, typed, plan.content_type)
+    |> put_stream_exchange(sid, plan.exchange)
+    |> update_stream_entry(sid, fn entry ->
+      entry
+      |> Map.delete(:response_stream)
+      |> Map.merge(%{
+        response_filters: filters,
+        streamed_plan: Map.put(plan, :recorded_type, recorded_type),
+        streamed_spool: spool
+      })
+    end)
+    |> do_emit_response_headers(sid, typed, false)
+    |> send_streamed_piece(sid, first)
+  end
+
+  defp send_streamed_piece(state, _sid, <<>>), do: state
+
+  defp send_streamed_piece(state, sid, bytes) do
+    state
+    |> feed_streamed_spool(sid, bytes)
+    |> send_data_with_flow_control(sid, bytes, false)
+  end
+
+  # The body as sent, for the recording; a spool that fails loses only that
+  # (it logged why), never the client's bytes.
+  defp feed_streamed_spool(state, _sid, <<>>), do: state
+
+  defp feed_streamed_spool(state, sid, bytes) do
+    update_stream_entry(state, sid, fn
+      %{streamed_spool: %BodySpool{} = spool} = entry ->
+        case BodySpool.feed(spool, bytes) do
+          {:ok, spool} -> %{entry | streamed_spool: spool}
+          {:error, :spool_failed, _recovered} -> %{entry | streamed_spool: nil}
+        end
+
+      entry ->
+        entry
+    end)
+  end
+
+  # The filters' last piece after `out`, the outcomes and the body as sent
+  # on the stream's pipeline meta (as `rewrite_buffered_response/5` puts a
+  # held body's), END_STREAM on the last DATA unless trailers follow.
+  defp finish_streamed_response(state, sid, out, end_stream?) do
+    entry = Map.fetch!(state.streams, sid)
+    {last, summaries} = Runner.stream_finish(entry.response_filters)
+    plan = entry.streamed_plan
+    state = feed_streamed_spool(state, sid, out <> last)
+    spool = get_in(state.streams, [sid, :streamed_spool])
+    outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+
+    state =
+      state
+      |> record_response_body_outcome(sid, {:streamed, outcomes})
+      |> update_stream_entry(
+        sid,
+        &Map.drop(&1, [:response_filters, :streamed_plan, :streamed_spool])
+      )
+      |> put_streamed_response_body(sid, spool, plan.recorded_type)
+      |> send_data_with_flow_control(sid, out <> last, end_stream?)
+
+    if end_stream?, do: release_when_end_stream(state, sid, true), else: state
+  end
+
+  defp put_streamed_response_body(state, _sid, nil, _type), do: state
+
+  defp put_streamed_response_body(state, sid, spool, type) do
+    case BodySpool.to_body(spool) do
+      {:ok, body} ->
+        state
+        |> update_stream_entry(
+          sid,
+          &Map.update(&1, :held_bodies, hold_body([], body), fn held -> hold_body(held, body) end)
+        )
+        |> put_rewritten_response_meta(sid, body, type)
+
+      {:error, :spool_failed} ->
+        state
     end
   end
 
@@ -3690,6 +4008,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case Map.get(state.streams, sid) do
       %{spy_buffering?: true} = entry ->
         accumulate_spy_buffer(state, sid, entry, bytes, end_stream?)
+
+      %{response_filters: filters} ->
+        state = capture_response_data_in_rec(state, sid, bytes)
+        {out, filters} = Runner.stream_chunk(filters, bytes)
+        state = update_stream_entry(state, sid, &Map.put(&1, :response_filters, filters))
+
+        # The upstream is credited as bytes reach the client
+        # (`send_one_data_chunk/5`); what the steps dropped never will, so it
+        # is credited now, or a replace would stall the upstream.
+        ack_upstream_recv(state, sid, byte_size(bytes) - byte_size(out))
+
+        if end_stream?,
+          do: finish_streamed_response(state, sid, out, true),
+          else: send_streamed_piece(state, sid, out)
 
       _ ->
         state = send_data_with_flow_control(state, sid, bytes, end_stream?)
@@ -5458,6 +5790,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           entry = progress_body_floor(entry, byte_size(payload), false)
           %{state | streams: Map.put(state.streams, sid, entry)}
         end
+
+      {:ok, %{request_filters: _filters} = entry} ->
+        stream_request_data(state, sid, entry, payload, end_stream?)
 
       {:ok, %{bridge_translator: translator, rec: rec} = entry} ->
         # T026: H2→H1 bridge — forward DATA chunks to the translator,

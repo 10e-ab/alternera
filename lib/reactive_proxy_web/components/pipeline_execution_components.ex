@@ -1112,7 +1112,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp detail(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 
-  defp body_status_class("applied"), do: "text-green-700 dark:text-green-400"
+  defp body_status_class(status) when status in ["applied", "streamed"],
+    do: "text-green-700 dark:text-green-400"
+
   defp body_status_class("skipped"), do: "text-amber-700 dark:text-amber-400"
   defp body_status_class(_unchanged), do: "text-gray-600 dark:text-gray-300"
 
@@ -1836,6 +1838,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     cond do
       "failed" in outcomes -> "failed"
       "applied" in outcomes -> "applied"
+      "streamed" in outcomes -> "streamed"
       true -> outcome
     end
   end
@@ -1909,7 +1912,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  defp outcome_class("applied"),
+  # A streamed step changed the body as it passed.
+  defp outcome_class(outcome) when outcome in ["applied", "streamed"],
     do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
 
   # A Respond step answered the exchange.

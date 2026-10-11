@@ -63,6 +63,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{port}"}
   end
 
+  # A step that changes nothing and cannot stream (`Runner.plan_body/4`):
+  # added to an append-only pipeline whose test is about the held path.
+  @holds %{
+    "type" => "body",
+    "action" => "regex_replace",
+    "pattern" => "(?!)",
+    "replacement" => ""
+  }
+
   defp update_settings(tenant, attrs) do
     tenant =
       tenant
@@ -117,6 +126,59 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
   defp header(hit, name), do: Enum.find_value(hit.headers, fn {k, v} -> if k == name, do: v end)
 
+  # A request whose body steps all stream (`Runner.plan_body/4`) is not
+  # held: the upstream stream opens at once without a length and the body
+  # passes through the steps as the client sends it.
+  describe "a request whose steps all stream" do
+    test "reaches the upstream without a length, with the steps' values", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("prepend", %{"value" => "<"}),
+        body_op("append", %{"value" => ">"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+
+      hit = upstream_hit()
+      assert hit.body == "<hello>"
+      assert header(hit, "content-length") == nil
+    end
+
+    test "a body larger than the stream window streams whole", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      body = String.duplicate("x", 6 * 1024 * 1024)
+
+      conn = connect(ctx.tenant.id)
+      conn = send_request_streamed(conn, 1, post_headers(ctx.authority, "/orders"), body)
+      assert {_conn, "200", "upstream", _} = read_response(conn, 1)
+
+      hit = upstream_hit()
+      assert byte_size(hit.body) == byte_size(body) + 1
+      assert String.ends_with?(hit.body, "x!")
+    end
+
+    # What a replace drops never reaches the upstream: its stream credit is
+    # returned to the client at once, or the upload would stall.
+    test "a replace over a body larger than the stream window does not stall", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("replace", %{"value" => "short"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      body = String.duplicate("z", 6 * 1024 * 1024)
+
+      conn = connect(ctx.tenant.id)
+      conn = send_request_streamed(conn, 1, post_headers(ctx.authority, "/orders"), body)
+      assert {_conn, "200", "upstream", _} = read_response(conn, 1)
+      assert upstream_hit().body == "short"
+    end
+  end
+
   test "body transformations off: the body goes through untouched", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"})
@@ -128,7 +190,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
   test "a text transformation reaches the upstream with its new length", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => " world"})
+      body_op("append", %{"value" => " world"}),
+      @holds
     ])
 
     allow_transformations(ctx.tenant)
@@ -158,7 +221,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
   test "a body over the cap goes through untouched", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"})
+      body_op("append", %{"value" => "!"}),
+      @holds
     ])
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
@@ -189,7 +253,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     create_pipeline(
       ctx.tenant,
       [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"})],
+      [body_op("append", %{"value" => "!"}), @holds],
       %{body_max_bytes: 16, over_limit: "bypass"}
     )
 

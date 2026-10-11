@@ -50,6 +50,13 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
       end
     end
 
+    test "says which plugins have steps that can stream their body" do
+      by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
+      assert by_id["transform"].streams
+      refute by_id["script"].streams
+      refute by_id["rewrite"].streams
+    end
+
     test "Script and Call can be stopped by a timeout; Respond and Fail cannot" do
       by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
       assert by_id["script"].stoppable

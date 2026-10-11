@@ -1,0 +1,263 @@
+defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
+  @moduledoc """
+  `Runner.plan_body/3`: whether a side's body phase can stream, decided on
+  the walk the exchange takes, and the filters it then runs
+  (`stream_start/1`, `stream_chunk/2`, `stream_finish/1`), which give the
+  bytes the whole-body path gives for the same steps.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.Runner
+
+  # A filter: `prefix` before the body, each chunk upcased when `upcase`,
+  # `suffix` after it. Its whole-body form does the same.
+  defmodule Filter do
+    use ReactiveProxy.Plugin,
+      id: "plan_filter",
+      name: "Filter",
+      description: "Streams.",
+      feature: nil
+
+    def init(settings), do: {:ok, settings}
+    def requirements(_opts), do: [:request_body, :response_body]
+    def streams?(%{hold: reason}), do: {:holds, reason}
+    def streams?(_opts), do: true
+
+    def stream_init(%{skip: reason}, _context), do: {:skip, reason}
+
+    def stream_init(opts, context) do
+      if pid = Map.get(opts, :test), do: send(pid, {:init, context})
+
+      case Map.get(opts, :type) do
+        nil -> {:ok, Map.get(opts, :prefix, ""), opts}
+        type -> {:ok, Map.get(opts, :prefix, ""), opts, %{content_type: type}}
+      end
+    end
+
+    def stream_chunk(chunk, opts), do: {:ok, change(chunk, opts), opts}
+    def stream_finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
+
+    def request_body(body, opts, _context), do: whole(body, opts)
+    def response_body(body, opts, _context), do: whole(body, opts)
+
+    defp whole(body, opts),
+      do:
+        {:ok, Map.get(opts, :prefix, "") <> change(body, opts) <> Map.get(opts, :suffix, ""), %{}}
+
+    defp change(bytes, %{upcase: true}), do: String.upcase(bytes)
+    defp change(_bytes, %{drop: true}), do: ""
+    defp change(bytes, _opts), do: bytes
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "filter"
+  end
+
+  # A body step that says nothing about streaming: it holds.
+  defmodule Holder do
+    use ReactiveProxy.Plugin, id: "plan_holder", name: "Holder", description: "Holds."
+    def init(settings), do: {:ok, settings}
+    def requirements(_opts), do: [:request_body, :response_body]
+    def request_body(body, _opts, _context), do: {:ok, body, %{}}
+    def response_body(body, _opts, _context), do: {:ok, body, %{}}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "holder"
+  end
+
+  defp step(module, id, opts, extra \\ %{}) do
+    Map.merge(
+      %{
+        plugin: module.__plugin__().id,
+        id: id,
+        path: "on_receive/#{id}",
+        module: module,
+        feature: nil,
+        opts: opts,
+        error: nil,
+        needs: [:request_body, :response_body],
+        streams?: ReactiveProxy.Plugin.streams(module, opts)
+      },
+      extra
+    )
+  end
+
+  defp pipeline(id, sections),
+    do: Map.merge(%{id: "00000000-0000-0000-0000-00000000000#{id}", name: "P#{id}"}, sections)
+
+  defp flat(outcomes), do: List.flatten(outcomes)
+
+  # Runs a plan over `chunks` and returns the bytes it sent.
+  defp stream(filters, chunks) do
+    {first, filters} = Runner.stream_start(filters)
+
+    {middle, filters} =
+      Enum.map_reduce(chunks, filters, fn chunk, filters ->
+        Runner.stream_chunk(filters, chunk)
+      end)
+
+    {last, _summaries} = Runner.stream_finish(filters)
+    IO.iodata_to_binary([first, middle, last])
+  end
+
+  describe "plan_body/3" do
+    test "streams when every step on the walk streams, one filter per step in order" do
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [step(Filter, "a", %{prefix: "<"}), step(Filter, "b", %{suffix: ">"})]
+        })
+      ]
+
+      assert {:stream, %{filters: filters, outcomes: outcomes}} =
+               Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      assert length(filters) == 2
+      assert Enum.map(flat(outcomes), & &1.outcome) == [:streamed, :streamed]
+      assert stream(filters, ["ab", "c"]) == "<abc>"
+    end
+
+    test "one step that holds anywhere holds the side, naming it and why" do
+      pipelines = [
+        pipeline(1, %{on_receive: [step(Filter, "a", %{})]}),
+        pipeline(2, %{on_receive: [step(Holder, "b", %{})]})
+      ]
+
+      assert {:hold, reason} = Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+      assert reason =~ "plan_holder"
+      assert reason =~ "not streamable"
+
+      held = [pipeline(1, %{on_receive: [step(Filter, "a", %{hold: "needs it all"})]})]
+      assert {:hold, reason} = Runner.plan_body(held, :request_body, Runner.exchange(nil))
+      assert reason =~ "needs it all"
+    end
+
+    test "a step in a branch the walk does not take does not count" do
+      choice = %{
+        type: :choice,
+        id: "pick",
+        path: "on_receive/0",
+        branches: [
+          %{
+            when: [%{"type" => "var", "name" => "go", "operator" => "equals", "value" => "yes"}],
+            steps: [step(Holder, "h", %{})]
+          }
+        ],
+        otherwise: [step(Filter, "f", %{prefix: "!"})]
+      }
+
+      exchange = %{Runner.exchange(nil) | vars: %{"go" => "no"}}
+
+      assert {:stream, %{filters: [_]}} =
+               Runner.plan_body([pipeline(1, %{on_receive: [choice]})], :request_body, exchange)
+
+      assert {:hold, _} =
+               Runner.plan_body(
+                 [pipeline(1, %{on_receive: [choice]})],
+                 :request_body,
+                 %{exchange | vars: %{"go" => "yes"}}
+               )
+    end
+
+    test "a disabled step is skipped as in the held path" do
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [step(Holder, "h", %{}, %{disabled: true}), step(Filter, "f", %{})]
+        })
+      ]
+
+      assert {:stream, %{filters: [_]}} =
+               Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+    end
+
+    test "the request side holds when a response step keeps the request body" do
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [step(Filter, "f", %{})],
+          on_send: [step(Filter, "r", %{}, %{keeps_request_body?: true, path: "on_send/0"})]
+        })
+      ]
+
+      assert {:hold, "a response step reads the request body"} =
+               Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+    end
+
+    test "a step whose init skips is recorded skipped and the side still streams" do
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [
+            step(Filter, "s", %{skip: "nothing to do"}),
+            step(Filter, "f", %{suffix: "!"})
+          ]
+        })
+      ]
+
+      assert {:stream, %{filters: [_], outcomes: outcomes}} =
+               Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      assert [%{outcome: :skipped, summary: %{reason: "nothing to do"}}, %{outcome: :streamed}] =
+               flat(outcomes)
+    end
+
+    test "a content type a step sets reaches the plan and the next step's context" do
+      pipelines = [
+        pipeline(1, %{
+          on_receive: [step(Filter, "a", %{type: "text/csv"}), step(Filter, "b", %{test: self()})]
+        })
+      ]
+
+      assert {:stream, %{content_type: "text/csv"}} =
+               Runner.plan_body(pipelines, :request_body, Runner.exchange(nil), "text/plain")
+
+      assert_received {:init, %{content_type: "text/csv"}}
+
+      unchanged = [pipeline(1, %{on_receive: [step(Filter, "a", %{})]})]
+
+      assert {:stream, %{content_type: nil}} =
+               Runner.plan_body(unchanged, :request_body, Runner.exchange(nil), "text/plain")
+    end
+
+    test "init gets the body step's context with the message's content type" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "f", %{test: self()})]})]
+      Runner.plan_body(pipelines, :request_body, Runner.exchange(nil), "text/plain")
+      assert_received {:init, %{content_type: "text/plain"}}
+    end
+  end
+
+  describe "the filters" do
+    @cases [
+      [%{prefix: "a"}, %{suffix: "z"}],
+      [%{upcase: true}, %{prefix: "p"}],
+      [%{prefix: "p"}, %{upcase: true}],
+      [%{prefix: "p"}, %{drop: true, prefix: "r"}],
+      [%{drop: true, suffix: "r"}, %{suffix: "s"}]
+    ]
+
+    test "give the bytes the whole-body path gives, however the body is cut" do
+      for opts <- @cases, cut <- [["abc"], ["a", "bc"], ["", "a", "", "bc", ""]] do
+        steps = opts |> Enum.with_index() |> Enum.map(fn {o, i} -> step(Filter, "s#{i}", o) end)
+        pipelines = [pipeline(1, %{on_receive: steps})]
+
+        whole = Runner.run_body(pipelines, :request_body, "abc").body
+
+        {:stream, %{filters: filters}} =
+          Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+        assert stream(filters, cut) == whole, "#{inspect(opts)} over #{inspect(cut)}"
+      end
+    end
+
+    test "finish reports each step's summary with the bytes it took and gave" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "f", %{prefix: "<<"})]})]
+
+      {:stream, %{filters: filters, outcomes: outcomes}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      {_out, filters} = Runner.stream_chunk(filters, "abc")
+      {_last, summaries} = Runner.stream_finish(filters)
+
+      assert [%{outcome: :streamed, summary: summary}] =
+               outcomes |> Runner.stream_outcomes(summaries) |> flat()
+
+      assert summary == %{note: "done", bytes_in: 3, bytes_out: 5}
+    end
+  end
+end

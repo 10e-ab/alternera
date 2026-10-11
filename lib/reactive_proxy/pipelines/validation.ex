@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Pipelines.Validation do
   require Logger
 
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Sections
 
   @type error :: %{
@@ -34,7 +35,12 @@ defmodule ReactiveProxy.Pipelines.Validation do
           message: String.t()
         }
 
-  @type result :: %{valid: boolean(), errors: [error()], sections: %{String.t() => [map()]}}
+  @type result :: %{
+          valid: boolean(),
+          errors: [error()],
+          sections: %{String.t() => [map()]},
+          streaming: %{request: term(), response: term()} | nil
+        }
 
   @locate ~r/\A(on_receive|on_send|on_error) step (\S+?)(?::\s|\s)(.*)\z/s
 
@@ -67,7 +73,14 @@ defmodule ReactiveProxy.Pipelines.Validation do
       )
     end
 
-    %{valid: errors == [], errors: errors, sections: sections(changeset)}
+    sections = sections(changeset)
+
+    %{
+      valid: errors == [],
+      errors: errors,
+      sections: sections,
+      streaming: if(errors == [], do: streaming(sections, tenant_id))
+    }
   end
 
   defp changeset(attrs, nil, tenant_id, actor) do
@@ -83,6 +96,15 @@ defmodule ReactiveProxy.Pipelines.Validation do
   end
 
   defp drop_key(attrs, key), do: attrs |> Map.delete(key) |> Map.delete(Atom.to_string(key))
+
+  # Whether each side's body steps stream (`Runner.body_streaming/1`), from
+  # the sections as save would store them.
+  defp streaming(sections, tenant_id) do
+    sections
+    |> Map.new(fn {key, nodes} -> {String.to_existing_atom(key), nodes} end)
+    |> Runner.prepare(%{tenant_id: tenant_id})
+    |> Runner.body_streaming()
+  end
 
   defp sections(changeset) do
     Map.new(Sections.keys(), fn section ->

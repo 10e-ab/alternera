@@ -477,8 +477,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       pipeline: only the given fields change, and a stored step left as it
       was is exempt as on save. Returns valid, errors (each with field,
       section, node and message: node is the node's id, or its path like
-      on_receive/2 when it has none) and sections (as save would store
-      them, every node with its id). The same as the JSON:API route
+      on_receive/2 when it has none), sections (as save would store
+      them, every node with its id) and, when valid, streaming: per side
+      (request, response) null when no step works on that body, true when
+      every body step streams it as it passes, or {holds: reason} naming
+      the first step that holds it whole. The same as the JSON:API route
       POST /tenants/:tenant_id/pipelines/validate.
       """
 
@@ -713,7 +716,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       What you need to build a pipeline, read from the code that enforces it:
       plugins (id, name, description, licence feature, whether this
       installation may use it, the sections it may sit in, whether a timeout
-      stops it, its phases and its settings with types, ranges and allowed
+      stops it, whether some of its steps can stream a body unheld (streams),
+      its phases and its settings with types, ranges and allowed
       values) and vocabulary (location kinds with the sections a step may
       read and write them in, the condition types and operators for
       matches, branches and catches, the error types, the limits). Call it

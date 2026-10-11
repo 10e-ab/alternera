@@ -237,6 +237,42 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
   end
 
+  describe "stream_or_hold/5" do
+    test "an uncoded body whose steps all stream streams" do
+      assert {:stream, %{filters: [_], outcomes: [[%{outcome: :streamed}]]}} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, "text/plain", nil)
+
+      assert {:stream, _plan} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, "identity", nil, nil)
+    end
+
+    test "a coded body holds: there is no streaming encoder" do
+      assert {:hold, "the body is coded (gzip)"} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, "gzip", nil, nil)
+    end
+
+    test "a hold that refuses over a pipeline's limit holds" do
+      hold = %{cap: 10, over_limit: :refuse, source: {:pipeline, "p"}}
+
+      assert {:hold, "a pipeline refuses bodies over its limit"} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, nil, nil, hold: hold)
+
+      assert {:stream, _plan} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, nil, nil,
+                 hold: %{hold | over_limit: :bypass}
+               )
+    end
+
+    test "a step that does not stream holds, with its reason" do
+      regex = [%{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}]
+
+      assert {:hold, reason} =
+               BodyRewrite.stream_or_hold(pipelines(regex), :request, nil, nil, nil)
+
+      assert reason =~ "regex_replace needs the whole body"
+    end
+  end
+
   describe "record_outcome/3" do
     test "notes the outcome on pipelines with a body step on that side only" do
       header = [%{"type" => "headers", "add" => %{"x" => "1"}}]
@@ -268,6 +304,31 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                status: "applied",
                skipped: skipped
              }
+    end
+
+    test "a streamed side is recorded streamed, each step with its outcome" do
+      outcome =
+        {:streamed,
+         [
+           [
+             %{
+               plugin: "transform",
+               path: "on_receive/0",
+               section: :on_receive,
+               outcome: :streamed,
+               summary: %{bytes_in: 3},
+               error: nil
+             }
+           ]
+         ]}
+
+      [pipeline] =
+        BodyRewrite.record_outcome(pipelines(@append, execution_data(1)), :request, outcome)
+
+      assert pipeline.execution_data.summary.body.request == %{status: "streamed", skipped: []}
+
+      assert [%{request_body: %{outcome: :streamed, summary: %{bytes_in: 3}}}] =
+               pipeline.execution_data.summary.steps
     end
 
     test "a failed step marks the side failed with its error" do

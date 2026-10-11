@@ -165,7 +165,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
             "plugin" => "transform",
             "settings" => %{
               "direction" => "response",
-              "actions" => [%{"action" => "append", "value" => "!"}]
+              # The no-op regex keeps the body held: an append alone would
+              # stream (`Runner.plan_body/4`) and never spool.
+              "actions" => [
+                %{"action" => "append", "value" => "!"},
+                %{"action" => "regex_replace", "pattern" => "(?!)", "replacement" => ""}
+              ]
             }
           },
           %{"plugin" => "configuration", "settings" => %{"spool_threshold_bytes" => 65_536}}

@@ -105,7 +105,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
   end
 
   defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
-  defp append, do: [body_op("append", %{"value" => "!"})]
+  # The no-op regex keeps the body held: an append alone would stream
+  # (`Runner.plan_body/4`) and never spool.
+  defp append,
+    do: [
+      body_op("append", %{"value" => "!"}),
+      body_op("regex_replace", %{"pattern" => "(?!)", "replacement" => ""})
+    ]
+
   defp unchanged, do: [body_op("json_remove", %{"field" => "missing"})]
 
   defp post(ctx, body, extra_headers \\ []) do
@@ -205,7 +212,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
             "plugin" => "transform",
             "settings" => %{
               "direction" => "request",
-              "actions" => [%{"action" => "append", "value" => "!"}]
+              # The no-op regex keeps the body held (an append alone streams).
+              "actions" => [
+                %{"action" => "append", "value" => "!"},
+                %{"action" => "regex_replace", "pattern" => "(?!)", "replacement" => ""}
+              ]
             }
           },
           %{"plugin" => "configuration", "settings" => %{"spool_threshold_bytes" => 65_536}}
