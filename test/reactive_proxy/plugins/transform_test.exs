@@ -363,6 +363,10 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
       {:ok, empty} = Transform.init(request_actions([]))
       assert {:holds, "no actions"} = Transform.streams?(empty)
+
+      # An atom-keyed action is read the same way.
+      atom_keyed = %{secreted | actions: [%{action: "append", value: "{{secret.KEY}}"}]}
+      assert {:holds, "a value names a secret"} = Transform.streams?(atom_keyed)
     end
 
     test "gives what the whole-body path gives, for every order and cut" do

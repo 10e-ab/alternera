@@ -249,9 +249,11 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   defp action_name(action), do: to_string(Map.get(action, "action") || Map.get(action, :action))
 
+  # Either key form, as `action_name/1` reads them: an atom-keyed action
+  # must not slip past the check.
   defp names_secret?(action) do
-    Enum.any?(["value", "replacement"], fn key ->
-      value = Map.get(action, key)
+    Enum.any?([{"value", :value}, {"replacement", :replacement}], fn {key, atom} ->
+      value = Map.get(action, key) || Map.get(action, atom)
       is_binary(value) and String.contains?(value, "{{secret.")
     end)
   end
