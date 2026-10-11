@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.TenantShow.LicenseCardTest do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id, is_super_admin: true})
 
+    LicenseFixtures.pause_loader()
     {pub, priv} = LicenseFixtures.keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
 

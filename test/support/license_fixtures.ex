@@ -44,6 +44,7 @@ defmodule ReactiveProxy.LicenseFixtures do
   Mutates global application env: callers must be `async: false`.
   """
   def load(token, public_key) do
+    pause_loader()
     Application.put_env(:reactive_proxy, :licensing_public_key, public_key)
     ReactiveProxy.Licensing.activate(token)
 
@@ -53,5 +54,28 @@ defmodule ReactiveProxy.LicenseFixtures do
     end)
 
     :ok
+  end
+
+  @doc """
+  Suspends `Licensing.Loader` until the test exits. Its periodic reload
+  (`Loader.reload_interval_ms/0`, a minute) re-reads the store, empty in a
+  test, and activates that, dropping a key the test loaded with
+  `Licensing.activate/1` between the load and the assertion. Call it
+  before loading a key; the resume runs after the test's own `on_exit`
+  restores the no-key state, and a tick that queued meanwhile reads the
+  same empty store.
+  """
+  def pause_loader do
+    case Process.whereis(ReactiveProxy.Licensing.Loader) do
+      nil ->
+        :ok
+
+      loader ->
+        :ok = :sys.suspend(loader)
+
+        ExUnit.Callbacks.on_exit(fn ->
+          if Process.alive?(loader), do: :sys.resume(loader)
+        end)
+    end
   end
 end

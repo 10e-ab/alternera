@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Licensing.FreeEditionTest do
   alias ReactiveProxy.Licensing.{Loader, Store}
 
   setup do
+    pause_loader()
     {pub, priv} = keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
 
