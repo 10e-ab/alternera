@@ -181,6 +181,43 @@ defmodule ReactiveProxy.Plugins.LocationTest do
              ) == {:error, "the body is not JSON"}
     end
 
+    # A body held in a file reaches only a step that takes handles
+    # (`body_handles?/1`): whole, it is handed back unread; by a path it is
+    # read, at most 16 MiB.
+    test "a body handle: whole as it is, by path read within 16 MiB" do
+      dir = Path.join(System.tmp_dir!(), "location_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      path = Path.join(dir, "held")
+      File.write!(path, ~s({"a":{"b":2}}))
+      file = {:file, path, 13}
+
+      assert Location.read(parse!(%{"in" => "request_body"}), view(%{request_body: file})) ==
+               {:ok, file}
+
+      assert Location.read(
+               parse!(%{"in" => "request_body"}),
+               view(%{request_body: {:inline, "text"}})
+             ) == {:ok, "text"}
+
+      assert Location.read(
+               parse!(%{"in" => "request_body", "path" => "a.b"}),
+               view(%{request_body: file})
+             ) == {:ok, 2}
+
+      # The size comes from the handle: the file is never opened.
+      huge = {:file, Path.join(dir, "gone"), 17 * 1024 * 1024}
+
+      assert {:error, message} =
+               Location.read(
+                 parse!(%{"in" => "request_body", "path" => "a"}),
+                 view(%{request_body: huge})
+               )
+
+      assert message =~ "17 MiB"
+      assert message =~ "16 MiB"
+    end
+
     test "variables" do
       v = view(%{vars: %{"n" => %{"a" => [1]}}})
       assert Location.read(parse!(%{"in" => "vars", "name" => "n"}), v) == {:ok, %{"a" => [1]}}

@@ -1567,7 +1567,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (`BodyRewrite.resolve_secrets/4`); the recording keeps the body as it
   # came (`:original_request_body`). A body over the cap, or in a coding
   # the proxy cannot decode, streams on as it is. Every other request body
-  # streams on untouched: nothing the proxy holds is scanned for it.
+  # streams on untouched: nothing the proxy holds is scanned for it. A body
+  # the step sent from its file (a client's body no step changed,
+  # `Plugins.Request`) holds no reference a step stamped, so what streams
+  # on past the cap loses nothing.
   defp resolve_forward_call_body(%{forward_call: %{}} = state, %{body_mode: mode} = parsed)
        when mode != :none do
     hold =

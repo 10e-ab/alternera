@@ -604,6 +604,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             any_phase?: any_phase?,
             stoppable?: optional_flag(module, :stoppable?, opts),
             run_in_task?: optional_flag(module, :run_in_task?, opts),
+            body_handles?: optional_flag(module, :body_handles?, opts),
             # Whether the step reads the tenant's variables: a reference in
             # a setting that takes one, or a name only known at run time.
             tenant_vars?:
@@ -1110,7 +1111,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   (and the request body kept for the response) comes back in the form
   given. A file-backed body is read in the step's own process, never in
   the caller's (`invoke/4`), and comes back as the same handle when no
-  step changed it.
+  step changed it. A step whose plugin says `body_handles?/1` gets its
+  body and its view's bodies as `Pipelines.Body` handles, never read.
   """
   @spec run_body(
           [pipeline()],
@@ -1867,7 +1869,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The body and the bodies in the step's view are `Pipelines.Body` handles
   # until here: they are read where the step runs (`run_materialized/3`),
   # and a file-backed one always runs the step in a task, so the exchange's
-  # process never holds a spooled body.
+  # process never holds a spooled body. A step whose plugin says
+  # `body_handles?/1` (the Request step) gets them as handles, unread: it
+  # reads what it needs itself (`Plugins.Location.read/2`).
   defp invoke(step, phase, args, context) do
     heap = heap_limit_words(step, phase, args)
 
@@ -1879,6 +1883,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The plugin's call on its arguments read into binaries. A body step that
   # returns the very body it was given hands back the handle it came as, so
   # a spooled body no step changed is never copied back.
+  defp run_materialized(%{body_handles?: true} = step, phase, [body | rest])
+       when phase in [:request_body, :response_body],
+       do: apply_plugin(step.module, phase, [Body.wrap(body) | rest])
+
+  defp run_materialized(%{body_handles?: true} = step, phase, args),
+    do: apply_plugin(step.module, phase, args)
+
   defp run_materialized(step, phase, [body | rest])
        when phase in [:request_body, :response_body] do
     read = materialize(body)

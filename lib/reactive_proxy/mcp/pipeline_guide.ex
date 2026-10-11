@@ -128,7 +128,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
     removed), depth_exceeded, invalid_request. The call is an exchange of
     its own; search_http_proxy_logs takes parent_exchange_id to list a
-    call's.
+    call's. A whole-body source held on disk is sent from the file; a
+    source with a JSON path reads at most 16 MiB (else invalid_source).
     """
   }
 

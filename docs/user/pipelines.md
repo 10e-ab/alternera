@@ -1662,7 +1662,11 @@ cannot end the path or add a query parameter. A value with a `.` or
 `..` segment (`../admin`) fails the step with `invalid_request`, so it
 cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
 step's [From](#from-and-to); a value that is not text, a JSON object in
-a variable say, is sent as JSON. Without one the call has no body.
+a variable say, is sent as JSON. Without one the call has no body. A
+From that is a whole body the pipeline holds on disk (over the
+[spool threshold](#body-size)) is sent from there, so a large body costs
+the step no memory; a From with a JSON path reads the body, at most
+16 MiB, and fails the step with `invalid_source` above that.
 **To** (`target`) is where the response body goes: a whole body as it
 came, a JSON path or a variable as JSON when the body is JSON. The
 step's section bounds both, as for Transform. A step whose From or To is

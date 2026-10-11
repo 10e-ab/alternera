@@ -520,6 +520,90 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     end
   end
 
+  # A Request step's source held in a file (`Pipelines.Body`) is written a
+  # chunk at a time, with its length; the file is the caller's and stays.
+  describe "a request body held in a file" do
+    import ReactiveProxy.BodySpoolHelpers
+
+    setup ctx do
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{spool_threshold_bytes: 65_536}, authorize?: false)
+        |> Ash.update!(authorize?: false)
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      source = Path.join(System.tmp_dir!(), "call_source_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(source)
+      on_exit(fn -> File.rm_rf(source) end)
+      Map.put(spool_storage(), :source, source)
+    end
+
+    defp source_file(ctx, bytes) do
+      path = Path.join(ctx.source, "held-#{System.unique_integer([:positive])}")
+      File.write!(path, bytes)
+      {:file, path, byte_size(bytes)}
+    end
+
+    test "is sent whole with its content-length, and left in place", ctx do
+      {:file, path, _} = body = source_file(ctx, String.duplicate("u", 200_000))
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/upload", %{method: "POST", body: body})
+
+      upstream = next_upstream_request()
+      assert upstream =~ "content-length: 200000"
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == String.duplicate("u", 200_000)
+      assert File.exists?(path)
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a stamped reference in it is resolved when the forward door holds it", ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      token = WireSecrets.new_token()
+      ref = WireSecrets.stamp("TOKEN", token)
+      body = source_file(ctx, String.duplicate("a", 100_000) <> ref)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/secret-file", %{method: "POST", body: body, secret_token: token})
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      assert String.ends_with?(upstream, "s3cr3t-value")
+      refute upstream =~ token
+    end
+
+    # Over the tenant's cap the forward door does not read the call's body
+    # for references: it streams on as it came.
+    test "one over the tenant's cap goes on as it came", ctx do
+      cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+      ref = WireSecrets.stamp("TOKEN", WireSecrets.new_token())
+      bytes = String.duplicate("o", cap + 1 - byte_size(ref)) <> ref
+      body = source_file(ctx, bytes)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/over-cap", %{method: "POST", body: body})
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == bytes
+    end
+
+    # A forward-side Respond answers on the head, while the call is still
+    # writing a body the handler will never read.
+    test "an answer that comes before the body is written is the call's response", ctx do
+      credentials_pipeline(ctx, [
+        %{"plugin" => "respond", "settings" => %{"status" => 201, "body" => "early"}}
+      ])
+
+      body = source_file(ctx, String.duplicate("e", 8 * 1024 * 1024))
+
+      assert {{:ok, %{status: 201, body: "early"}}, _} =
+               via_call(ctx, "/early", %{method: "POST", body: body})
+
+      refute_received {:upstream_request, _}
+    end
+  end
+
   test "a caller killed mid-call takes the call's handler with it", ctx do
     parent = self()
 

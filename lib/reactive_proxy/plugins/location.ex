@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Plugins.Location do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Settings.Defaults
 
   @kinds [
     :query,
@@ -400,11 +401,16 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
+  # A body held in a file is in a view only for a step that takes handles
+  # (`body_handles?/1`, the Request step): whole, it is handed back as it
+  # is, for the step to send from the file; by a path it is read into
+  # memory, at most `Defaults.in_memory_hold_max_bytes/0`.
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
       nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
+      {:file, _path, _size} = body when path == nil -> {:ok, body}
       body when path == nil -> {:ok, as_binary(body)}
-      body -> read_path(as_binary(body), path)
+      body -> with :ok <- readable(body), do: read_path(as_binary(body), path)
     end
   end
 
@@ -615,6 +621,20 @@ defmodule ReactiveProxy.Plugins.Location do
   # runner has not read it for the step (`Pipelines.Runner`).
   defp as_binary(body) when is_binary(body), do: body
   defp as_binary(body), do: Body.read(body)
+
+  # Whether a body may be read whole into memory for a path: a file is,
+  # up to `Defaults.in_memory_hold_max_bytes/0`, judged from its handle.
+  defp readable({:file, _path, size}) do
+    max = Defaults.in_memory_hold_max_bytes()
+
+    if size <= max,
+      do: :ok,
+      else: {:error, "the body is #{mib(size)} MiB; a JSON path reads at most #{mib(max)} MiB"}
+  end
+
+  defp readable(_body), do: :ok
+
+  defp mib(bytes), do: div(bytes, 1_048_576)
 
   # An empty body takes a field as the first key of a new object.
   defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}

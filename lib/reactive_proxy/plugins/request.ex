@@ -383,6 +383,12 @@ defmodule ReactiveProxy.Plugins.Request do
   @impl true
   def run_in_task?(_opts), do: true
 
+  # The step sends a whole-body source from the file the exchange holds it
+  # in, and reads a JSON path itself (`Location.read/2`): the runner hands it
+  # the bodies unread.
+  @impl true
+  def body_handles?(_opts), do: true
+
   @impl true
   def calls(_opts), do: []
 
@@ -596,7 +602,10 @@ defmodule ReactiveProxy.Plugins.Request do
   values), body and proxy user. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call. A secret reference
   counts as the setting writes it, without the exchange's token
-  (`Pipelines.WireSecrets.unstamp/1`), which differs on every exchange.
+  (`Pipelines.WireSecrets.unstamp/1`), which differs on every exchange. A
+  body held in a file is hashed as its bytes, streamed from the file, and
+  not unstamped: it is the client's body as it came, which no step
+  stamped (a step's result is in memory).
   """
   @spec fingerprint(map()) :: String.t()
   def fingerprint(request) do
@@ -609,10 +618,14 @@ defmodule ReactiveProxy.Plugins.Request do
       request.method,
       WireSecrets.unstamp(request.url),
       headers,
-      WireSecrets.unstamp(request.body),
+      fingerprint_body(request.body),
       request.proxy_user_id
     ])
   end
+
+  defp fingerprint_body({:file, _path, _size} = body), do: body
+  defp fingerprint_body({:inline, body}), do: WireSecrets.unstamp(body)
+  defp fingerprint_body(body), do: WireSecrets.unstamp(body)
 
   ## The call
 
@@ -720,8 +733,14 @@ defmodule ReactiveProxy.Plugins.Request do
 
   defp outgoing_body(nil, _view), do: {:ok, <<>>, nil}
 
+  # A whole body held in a file goes as its handle: `ForwardCall` sends it
+  # a chunk at a time. The file is the exchange's held body, released by
+  # the codec that spooled it, never by the call.
   defp outgoing_body(source, view) do
     case Location.read(source, view) do
+      {:ok, {:file, _path, _size} = body} ->
+        {:ok, body, nil}
+
       {:ok, text} when is_binary(text) ->
         {:ok, text, nil}
 
