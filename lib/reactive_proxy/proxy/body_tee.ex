@@ -116,8 +116,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     * `:url`           — used for the on-disk filename + extension
     * `:content_type`  — used for the on-disk extension
     * `:threshold`     — defaults to `BodyStorage.inline_threshold()`
-    * `:file_mode`     — permission bits set on the file before the first
-      byte is written (`Proxy.BodySpool`: `0o600`); the umask's when absent
+    * `:file_mode`     — permission bits set on the file right after it is
+      created (with the umask's mode) and before the first byte is written
+      (`Proxy.BodySpool`: `0o600`); the umask's when absent
 
   When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
   except for size accounting and `finalize/1` returns `{:discarded, size}`.

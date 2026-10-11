@@ -8,8 +8,11 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   (`BodyStorage.generate_file_path/4`), named `<exchange>-held-<side>_…`, so
   partition and tenant cleanup take it with the recorded bodies and the
   recorder's `-rewritten-` copies never collide with it. It is written
-  as it is fed, without a cipher, readable by the proxy's own user only
-  (mode `0600`, set before the first byte). A held body spools whatever the tenant's
+  as it is fed, without a cipher. Its mode is set to `0600` right after
+  `File.open/2` creates it (with the umask's mode: Erlang cannot create a
+  file with a given one) and before the first byte is written, so a
+  permissive umask leaves an empty file briefly readable; restrict the
+  body storage directory itself to the proxy's user. A held body spools whatever the tenant's
   `save_large_payload_to_file_domains` say: the domains decide where a
   recorded body goes, not whether a held one spills.
 
@@ -79,7 +82,10 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   # `<exchange>-held-<side>` and the suffixes the codecs add to a side
   # (`-raw`, `-decoded`, `-entity`), then `generate_file_path/4`'s `_`
   # before the URL's endpoint. The record id has no `_`, so a recorded
-  # body whose endpoint happens to contain `-held-` never matches.
+  # body whose endpoint happens to contain `-held-` never matches. That
+  # rests on every `:exchange_id` passed to `open/1` being a UUID (the
+  # codecs' record ids and `ForwardCall`'s `Uniq.UUID.uuid7/0`): an id
+  # with a `_` would make its spool files unsweepable.
   @held_file ~r/\A[^_]*-held-(?:request|response|call)(?:-raw|-decoded|-entity)?_/
 
   @doc """

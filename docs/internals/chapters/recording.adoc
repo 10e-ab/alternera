@@ -316,10 +316,14 @@ which holds a body a pipeline's body steps take, in `:memory` mode with
 `on_overflow: :spill_to_file` at the exchange's spool threshold, and reads
 the result back as a `Pipelines.Body` (<<body-hold>>). Its files are the
 same date tree's, named `<exchange>-held-<side>`, and written without a
-cipher. The spool passes `file_mode: 0o600`, which `BodyTee` sets on the
-file before the first byte is written: a held body may carry credentials,
-so only the proxy's own user reads it. A failed `chmod` fails the spill
-like a failed open. The recording's own files keep the umask's mode.
+cipher. The spool passes `file_mode: 0o600`, which `BodyTee` sets right
+after `File.open/2` creates the file and before the first byte is
+written: a held body may carry credentials, so only the proxy's own user
+reads it. Erlang cannot create a file with a given mode, so under a
+permissive umask the empty file is briefly readable by others; the body
+storage directory's own permissions are what close that window. A failed
+`chmod` fails the spill like a failed open. The recording's own files
+keep the umask's mode.
 
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
