@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Testing.TestExecutorSecretReferencesTest do
   (`Pipelines.WireSecrets`); the request a mock is matched against is
   unstamped first, so the condition still matches.
   """
-  use ReactiveProxy.DataCase, async: false
+  use ReactiveProxy.DataCase, async: true
 
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
