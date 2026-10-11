@@ -891,8 +891,12 @@ steps run, and the file is removed when the exchange is done. That is
 what lets a limit go beyond what the proxy would want in memory: the
 steps still read the whole body, each one in a process of its own (see
 below), and a step that changes the body produces it in memory, but the
-held body itself waits on disk. An HTTP/2 client or upstream gets a
-large held body in pieces as it takes them in, not all at once.
+held body itself waits on disk. Nothing bounds the disk those files take
+together: each holds up to the pipeline's limit (with 0, the whole body),
+and every exchange held at the same moment has its own, so a large or
+unlimited limit needs room in the body storage directory. An HTTP/2
+client or upstream gets a large held body in pieces as it takes them in,
+not all at once.
 
 **Over the limit** (`over_limit`) says what a larger body gets:
 
