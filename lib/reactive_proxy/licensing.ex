@@ -164,7 +164,8 @@ defmodule ReactiveProxy.Licensing do
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
-    variables: "Named values substituted into mocks, spies and auth profiles at run time.",
+    variables:
+      "Named values, plain or secret, substituted into mocks, spies, auth profiles and pipeline steps at run time.",
     reverse_proxy:
       "Reverse proxy: the proxy answers for a public hostname in front of an upstream and records the requests that arrive for it.",
     secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",

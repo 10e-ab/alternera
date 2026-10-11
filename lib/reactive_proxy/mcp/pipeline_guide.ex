@@ -73,7 +73,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     stopped by either, or that errors, fails the step (script_error or
     timeout). pipeline.call("<name>") runs another pipeline on the
     exchange and returns true; its failure raises; in Lua the handled
-    error is err (error is Lua's function).
+    error is err (error is Lua's function). tenant.var("NAME") and
+    tenant.secret("NAME") read the tenant's variables: a plain one's
+    value, a secret one's reference text {{secret.NAME}}, which the
+    proxy resolves where it sends a request; a missing
+    name fails the step (unresolved_variable).
     """,
     "configuration" => """
     settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
@@ -175,6 +179,24 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     #{error_types()}.
     A Fail step may name its own type (a slug). In a catch and On error,
     ${error.type}, ${error.message}, ${error.status} resolve in templates.
+
+    #### Tenant variables
+    A template may name the tenant's variables: {{NAME}} a plain one,
+    {{secret.NAME}} a secret one (each checked against the variable's
+    kind; the variables licence feature is needed to save a new one).
+    A plain one resolves when the step runs, never in the stored
+    pipeline. A secret one stays as written through every step: the
+    value goes in only as the proxy writes the request to the upstream,
+    so recordings, executions, previews, step outputs and the match
+    tester show {{secret.NAME}}, never the value, and a step cannot
+    compute with a secret. Plain references go in every template and in
+    condition values; secret ones where the text may feed a request:
+    Rewrite request header and query values, Transform action values and
+    scripts on either side (what they write may feed a Request step; in
+    a response it goes to the client as text), Request URL path and
+    query and header values. A Respond, a Fail, a response-header rewrite
+    and a condition never take a secret. A reference that does not
+    resolve fails the step with unresolved_variable.
 
     #### Time
     "timeout_ms" (1..#{Runner.max_timeout_ms()}, default #{Runner.default_timeout_ms()}) bounds

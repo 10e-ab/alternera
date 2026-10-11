@@ -14,7 +14,12 @@ Every HTTP exchange in the [monitor](recording.md#the-http-tab) and in
 and do not offer it.
 
 **Replay Request** opens with the recorded request on the left and an
-empty response panel on the right.
+empty response panel on the right. A value a pipeline step sent from a
+[secret variable](pipelines.md#tenant-variables-and-secrets) was
+recorded as its reference (`Bearer {{secret.TOKEN}}`). A replay through
+the proxy sends that text, and the proxy resolves it again as it writes
+the request to the upstream; a replay direct to the upstream sends the
+text as it is.
 
 ### What you can edit
 

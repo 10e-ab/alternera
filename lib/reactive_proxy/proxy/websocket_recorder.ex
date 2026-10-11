@@ -107,7 +107,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   Record a new WebSocket session.
   """
   def record_session(attrs) do
-    GenServer.call(__MODULE__, {:record_session, attrs})
+    GenServer.call(__MODULE__, {:record_session, redact_session_attrs(attrs)})
   end
 
   @doc """
@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     now = DateTime.utc_now()
 
     # Build session attrs with generated ID
-    session_attrs = Map.merge(attrs, %{id: id, connected_at: now})
+    session_attrs = attrs |> redact_session_attrs() |> Map.merge(%{id: id, connected_at: now})
 
     # Build raw DB record
     db_record = build_db_record(session_attrs, now)
@@ -604,6 +604,8 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   @impl true
   def handle_cast({:update_connection, session_id, headers}, state) do
     if session = get_in(state, [:sessions, session_id]) do
+      headers = DataRedactor.redact_headers(headers || %{}, session.tenant_id)
+
       case update_session_connected(session, headers) do
         {:ok, updated_session} ->
           new_state = put_in(state, [:sessions, session_id], updated_session)
@@ -822,8 +824,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
     # Extract tenant_id for multi-tenant context
     tenant_id = Map.get(attrs, :tenant_id)
 
-    Logger.debug("Creating WebSocket session with attrs: #{inspect(attrs)}")
-    Logger.debug("Tenant ID for WebSocket session: #{inspect(tenant_id)}")
+    Logger.debug(
+      "Creating WebSocket session #{inspect(attrs[:session_id])} for tenant #{inspect(tenant_id)}"
+    )
 
     # Ensure tenant_id is in the attributes for the changeset
     attrs_with_tenant = Map.put(attrs, :tenant_id, tenant_id)
@@ -1199,6 +1202,25 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
   # the HTTP recorder makes on a decompressed body. A binary frame is left
   # alone: the patterns are written for text and a regex over arbitrary bytes
   # can only corrupt them.
+  # The handshake as the session row stores it: the request headers, the
+  # query parameters and the URL's query redacted by the tenant's lists,
+  # as an HTTP exchange's are (`Streaming.Recording`).
+  defp redact_session_attrs(%{tenant_id: tenant_id} = attrs) do
+    attrs
+    |> update_present(:headers, &DataRedactor.redact_headers(&1, tenant_id))
+    |> update_present(:query_params, &DataRedactor.redact_query_params(&1, tenant_id))
+    |> update_present(:upstream_url, &DataRedactor.redact_url_query(&1, tenant_id))
+  end
+
+  defp redact_session_attrs(attrs), do: attrs
+
+  defp update_present(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} when not is_nil(value) -> Map.put(map, key, fun.(value))
+      _ -> map
+    end
+  end
+
   defp redact_payload(payload, tenant_id) when is_binary(payload) do
     if String.printable?(payload) do
       DataRedactor.redact_body(payload, tenant_id)

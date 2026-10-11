@@ -71,6 +71,51 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorderRedactionTest do
     refute row.is_masked
   end
 
+  test "a session's handshake headers, query and URL are stored redacted" do
+    tenant =
+      create_tenant(%{
+        redaction_enabled: true,
+        redact_headers: ["authorization"],
+        redact_query_params: ["token"]
+      })
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    {:ok, %{id: db_id}} =
+      WebSocketRecorder.record_session_buffered(%{
+        session_id: "redaction-session-#{System.unique_integer([:positive])}",
+        tenant_id: tenant.id,
+        client_ip: "127.0.0.1",
+        client_port: 0,
+        upstream_url: "ws://upstream.test/sock?token=abc123&room=1",
+        query_params: %{"token" => "abc123", "room" => "1"},
+        upstream_host: "upstream.test",
+        upstream_port: 80,
+        protocol: "ws",
+        headers: %{"authorization" => "Bearer abc123", "x-room" => "1"},
+        metadata: %{}
+      })
+
+    assert_eventually(fn -> assert %{} = session(db_id) end, timeout: 5_000)
+    row = session(db_id)
+
+    assert row.headers["authorization"] == @redacted
+    assert row.headers["x-room"] == "1"
+    assert row.query_params["token"] == @redacted
+    assert row.query_params["room"] == "1"
+    refute row.upstream_url =~ "abc123"
+    assert row.upstream_url =~ "room=1"
+  end
+
+  defp session(db_id) do
+    TrafficRepo.one(
+      from(s in "websocket_sessions",
+        where: s.id == type(^db_id, :binary_id),
+        select: %{headers: s.headers, query_params: s.query_params, upstream_url: s.upstream_url}
+      )
+    )
+  end
+
   defp await_stored(db_id) do
     assert_eventually(fn -> assert %{} = stored(db_id) end, timeout: 5_000)
     stored(db_id)

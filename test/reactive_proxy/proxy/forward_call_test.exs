@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.SecureIngressTestHelpers
+  import ReactiveProxy.TenantVarFixtures
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.ProxyUser
@@ -116,7 +117,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
   end
 
   defp serve_upstream(sock, parent) do
-    request = read_head(sock, <<>>)
+    request = sock |> read_head(<<>>) |> read_declared_body(sock)
     send(parent, {:upstream_request, request})
     [line | _] = String.split(request, "\r\n")
 
@@ -171,6 +172,26 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       case :gen_tcp.recv(sock, 0, 5_000) do
         {:ok, bytes} -> read_head(sock, acc <> bytes)
         _ -> acc
+      end
+    end
+  end
+
+  # The body bytes the head declares, after the head.
+  defp read_declared_body(request, sock) do
+    [head, body] = :binary.split(request, "\r\n\r\n")
+
+    declared =
+      case Regex.run(~r/content-length:\s*(\d+)/i, head) do
+        [_, n] -> String.to_integer(n)
+        nil -> 0
+      end
+
+    if byte_size(body) >= declared do
+      request
+    else
+      case :gen_tcp.recv(sock, declared - byte_size(body), 5_000) do
+        {:ok, more} -> request <> more
+        _ -> request
       end
     end
   end
@@ -280,6 +301,57 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     assert call_row.id == response.exchange_id
     assert call_row.parent_exchange_id == call.parent_exchange_id
     assert port_row.parent_exchange_id == nil
+  end
+
+  test "a call's secret references are resolved at its upstream write, recorded as written",
+       ctx do
+    create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+
+    # The step sends the references: in the URL percent-encoded, as a
+    # query value is; in a header and the body as written.
+    {{:ok, %{status: 200}}, _call} =
+      via_call(ctx, "/secret?key=%7B%7Bsecret.TOKEN%7D%7D", %{
+        method: "POST",
+        headers: [{"X-Api-Key", "k={{secret.TOKEN}}"}, {"Content-Type", "application/json"}],
+        body: ~s({"token":"{{secret.TOKEN}}"})
+      })
+
+    assert_receive {:upstream_request, upstream}, 5_000
+    assert upstream =~ "key=s3cr3t-value"
+    assert upstream =~ "k=s3cr3t-value"
+    assert upstream =~ ~s("token":"s3cr3t-value")
+    refute upstream =~ "secret.TOKEN"
+
+    row = await_secret_row(ctx.tenant.id)
+    refute Jason.encode!(row) =~ "s3cr3t"
+    assert URI.decode_www_form(row.url) =~ "key={{secret.TOKEN}}"
+    assert row.query["key"] == "{{secret.TOKEN}}"
+    assert row.body == ~s({"token":"{{secret.TOKEN}}"})
+
+    assert Enum.any?(row.headers, fn {name, value} ->
+             String.downcase(name) == "x-api-key" and value == "k={{secret.TOKEN}}"
+           end)
+  end
+
+  defp await_secret_row(tenant_id, attempts \\ 250) do
+    result =
+      TrafficRepo.query(
+        "SELECT url, request_headers, query_params, request_text_body FROM http_exchanges " <>
+          "WHERE tenant_id = $1 AND parent_exchange_id IS NOT NULL LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[url, headers, query, body]]}} ->
+        %{url: url, headers: headers, query: query, body: body}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_secret_row(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no recorded call: #{inspect(other)}")
+    end
   end
 
   test "a forward-side Respond answers both, without the upstream", ctx do

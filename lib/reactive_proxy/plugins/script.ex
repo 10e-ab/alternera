@@ -173,6 +173,52 @@ defmodule ReactiveProxy.Plugins.Script do
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor
 
+  # The script reads the tenant's variables by name (`tenant.var`,
+  # `tenant.secret`): the runner loads them for it. A name only known when
+  # the script runs is checked then.
+  @impl true
+  def tenant_vars?(%{source: source}) when is_binary(source),
+    do: String.contains?(source, "tenant.")
+
+  def tenant_vars?(_opts), do: false
+
+  # The names a script passes as a literal, as references, so a save checks
+  # them as it checks a template's. A secret is allowed on both sides: the
+  # script only ever gets the reference text, which may feed a Request
+  # step's call; toward the client it goes as text.
+  @impl true
+  def templates(%{"source" => source}) when is_binary(source) do
+    %{plain: plain, secret: secret} = literal_names(source)
+    Enum.map(plain, &{"{{#{&1}}}", :secret}) ++ Enum.map(secret, &{"{{secret.#{&1}}}", :secret})
+  end
+
+  def templates(_settings), do: []
+
+  @tenant_call ~r/tenant\s*\.\s*(var|secret)\s*\(?\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)')?/
+
+  @doc """
+  The tenant variables `source` reads, by kind: the names its
+  `tenant.var(...)` and `tenant.secret(...)` calls pass as a string
+  literal, and `dynamic: true` when a call passes anything else (a name
+  built while the script runs).
+  """
+  @spec literal_names(String.t()) :: %{
+          plain: [String.t()],
+          secret: [String.t()],
+          dynamic: boolean()
+        }
+  def literal_names(source) when is_binary(source) do
+    Regex.scan(@tenant_call, source)
+    |> Enum.reduce(%{plain: [], secret: [], dynamic: false}, fn match, acc ->
+      kind = if Enum.at(match, 1) == "secret", do: :secret, else: :plain
+
+      case Enum.find(Enum.drop(match, 2), &(&1 not in [nil, ""])) do
+        nil -> %{acc | dynamic: true}
+        name -> Map.update!(acc, kind, &Enum.uniq(&1 ++ [name]))
+      end
+    end)
+  end
+
   @impl true
   def describe(settings), do: Settings.describe(settings)
 
@@ -299,6 +345,9 @@ defmodule ReactiveProxy.Plugins.Script do
 
       {:error, {:result, message}} ->
         {:error, :invalid_result, message}
+
+      {:error, {:unresolved_variable, message}} ->
+        {:error, "unresolved_variable", message}
     end
   end
 
@@ -420,7 +469,10 @@ defmodule ReactiveProxy.Plugins.Script do
       own: own_key(direction),
       vars: (view && view.vars) || %{},
       mode: mode,
-      error: error_table(Map.get(context, :error))
+      error: error_table(Map.get(context, :error)),
+      # `tenant.var` / `tenant.secret`; the latter gives the reference text.
+      tenant_vars: Map.get(context, :tenant_vars),
+      allow_secret?: true
     }
   end
 

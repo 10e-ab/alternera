@@ -238,7 +238,9 @@ locked, **Load Defaults** is disabled and the card says so; the shipped
 defaults for redaction are empty, so on a stock installation Load
 Defaults clears the boxes. Redacted values are stored as `[REDACTED]`.
 Mask when a screenshot must not show a token; redact when the value must
-never reach the database. See [masking](recording.md#masking) and
+never reach the database. A secret a pipeline step sends from a
+[secret variable](pipelines.md#tenant-variables-and-secrets) never
+reaches it either way: it is recorded as its reference. See [masking](recording.md#masking) and
 [redaction](recording.md#redaction). Fields:
 [Masking](reference-settings.md#masking).
 

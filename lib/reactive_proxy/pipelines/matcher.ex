@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   require Logger
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
 
@@ -171,7 +172,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
     # Conditions are stored as an array of condition objects
     if is_list(conditions) do
-      Matching.all?(conditions, request)
+      Matching.all?(conditions, request, variables: condition_variables(conditions, request))
     else
       # No conditions means it matches
       true
@@ -288,8 +289,11 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     Enum.all?(conditions, &node_condition_holds?(&1, request, subject))
   end
 
-  defp node_condition_holds?(%{"type" => type} = condition, _request, subject)
+  defp node_condition_holds?(%{"type" => type} = condition, request, subject)
        when type in @node_condition_types do
+    condition =
+      Matching.substitute_variables(condition, condition_variables([condition], request))
+
     result = evaluate_node_condition(condition, subject)
     if negated?(condition), do: not result, else: result
   end
@@ -426,7 +430,29 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
   # What a condition means (`negate` and the `:body_match` short-circuit
   # included) is `ReactiveProxy.Matching`'s.
-  defp condition_holds?(condition, request), do: Matching.evaluate(condition, request)
+  defp condition_holds?(condition, request) do
+    condition
+    |> Matching.substitute_variables(condition_variables([condition], request))
+    |> Matching.evaluate(request)
+  end
+
+  @doc """
+  The tenant's plain variables a condition's `{{NAME}}` reads
+  (`Pipelines.TenantVars`), or an empty map when the conditions reference
+  none. A secret variable is left out: a condition compared with a secret
+  would let a request test guesses at it. An unresolved reference is
+  compared literally, as a mock's is.
+  """
+  @spec condition_variables(list(), map()) :: map()
+  def condition_variables(conditions, request) do
+    with true <- Matching.needs_variables?(conditions),
+         tenant_id when is_binary(tenant_id) <- Map.get(request, :tenant_id),
+         %{} = scope <- TenantVars.scope(tenant_id, TenantVars.environment(nil)) do
+      Map.drop(scope.values, MapSet.to_list(scope.secret_keys))
+    else
+      _ -> %{}
+    end
+  end
 
   defp get_request_host(request) do
     HttpUtils.get_host_from_request(request)

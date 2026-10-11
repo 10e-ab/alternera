@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -5773,6 +5774,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The head as it goes to the upstream: the secret references the pipeline
+  # steps left in it resolved (`Pipelines.WireSecrets`), after the recording
+  # takes the head as the steps left it. One that cannot be resolved fails
+  # the stream as an unreachable upstream does, naming no value.
+  defp wire_request_headers(state, decoded_headers) do
+    case WireSecrets.resolve_headers(decoded_headers, state.tenant_id) do
+      {:ok, headers} ->
+        {:ok, headers}
+
+      {:error, reason} ->
+        Logger.error("[H2HolderCodec] secret reference in the request head: #{reason}")
+        {:error, {:secret_reference, reason}}
+    end
+  end
+
   # Pick the outbound protocol atom the policy check must use — the one that
   # matches what the downstream dispatch will actually put on the wire.
   #
@@ -6190,9 +6206,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # Runs AFTER rule transforms and the absolute-URI rewrite (we're past
     # both here) so transformed headers are scrubbed too. The recording
     # below keeps the UNscrubbed list — it reflects what the client sent.
-    upstream_headers = HeaderTranslator.scrub_h2_request_headers(decoded_headers)
-
-    with {:ok, acquire_opts} <-
+    with {:ok, upstream_headers} <-
+           wire_request_headers(
+             state,
+             HeaderTranslator.scrub_h2_request_headers(decoded_headers)
+           ),
+         {:ok, acquire_opts} <-
            holder_acquire_opts(state, host, port, scheme),
          {:ok, holder} <-
            H2ConnectionHolder.acquire(
@@ -6774,111 +6793,115 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          port,
          scheme
        ) do
-    case H2ToH1Translator.start(
-           self(),
-           decoded_headers,
-           {host, port, scheme},
-           [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
-             reverse_trusted_opts(state, host, port) ++
-             [
-               # Honour the tenant's upstream connect timeout (was silently falling
-               # back to the pool's 10s default).
-               connect_timeout_ms:
-                 ReactiveProxy.Settings.get_pool_setting(
-                   state.tenant_id,
-                   :upstream_connect_timeout_ms
-                 ),
-               # Honour the tenant's read timeout for the translator's per-event idle
-               # guard (was silently using the translator's 30s default), or a
-               # matched rule's `timeout_ms` override for this stream.
-               recv_timeout_ms:
-                 stream_override(state, inbound_sid, :timeout_ms) ||
-                   ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
-               # Throughput floor on the inbound request body (bytes/sec, 0 = off);
-               # the translator reads the bridged body itself, so it owns the
-               # floor for this stream (see `arm_body_floor/4` for the rest).
-               min_body_rate_bytes_per_sec: state.body_min_rate
-             ]
-         ) do
-      {:ok, translator_handle} ->
-        %{
-          pipeline_meta: pipeline_meta,
-          spy_info: spy_info,
-          original_decoded: original_decoded,
-          arrived_at: arrived_at,
-          arrived_mono: arrived_mono
-        } = pending_meta_for(state, inbound_sid)
+    # The request leaves the proxy through the translator: the secret
+    # references the steps left in the head are resolved for it, after the
+    # recording below takes the head as the steps left it.
+    with {:ok, wire_headers} <- wire_request_headers(state, decoded_headers),
+         {:ok, translator_handle} <-
+           H2ToH1Translator.start(
+             self(),
+             wire_headers,
+             {host, port, scheme},
+             [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
+               reverse_trusted_opts(state, host, port) ++
+               [
+                 # Honour the tenant's upstream connect timeout (was silently falling
+                 # back to the pool's 10s default).
+                 connect_timeout_ms:
+                   ReactiveProxy.Settings.get_pool_setting(
+                     state.tenant_id,
+                     :upstream_connect_timeout_ms
+                   ),
+                 # Honour the tenant's read timeout for the translator's per-event idle
+                 # guard (was silently using the translator's 30s default), or a
+                 # matched rule's `timeout_ms` override for this stream.
+                 recv_timeout_ms:
+                   stream_override(state, inbound_sid, :timeout_ms) ||
+                     ReactiveProxy.Settings.get_pool_setting(state.tenant_id, :read_timeout_ms),
+                 # Throughput floor on the inbound request body (bytes/sec, 0 = off);
+                 # the translator reads the bridged body itself, so it owns the
+                 # floor for this stream (see `arm_body_floor/4` for the rest).
+                 min_body_rate_bytes_per_sec: state.body_min_rate
+               ]
+           ) do
+      %{
+        pipeline_meta: pipeline_meta,
+        spy_info: spy_info,
+        original_decoded: original_decoded,
+        arrived_at: arrived_at,
+        arrived_mono: arrived_mono
+      } = pending_meta_for(state, inbound_sid)
 
-        url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
-        request_content_type = h2_header_value(decoded_headers, "content-type")
+      url = recorded_request_url(original_decoded, scheme, host, port, decoded_headers)
+      request_content_type = h2_header_value(decoded_headers, "content-type")
 
-        rec =
-          Recording.start_stream(
-            [
-              request_headers: restore_original_pseudos(decoded_headers, original_decoded),
-              record_id: recording_id(pending_meta_for(state, inbound_sid)),
-              url: url,
-              on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
-              threshold: BodyStorage.inline_threshold(),
-              tenant_id: state.tenant_id,
-              request_content_type: request_content_type,
-              # Bridging to an H1 upstream costs a connection acquire on top of
-              # rule evaluation; anchor to arrival so a bridged exchange reports
-              # the same client-perceived latency an H1 one would.
-              started_at: arrived_at,
-              started_mono: arrived_mono
-            ] ++ forwarded_target_opts(pipeline_meta, scheme, host, port, decoded_headers)
-          )
-
-        # Pending monitor row, same as the non-bridged arm above.
-        Recording.emit_pending(rec, pending_recording_ctx(state))
-
-        entry = %{
-          handle: nil,
-          ref: translator_handle.ref,
-          claimed?: claimed?,
-          mock_served?: false,
-          bridge_translator: translator_handle,
-          rec: rec,
-          pipeline_meta: pipeline_meta,
-          spy_info: spy_info,
-          original_decoded: original_decoded,
-          # True once the client's END_STREAM has been seen (here at HEADERS,
-          # or later on the final DATA frame). Read by the early-503 path to
-          # decide whether an RST_STREAM(NO_ERROR) must follow the response
-          # (RFC 7540 §8.1: stop a client that is still uploading).
-          inbound_done?: end_stream?
-        }
-
-        :telemetry.execute(
-          [:reactive_proxy, :streaming, :bridge_translator, :exchange, :start],
-          %{system_time: System.system_time()},
-          %{
+      rec =
+        Recording.start_stream(
+          [
+            request_headers: restore_original_pseudos(decoded_headers, original_decoded),
+            record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            url: url,
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
-            inbound_stream_id: inbound_sid,
-            host: host,
-            port: port,
-            scheme: scheme
-          }
+            request_content_type: request_content_type,
+            # Bridging to an H1 upstream costs a connection acquire on top of
+            # rule evaluation; anchor to arrival so a bridged exchange reports
+            # the same client-perceived latency an H1 one would.
+            started_at: arrived_at,
+            started_mono: arrived_mono
+          ] ++ forwarded_target_opts(pipeline_meta, scheme, host, port, decoded_headers)
         )
 
-        # Allocate the inbound stream's flow-control send window so
-        # `H2FlowControl.consume_send/3` can gate response DATA frames
-        # bridged from H1. Mirrors `do_open_holder_stream/8`'s
-        # allocation for the holder path.
-        stream_send_window =
-          Map.put(state.flow.stream_send, inbound_sid, state.flow.initial_window_size)
+      # Pending monitor row, same as the non-bridged arm above.
+      Recording.emit_pending(rec, pending_recording_ctx(state))
 
-        flow = %{state.flow | stream_send: stream_send_window}
+      entry = %{
+        handle: nil,
+        ref: translator_handle.ref,
+        claimed?: claimed?,
+        mock_served?: false,
+        bridge_translator: translator_handle,
+        rec: rec,
+        pipeline_meta: pipeline_meta,
+        spy_info: spy_info,
+        original_decoded: original_decoded,
+        # True once the client's END_STREAM has been seen (here at HEADERS,
+        # or later on the final DATA frame). Read by the early-503 path to
+        # decide whether an RST_STREAM(NO_ERROR) must follow the response
+        # (RFC 7540 §8.1: stop a client that is still uploading).
+        inbound_done?: end_stream?
+      }
 
+      :telemetry.execute(
+        [:reactive_proxy, :streaming, :bridge_translator, :exchange, :start],
+        %{system_time: System.system_time()},
         %{
-          state
-          | streams: Map.put(state.streams, inbound_sid, entry),
-            stream_by_ref: Map.put(state.stream_by_ref, translator_handle.ref, inbound_sid),
-            streams_total: state.streams_total + 1,
-            flow: flow
+          tenant_id: state.tenant_id,
+          inbound_stream_id: inbound_sid,
+          host: host,
+          port: port,
+          scheme: scheme
         }
+      )
 
+      # Allocate the inbound stream's flow-control send window so
+      # `H2FlowControl.consume_send/3` can gate response DATA frames
+      # bridged from H1. Mirrors `do_open_holder_stream/8`'s
+      # allocation for the holder path.
+      stream_send_window =
+        Map.put(state.flow.stream_send, inbound_sid, state.flow.initial_window_size)
+
+      flow = %{state.flow | stream_send: stream_send_window}
+
+      %{
+        state
+        | streams: Map.put(state.streams, inbound_sid, entry),
+          stream_by_ref: Map.put(state.stream_by_ref, translator_handle.ref, inbound_sid),
+          streams_total: state.streams_total + 1,
+          flow: flow
+      }
+    else
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] bridge translator start failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)

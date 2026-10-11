@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeldBytesBudget
 
   @over_cap "rewritten body over the cap"
@@ -269,13 +270,19 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
          {:ok, decoded} <- decode(entity, coding, hold) do
       result = Runner.run_body(pipelines, phase(side), decoded, content_type, exchange)
 
+      # A request body leaves the proxy from here: the secret references
+      # the steps left in it are resolved in the copy that is encoded and
+      # sent, and in no other (`wire_body/3`). The decoded body the result
+      # carries, which the recording and the step outcomes show, keeps them.
+      wire = wire_body(result.body, side, exchange)
+
       case {result.body, result.outcomes, result.content_type, result.exchange} do
         # A step answered or failed: the codec acts on the exchange's stop
         # (`Runner.stop/1`); the body goes nowhere as the steps left it.
         {_body, outcomes, _type, new_exchange} when result.status != :cont ->
           {:unchanged, outcomes, new_exchange}
 
-        {^decoded, outcomes, ^content_type, new_exchange} ->
+        {^decoded, outcomes, ^content_type, new_exchange} when wire == decoded ->
           {:unchanged, outcomes, new_exchange}
 
         # The cap bounds what is held, so it bounds the result too: a
@@ -290,11 +297,11 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
 
         # Only the content type changed: the entity goes as it came.
-        {^decoded, outcomes, new_type, new_exchange} ->
+        {^decoded, outcomes, new_type, new_exchange} when wire == decoded ->
           {:ok, entity, decoded, outcomes, new_type, new_exchange}
 
         {new_body, outcomes, new_type, new_exchange} ->
-          case encode(new_body, coding) do
+          case encode(wire, coding) do
             {:ok, encoded} ->
               {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type),
                new_exchange}
@@ -313,6 +320,55 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
       {:skip, reason} ->
         unheld(pipelines, side, reason, content_type, exchange)
+    end
+  end
+
+  # The body as it goes to the upstream: a request body with its secret
+  # references resolved for the exchange's tenant. A reference that cannot
+  # be resolved is logged and left as it stands: the request fails at the
+  # upstream, and the recording shows why; nothing of the steps' work is
+  # undone for it. A response body goes to the client as the steps left it.
+  defp wire_body(body, :request, exchange) do
+    tenant_id = exchange |> Map.get(:request) |> then(&(&1 && Map.get(&1, :tenant_id)))
+
+    case WireSecrets.resolve_body(body, tenant_id) do
+      {:ok, resolved} ->
+        resolved
+
+      {:error, reason} ->
+        Logger.error("Secret reference in a request body could not be resolved: #{reason}")
+        body
+    end
+  end
+
+  defp wire_body(body, _side, _exchange), do: body
+
+  @doc """
+  A request body no step holds, with the secret references it carries
+  resolved for `tenant_id` where it is about to leave the proxy
+  (`Pipelines.WireSecrets`): a Request step's call, which arrives over the
+  loopback unresolved (`Proxy.ForwardCall`). The entity is decoded within
+  `cap`, resolved and encoded again with the same coding. `:unchanged`
+  when it holds no reference; `{:skip, reason}` when it cannot be decoded
+  or encoded, as `rewrite/7` says it; `{:error, message}` when a
+  reference names a secret that cannot be resolved.
+  """
+  @spec resolve_secrets(binary(), String.t() | nil, pos_integer(), String.t() | nil) ::
+          {:ok, binary()} | :unchanged | {:skip, String.t()} | {:error, String.t()}
+  def resolve_secrets(entity, content_encoding, cap, tenant_id) when is_binary(entity) do
+    coding = Compression.normalize_encoding(content_encoding)
+
+    with :ok <- rewritable(coding),
+         {:ok, decoded} <- decode(entity, coding, cap) do
+      if WireSecrets.references?(decoded) do
+        case WireSecrets.resolve_body(decoded, tenant_id) do
+          {:ok, ^decoded} -> :unchanged
+          {:ok, resolved} -> encode(resolved, coding)
+          {:error, _reason} = error -> error
+        end
+      else
+        :unchanged
+      end
     end
   end
 

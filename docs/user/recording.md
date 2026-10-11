@@ -594,7 +594,18 @@ gone from the record and cannot be recovered; the upstream still receives
 the original request. Enable it under **Data Redaction Settings** in the
 tenant's [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab
 (tenant admins), with its own header, query-parameter and body-pattern
-lists, separate from masking.
+lists, separate from masking. A redacted query parameter is redacted in
+every URL the exchange keeps: the one the client asked for, the one a
+pipeline sent the request to, and the request as it was before the
+pipelines. A WebSocket session's handshake headers, query and URL are
+redacted the same way.
+
+A secret a pipeline step sends (`{{secret.NAME}}`, see
+[pipelines](pipelines.md#tenant-variables-and-secrets)) is recorded as
+its reference wherever the step put it, whether redaction is on or off:
+the proxy puts the value in only as it writes the request to the
+upstream, after the recording has taken the request; the tenant's lists
+still apply to everything else.
 
 Body redaction has one limit: a body spilled to a file and larger than
 32 MiB is stored exactly as the upstream sent it, because it is never

@@ -15,6 +15,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
@@ -407,7 +408,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
     warnings =
       warnings ++
         probe_skip_warnings(parsed.tests) ++
-        unlicensed_step_warnings(parsed.pipelines) ++ unknown_plugin_warnings(parsed.pipelines)
+        unlicensed_step_warnings(parsed.pipelines) ++
+        unknown_plugin_warnings(parsed.pipelines) ++
+        undefined_variable_warnings(parsed.pipelines, tenant_id)
 
     preview = %{
       format_version: parsed.format_version,
@@ -1701,9 +1704,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
     |> Node.steps_in()
   end
 
-  defp licensed_step?(%{"plugin" => id}) do
+  # A step is kept when licensing covers its plugin and, when it references
+  # tenant variables (`Pipelines.TenantVars`), the `variables` feature.
+  defp licensed_step?(%{"plugin" => id} = step) do
     case Plugins.fetch(id) do
-      {:ok, plugin} -> Plugins.licensed?(plugin)
+      {:ok, plugin} -> Plugins.licensed?(plugin) and variables_licensed?(step)
       # An unknown plugin is kept (`pipeline_import_opts/1`).
       :error -> true
     end
@@ -1711,12 +1716,43 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp licensed_step?(_step), do: true
 
+  defp variables_licensed?(step), do: not references_variables?(step) or TenantVars.licensed?()
+
+  defp references_variables?(step) do
+    step
+    |> TenantVars.step_templates(:on_receive)
+    |> Enum.map(&elem(&1, 0))
+    |> TenantVars.refs_in()
+    |> TenantVars.none?()
+    |> Kernel.not()
+  end
+
   defp unlicensed_step_warnings(pipelines) do
     for pipeline <- pipelines,
         step <- document_steps(pipeline),
         not licensed_step?(step) do
+      what =
+        if variables_licensed?(step),
+          do: "it",
+          else: "the tenant variables it references"
+
       "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
-        "because this installation is not licensed for it"
+        "because this installation is not licensed for #{what}"
+    end
+  end
+
+  # The variables an imported pipeline references that the tenant does not
+  # define: imported all the same (variables are not exported), each step
+  # fails with `unresolved_variable` until the variable exists.
+  defp undefined_variable_warnings(pipelines, tenant_id) do
+    for %{} = pipeline <- pipelines,
+        warning <-
+          TenantVars.warnings(
+            Map.new(Sections.names(), &{&1, List.wrap(Map.get(pipeline, &1))}),
+            Map.get(pipeline, "conditions"),
+            tenant_id
+          ) do
+      "Pipeline #{inspect(pipeline["name"])}: #{warning}"
     end
   end
 

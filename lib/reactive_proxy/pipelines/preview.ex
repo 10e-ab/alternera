@@ -81,8 +81,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, StepOutputs, StepVars}
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, Sections}
+  alias ReactiveProxy.Pipelines.{StepOutputs, StepVars}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -176,7 +176,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
     forwarded = forwarded_request(after_request, shared, request_body, request_body_result)
 
     {source, upstream, upstream_played} =
-      upstream(pipeline, exchange, source, forwarded, request_body, request_result, opts)
+      upstream(
+        pipeline,
+        exchange,
+        source,
+        forwarded,
+        request_body,
+        request_result,
+        opts
+      )
 
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
@@ -654,7 +662,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
         then = saved_forwarded(saved)
 
         if then,
-          do: PreviewUpstream.changed(then, PreviewUpstream.redacted(forwarded, tenant_id)),
+          do:
+            PreviewUpstream.changed(
+              then,
+              PreviewUpstream.redacted(forwarded, tenant_id)
+            ),
           else: shown.changed
       else
         []

@@ -147,8 +147,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       when scheme in ["http", "https"] and is_binary(host) and host != "" ->
         {:ok, %URI{uri | fragment: nil}}
 
+      # The URL is not quoted: the message reaches the execution record and
+      # the logs, and a step may have resolved a credential into it.
       _ ->
-        {:error, "connection", "not an http or https URL: #{url}"}
+        {:error, "connection", "the call's URL is not an http or https URL with a host"}
     end
   end
 

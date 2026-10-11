@@ -4,6 +4,8 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   Consolidates duplicate code patterns across the pipelines system.
   """
 
+  alias ReactiveProxy.Pipelines.TenantVars
+
   @doc """
   Builds a URL from request components with consistent formatting.
   """
@@ -277,18 +279,40 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   other JSON value as JSON text, nothing for a variable no step set, and
   `${error.<name>}` (`type`, `message`, `step_id`, `status`, `attempt`),
   the error a catch or On error handles, from `data[:pipeline_error]`:
-  nothing outside one. A value without `${` is returned as it came: most
-  rewritten header values are literals, and the replacement passes cost
-  more than the rest of a header rewrite together.
+  nothing outside one. A value without `${` or `{{` is returned as it
+  came: most rewritten header values are literals, and the replacement
+  passes cost more than the rest of a header rewrite together.
+
+  `{{NAME}}` and `{{secret.NAME}}` are tenant variables
+  (`Pipelines.TenantVars`), checked against `data[:tenant_vars]`: a plain
+  one resolves to its value, a secret one stays as written (the value is
+  put in where the request leaves the proxy, `Pipelines.WireSecrets`);
+  `data[:allow_secret?]` false refuses a secret reference. The `${…}`
+  placeholders apply to the text around the references only, so a
+  variable's value is never read as a template. A reference that does not
+  resolve raises `Pipelines.UnresolvedVariableError`.
   """
   def resolve_variables(value, data) when is_binary(value) do
+    if :binary.match(value, "{{") != :nomatch and TenantVars.references?(value) do
+      TenantVars.resolve!(
+        value,
+        data[:tenant_vars],
+        [allow_secret?: Map.get(data, :allow_secret?, true)],
+        &resolve_placeholders(&1, data)
+      )
+    else
+      resolve_placeholders(value, data)
+    end
+  end
+
+  def resolve_variables(value, _data), do: value
+
+  defp resolve_placeholders(value, data) do
     case :binary.match(value, "${") do
       :nomatch -> value
       _found -> substitute_variables(value, data)
     end
   end
-
-  def resolve_variables(value, _data), do: value
 
   defp substitute_variables(value, data) do
     value

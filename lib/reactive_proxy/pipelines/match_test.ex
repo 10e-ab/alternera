@@ -36,15 +36,20 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   @spec run(String.t(), map(), keyword()) :: {:ok, result()} | {:error, Exception.t()}
   def run(tenant_id, request, opts \\ []) do
     with {:ok, built} <- build(request) do
+      # The tenant, as a codec puts it on the request: a condition's
+      # `{{NAME}}` reads its variables (`Pipelines.Matcher`).
+      built = Map.put(built, :tenant_id, tenant_id)
       {:ok, transformed, applied} = Engine.apply_pipelines(built, tenant_id)
+
+      shown = transformed
       pipelines = Enum.map(applied, &applied_pipeline/1)
       pipeline_id = Keyword.get(opts, :pipeline_id)
 
       {:ok,
        %{
          original: view(built),
-         transformed: view(transformed),
-         changes: changes(built, transformed),
+         transformed: view(shown),
+         changes: changes(built, shown),
          matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
          pipelines: pipelines
        }}
@@ -123,7 +128,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
     %{
       id: id,
       name: Map.get(applied, :name) || "Pipeline #{String.slice(id, 0, 8)}",
-      steps: Map.get(applied, :step_outcomes) || []
+      steps: applied |> Map.get(:step_outcomes) |> List.wrap()
     }
   end
 end

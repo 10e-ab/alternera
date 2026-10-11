@@ -38,12 +38,17 @@ else between double braces is not a reference and is left alone.
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
-| Pipeline steps                          | No — a Rewrite step's header values take `${…}` placeholders such as `${client_ip}` instead, see [the Rewrite and Transform plugins](pipelines.md#the-rewrite-and-transform-plugins) |
+| Pipeline steps and conditions           | Yes, global variables only; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
 inserted as it is. A reference with no variable behind it is left
 written as it was, except in an auth profile: one with an unresolved reference sends no token request and reports
-"unresolved variable {{NAME}} in <field>".
+"unresolved variable {{NAME}} in <field>"; and in a pipeline step, which
+fails instead of sending the text.
+
+Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
+plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
+resolve a secret through `{{NAME}}` as before.
 
 ### Creating and deleting environments
 
@@ -110,9 +115,15 @@ is left out of substitution entirely, hiding any global value of the
 same key, so the reference stays unresolved; the server log names the
 affected keys, the tab still shows `••••••••`.
 
+A secret a pipeline step sends is recorded as its reference, never its
+value, in the exchange, the pipeline's executions and everything else
+that shows them; see
+[what a recording shows](pipelines.md#tenant-variables-and-secrets).
+
 Resolved variables are cached in memory per tenant and environment, and
 the cache is dropped on every variable create, update or delete and on
-every environment delete, so a change applies to the next request.
+every environment delete, on every instance of the installation, so a
+change applies to the next request.
 
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
 `update_variable` and `delete_variable`; there are none for

@@ -1765,7 +1765,7 @@ defmodule ReactiveProxy.Mcp.AdminTools do
     %{
       id: var.id,
       key: var.key,
-      value: if(var.is_secret, do: "********", else: var.value),
+      value: if(var.is_secret, do: Variable.masked_value(), else: var.value),
       description: var.description,
       is_secret: var.is_secret,
       is_global: var.is_global,

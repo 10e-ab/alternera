@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   require Logger
 
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ReplayExecutor
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
@@ -242,16 +243,36 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   def play(forwarded, exchange, tenant_id, directives) do
     timeout = timeout_ms(directives)
 
-    attrs = %{
-      method: forwarded.method,
-      url: forwarded.url,
-      headers: forwarded.headers,
-      body: forwarded.body,
-      client_protocol: Map.get(exchange, :client_protocol),
-      mode: :direct,
-      tenant_id: tenant_id
-    }
+    # The request leaves the proxy here: the secret references the steps
+    # left in it are resolved now, and nowhere earlier
+    # (`Pipelines.WireSecrets`). `forwarded` itself, and so the result and
+    # the kept copy, keep the references.
+    with {:ok, url} <- WireSecrets.resolve_url(forwarded.url, tenant_id),
+         {:ok, headers} <- WireSecrets.resolve_headers(forwarded.headers, tenant_id),
+         {:ok, body} <- WireSecrets.resolve_body(forwarded.body, tenant_id) do
+      attrs = %{
+        method: forwarded.method,
+        url: url,
+        headers: headers,
+        body: body,
+        client_protocol: Map.get(exchange, :client_protocol),
+        mode: :direct,
+        tenant_id: tenant_id
+      }
 
+      play_resolved(forwarded, attrs, timeout)
+    else
+      {:error, message} ->
+        Logger.warning(
+          "Pipeline preview: playing the upstream #{forwarded.method} #{forwarded.url} " <>
+            "failed: #{message}"
+        )
+
+        {:error, message}
+    end
+  end
+
+  defp play_resolved(forwarded, attrs, timeout) do
     case sender().replay(attrs, timeout: timeout) do
       {:ok, %{status: status} = response} ->
         response = %{

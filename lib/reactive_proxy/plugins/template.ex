@@ -5,18 +5,29 @@ defmodule ReactiveProxy.Plugins.Template do
   the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
   `${var.<name>}` from the view's variables, `${error.<name>}` from the
   error a catch or On error handles, and the request's `${method}`,
-  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`.
+  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`; and
+  the tenant's variables, `{{NAME}}` and `{{secret.NAME}}`, from the view's
+  `tenant_vars` (`Pipelines.TenantVars`), which the runner puts on the view
+  of a step that references one.
+
+  A secret reference is checked and left as written: the value goes in
+  where the request leaves the proxy (`Pipelines.WireSecrets`). Options:
+  `allow_secret?: false` refuses a secret reference (a template whose
+  result goes to the client or into an error). A reference that does not
+  resolve raises `Pipelines.UnresolvedVariableError`.
   """
 
   alias ReactiveProxy.Proxy.HttpUtils
 
-  @doc "The template resolved against `view`; a template without `${` comes back as it is."
-  @spec resolve(String.t(), map()) :: String.t()
-  def resolve(template, view) when is_binary(template) do
+  @doc "The template resolved against `view`; a template without `${` or `{{` comes back as it is."
+  @spec resolve(String.t(), map(), keyword()) :: String.t()
+  def resolve(template, view, opts \\ []) when is_binary(template) do
     data =
       (Map.get(view, :request) || %{})
       |> Map.put(:pipeline_vars, Map.get(view, :vars) || %{})
       |> Map.put(:pipeline_error, Map.get(view, :error))
+      |> Map.put(:tenant_vars, Map.get(view, :tenant_vars))
+      |> Map.put(:allow_secret?, Keyword.get(opts, :allow_secret?, true))
 
     HttpUtils.resolve_variables(template, data)
   end

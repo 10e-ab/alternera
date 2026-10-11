@@ -166,6 +166,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
         only_when_valid? true
       end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateTenantVars, []} do
+        only_when_valid? true
+      end
     end
 
     create :create_from_exchange do
@@ -202,6 +206,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       end
 
       change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateTenantVars, []} do
         only_when_valid? true
       end
     end
@@ -271,6 +279,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       end
 
       change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateTenantVars, []} do
         only_when_valid? true
       end
 

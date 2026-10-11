@@ -413,7 +413,18 @@ never matched.
 Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
-gone. `DataMasker` runs when data is displayed and hides matches according
+gone. A redacted query parameter is redacted wherever the recording holds a
+URL: `query_params`, the exchange's `url`, its `forwarded_url` and the
+`url` of its `original_request` (`Streaming.Recording.do_emit/2`), and a
+WebSocket session's `upstream_url`, whose handshake headers and query
+parameters `WebSocketRecorder` redacts as an exchange's.
+A secret reference a pipeline step put in the request
+(`{{secret.NAME}}`) needs no pass of its own: the recorder takes the
+request as the steps left it, reference and all, and the value goes in
+only where the codec writes the request to the upstream
+(`Pipelines.WireSecrets`; <<interception>>, tenant variables and
+secrets).
+`DataMasker` runs when data is displayed and hides matches according
 to `mask_*` settings; the stored value is intact,
 `allow_filter_on_masked_data` decides whether searches may still match it,
 and a tenant admin is exempt from both (below).

@@ -190,6 +190,32 @@ defmodule ReactiveProxy.Proxy.Streaming.ForwardedTargetRecordingTest do
       assert row.forwarded_host == "127.0.0.1:#{port}"
     end
 
+    test "a query value the tenant redacts is redacted in the url, forwarded_url and original url" do
+      tenant =
+        ReactiveProxy.TestHelpers.create_tenant(%{
+          redaction_enabled: true,
+          redact_query_params: ["a"]
+        })
+
+      request_pipeline(tenant, [
+        %{"type" => "rewrite", "new_path" => "/moved"},
+        %{"type" => "headers", "set" => %{"X-Added" => "1"}}
+      ])
+
+      port = start_h1_upstream()
+
+      assert h1_exchange(tenant, "127.0.0.1:#{port}") =~ "200 OK"
+
+      row = await_row(tenant.id)
+
+      for url <- [row.url, row.forwarded_url, row.original_request["url"]] do
+        assert is_binary(url)
+        refute url =~ "a=1", "query value kept in #{url}"
+      end
+
+      assert row.forwarded_url =~ "/moved?"
+    end
+
     test "a pipeline that changes only a header records no forwarded target" do
       tenant = ReactiveProxy.TestHelpers.create_tenant()
       request_pipeline(tenant, [%{"type" => "headers", "set" => %{"X-Added" => "1"}}])

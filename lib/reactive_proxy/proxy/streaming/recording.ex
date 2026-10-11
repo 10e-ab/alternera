@@ -826,7 +826,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     pending = %{
       id: acc.record_id,
       method: method,
-      url: acc.request_url || build_url(scheme, authority, clean_path),
+      url:
+        (acc.request_url || build_url(scheme, authority, clean_path))
+        |> DataRedactor.redact_url_query(ctx.tenant_id),
       requested_at: acc.started_at,
       client_ip: Map.get(ctx, :client_ip),
       client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
@@ -1262,7 +1264,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       %{
         record_id: acc.record_id || Uniq.UUID.uuid7(),
         method: method,
-        url: recorded_url,
+        # The query values the tenant redacts are redacted in the URL as in
+        # `query_params`; the forwarded target was compared on the raw URL.
+        # The URL is the client's, except for a Request step's call, whose
+        # URL its step built.
+        url: DataRedactor.redact_url_query(recorded_url, ctx.tenant_id),
         headers: request_headers_map,
         query_params: query_params,
         body: request_body,
@@ -1348,15 +1354,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # `Proxy.ForwardCall` sets the ctx key.
       |> maybe_put(:parent_exchange_id, Map.get(ctx, :parent_exchange_id))
       # The head as the client sent it, when a pipeline changed it
-      # (`Proxy.OriginalRequest`); its headers redacted as the forwarded
-      # ones are above.
+      # (`Proxy.OriginalRequest`); its headers and its URL's query redacted
+      # as the forwarded ones are above.
       |> maybe_put(
         :original_request,
-        OriginalRequest.for_storage(Map.get(pipeline_meta, :original_request), fn headers ->
+        pipeline_meta
+        |> Map.get(:original_request)
+        |> OriginalRequest.for_storage(fn headers ->
           headers
           |> DataRedactor.redact_headers(ctx.tenant_id)
           |> redact_credential_headers(ctx)
         end)
+        |> redact_original_url(ctx.tenant_id)
       )
       # The response headers as the upstream sent them, when a pipeline's
       # response step changed them (`Proxy.OriginalResponse`); redacted as
@@ -1607,8 +1616,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         recorded_host
       )
 
-    {url, host && redact_host(host, tenant_id)}
+    {DataRedactor.redact_url_query(url, tenant_id), host && redact_host(host, tenant_id)}
   end
+
+  defp redact_original_url(%{"url" => url} = original, tenant_id),
+    do: %{original | "url" => DataRedactor.redact_url_query(url, tenant_id)}
+
+  defp redact_original_url(original, _tenant_id), do: original
 
   defp redact_host(host, tenant_id) do
     %{"host" => host} |> DataRedactor.redact_headers(tenant_id) |> Map.get("host", host)

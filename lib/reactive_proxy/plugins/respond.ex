@@ -72,7 +72,7 @@ defmodule ReactiveProxy.Plugins.Respond do
     trimmed = String.trim(status)
 
     cond do
-      String.contains?(trimmed, "${") -> {:ok, trimmed}
+      String.contains?(trimmed, ["${", "{{"]) -> {:ok, trimmed}
       match?({_n, ""}, Integer.parse(trimmed)) -> trimmed |> String.to_integer() |> status()
       true -> {:error, "status #{inspect(status)} is neither a number nor a template"}
     end
@@ -178,7 +178,7 @@ defmodule ReactiveProxy.Plugins.Respond do
     with {:ok, status} <- resolve_status(opts.status, view),
          {:ok, body} <- resolve_body(opts.body, view) do
       headers =
-        Enum.map(opts.headers, fn {name, value} -> {name, Template.resolve(value, view)} end)
+        Enum.map(opts.headers, fn {name, value} -> {name, resolve(value, view)} end)
 
       {:respond, %{status: status, headers: headers, body: body, content_type: opts.content_type},
        %{summary: %{status: status}}}
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.Plugins.Respond do
   defp resolve_status(status, _view) when is_integer(status), do: {:ok, status}
 
   defp resolve_status(template, view) do
-    resolved = template |> Template.resolve(view) |> String.trim()
+    resolved = template |> resolve(view) |> String.trim()
 
     case Integer.parse(resolved) do
       {status, ""} when status in 100..599 ->
@@ -200,7 +200,7 @@ defmodule ReactiveProxy.Plugins.Respond do
     end
   end
 
-  defp resolve_body({:text, text}, view), do: {:ok, Template.resolve(text, view)}
+  defp resolve_body({:text, text}, view), do: {:ok, resolve(text, view)}
 
   defp resolve_body({:from, location}, view) do
     case Location.read(location, view) do
@@ -218,6 +218,27 @@ defmodule ReactiveProxy.Plugins.Respond do
     end
   end
 
+  # The answer goes to the client: plain variables only, never a secret.
+  defp resolve(template, view), do: Template.resolve(template, view, allow_secret?: false)
+
+  # The status, the header values and the body take plain tenant variables.
+  @impl true
+  def templates(settings) when is_map(settings) do
+    status = Map.get(settings, "status")
+    body = Map.get(settings, "body")
+
+    headers =
+      for %{"value" => value} <- List.wrap(Map.get(settings, "headers")),
+          is_binary(value),
+          do: value
+
+    ([status, body] ++ headers)
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&{&1, :plain})
+  end
+
+  def templates(_settings), do: []
+
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor
 
@@ -229,14 +250,14 @@ defmodule ReactiveProxy.Plugins.Respond do
         type: :string,
         required: false,
         description:
-          "The status, 100..599 (default 200), or a template that resolves to one, such as `${error.status}` or `${var.status}`."
+          "The status, 100..599 (default 200), or a template that resolves to one, such as `${error.status}`, `${var.status}` or a tenant variable `{{NAME}}`."
       },
       %{
         key: "headers",
         type: :list,
         required: false,
         description:
-          "Headers of the answer. Values are templates (`${var.<name>}`, `${error.<name>}`). Content-Length and Transfer-Encoding are set by the proxy.",
+          "Headers of the answer. Values are templates (`${var.<name>}`, `${error.<name>}`, a plain tenant variable `{{NAME}}`; never a secret, which does not go to the client). Content-Length and Transfer-Encoding are set by the proxy.",
         item: %{
           fields: [
             %{key: "name", type: :string, required: true, description: "The header name."},
@@ -249,7 +270,7 @@ defmodule ReactiveProxy.Plugins.Respond do
         type: :string,
         required: false,
         description:
-          "The body, a template, at most #{@max_body_bytes} bytes. Leave it out for an empty body."
+          "The body, a template (plain tenant variables `{{NAME}}` included, never a secret), at most #{@max_body_bytes} bytes. Leave it out for an empty body."
       },
       Location.schema_field(
         "body_from",

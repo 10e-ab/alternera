@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.Proxy.RecordingTasks
+  alias ReactiveProxy.Testing.VariableSubstitutor
   alias ReactiveProxy.TrafficRepo
 
   # Default server name
@@ -498,6 +499,17 @@ defmodule ReactiveProxy.Pipelines.Engine do
     # so they never go stale and are not cleared here.
     Pipelines.Cache.clear(tenant_id, event)
 
+    {:noreply, state}
+  end
+
+  # A tenant variable changed on some node (`Testing.Changes.
+  # InvalidateVariableCache`): the variables pipeline steps resolve are read
+  # from `Testing.VariableSubstitutor`'s cache, which is per node, so every
+  # node drops the tenant's entries. The writing node did already; doing
+  # it twice is harmless.
+  @impl true
+  def handle_info({:variables_changed, tenant_id}, state) do
+    VariableSubstitutor.invalidate_cache(tenant_id)
     {:noreply, state}
   end
 

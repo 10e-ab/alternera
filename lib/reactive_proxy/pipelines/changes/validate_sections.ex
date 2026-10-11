@@ -43,6 +43,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   @spec import_context() :: map()
   def import_context, do: %{@import_key => true}
 
+  @doc "The changeset context key `import_context/0` sets."
+  @spec import_key() :: atom()
+  def import_key, do: @import_key
+
   @impl true
   def change(changeset, _opts, _context) do
     changed =
