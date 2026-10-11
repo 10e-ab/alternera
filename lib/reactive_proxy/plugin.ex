@@ -206,6 +206,11 @@ defmodule ReactiveProxy.Plugin do
     * `stream_finish(state)`: after the last piece; returns `{:ok, last,
       summary}`, `summary` what the step's outcome records.
 
+  The callbacks return exactly these shapes; anything else crashes the
+  forwarder's process, which ends the connection mid-body (the head is
+  already out), so a filter must not fail: whatever might, belongs in the
+  held path.
+
   A side's body streams only when every step the walk reaches in its body
   phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
   before and each step runs its `request_body/3` / `response_body/3`, so a

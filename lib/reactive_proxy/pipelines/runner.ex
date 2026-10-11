@@ -2476,10 +2476,6 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
   end
 
-  # A body over the limit of a pipeline that refuses it: every body step of
-  # that pipeline but an any-phase one fails with the refusal, so the step's
-  # policy, a try or On error decides what the client gets. Every other
-  # pipeline's steps run as for a body that was not held.
   # Planning a streamed body (`plan_body/4`): a step that streams adds its
   # filter, the first that holds marks the plan held, and every step after
   # that is skipped rather than run.
@@ -2489,6 +2485,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_body(step, _context, %{ex: %{stream_plan: {:hold, _reason}}} = frame),
     do: {:skip, frame, outcome(step, frame, :skipped, %{reason: "the body is held"}, nil)}
 
+  # A body over the limit of a pipeline that refuses it: every body step of
+  # that pipeline but an any-phase one fails with the refusal, so the step's
+  # policy, a try or On error decides what the client gets. Every other
+  # pipeline's steps run as for a body that was not held.
   defp call_body(step, context, %{refused: %{} = refused} = frame) do
     if refusing?(frame, refused) and Map.get(step, :any_phase?) != true,
       do:
@@ -2544,7 +2544,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp plan_filter(step, frame, plan, first, state) do
     filter = %{
-      key: stream_key(frame, step),
+      # Unique by construction: it ties the filter's summary back to its
+      # outcome (`stream_outcomes/2`) whatever the step's path.
+      key: make_ref(),
       module: step.module,
       first: first,
       state: state,
@@ -2559,9 +2561,6 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp put_stream_plan(frame, plan), do: %{frame | ex: Map.put(frame.ex, :stream_plan, plan)}
-
-  defp stream_key(frame, step),
-    do: {pipeline_id(frame.pipeline), Map.get(step, :path), Map.get(step, :id)}
 
   defp refusing?(frame, %{pipelines: ids}), do: pipeline_id(frame.pipeline) in ids
   defp refusing?(_frame, _refused), do: false
