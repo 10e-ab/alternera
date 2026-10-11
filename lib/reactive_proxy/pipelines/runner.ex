@@ -1732,6 +1732,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.merge(%{
         time_left_ms: time_left_ms,
         call_depth: Map.get(frame.ex, :call_depth, 0),
+        body_max_bytes: Map.get(frame.pipeline, :body_max_bytes),
         error: frame.ex.error,
         call_pipeline: call_handler(step, frame),
         provisional?: provisional?(frame),

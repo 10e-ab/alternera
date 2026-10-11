@@ -499,6 +499,25 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     test "a small response is still a binary", ctx do
       assert {{:ok, %{body: "hello"}}, _} = via_call(ctx, "/")
     end
+
+    test "an unlimited cap reads the whole response", ctx do
+      call = %{
+        method: "GET",
+        url: "http://127.0.0.1:#{ctx.upstream.port}/big-chunked",
+        headers: [],
+        tenant_id: ctx.tenant.id,
+        proxy_user_id: ctx.user.id,
+        parent_exchange_id: Uniq.UUID.uuid7(),
+        depth: 1,
+        timeout_ms: 5_000
+      }
+
+      assert {:ok, %{body: {:file, _path, 200_000} = body}} =
+               ForwardCall.request(call, cap: :infinity)
+
+      Body.release(body)
+      assert_no_held_files(ctx.scratch)
+    end
   end
 
   test "a caller killed mid-call takes the call's handler with it", ctx do

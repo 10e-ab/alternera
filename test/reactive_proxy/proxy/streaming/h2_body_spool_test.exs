@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
 
@@ -184,6 +185,48 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
     end
   end
 
+  # A Configuration step's `spool_threshold_bytes` replaces the tenant's
+  # for the requests its pipeline matches (`BodySpool.threshold/2`, read
+  # from `pipeline_meta.overrides`): here 64 KiB under the tenant's 1 MiB.
+  describe "a Configuration step's spool threshold" do
+    test "spools a request body under the tenant's threshold", ctx do
+      update_settings(ctx.tenant, %{body_transformations_enabled: true})
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "spool override #{System.unique_integer([:positive])}",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        body_max_bytes: 1_048_576,
+        conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
+        steps: [
+          %{
+            "plugin" => "transform",
+            "settings" => %{
+              "direction" => "request",
+              "actions" => [%{"action" => "append", "value" => "!"}]
+            }
+          },
+          %{"plugin" => "configuration", "settings" => %{"spool_threshold_bytes" => 65_536}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+      body = :binary.copy("x", 200_000)
+      assert {"200", "upstream"} = post(ctx, body)
+      assert upstream_hit().body == body <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-request"
+      assert_no_held_files(ctx.scratch)
+    end
+  end
+
   describe "a response body over the threshold" do
     test "is spooled, rewritten, and the file is gone after", ctx do
       tenant = spooling_pipeline(ctx.tenant, :response, append())
@@ -285,6 +328,101 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       assert String.ends_with?(body, "x!")
       refute_received {:overflow, _}
       assert_no_held_files(ctx.scratch)
+    end
+
+    # Through the H2→H1 bridge the upload is paced by the translator's
+    # `{:ack_recv, n}` instead of the holder's `{:data_sent, n}`.
+    test "a rewritten request body reaches an H1 upstream through the bridge whole", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      tenant = update_settings(tenant, %{streaming_bridge_h2_to_h1: :force_on})
+      body = :binary.copy("x", 900_000)
+      tenant_id = tenant.id
+      test_pid = self()
+      handler = {:bridge_upload, System.unique_integer()}
+
+      :telemetry.attach(
+        handler,
+        [:reactive_proxy, :streaming, :bridge, :decided],
+        fn _event, _measurements, %{tenant_id: ^tenant_id} = meta, _ ->
+          send(test_pid, {:bridged, meta.decision})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {"200", "upstream"} = post(%{ctx | tenant: tenant}, body)
+      hit = upstream_hit()
+      assert_received {:bridged, :allowed}
+      assert byte_size(hit.body) == 900_001
+      assert hit.body == body <> "!"
+      refute_received {:overflow, _}
+      assert_no_held_files(ctx.scratch)
+    end
+
+    # The connection's queues together are capped too; at four times the
+    # per-stream cap (the defaults' ratio), four paced held bodies on one
+    # connection stay under it, where four unpaced 900 KB writes would not.
+    test "four rewritten responses on one connection stay under its cap", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+      encoded = {[], {:repeat, "x", 900_000}} |> :erlang.term_to_binary() |> Base.encode64()
+      headers = get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}]
+      sids = [1, 3, 5, 7]
+
+      conn = connect(tenant.id, auth_info: %{}, max_pending_send_per_connection: 4 * 131_072)
+      conn = Enum.reduce(sids, conn, &send_request(&2, &1, headers))
+
+      bodies = read_all_crediting(conn, sids)
+
+      for sid <- sids do
+        assert {"200", body} = Map.fetch!(bodies, sid)
+        assert byte_size(body) == 900_001
+        assert String.ends_with?(body, "x!")
+      end
+
+      refute_received {:overflow, _}
+      assert_no_held_files(ctx.scratch)
+    end
+  end
+
+  # Reads the responses on `sids`, interleaved, crediting each DATA frame
+  # back as it arrives. `%{sid => {status, body}}`.
+  defp read_all_crediting(conn, sids) do
+    acc = Map.new(sids, &{&1, {nil, []}})
+    read_all_loop(conn, acc, MapSet.new(sids))
+  end
+
+  defp read_all_loop(conn, acc, open) do
+    if MapSet.size(open) == 0,
+      do:
+        Map.new(acc, fn {sid, {status, body}} -> {sid, {status, IO.iodata_to_binary(body)}} end),
+      else: read_next(conn, acc, open)
+  end
+
+  defp read_next(conn, acc, open) do
+    case recv_content_frame(conn) do
+      {{:headers, sid, end_stream?, true, block}, conn} ->
+        {:ok, decoded, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+        status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+        acc = Map.update!(acc, sid, fn {_, body} -> {status, body} end)
+        open = if end_stream?, do: MapSet.delete(open, sid), else: open
+        read_all_loop(%{conn | hpack: hpack}, acc, open)
+
+      {{:data, sid, end_stream?, payload, _}, conn} ->
+        conn =
+          if byte_size(payload) > 0,
+            do: open_receive_windows(conn, sid, byte_size(payload)),
+            else: conn
+
+        acc = Map.update!(acc, sid, fn {status, body} -> {status, [body | payload]} end)
+        open = if end_stream?, do: MapSet.delete(open, sid), else: open
+        read_all_loop(conn, acc, open)
+
+      {{:rst_stream, sid, code}, _conn} ->
+        flunk("stream #{sid} reset (#{code})")
+
+      {_other, conn} ->
+        read_all_loop(conn, acc, open)
     end
   end
 

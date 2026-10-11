@@ -645,6 +645,7 @@ defmodule ReactiveProxy.Plugins.Request do
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
     with {:ok, request} <- resolve_call(opts, context, view) do
+      opts = Map.put(opts, :response_cap, response_cap(opts.target, context))
       {result, calls} = attempts(request, opts, deadline, 1, [])
 
       summary = %{
@@ -760,6 +761,27 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
+  # The most of the response body the call reads. A whole-body target
+  # becomes the body the exchange holds (spooled past the threshold), so
+  # the step's pipeline's body limit raises it (0: no limit); a JSON path
+  # or a variable is read whole into memory, so it stays at
+  # `ForwardCall.max_response_bytes/0` (16 MiB), as does a pipeline
+  # without a limit or with a smaller one.
+  defp response_cap(target, context) do
+    default = ForwardCall.max_response_bytes()
+
+    case {whole_body?(target), Map.get(context, :body_max_bytes)} do
+      {true, 0} -> :infinity
+      {true, limit} when is_integer(limit) -> max(limit, default)
+      _ -> default
+    end
+  end
+
+  defp whole_body?(%{in: kind, path: nil}) when kind in [:request_body, :response_body],
+    do: true
+
+  defp whole_body?(_target), do: false
+
   # A whole body takes the response as it came (a spooled one as its file,
   # `Pipelines.Body`, which the exchange then holds); a JSON path or a
   # variable takes JSON when the body is JSON, a spooled one read whole,
@@ -808,7 +830,9 @@ defmodule ReactiveProxy.Plugins.Request do
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
-        result = forward_call().request(Map.put(request, :timeout_ms, left), [])
+        result =
+          forward_call().request(Map.put(request, :timeout_ms, left), cap: opts.response_cap)
+
         time_ms = System.monotonic_time(:millisecond) - started
         calls = [call_record(request, result, attempt, time_ms) | calls]
 

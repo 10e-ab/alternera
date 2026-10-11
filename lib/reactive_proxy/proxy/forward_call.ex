@@ -41,7 +41,8 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   response read into a file comes back with its body as a file too
   (`Pipelines.Body`, `"<exchange>-held-call"`), which the caller releases;
   a smaller one as a binary. The body is bounded by the caller's `:cap`
-  (the step's hold), else `max_response_bytes/0`.
+  (bytes, or `:infinity`; the Request step passes its pipeline's body
+  limit for a whole-body target), else `max_response_bytes/0`.
   """
 
   require Logger
@@ -414,7 +415,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   # The head is allowed 64 KiB past the body's cap.
   defp read_more(socket, spool, data, deadline, cap) do
-    if BodySpool.size(spool) + byte_size(data) > cap + 65_536 do
+    if cap != :infinity and BodySpool.size(spool) + byte_size(data) > cap + 65_536 do
       {:error, "connection", "the response is larger than #{cap} bytes", spool}
     else
       case BodySpool.feed(spool, data) do
@@ -816,13 +817,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       true ->
         {:ok, rest}
     end
-    |> within_cap()
   end
-
-  defp within_cap({:ok, body}) when byte_size(body) > @max_response_bytes,
-    do: {:error, :response_too_large}
-
-  defp within_cap(result), do: result
 
   # Chunked when the last transfer coding, across every field, is exactly
   # `chunked` (RFC 9112 §6.3), not when the word appears in one.

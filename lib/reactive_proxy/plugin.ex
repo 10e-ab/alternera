@@ -92,8 +92,9 @@ defmodule ReactiveProxy.Plugin do
   The context of every phase carries `:section` (`:on_receive`,
   `:on_send` or `:on_error`), `:path` (the step's place in the tree),
   `:time_left_ms` (the step's timeout or the pipeline's budget left,
-  whichever is less), `:call_depth`, `:error` (the error a catch or On
-  error handles, else nil) and `:provisional?` (true while the request
+  whichever is less), `:call_depth`, `:body_max_bytes` (the step's
+  pipeline's body limit, 0 for none, nil when it sets none), `:error`
+  (the error a catch or On error handles, else nil) and `:provisional?` (true while the request
   phase runs on the head only to decide whether the body must be read; a
   step with effects outside the exchange returns `needs_body: true` in its
   summary instead of acting, and runs in the pass that decides,
@@ -225,6 +226,7 @@ defmodule ReactiveProxy.Plugin do
           optional(:section) => :on_receive | :on_send | :on_error,
           optional(:time_left_ms) => pos_integer(),
           optional(:call_depth) => non_neg_integer(),
+          optional(:body_max_bytes) => non_neg_integer() | nil,
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
           optional(:error) => ReactiveProxy.Pipelines.Runner.Error.t() | nil,

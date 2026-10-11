@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ResponseDiffer
 
   setup do
@@ -717,6 +718,32 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert %{outcome: :failed, error_type: "body_too_large"} = step
       assert %{status: :error, error: %{type: "body_too_large", status: 502}} = stop
       assert result.response.after.status == 502
+    end
+
+    # The preview holds the body in memory, so no limit (0) is bounded at
+    # `Defaults.in_memory_hold_max_bytes/0` (16 MiB): under it the body is
+    # held, over it shown as not held, never refused.
+    test "no limit (0) holds a body over the tenant's cap" do
+      result =
+        run(pipeline([transform([@append])], %{body_max_bytes: 0}), sized(:request, 50),
+          body_cap: 10
+        )
+
+      assert %{after: after_body, changed?: true} = result.bodies.request
+      assert after_body == String.duplicate("a", 50) <> "!"
+    end
+
+    test "no limit (0) shows a body over 16 MiB as not held, never refused" do
+      bound = Defaults.in_memory_hold_max_bytes()
+
+      result =
+        run(pipeline([transform([@append])], %{body_max_bytes: 0}), sized(:request, bound + 1),
+          body_cap: 10
+        )
+
+      assert {:skipped, reason} = result.bodies.request
+      assert reason == "the recorded body is over the preview's #{bound}-byte bound"
+      assert result.request_stop == nil
     end
 
     test "a rewritten body over the pipeline's limit is skipped, named by the limit" do

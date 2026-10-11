@@ -42,6 +42,7 @@ defmodule ReactiveProxy.BodySpoolHelpers do
       :telemetry.detach(handler)
       Application.put_env(:reactive_proxy, :storage_paths, prev)
       File.chmod(scratch, 0o755)
+      File.chmod(Path.join(scratch, "tenants"), 0o755)
       File.rm_rf(scratch)
     end)
 
@@ -78,7 +79,18 @@ defmodule ReactiveProxy.BodySpoolHelpers do
     end
   end
 
-  @doc "Makes the storage directory unwritable: the next spill fails."
+  @doc """
+  Makes the storage directory unwritable: the next spill fails. `tenants/`
+  is closed too: the storage directory is global config, so a body file
+  the previous test's recorder writes late (its `-rewritten-` copy) may
+  already have made it here, and an open `tenants/` lets the spill create
+  the tenant's date directory after all.
+  """
   @spec break_storage(String.t()) :: :ok
-  def break_storage(scratch), do: File.chmod!(scratch, 0o500)
+  def break_storage(scratch) do
+    tenants = Path.join(scratch, "tenants")
+    File.mkdir_p!(tenants)
+    File.chmod!(tenants, 0o500)
+    File.chmod!(scratch, 0o500)
+  end
 end

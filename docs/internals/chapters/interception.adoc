@@ -1117,10 +1117,14 @@ The request body goes after the head: a binary in one write, a
 `Pipelines.Body` handle a chunk at a time (`send_parts/3`). The
 response is read to the close into a `BodySpool` (side `call-raw`, the
 tenant's spool threshold; a Configuration step's does not apply), at
-most the cap plus 64 KiB for the head. The cap is `opts[:cap]`, else
-`ForwardCall.max_response_bytes/0` (16 MiB); the Request plugin passes
-no options, so a step's call is capped at 16 MiB. A response that stayed
-in memory is parsed whole as before. One read into a file has its head
+most the cap plus 64 KiB for the head. The cap is `opts[:cap]` (bytes
+or `:infinity`), else `ForwardCall.max_response_bytes/0` (16 MiB). The
+Request plugin passes one per call (`response_cap/2`): for a whole-body
+target, which the exchange then holds as its body, the step's pipeline's
+`body_max_bytes` (the runner puts it in every step's context) when it is
+above 16 MiB, `:infinity` for 0; for a JSON path or a variable, which is
+read whole into memory, and for a pipeline without a larger limit,
+16 MiB. A response that stayed in memory is parsed whole as before. One read into a file has its head
 parsed from the file's first 128 KiB (`Body.read_prefix/2`) and its body
 taken by its framing, a `content-length` range copied, a chunked body
 decoded through `H1ChunkedDecoder`, or the rest to the close, into a

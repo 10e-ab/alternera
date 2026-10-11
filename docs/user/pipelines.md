@@ -1667,7 +1667,10 @@ has [body transformations](#body-transformations) on and the body is
 within the cap; otherwise it is skipped, as a Transform step is.
 
 The response may be up to 16 MiB (a larger one fails the step with
-`connection`). One whose body is over the tenant's
+`connection`). A whole-body To takes up to the pipeline's
+[body limit](#body-size) instead when that is larger, with no limit for
+0; a JSON path or a variable To stays at 16 MiB, since its response is
+read into memory. One whose body is over the tenant's
 [spool threshold](#body-size) is written to disk as it arrives, like a
 held body. A whole-body To takes it from there, so the exchange then
 carries the call's body without the proxy reading it into memory; a

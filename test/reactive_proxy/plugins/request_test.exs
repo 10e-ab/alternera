@@ -23,9 +23,10 @@ defmodule ReactiveProxy.Plugins.RequestTest do
     # Answers each call with the next entry of the test's script, telling the
     # test what it was asked.
     @impl true
-    def request(call, _opts) do
+    def request(call, opts) do
       [test | _] = Process.get(:"$callers")
       send(test, {:called, call})
+      send(test, {:call_opts, opts})
 
       case Agent.get_and_update(__MODULE__, fn
              [next | rest] -> {next, rest}
@@ -284,6 +285,61 @@ defmodule ReactiveProxy.Plugins.RequestTest do
 
       assert %Result{status: :error, error: %Error{type: "http_status"}} = run(settings())
       refute File.exists?(path)
+    end
+  end
+
+  # The most of the response the call reads (`ForwardCall`'s `:cap`): a
+  # whole-body target is held as the exchange's body, so the step's
+  # pipeline's limit raises it; anything read whole into memory stays at
+  # 16 MiB.
+  describe "the call's response cap" do
+    @default_cap 16 * 1024 * 1024
+
+    # A body target runs in the body phase.
+    defp cap_for(%{"in" => "request_body"} = target, identity) do
+      script([{:ok, 200, "{}"}])
+
+      Runner.run_body(
+        [Map.merge(pipeline(:on_receive, settings(%{"target" => target})), identity)],
+        :request_body,
+        {:inline, "sent"},
+        nil,
+        Runner.exchange(@request)
+      )
+
+      assert_received {:call_opts, opts}
+      Keyword.fetch!(opts, :cap)
+    end
+
+    defp cap_for(target, identity) do
+      script([{:ok, 200, "{}"}])
+
+      Runner.run_request(
+        Map.merge(pipeline(:on_receive, settings(%{"target" => target})), identity),
+        @request
+      )
+
+      assert_received {:call_opts, opts}
+      Keyword.fetch!(opts, :cap)
+    end
+
+    test "a whole-body target takes the pipeline's limit, none for 0" do
+      body = %{"in" => "request_body"}
+      assert cap_for(body, %{body_max_bytes: 0}) == :infinity
+      assert cap_for(body, %{body_max_bytes: 64 * 1024 * 1024}) == 64 * 1024 * 1024
+    end
+
+    test "a limit below 16 MiB, or none set, leaves 16 MiB" do
+      body = %{"in" => "request_body"}
+      assert cap_for(body, %{body_max_bytes: 1_048_576}) == @default_cap
+      assert cap_for(body, %{}) == @default_cap
+    end
+
+    test "a variable or a JSON path stays at 16 MiB whatever the limit" do
+      assert cap_for(%{"in" => "vars", "name" => "result"}, %{body_max_bytes: 0}) == @default_cap
+
+      assert cap_for(%{"in" => "request_body", "path" => "$.a"}, %{body_max_bytes: 0}) ==
+               @default_cap
     end
   end
 
