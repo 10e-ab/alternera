@@ -90,6 +90,9 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   and the text after it. `prefix <> body <> suffix` (the body dropped
   when `keep?` is false) is what `apply/2` gives: a replace drops the body
   and what came before it, its value becomes the suffix an append adds to.
+  Every transformation must be one of `streaming_actions/0`; the caller
+  checks that first (`Plugins.Transform.streams?/1`), and any other action
+  raises.
   """
   @spec filter([map()]) :: %{prefix: binary(), keep?: boolean(), suffix: binary()}
   def filter(transformations) when is_list(transformations) do

@@ -242,8 +242,10 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert {:stream, %{filters: [_], outcomes: [[%{outcome: :streamed}]]}} =
                BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, "text/plain", nil)
 
-      assert {:stream, _plan} =
-               BodyRewrite.stream_or_hold(pipelines(@append), :request, "identity", nil, nil)
+      for coding <- ["identity", "", " Identity "] do
+        assert {:stream, _plan} =
+                 BodyRewrite.stream_or_hold(pipelines(@append), :request, coding, nil, nil)
+      end
     end
 
     test "a coded body holds: there is no streaming encoder" do
