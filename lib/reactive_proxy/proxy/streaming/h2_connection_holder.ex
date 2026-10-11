@@ -78,10 +78,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # connector's SETTINGS_INITIAL_WINDOW_SIZE (~4 MiB) and per holder by the
   # connection window (≤ @max_conn_window_target): a fast upstream feeding a
   # slow inbound client stalls at ~4 MiB in flight instead of growing the
-  # consumer's mailbox without bound (OOM). Consumers that buffer before
-  # writing (spy body buffering) must keep their buffer caps below the
-  # per-stream window or the upstream stalls before the buffer can fill
-  # (`body_inspect_max_bytes` defaults to 1 MiB — comfortably below).
+  # consumer's mailbox without bound (OOM). A consumer that buffers before
+  # writing (spy body buffering, a pipeline's response hold) must ack what it
+  # buffers, or a buffer larger than the per-stream window stalls the
+  # upstream before it can fill: `H2HolderCodec.accumulate_spy_buffer/5` and
+  # `H1ToH2Translator` ack on accumulation, the buffer's own cap bounding it.
   @conn_window_stream_multiple 4
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
   # dispatched-but-unacked receive bytes.

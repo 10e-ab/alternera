@@ -210,7 +210,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
 
       argument :body_inspect_max_bytes, :integer do
-        description "Max request/response body bytes buffered for pipeline/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill"
+        description "Max request/response body bytes buffered for pipeline/mock inspection on the streaming path (recording, spy buffering, body assertions); a non-positive value falls back to the inline storage threshold. Maximum 2097152 (2 MiB), which bounds what one exchange makes the proxy hold in memory; a pipeline that needs a larger body sets its own body_max_bytes"
       end
 
       argument :body_matching_enabled, :boolean do

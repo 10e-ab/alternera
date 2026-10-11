@@ -59,6 +59,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # Streams the response (no Content-Length). For a HEAD request the H2
   # upstream emits response HEADERS with END_STREAM and no body — the exact
   # "HEAD response without Content-Length" case the framing fix targets.
+  defmodule LargePlug do
+    @behaviour Plug
+
+    @size 6 * 1024 * 1024
+
+    def size, do: @size
+
+    @impl Plug
+    def init(opts), do: opts
+
+    # 6 MiB in 64 KiB chunks, no content-length: more than the holder's
+    # 4 MiB stream window.
+    @impl Plug
+    def call(conn, _opts) do
+      conn = Plug.Conn.send_chunked(conn, 200)
+      chunk = String.duplicate("x", 65_536)
+
+      Enum.reduce(1..div(@size, 65_536), conn, fn _, conn ->
+        {:ok, conn} = Plug.Conn.chunk(conn, chunk)
+        conn
+      end)
+    end
+  end
+
   defmodule HeadNoCLPlug do
     @behaviour Plug
 
@@ -331,7 +355,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
     defp start_rewriting_translator(tenant, transformations, opts \\ []) do
       Process.flag(:trap_exit, true)
-      {bandit_sup, upstream_port} = start_bandit()
+      {bandit_sup, upstream_port} = start_bandit(Keyword.get(opts, :plug, EchoPlug))
 
       on_exit(fn ->
         if Process.alive?(bandit_sup) do
@@ -464,6 +488,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       refute raw =~ "rewritten"
 
       assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{status: 502}}}, 5_000
+      :gen_tcp.close(sock)
+    end
+
+    # The translator acks what it buffers, so a body larger than the
+    # holder's 4 MiB stream window fills the buffer instead of stalling.
+    test "a body larger than the stream window is buffered and rewritten" do
+      tenant = transforming_tenant()
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "append", "value" => "!"}],
+          fields: %{body_max_bytes: 8 * 1024 * 1024, over_limit: "bypass", name: "large"},
+          plug: LargePlug
+        )
+
+      raw = recv_until(sock, "x!", 20_000)
+      [_head, body] = :binary.split(raw, "\r\n\r\n")
+      assert byte_size(body) == LargePlug.size() + 1
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
+                     5_000
+
       :gen_tcp.close(sock)
     end
 

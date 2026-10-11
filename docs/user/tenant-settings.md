@@ -372,10 +372,10 @@ It limits four things:
 
 Emptying the box writes the default back. A value of 0 or less does not
 turn the cap off: the inline storage threshold is used in its place.
-The cap cannot exceed 2,097,152 bytes (2 MiB): the buffer has to stay
-below the HTTP/2 per-stream window of about 4 MiB, or the upstream
-stalls before the buffer can fill. A larger value is refused when you
-save. A value stored before this maximum existed is treated as 2 MiB:
+The cap cannot exceed 2,097,152 bytes (2 MiB), which bounds what one
+exchange makes the proxy hold in memory. A pipeline that needs a larger
+body sets its own [body limit](pipelines.md#body-size). A larger value
+is refused when you save. A value stored before this maximum existed is treated as 2 MiB:
 the box and the card show 2 MiB, and the next save of the card stores
 it.
 

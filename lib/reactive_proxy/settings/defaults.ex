@@ -42,8 +42,14 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc """
   Largest value a tenant may set for `body_inspect_max_bytes`: 2 MiB.
 
-  The inspection buffer has to stay below the HTTP/2 per-stream window of
-  about 4 MiB, or an upstream stalls before the buffer can fill. Enforced
+  The cap bounds what one exchange makes the proxy hold in memory, a request
+  body and a response body each, on every exchange that buffers for a spy,
+  a body assertion, a bridged recording or a pipeline's body steps. A
+  pipeline that needs a larger body sets its own `body_max_bytes`
+  (`pipeline_body_max_bytes_ceiling/0`), under the held-bytes budget. The
+  HTTP/2 receive windows are no bound on it: every buffer credits what it
+  takes in (`H2HolderCodec` and `H1ToH2Translator` ack on accumulation, a
+  held request body is credited on receipt). Enforced
   as a constraint on the attribute and clamped again when the setting is
   read, so a row stored before the maximum existed is bounded too.
   """

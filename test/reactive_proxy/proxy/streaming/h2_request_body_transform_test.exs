@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
     @impl Plug
     def call(conn, opts) do
-      {:ok, body, conn} = Plug.Conn.read_body(conn, length: 5_000_000)
+      {:ok, body, conn} = Plug.Conn.read_body(conn, length: 20_000_000)
 
       send(
         Keyword.fetch!(opts, :parent),
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     body = String.duplicate("x", 32)
 
     assert {"413", ~s({"error":"pipeline_failed"})} =
-             post(ctx.tenant, ctx.authority, "/orders", body, [{"content-length", "32"}])
+             post(ctx.tenant, ctx.authority, "/orders", body)
 
     refute_receive {:upstream_hit, _}, 100
   end
@@ -227,8 +227,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
 
-    assert {"413", _} = post(ctx.tenant, ctx.authority, "/orders", String.duplicate("x", 32))
+    conn = connect(ctx.tenant.id)
+
+    conn =
+      send_request_streamed(
+        conn,
+        1,
+        post_headers(ctx.authority, "/orders"),
+        String.duplicate("x", 32),
+        content_length: false,
+        frame_size: 8
+      )
+
+    assert {_conn, "413", ~s({"error":"pipeline_failed"}), _} = read_response(conn, 1)
     refute_receive {:upstream_hit, _}, 100
+  end
+
+  # A held body larger than the codec's 4 MiB stream window: the codec
+  # credits what it holds on receipt, so the upload never waits on a window
+  # it cannot get back (`send_request_streamed/5` blocks when it would).
+  test "a body larger than the stream window is held and rewritten", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 8 * 1024 * 1024}
+    )
+
+    allow_transformations(ctx.tenant)
+    body = String.duplicate("x", 6 * 1024 * 1024)
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request_streamed(conn, 1, post_headers(ctx.authority, "/orders"), body)
+
+    assert {_conn, "200", "upstream", _} = read_response(conn, 1)
+
+    hit = upstream_hit()
+    assert byte_size(hit.body) == byte_size(body) + 1
+    assert String.ends_with?(hit.body, "x!")
   end
 
   test "On error answers a refused body", ctx do

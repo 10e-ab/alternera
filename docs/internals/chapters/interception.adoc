@@ -378,9 +378,11 @@ matched, so the codec reads the body of that one exchange on demand, up to
 `body_inspect_max_bytes_ceiling/0`) that the tenant resource enforces on
 a save and the `Settings` getters apply on a read, so a value stored
 before the ceiling existed is bounded as well. The match buffer is held
-in memory before the request is forwarded; the inspection buffer has to
-stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream
-stalls before the buffer can fill. The match was made on the head and stays made: the request keeps
+in memory before the request is forwarded. The inspection ceiling bounds
+what one exchange makes the proxy hold, a request and a response body
+each; a pipeline that needs more sets its own `body_max_bytes`
+(<<body-hold>>). The HTTP/2 receive windows are no bound on it, since
+every buffer credits what it takes in. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
 === Pipelines
