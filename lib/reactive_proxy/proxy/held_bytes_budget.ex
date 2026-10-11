@@ -81,7 +81,10 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
   Replaces the limit of a running budget; the bytes already held stay
   counted. The returned value is the limit before. Meant for tests (a sync
   test that needs a small budget) and for an operator's remote shell; the
-  setting at start is `:held_bytes_budget_bytes`.
+  setting at start is `:held_bytes_budget_bytes`. Unlike `claim/2`,
+  `release/1` and `stats/1`, it raises (`ArgumentError`) when the budget
+  is not running: there is no limit to replace. Each call rewrites a
+  `:persistent_term`, which costs a global GC; `claim/2` only reads it.
   """
   @spec set_limit(non_neg_integer(), atom()) :: non_neg_integer()
   def set_limit(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
