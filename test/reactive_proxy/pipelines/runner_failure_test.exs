@@ -71,6 +71,25 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     def describe(_settings), do: "hog"
   end
 
+  defmodule SlowBody do
+    use ReactiveProxy.Plugin,
+      id: "slow_body",
+      name: "Slow body",
+      description: "Outlasts any short timeout in the body phase.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, _opts, _context) do
+      Process.sleep(500)
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "slow body"
+  end
+
   defmodule WhereAmI do
     use ReactiveProxy.Plugin,
       id: "where_am_i",
@@ -540,6 +559,25 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, "small")
       assert_received {:ran_in, pid}
       assert pid == self()
+    end
+
+    # The task is killed at the timeout too (`Task.shutdown(:brutal_kill)`),
+    # but that is a timeout, never a memory limit.
+    test "a step past its timeout in its own process fails with timeout" do
+      capture_log(fn ->
+        step = raw(SlowBody, %{timeout_ms: 20})
+        result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, @large)
+        assert result.status == :error
+        assert result.body == @large
+        assert result.error.type == "timeout"
+      end)
+    end
+
+    test "an exit in a step's own process is crashed, not a memory limit" do
+      capture_log(fn ->
+        result = Runner.run_body([pipeline(%{on_receive: [raw(Exiter)]})], :request_body, @large)
+        assert result.error.type == "crashed"
+      end)
     end
 
     test "a raise in a step's own process is reported as inline" do
