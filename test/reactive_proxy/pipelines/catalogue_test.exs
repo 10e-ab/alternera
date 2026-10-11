@@ -137,8 +137,9 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
       assert limits.deadline_ms.default == Runner.default_deadline_ms()
 
       assert limits.body_max_bytes == %{
-               min: 1,
-               max: Defaults.pipeline_body_max_bytes_ceiling(),
+               min: 0,
+               max: nil,
+               bypass_max: Defaults.in_memory_hold_max_bytes(),
                default: nil
              }
 

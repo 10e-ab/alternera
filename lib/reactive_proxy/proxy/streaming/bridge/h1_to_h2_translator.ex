@@ -42,8 +42,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     Termination
   }
 
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.SSL.ClientIdentityStore
 
@@ -131,6 +133,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     request_seq = Keyword.get(opts, :request_seq)
     applied_pipelines = Keyword.get(opts, :applied_pipelines, [])
     exchange = Keyword.get(opts, :exchange) || Runner.exchange(nil)
+    # Where a response body the steps hold spools (`Proxy.BodySpool`):
+    # the exchange id, threshold, tenant and URL the owner resolved; nil
+    # keeps the held body in memory.
+    spool_opts = Keyword.get(opts, :spool)
     # Feature 026: skip the client-SSRF guard on a reverse site's fixed upstream
     # (key-isolated in H2ConnectionHolder). false on the forward path.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
@@ -308,6 +314,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # (`Pipelines.Runner.exchange/1`), and the header writes of
               # the response body steps waiting to go on the head.
               exchange: exchange,
+              spool_opts: spool_opts,
+              # The response side's hold once the claim is taken
+              # (`claim_response_hold/3`), with its spool options.
+              response_hold: nil,
               response_head_changes: [],
               # Set on the `{:headers, ...}` event when
               # `applied_pipelines` carries response transformations;
@@ -1323,6 +1333,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  defp response_hold(%{response_hold: %{} = hold}), do: hold
+
   defp response_hold(state),
     do:
       BodyRewrite.hold_cap(
@@ -1348,11 +1360,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         | spy_buffer: %{
             buf: [],
             size: 0,
-            cap: hold.cap,
+            # Unlimited only when it spools (`BodyRewrite.cap_bytes/1`).
+            cap: BodyRewrite.cap_bytes(hold),
             hold: hold,
             status: status,
             h1_headers: h1_headers,
-            head_sent?: false
+            head_sent?: false,
+            # A body the pipelines hold spools (`Proxy.BodySpool`); `buf`
+            # is then unused.
+            spool: response_spool(state, hold),
+            skip_reason: nil
           },
           response_status: status
       }
@@ -1675,6 +1692,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  defp response_spool(%{response_rewrite: [_ | _]}, %{spool: opts}) when is_list(opts),
+    do: BodySpool.open(opts)
+
+  defp response_spool(_state, _hold), do: nil
+
   defp do_handle_spy_buffer_data(state, bytes, end_stream?) do
     sb = state.spy_buffer
     new_size = sb.size + byte_size(bytes)
@@ -1685,6 +1707,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       new_size > sb.cap ->
         spy_flush_over_cap(state, bytes, end_stream?, sb, new_size)
+
+      sb.spool != nil ->
+        spool_spy_chunk(state, bytes, end_stream?, sb, new_size)
 
       end_stream? ->
         spy_flush_final(state, bytes, sb)
@@ -1705,6 +1730,35 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         ack_upstream_recv(state, byte_size(bytes))
         state = capture_for_recording(state, bytes)
         %{state | spy_buffer: %{sb | buf: [bytes | sb.buf], size: new_size}}
+    end
+  end
+
+  # A held body spooling: the chunk goes into the spool (and the recording,
+  # as below), the final one closes it for the flush. A spool that fails at
+  # the spill hands back every byte fed: they go out as they came, the
+  # steps bypassed ("spool failed"); one that lost bytes ends the exchange
+  # (the owner answers 502).
+  defp spool_spy_chunk(state, bytes, end_stream?, sb, new_size) do
+    case BodySpool.feed(sb.spool, bytes) do
+      {:ok, spool} when end_stream? ->
+        case BodySpool.to_body(spool) do
+          {:ok, body} -> spy_flush_final(state, bytes, %{sb | spool: nil}, body)
+          {:error, :spool_failed} -> exit({:shutdown, :spool_failed})
+        end
+
+      {:ok, spool} ->
+        ack_upstream_recv(state, byte_size(bytes))
+        state = capture_for_recording(state, bytes)
+        %{state | spy_buffer: %{sb | spool: spool, size: new_size}}
+
+      {:error, :spool_failed, recovered} when is_binary(recovered) ->
+        held = byte_size(recovered) - byte_size(bytes)
+        <<prefix::binary-size(^held), _::binary>> = recovered
+        sb = %{sb | spool: nil, buf: [prefix], skip_reason: "spool failed"}
+        bypass_over_cap(state, bytes, end_stream?, sb, new_size)
+
+      {:error, :spool_failed, nil} ->
+        exit({:shutdown, :spool_failed})
     end
   end
 
@@ -1754,16 +1808,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     state = release_response_hold(state)
     if state.spy_info, do: emit_body_truncated_telemetry(state, new_size)
 
+    reason =
+      Map.get(sb, :skip_reason) || BodyRewrite.over_body_reason(Map.get(sb, :hold) || sb.cap)
+
     state =
       if state.response_rewrite != [],
-        do:
-          skip_response_rewrite(state, BodyRewrite.over_body_reason(Map.get(sb, :hold) || sb.cap)),
+        do: skip_response_rewrite(state, reason),
         else: state
 
     {head_headers, state} = evaluate_buffered_spy(state, sb, sb.h1_headers, <<>>)
     head = build_buffered_response_head(sb.status, head_headers)
 
-    buffered = sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
+    buffered = buffered_prefix(sb)
 
     # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
     # with the evaluated spy result + chunked framing + the size we are
@@ -1806,13 +1862,28 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  # What was held before the overflow: the spool's bytes read back (bounded
+  # by the hold's cap; the file then removed), or the in-memory buffer.
+  defp buffered_prefix(%{spool: %BodySpool{} = spool}) do
+    case BodySpool.to_body(spool) do
+      {:ok, body} ->
+        bytes = Body.read(body)
+        Body.release(body)
+        bytes
+
+      {:error, :spool_failed} ->
+        <<>>
+    end
+  end
+
+  defp buffered_prefix(sb), do: sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
+
   # Stream ended while still under the cap: evaluate the spy on the full
-  # buffered body and flush head + body + terminator in one write.
-  defp spy_flush_final(state, bytes, sb) do
-    body =
-      [bytes | sb.buf]
-      |> Enum.reverse()
-      |> IO.iodata_to_binary()
+  # buffered body and flush head + body + terminator in one write. `held`,
+  # when the body spooled, is its `Pipelines.Body` (`spool_spy_chunk/5`);
+  # the files go once the response is out.
+  defp spy_flush_final(state, bytes, sb, held \\ nil) do
+    body = held || [bytes | sb.buf] |> Enum.reverse() |> IO.iodata_to_binary()
 
     # A pipeline's response body transformation runs before the spy: the
     # client gets the rewritten body, framed by its length, and the spy
@@ -1826,45 +1897,78 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {state, sb} = apply_response_head_changes(state, sb)
 
-    case Runner.stop(state.exchange) do
-      nil -> spy_flush_send(state, bytes, sb, body, rewritten)
-      stop -> answer_in_place(state, sb.status, sb.h1_headers, stop)
-    end
+    result =
+      case Runner.stop(state.exchange) do
+        nil -> spy_flush_send(state, bytes, sb, body, rewritten)
+        stop -> answer_in_place(state, sb.status, sb.h1_headers, stop)
+      end
+
+    release_held(body, rewritten)
+    result
   end
+
+  defp release_held(body, rewritten) do
+    sent = with {:rewritten, new_body, _type} <- rewritten, do: new_body
+    Enum.each([body, sent], &release_if_file/1)
+  end
+
+  defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
+  defp release_if_file(_body), do: :ok
+
+  defp body_bytes(body) when is_binary(body), do: byte_size(body)
+  defp body_bytes(body), do: Body.size(body)
+
+  # What a spy evaluates of a held body: a binary as it is, a spooled one's
+  # first `threshold` bytes, the most the exchange keeps in memory.
+  defp spy_view(_sb, body) when is_binary(body), do: body
+  defp spy_view(_sb, {:inline, body}), do: body
+
+  defp spy_view(%{hold: %{spool: opts}}, {:file, _path, _size} = body),
+    do: Body.read_prefix(body, Keyword.fetch!(opts, :threshold))
+
+  # The flush write: one binary, or the head and then a spooled body's file
+  # 64 KiB at a time (chunk-framed when it goes as it came).
+  defp flush_parts(head, {:file, _path, _size} = body, :content_length),
+    do: Stream.concat([head], Body.stream(body))
+
+  defp flush_parts(head, {:file, _path, _size} = body, :chunked),
+    do:
+      Stream.concat([[head], body |> Body.stream() |> Stream.map(&chunk_frame/1), ["0\r\n\r\n"]])
+
+  defp flush_parts(head, {:inline, body}, framing), do: flush_parts(head, body, framing)
+  defp flush_parts(head, body, :content_length), do: [head, body]
+
+  defp flush_parts(head, body, :chunked),
+    do: [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
 
   defp spy_flush_send(state, bytes, sb, body, rewritten) do
     {eval_headers, eval_body} =
       case rewritten do
         {:rewritten, new_body, new_type} ->
           headers = BodyRewrite.put_content_type(sb.h1_headers, new_type)
-          {SpyInjection.with_content_length(headers, byte_size(new_body)), new_body}
+          {SpyInjection.with_content_length(headers, body_bytes(new_body)), new_body}
 
         :as_is ->
           {sb.h1_headers, body}
       end
 
-    {head_headers, state} = evaluate_buffered_spy(state, sb, eval_headers, eval_body)
+    {head_headers, state} =
+      evaluate_buffered_spy(state, sb, eval_headers, spy_view(sb, eval_body))
 
     {payload, framing, sent_headers, sent_size} =
       case rewritten do
         {:rewritten, new_body, _new_type} ->
-          head =
-            build_buffered_response_head(sb.status, head_headers,
-              content_length: byte_size(new_body)
-            )
+          size = body_bytes(new_body)
+          head = build_buffered_response_head(sb.status, head_headers, content_length: size)
 
-          {[head, new_body], :content_length,
-           [{"Content-Length", Integer.to_string(byte_size(new_body))}], byte_size(new_body)}
+          {flush_parts(head, new_body, :content_length), :content_length,
+           [{"Content-Length", Integer.to_string(size)}], size}
 
         :as_is ->
           head = build_buffered_response_head(sb.status, head_headers)
 
-          payload =
-            [head] ++
-              if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
-              ["0\r\n\r\n"]
-
-          {payload, :chunked, [{"Transfer-Encoding", "chunked"}], byte_size(body)}
+          {flush_parts(head, body, :chunked), :chunked, [{"Transfer-Encoding", "chunked"}],
+           body_bytes(body)}
       end
 
     # Enrich BEFORE the single flush write so an inbound close aborts with
@@ -1878,10 +1982,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       |> Map.put(:response_sent_headers, sent_headers)
       |> Map.put(:response_body_size, sent_size)
 
-    case inbound_send(state, payload) do
-      {:error, reason} -> throw({:inbound_closed, reason, state})
-      _ok -> :ok
-    end
+    send_payload_or_abort(state, payload)
 
     # Prior `sb.buf` chunks were acked as they accumulated; only the
     # final chunk is outstanding. Usually a holder-side no-op anyway —
@@ -1950,7 +2051,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # this process at the end of the exchange.
   defp claim_response_hold(state, transformations, h1_headers) do
     hold =
-      BodyRewrite.hold_cap(transformations, :response, SpyInjection.body_cap(state.tenant_id))
+      transformations
+      |> BodyRewrite.hold_cap(:response, SpyInjection.body_cap(state.tenant_id))
+      |> with_spool(state.spool_opts, h1_headers)
 
     declared = BodyRewrite.declared_length(h1_headers)
 
@@ -1963,7 +2066,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         refused_response(state, transformations, hold, h1_headers)
 
       {:ok, claim} ->
-        %{state | response_rewrite: transformations, response_held_claim: claim}
+        %{
+          state
+          | response_rewrite: transformations,
+            response_held_claim: claim,
+            response_hold: hold
+        }
 
       {:error, :budget_exhausted} ->
         response_without_body(
@@ -1974,6 +2082,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           &BodyRewrite.unheld/5
         )
     end
+  end
+
+  defp with_spool(hold, nil, _h1_headers), do: hold
+
+  defp with_spool(hold, opts, h1_headers) do
+    content_type =
+      Enum.find_value(h1_headers, fn {k, v} ->
+        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+      end)
+
+    spool = opts |> Keyword.put(:side, :response) |> Keyword.put(:content_type, content_type)
+    Map.put(hold, :spool, spool)
   end
 
   # The response steps for a body over a refusing hold
@@ -2084,7 +2204,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state = %{
           state
           | response_rewrite_outcome: {:applied, skipped},
-            response_rewritten_body: %{body: rewritten, content_type: new_type || content_type}
+            response_rewritten_body:
+              recorded_rewritten(rewritten, new_body, new_type || content_type)
         }
 
         state =
@@ -2102,6 +2223,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         {:as_is, skip_response_rewrite(state, reason)}
     end
   end
+
+  # The rewritten body, decoded, for the owner's recording. One held in a
+  # file (a step changed only the content type of a spooled body) gets a
+  # name of its own for the owner (`Body.link/1`), which records it or
+  # releases it; this process's file goes now unless it is the body sent.
+  defp recorded_rewritten({:file, path, _size} = rewritten, sent, content_type) do
+    linked =
+      case Body.link(rewritten) do
+        {:ok, link} ->
+          %{body: link, content_type: content_type}
+
+        {:error, reason} ->
+          Logger.error(
+            "[H1ToH2Translator] rewritten body #{path} cannot be kept: #{inspect(reason)}"
+          )
+
+          nil
+      end
+
+    if rewritten != sent, do: Body.release(rewritten)
+    linked
+  end
+
+  defp recorded_rewritten({:inline, bytes}, _sent, content_type),
+    do: %{body: bytes, content_type: content_type}
+
+  defp recorded_rewritten(bytes, _sent, content_type),
+    do: %{body: bytes, content_type: content_type}
 
   # The exchange after the response body steps, and the response headers
   # they wrote (`Plugins.Location`), for `apply_response_head_changes/2`.
@@ -2223,6 +2372,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp chunk_frame(bytes) do
     [Integer.to_string(byte_size(bytes), 16), "\r\n", bytes, "\r\n"]
+  end
+
+  defp send_payload_or_abort(state, payload) when is_list(payload) do
+    case inbound_send(state, payload) do
+      {:error, reason} -> throw({:inbound_closed, reason, state})
+      _ok -> :ok
+    end
+  end
+
+  defp send_payload_or_abort(state, parts) do
+    Enum.each(parts, fn part ->
+      case inbound_send(state, part) do
+        {:error, reason} -> throw({:inbound_closed, reason, state})
+        _ok -> :ok
+      end
+    end)
   end
 
   # Send a chunked body frame; a write failure means the inbound client

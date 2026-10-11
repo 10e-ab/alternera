@@ -233,6 +233,60 @@ defmodule ReactiveProxy.Plugins.RequestTest do
     end
   end
 
+  # A response the call read into a file (`Proxy.ForwardCall` spools one
+  # over the tenant's threshold) comes back as a `Pipelines.Body` handle.
+  describe "a spooled response" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "request_spool_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      {:ok, dir: dir}
+    end
+
+    defp spooled(dir, bytes) do
+      path = Path.join(dir, "call-#{System.unique_integer([:positive])}-held-call")
+      File.write!(path, bytes)
+      {:file, path, byte_size(bytes)}
+    end
+
+    test "a whole-body target takes the file as the body", %{dir: dir} do
+      body = spooled(dir, :binary.copy("r", 100_000))
+      script([{:ok, 200, body}])
+
+      result =
+        Runner.run_body(
+          [pipeline(:on_receive, settings(%{"target" => %{"in" => "request_body"}}))],
+          :request_body,
+          {:inline, "sent"},
+          nil,
+          Runner.exchange(@request)
+        )
+
+      assert result.status == :cont
+      assert result.body == body
+    end
+
+    test "a variable target reads it as JSON and removes the file", %{dir: dir} do
+      {:file, path, _} =
+        body = spooled(dir, ~s({"text":") <> :binary.copy("t", 100_000) <> ~s("}))
+
+      script([{:ok, 200, body}])
+
+      result = run(settings())
+      assert result.status == :cont
+      assert byte_size(vars(result)["result"]["text"]) == 100_000
+      refute File.exists?(path)
+    end
+
+    test "a response the step does not take removes its file", %{dir: dir} do
+      {:file, path, _} = body = spooled(dir, :binary.copy("n", 100_000))
+      script([{:ok, 404, body}])
+
+      assert %Result{status: :error, error: %Error{type: "http_status"}} = run(settings())
+      refute File.exists?(path)
+    end
+  end
+
   describe "retries and redirects" do
     test "two attempts on 500, then http_status; every attempt is recorded" do
       script([{:ok, 500, "a"}, {:ok, 500, "b"}])

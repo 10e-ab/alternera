@@ -1,11 +1,12 @@
 defmodule ReactiveProxy.Plugins.Configuration do
   @moduledoc """
   Replaces a tenant setting for the requests its pipeline matches: the retry
-  policy, the read timeout and the outbound protocol.
+  policy, the read timeout, the outbound protocol and the spool threshold.
 
-  Settings hold up to three keys,
+  Settings hold up to four keys,
 
-      %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1"}
+      %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
+        "spool_threshold_bytes" => 262144}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -23,7 +24,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches.",
+      "Replaces the tenant's retry policy, read timeout, upstream protocol or spool threshold for the requests the pipeline matches.",
     feature: :configuration_plugin
 
   alias ReactiveProxy.Plugins.Configuration.Overrides
@@ -87,6 +88,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
   @impl true
   def settings_schema do
     {min, max} = Overrides.timeout_bounds()
+    {spool_min, spool_max} = Overrides.spool_threshold_bounds()
 
     [
       enum_field(
@@ -105,7 +107,16 @@ defmodule ReactiveProxy.Plugins.Configuration do
       enum_field(
         "protocol_preference",
         "Replaces the tenant's `outbound_protocol_preference`: the protocol the proxy prefers on its connections to the upstream."
-      )
+      ),
+      %{
+        key: "spool_threshold_bytes",
+        type: :integer,
+        required: false,
+        range: {spool_min, spool_max},
+        description:
+          "Replaces the tenant's `spool_threshold_bytes`: above it, a body a pipeline holds for its body steps is written to the body storage directory while they run, instead of kept in memory. In bytes; a string of digits is read as the number. " <>
+            keeps_tenant_setting()
+      }
     ]
   end
 

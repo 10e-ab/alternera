@@ -318,7 +318,8 @@ Its children:
   periodically afterwards.
 
 | `TempFileCleanup`
-| Removes orphaned streaming body files.
+| Removes orphaned streaming body files and the held-body spool files of
+  an exchange process that died.
 |===
 
 The membership contract is strict. A child belongs here only if the data

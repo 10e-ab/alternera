@@ -301,7 +301,8 @@ policy, clears the tenant's upstream connection pools at once.
 ### Request body matching and inspection
 
 The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
-card has two switches and two caps for request and response bodies. The
+card has two switches and two caps for request and response bodies, and
+the spool threshold for the bodies pipelines hold. The
 two caps are independent: they limit different things at different
 moments, and changing one does not change the other.
 
@@ -311,6 +312,7 @@ moments, and changing one does not change the other.
 | **Allow body transformations** | off | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
 | **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition. Nothing else |
 | **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
+| **Spool threshold (bytes)** | 1,048,576 (1 MiB), at least 65,536 (64 KiB) | How much of a body a pipeline holds for its body steps stays in memory; the rest is written to disk while the steps run. A pipeline's [Configuration](pipelines.md#the-configuration-plugin) step can set its own |
 
 **Allow body matching** is off by default. While it is off no request
 body is held back for matching: a body condition never holds, so a pipeline
@@ -333,8 +335,9 @@ possible.
 expensive of the two. While it is off, a pipeline's body transformations are
 skipped, every body streams as it arrives, and the pipeline's other
 transformations still apply. While it is on, a request or response that
-a pipeline with a body transformation applies to is held in memory, up to
-the body inspection cap, decoded (gzip, deflate, br, zstd), rewritten,
+a pipeline with a body transformation applies to is held, up to
+the body inspection cap or the pipeline's own body limit, in memory up
+to the spool threshold and on disk past it, decoded (gzip, deflate, br, zstd), rewritten,
 compressed again with its original coding, and only then sent on with a
 new `Content-Length`. The upstream, for a request, or the client, for a
 response, gets nothing until the whole body has arrived: every such
@@ -380,6 +383,21 @@ body sets its own [body limit](pipelines.md#body-size). A larger value
 is refused when you save. A value stored before this maximum existed is treated as 2 MiB:
 the box and the card show 2 MiB, and the next save of the card stores
 it.
+
+**Spool threshold (bytes)** decides where a body a pipeline holds for
+its body steps waits while they run: in memory up to the threshold, and
+past it in a file in the body storage directory, in the tenant's folder
+for the day. The file is removed when the exchange is done; one left by
+a proxy process that stopped mid-exchange is removed by an hourly sweep
+once it is an hour old. A lower threshold keeps less in memory per
+exchange and writes more to disk. The proxy's limit on the bodies held
+for pipelines across all tenants counts a body written to disk only up
+to the threshold. Emptying the box writes the default back; a value
+under 65,536 is refused when you save. A pipeline's Configuration step
+can set another threshold for the requests it matches. If the body
+cannot be written (a full disk, a folder the proxy may not write), the
+steps are skipped and the body goes on untouched, with `spool failed`
+in the pipeline's execution; see [body size](pipelines.md#body-size).
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All

@@ -40,13 +40,17 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   """
 
   require Logger
+  require ReactiveProxy.Pipelines.Body
 
   alias ReactiveProxy.Compression
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.WireSecrets
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
+  alias ReactiveProxy.Settings.Defaults
 
   @over_cap "rewritten body over the cap"
   @over_limit "rewritten body over the limit"
@@ -66,9 +70,10 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   phase, `:bypass` sends it on untouched) and whose limit it is.
   """
   @type hold :: %{
-          cap: pos_integer(),
-          over_limit: :refuse | :bypass,
-          source: :tenant | {:pipeline, String.t() | nil}
+          required(:cap) => pos_integer() | :infinity,
+          required(:over_limit) => :refuse | :bypass,
+          required(:source) => :tenant | {:pipeline, String.t() | nil},
+          optional(:spool) => keyword()
         }
 
   @typedoc "Per pipeline given, the outcomes of its steps that took the body."
@@ -116,6 +121,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       |> pipelines_for(side)
       |> Enum.flat_map(fn pipeline ->
         case field(pipeline, :body_max_bytes) do
+          # 0 is no limit: above every other, as the atom is in term order.
+          0 -> [{:infinity, pipeline}]
           limit when is_integer(limit) and limit > tenant_cap -> [{limit, pipeline}]
           _ -> []
         end
@@ -155,21 +162,29 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   (`Proxy.HeldBytesBudget`): the message's `Content-Length` when it is
   known and within the cap, the cap otherwise. `{:error, :budget_exhausted}`
   means the codec does not hold the body: it goes through untouched and the
-  pipelines record `budget_reason/0`. The claim is released with
+  pipelines record `budget_reason/0`. A hold that spools (`hold.spool`)
+  keeps at most its spool threshold in memory, so it claims no more than
+  that. The claim is released with
   `HeldBytesBudget.release/1` when the codec drops the buffer. The budget
   logs a refusal itself, once a second, and emits one telemetry event per
   refusal; the execution's reason is the per-exchange record.
   """
   @spec claim_hold(hold(), non_neg_integer() | nil) ::
           {:ok, HeldBytesBudget.claim()} | {:error, :budget_exhausted}
-  def claim_hold(%{cap: cap}, content_length) do
+  def claim_hold(hold, content_length) do
+    cap = cap_bytes(hold)
+
     bytes =
       if is_integer(content_length) and content_length >= 0,
         do: min(content_length, cap),
         else: cap
 
-    HeldBytesBudget.claim(bytes)
+    HeldBytesBudget.claim(min(bytes, in_memory_bytes(hold)))
   end
+
+  # An unlimited cap with no spool is bounded by `cap_bytes/1` already.
+  defp in_memory_bytes(%{spool: opts}) when is_list(opts), do: Keyword.fetch!(opts, :threshold)
+  defp in_memory_bytes(hold), do: cap_bytes(hold)
 
   @doc """
   The `Content-Length` a header list declares, or nil when it declares none
@@ -193,8 +208,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @spec budget_reason() :: String.t()
   def budget_reason, do: "held-bytes budget"
 
-  @doc "The byte cap of a hold, or the cap itself when given as a number."
-  @spec cap_bytes(hold() | pos_integer()) :: pos_integer()
+  @doc """
+  The byte cap of a hold, or the cap itself when given as a number. An
+  unlimited hold (`:infinity`, a pipeline's `body_max_bytes` of 0) stays
+  unlimited when it spools (`hold.spool`); one that cannot spool keeps its
+  body in memory and is bounded by `Defaults.in_memory_hold_max_bytes/0`.
+  """
+  @spec cap_bytes(hold() | pos_integer()) :: pos_integer() | :infinity
+  def cap_bytes(%{cap: :infinity, spool: opts}) when is_list(opts), do: :infinity
+  def cap_bytes(%{cap: :infinity}), do: Defaults.in_memory_hold_max_bytes()
   def cap_bytes(%{cap: cap}), do: cap
   def cap_bytes(cap) when is_integer(cap), do: cap
 
@@ -214,20 +236,25 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   body and content type as they were or would make the body larger than
   the cap (forward the original bytes and head), or `{:skip, reason}` when
   the steps did not run.
+
+  `entity` is a binary or a `Pipelines.Body` handle, and the encoded and
+  decoded results come back in the form given. A file-backed entity the
+  steps left as it was comes back as the same handle, unread here; a body
+  a step changed comes back inline.
   """
   @spec rewrite(
-          binary(),
+          binary() | Body.t(),
           String.t() | nil,
           pos_integer() | hold(),
           [map()],
           side(),
           String.t() | nil
         ) ::
-          {:ok, binary(), binary(), step_outcomes(), String.t() | nil}
+          {:ok, binary() | Body.t(), binary() | Body.t(), step_outcomes(), String.t() | nil}
           | {:unchanged, step_outcomes()}
           | {:skip, String.t()}
   def rewrite(entity, content_encoding, cap, pipelines, side, content_type \\ nil)
-      when is_binary(entity) do
+      when Body.is_body(entity) do
     case rewrite(
            entity,
            content_encoding,
@@ -261,7 +288,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   serves the answer or fails closed instead of forwarding.
   """
   @spec rewrite(
-          binary(),
+          binary() | Body.t(),
           String.t() | nil,
           pos_integer() | hold(),
           [map()],
@@ -269,28 +296,40 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           String.t() | nil,
           Runner.exchange()
         ) ::
-          {:ok, binary(), binary(), step_outcomes(), String.t() | nil, Runner.exchange()}
+          {:ok, binary() | Body.t(), binary() | Body.t(), step_outcomes(), String.t() | nil,
+           Runner.exchange()}
           | {:unchanged, step_outcomes(), Runner.exchange()}
           | {:skip, String.t()}
   def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
       when is_binary(entity) do
+    case rewrite(
+           Body.wrap(entity),
+           content_encoding,
+           hold,
+           pipelines,
+           side,
+           content_type,
+           exchange
+         ) do
+      {:ok, encoded, decoded, outcomes, new_type, new_exchange} ->
+        {:ok, Body.read(encoded), Body.read(decoded), outcomes, new_type, new_exchange}
+
+      other ->
+        other
+    end
+  end
+
+  def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
+      when Body.is_body(entity) do
     coding = Compression.normalize_encoding(content_encoding)
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, hold) do
-      result = Runner.run_body(pipelines, phase(side), decoded, content_type, exchange)
+      held = %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap_bytes(hold)}
 
-      # A request body leaves the proxy from here: the secret references
-      # the steps left in it are resolved in the copy that is encoded and
-      # sent, and in no other (`wire_body/2`). The decoded body the result
-      # carries, which the recording and the step outcomes show, keeps them.
-      case wire_body(result, side) do
-        {:ok, wire} ->
-          rewritten(result, wire, entity, decoded, coding, hold, side, content_type, exchange)
-
-        {:error, reason} ->
-          {:unchanged, result.outcomes, secret_failure(result.exchange, reason, content_type)}
-      end
+      pipelines
+      |> run_decoded(side, held, content_type, exchange)
+      |> release_decoded(entity, decoded)
     else
       # Decoded past a refusing hold (a chunked or compressed body the codec
       # could only measure by decoding): refused as one over the limit is.
@@ -304,10 +343,27 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
+  defp run_decoded(pipelines, side, held, content_type, exchange) do
+    result = Runner.run_body(pipelines, phase(side), held.decoded, content_type, exchange)
+
+    # A request body leaves the proxy from here: the secret references
+    # the steps left in it are resolved in the copy that is encoded and
+    # sent, and in no other (`wire_body/2`). The decoded body the result
+    # carries, which the recording and the step outcomes show, keeps them.
+    case wire_body(result, side) do
+      {:ok, wire} ->
+        rewritten(result, wire, held, side, content_type, exchange)
+
+      {:error, reason} ->
+        {:unchanged, result.outcomes, secret_failure(result.exchange, reason, content_type)}
+    end
+  end
+
   # What the codec does with the steps' result: `wire` is the body as it
   # would be sent (`wire_body/2`).
-  defp rewritten(result, wire, entity, decoded, coding, hold, side, content_type, exchange) do
-    cap = cap_bytes(hold)
+  defp rewritten(result, wire, held, side, content_type, exchange) do
+    %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
+    over_cap? = Body.size(result.body) > cap or Body.size(wire) > cap
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
       # A step answered or failed: the codec acts on the exchange's stop
@@ -322,11 +378,10 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       # replace or an append can make the body larger than the one read,
       # and so can a secret's value in place of its reference. The
       # original goes on, so every change the steps made is undone.
-      {new_body, outcomes, _new_type, _new_exchange}
-      when byte_size(new_body) > cap or byte_size(wire) > cap ->
+      {new_body, outcomes, _new_type, _new_exchange} when over_cap? ->
         Logger.info(
           "Body transformation skipped (#{side}): the rewritten body is " <>
-            "#{max(byte_size(new_body), byte_size(wire))} bytes, over the #{cap}-byte cap"
+            "#{max(Body.size(new_body), Body.size(wire))} bytes, over the #{cap}-byte cap"
         )
 
         {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
@@ -346,12 +401,35 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
+  # A decoded body spooled apart from the entity (a compressed file,
+  # `decode/3`) is released here unless the result carries it on: as the
+  # decoded body to record, or as the request body the exchange keeps for
+  # the response (`Runner.keep_request_body?/1`), whose owner is the codec.
+  defp release_decoded(result, entity, decoded) do
+    if decoded != entity and Body.file?(decoded) and not carries?(result, decoded),
+      do: Body.release(decoded)
+
+    result
+  end
+
+  defp carries?({:ok, _encoded, decoded, _outcomes, _type, exchange}, body),
+    do: decoded == body or kept?(exchange, body)
+
+  defp carries?({:unchanged, _outcomes, exchange}, body), do: kept?(exchange, body)
+  defp carries?(_result, _body), do: false
+
+  defp kept?(exchange, body), do: Map.get(exchange, :request_body) == body
+
   # The body as it goes to the upstream: a request body the steps let go
   # on, with the secret references stamped with the exchange's token
   # resolved (`Pipelines.WireSecrets`). `{:error, reason}` (logged) for one
   # that cannot be resolved. A response body goes to the client as the
   # steps left it, and a body after a step answered or failed goes nowhere.
-  defp wire_body(%{status: :cont, body: body, exchange: exchange}, :request) do
+  # A body still in a file is one no step changed (a step's result is in
+  # memory): it holds no reference a step stamped, and goes as it is.
+  defp wire_body(%{status: :cont, body: {:file, _path, _size} = body}, :request), do: {:ok, body}
+
+  defp wire_body(%{status: :cont, body: {:inline, body}, exchange: exchange}, :request) do
     request = Map.get(exchange, :request) || %{}
 
     case WireSecrets.resolve_body(
@@ -360,7 +438,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
            Map.get(request, :secret_token)
          ) do
       {:ok, resolved} ->
-        {:ok, resolved}
+        {:ok, {:inline, resolved}}
 
       {:error, reason} = error ->
         Logger.error("Secret reference in a request body could not be resolved: #{reason}")
@@ -393,29 +471,34 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   `token` resolved for `tenant_id` where it is about to leave the proxy
   (`Pipelines.WireSecrets`): a Request step's call, which arrives over the
   loopback unresolved (`Proxy.ForwardCall`), stamped with its parent
-  exchange's token, which the call's exchange takes as its own. The entity is decoded within
-  `cap`, resolved and encoded again with the same coding. `:unchanged`
+  exchange's token, which the call's exchange takes as its own. The
+  entity (a binary, or the body as the codec held it, `Pipelines.Body`) is
+  decoded within `cap`, resolved and encoded again with the same coding;
+  the result is a binary. `:unchanged`
   when it holds no reference; `{:skip, reason}` when it cannot be decoded
   or encoded, as `rewrite/7` says it; `{:error, message}` when a
   reference names a secret that cannot be resolved.
   """
   @spec resolve_secrets(
-          binary(),
+          binary() | Body.t(),
           String.t() | nil,
           pos_integer(),
           String.t() | nil,
           WireSecrets.token()
         ) ::
           {:ok, binary()} | :unchanged | {:skip, String.t()} | {:error, String.t()}
-  def resolve_secrets(entity, content_encoding, cap, tenant_id, token) when is_binary(entity) do
+  def resolve_secrets(entity, content_encoding, cap, tenant_id, token)
+      when Body.is_body(entity) do
     coding = Compression.normalize_encoding(content_encoding)
 
     with :ok <- rewritable(coding),
-         {:ok, decoded} <- decode(entity, coding, cap) do
+         {:ok, held} <- decode(Body.wrap(entity), coding, cap) do
+      decoded = Body.read(held)
+
       if WireSecrets.references?(decoded) do
         case WireSecrets.resolve_body(decoded, tenant_id, token) do
           {:ok, ^decoded} -> :unchanged
-          {:ok, resolved} -> encode(resolved, coding)
+          {:ok, resolved} -> resolved |> encode(coding) |> unwrap_encoded()
           {:error, _reason} = error -> error
         end
       else
@@ -694,28 +777,110 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   defp rewritable(coding) when coding in @rewritable_codings, do: :ok
   defp rewritable(coding), do: {:skip, "content-encoding #{inspect(coding)} cannot be decoded"}
 
+  # Decoded within the cap, as a handle: an identity entity is its own
+  # decoded body (a file stays unread); a coded one is decoded chunk by
+  # chunk into a spool of its own when the codec gave the hold one
+  # (`hold.spool`, `Proxy.BodySpool` options), so a small entity that
+  # inflates past the threshold spools too; else into memory.
   defp decode(entity, coding, hold) do
     cap = cap_bytes(hold)
 
-    if coding == "identity" and byte_size(entity) > cap,
+    if coding == "identity" and Body.size(entity) > cap,
       do: {:skip, over_body_reason(hold)},
       else: decode_capped(entity, coding, hold, cap)
   end
 
+  defp decode_capped(entity, "identity", _hold, _cap), do: {:ok, entity}
+
+  defp decode_capped(entity, coding, %{spool: opts} = hold, cap) when is_list(opts) do
+    side = Keyword.fetch!(opts, :side)
+    spool = BodySpool.open(Keyword.put(opts, :side, "#{side}-decoded"))
+    {:ok, stream} = Compression.streaming_decompress_init(coding)
+
+    case decode_into(Body.stream(entity), stream, spool, cap) do
+      {:ok, spool} ->
+        spooled(spool)
+
+      {:error, reason, spool} ->
+        BodySpool.discard(spool)
+
+        case reason do
+          :over_cap -> {:skip, over_body_reason(hold)}
+          :spool_failed -> {:skip, "spool failed"}
+          other -> {:skip, "body cannot be decoded (#{inspect(other)})"}
+        end
+    end
+  end
+
   defp decode_capped(entity, coding, hold, cap) do
-    case Compression.decompress_capped(entity, coding, cap) do
+    case Compression.decompress_capped(Body.read(entity), coding, cap) do
       {:ok, decoded} when byte_size(decoded) > cap -> {:skip, over_body_reason(hold)}
-      {:ok, decoded} -> {:ok, decoded}
+      {:ok, decoded} -> {:ok, {:inline, decoded}}
       {:error, :decompressed_too_large} -> {:skip, over_body_reason(hold)}
       {:error, reason} -> {:skip, "body cannot be decoded (#{inspect(reason)})"}
     end
   end
 
+  # Feeds the decoder chunk by chunk, each one's output capped at what the
+  # cap leaves; a stream that does not finish cleanly (truncated) is an
+  # error, as in `Compression.decompress_capped/3`.
+  defp decode_into(chunks, stream, spool, cap) do
+    {result, stream} =
+      Enum.reduce_while(chunks, {{:ok, spool}, stream}, fn chunk, {{:ok, spool}, stream} ->
+        left = if cap == :infinity, do: :infinity, else: cap - BodySpool.size(spool)
+
+        case Compression.streaming_decompress_chunk_capped(stream, chunk, chunk_output_cap(left)) do
+          {:ok, decoded, stream} -> spool |> feed_decoded(decoded, cap) |> step(stream)
+          {:capped, _prefix, stream} -> {:halt, {{:error, capped_reason(cap), spool}, stream}}
+          {:error, reason} -> {:halt, {{:error, reason, spool}, stream}}
+        end
+      end)
+
+    case {result, Compression.streaming_decompress_finish(stream)} do
+      {{:ok, spool}, :ok} -> {:ok, spool}
+      {{:ok, spool}, {:error, reason}} -> {:error, reason, spool}
+      {error, _finished} -> error
+    end
+  end
+
+  defp step({cont_or_halt, result}, stream), do: {cont_or_halt, {result, stream}}
+
+  # What one input chunk may decode to: what the cap leaves, and with no
+  # cap `Defaults.in_memory_hold_max_bytes/0` (the output is in memory until
+  # fed to the spool; more from one chunk is a decompression bomb).
+  defp chunk_output_cap(:infinity), do: Defaults.in_memory_hold_max_bytes()
+  defp chunk_output_cap(left), do: max(left, 1)
+
+  defp capped_reason(:infinity), do: :inflates_too_far
+  defp capped_reason(_cap), do: :over_cap
+
+  defp feed_decoded(spool, decoded, cap) do
+    case BodySpool.feed(spool, decoded) do
+      {:ok, spool} ->
+        if BodySpool.size(spool) > cap,
+          do: {:halt, {:error, :over_cap, spool}},
+          else: {:cont, {:ok, spool}}
+
+      {:error, :spool_failed, _recovered} ->
+        {:halt, {:error, :spool_failed, spool}}
+    end
+  end
+
+  defp spooled(spool) do
+    case BodySpool.to_body(spool) do
+      {:ok, body} -> {:ok, body}
+      {:error, :spool_failed} -> {:skip, "spool failed"}
+    end
+  end
+
+  defp unwrap_encoded({:ok, body}), do: {:ok, Body.read(Body.wrap(body))}
+  defp unwrap_encoded(other), do: other
+
   defp encode(body, "identity"), do: {:ok, body}
 
   defp encode(body, coding) do
-    case Compression.compress(body, coding, brotli_quality: @brotli_quality) do
-      {:ok, encoded} -> {:ok, encoded}
+    case Compression.compress(Body.read(Body.wrap(body)), coding, brotli_quality: @brotli_quality) do
+      {:ok, encoded} -> {:ok, {:inline, encoded}}
       {:error, reason} -> {:skip, "body cannot be encoded again (#{inspect(reason)})"}
     end
   end

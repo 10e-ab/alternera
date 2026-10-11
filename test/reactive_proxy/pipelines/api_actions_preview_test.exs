@@ -124,12 +124,19 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
              ApiActions.preview(Map.put(args, :over_limit, "reject"), context)
 
     assert {:error, %Ash.Error.Action.InvalidArgument{field: :body_max_bytes}} =
-             ApiActions.preview(Map.put(args, :body_max_bytes, 0), context)
+             ApiActions.preview(Map.put(args, :body_max_bytes, -1), context)
 
-    too_large = Defaults.pipeline_body_max_bytes_ceiling() + 1
+    # A limit above what may be held in memory refuses; bypass is refused.
+    large = Defaults.in_memory_hold_max_bytes() + 1
 
-    assert {:error, %Ash.Error.Action.InvalidArgument{field: :body_max_bytes}} =
-             ApiActions.preview(Map.put(args, :body_max_bytes, too_large), context)
+    assert {:error, %Ash.Error.Action.InvalidArgument{field: :over_limit}} =
+             ApiActions.preview(
+               Map.merge(args, %{body_max_bytes: large, over_limit: "bypass"}),
+               context
+             )
+
+    assert {:ok, _result} = ApiActions.preview(Map.put(args, :body_max_bytes, large), context)
+    assert {:ok, _result} = ApiActions.preview(Map.put(args, :body_max_bytes, 0), context)
 
     assert {:ok, _result} =
              ApiActions.preview(

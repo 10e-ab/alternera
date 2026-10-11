@@ -860,8 +860,9 @@ is not an object) is refused when you save it.
 Body transformations are applied only while the tenant's **Allow body
 transformations** is on in
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
-they are expensive: the request or response is held in memory, up to the
-tenant's **Body inspection cap**, decoded, rewritten, compressed again
+they are expensive: the request or response is held, up to the
+tenant's **Body inspection cap** (in memory, or on disk past the
+[spool threshold](#body-size)), decoded, rewritten, compressed again
 with its own coding and only then sent on with a new `Content-Length`,
 so the upstream or the client gets nothing until the whole body has
 arrived. A body over the cap, or one the step would make larger than the
@@ -873,12 +874,25 @@ applied, left the body unchanged, or were skipped and why.
 
 ### Body size
 
-A pipeline's **Body limit (bytes)** (`body_max_bytes`, at most 16 MiB)
-raises the tenant's Body inspection cap for the exchanges the pipeline
-matches: its body steps take a request or response body up to that size.
-Left empty, the tenant's cap applies. When several matched pipelines set
-a limit, the largest applies to the exchange; a limit below the tenant's
-cap changes nothing.
+A pipeline's **Body limit (bytes)** (`body_max_bytes`) raises the
+tenant's Body inspection cap for the exchanges the pipeline matches: its
+body steps take a request or response body up to that size. It has no
+maximum, and 0 means no limit at all. Left empty, the tenant's cap
+applies. When several matched pipelines set a limit, the largest applies
+to the exchange, and 0 is larger than any number; a limit below the
+tenant's cap changes nothing.
+
+A body the steps hold stays in memory up to the tenant's
+[**Spool threshold (bytes)**](tenant-settings.md) (1 MiB unless changed;
+a [Configuration](#the-configuration-plugin) step can set its own with
+`spool_threshold_bytes`). Past it, the body is written to a file in the
+body storage directory, in the tenant's folder for the day, while the
+steps run, and the file is removed when the exchange is done. That is
+what lets a limit go beyond what the proxy would want in memory: the
+steps still read the whole body, each one in a process of its own (see
+below), and a step that changes the body produces it in memory, but the
+held body itself waits on disk. An HTTP/2 client or upstream gets a
+large held body in pieces as it takes them in, not all at once.
 
 **Over the limit** (`over_limit`) says what a larger body gets:
 
@@ -891,19 +905,33 @@ cap changes nothing.
   on untouched.
 - **Bypass**: the body goes through untouched and the execution records
   `body over the limit`, as a body over the tenant's cap always does.
+  Bypass is allowed only for a limit up to 16 MiB (16,777,216 bytes):
+  what was read of the body before it crossed the limit is sent on from
+  memory, so a larger limit must refuse. Saving a pipeline with a larger
+  limit and **Bypass** is refused. A limit of 0 is never crossed, so the
+  choice does not apply to it, and the editor hides it.
 
 A body over the tenant's cap that no pipeline's limit covers goes
 through untouched, as before.
 
 Two limits keep large bodies from taking the proxy's memory. A step that
-works on a body larger than 64 KiB runs in a process of its own, with
-sixteen machine words per byte of the body, at least 128 MiB; past that
-it is stopped and fails with `memory_limit`. And the proxy bounds the
-bodies it holds for body steps across all tenants (a quarter of the
-machine's memory unless the operator sets another limit); a body that
-would pass it goes through untouched, and the execution records
-`held-bytes budget`. A spy on an exchange whose pipeline raised the limit
-sees the whole body the pipeline held.
+works on a body larger than 64 KiB, or on one written to disk, runs in a
+process of its own, which reads the body there, with sixteen machine
+words per byte of the body (for a response step that reads the request
+body too, of both bodies), at least 128 MiB; past that it is stopped and
+fails with `memory_limit`. And the proxy bounds the bodies it holds in
+memory for body steps across all tenants (a quarter of the machine's
+memory unless the operator sets another limit); a body written to disk
+counts only up to the spool threshold. A body that would pass it goes
+through untouched, and the execution records `held-bytes budget`. If the
+body cannot be written to disk (a full disk, a folder the proxy may not
+write), it also goes through untouched and the execution records
+`spool failed`; when that happens after part of the body was already
+written, the exchange fails instead (the client gets 503 for a request
+body, 502 for a response body, or its HTTP/2 stream is reset). A spy on
+an exchange whose pipeline raised the limit sees the whole body the
+pipeline held, or its first spool-threshold bytes when the body was
+written to disk.
 
 The same setting governs every step that works on a body, not only
 Transform: a Script that writes a body (its default target) or reads
@@ -1433,7 +1461,7 @@ decoding.
 
 ## The Configuration plugin [pro]
 
-A Configuration step replaces three tenant settings for the requests its
+A Configuration step replaces four tenant settings for the requests its
 pipeline matches. It needs the `configuration_plugin` licence feature:
 without it **Add step...** does not offer it, and a Configuration step
 already stored is kept but never applied (see
@@ -1445,9 +1473,10 @@ It never changes the request; it hands its values to the forwarder.
 | **Retry Policy**          | `retry_policy`        | `disabled`, `safe`, `idempotent`, `all_methods` |
 | **Timeout (milliseconds)** | `timeout_ms`         | 1000 to 600000 |
 | **Protocol Preference**   | `protocol_preference` | `http1`, `http2` |
+| **Spool threshold (bytes)** | `spool_threshold_bytes` | 65536 to 1073741824 |
 
-**Use Tenant Default**, or an empty timeout, leaves the tenant setting in
-force.
+**Use Tenant Default**, or an empty timeout or spool threshold, leaves
+the tenant setting in force.
 
 - **Retry Policy** replaces the tenant's retry policy for a request the
   upstream received but did not answer (a timeout or a dropped connection
@@ -1465,6 +1494,12 @@ force.
   through the bridge, **HTTP/1.1** keeps or bridges to HTTP/1.1. It never
   enables a protocol the tenant's allowed outbound protocols exclude, and
   the tenant's bridging control still applies.
+- **Spool threshold (bytes)** replaces the tenant's spool threshold for
+  that exchange's held bodies: a request or response body the
+  pipelines' body steps hold stays in memory up to it and is written to
+  disk past it ([body size](#body-size)). A string of digits is read as
+  the number. It does not apply to the response of a
+  [Request](#the-request-plugin) step's call, which uses the tenant's.
 
 A value the plugin cannot read is refused on save. A stored value it
 cannot read (written by hand, or from an older release) is listed in red
@@ -1630,6 +1665,15 @@ step's section bounds both, as for Transform. A step whose From or To is
 its side's body runs in the body phase, so it runs only while the tenant
 has [body transformations](#body-transformations) on and the body is
 within the cap; otherwise it is skipped, as a Transform step is.
+
+The response may be up to 16 MiB (a larger one fails the step with
+`connection`). One whose body is over the tenant's
+[spool threshold](#body-size) is written to disk as it arrives, like a
+held body. A whole-body To takes it from there, so the exchange then
+carries the call's body without the proxy reading it into memory; a
+JSON path or a variable To reads it whole, and the file is removed.
+If the response cannot be written to disk, the step fails with
+`unavailable`.
 
 ### The call goes through the forward side
 
@@ -1878,8 +1922,9 @@ Exchange** (see [below](#linking-an-exchange)), **Name**
 (lower = higher priority)** from 1 to 1000 (default 100), **Deadline
 (ms)** (1 to 600000, default 10000;
 [timeouts and the deadline](#timeouts-and-the-deadline)), **Body limit
-(bytes)** (empty for the tenant's cap, up to 16,777,216) and, once a limit
-is set, **Over the limit** ([body size](#body-size)), **Enabled**,
+(bytes)** (empty for the tenant's cap, 0 for no limit) and, once a
+limit other than 0 is set, **Over the limit** ([body size](#body-size);
+**Bypass** only up to 16,777,216), **Enabled**,
 **Continue Processing**, **Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label)
 and **Match Conditions**: first the **Host Pattern** (**Any host** or a
@@ -2101,7 +2146,9 @@ copies the headers after the steps, as shown.
   compressed or not stored says so instead. Over a limit set to
   **Refuse**, the body steps fail with `body_too_large` and the preview
   shows the 413 or 502 the client would get, or the answer of an On
-  error that catches it. When a Respond, Fail or Validate step must still run
+  error that catches it. The preview holds the recorded body in memory,
+  so with a limit of 0 it runs the body steps on a body up to 16 MiB and
+  shows a larger one as not held, never as refused. When a Respond, Fail or Validate step must still run
   without the body, it reads **No body to run on** with the reason and the
   steps' outcomes. The body of an answer (a Respond, On error, the 502 of
   a failure), given on the request or on the response, shows in

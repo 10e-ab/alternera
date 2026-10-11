@@ -521,7 +521,9 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "body_inspect_max_bytes" => to_string(body_inspect_cap_in_force(tenant)),
       "body_matching_enabled" => to_string(tenant.body_matching_enabled || false),
       "body_transformations_enabled" => to_string(tenant.body_transformations_enabled || false),
-      "body_match_max_bytes" => to_string(body_match_cap_in_force(tenant))
+      "body_match_max_bytes" => to_string(body_match_cap_in_force(tenant)),
+      "spool_threshold_bytes" =>
+        to_string(tenant.spool_threshold_bytes || Defaults.spool_threshold_bytes())
     }
   end
 
@@ -667,6 +669,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       body_matching_enabled: params["body_matching_enabled"] == "true",
       body_transformations_enabled: params["body_transformations_enabled"] == "true",
       body_match_max_bytes: parse_integer_field(params["body_match_max_bytes"]) || 65_536,
+      spool_threshold_bytes:
+        parse_integer_field(params["spool_threshold_bytes"]) || Defaults.spool_threshold_bytes(),
       # T112: Bridge operator controls (FR-013).
       streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
       streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),

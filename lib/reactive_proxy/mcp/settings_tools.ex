@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
       ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
       body_matching_enabled, body_transformations_enabled, body_match_max_bytes,
-      streaming_bridge_h2_to_h1,
+      spool_threshold_bytes, streaming_bridge_h2_to_h1,
       streaming_bridge_h1_to_h2, bridge_refusal_action.
       """
 
@@ -223,6 +223,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :body_match_max_bytes, :integer do
         description "Largest request body, in bytes, buffered before applying a pipeline or matching a test with a body condition (only relevant when body_matching_enabled is true). A larger body is forwarded without being matched on its content. Maximum 1048576 (1 MiB): the body is held in memory before the request is forwarded."
+      end
+
+      argument :spool_threshold_bytes, :integer do
+        description "Above this many bytes a body a pipeline holds is written to the body storage directory while its steps run. Default 1048576 (1 MiB), minimum 65536."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do

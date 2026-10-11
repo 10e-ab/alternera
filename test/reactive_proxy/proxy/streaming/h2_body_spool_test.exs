@@ -1,0 +1,319 @@
+defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
+  @moduledoc """
+  Bodies a pipeline holds on the H2 codec past the exchange's spool
+  threshold: written to the body storage directory while the steps run
+  (`Proxy.BodySpool`), sent from the file, and gone once the stream is done.
+
+  async: false — the body storage directory is the global `:storage_paths`
+  config (`BodySpoolHelpers.spool_storage/0`).
+  """
+
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :use_traffic_repo
+
+  import ReactiveProxy.BodySpoolHelpers
+  import ReactiveProxy.H2TestClient
+  import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
+
+  # Echoes what it got to the test; answers with the body an `x-answer`
+  # header names (`{:repeat, text, times}`, `{:json, text, times}` or a
+  # small binary), else "upstream".
+  defmodule UpstreamPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn, length: 20_000_000)
+
+      send(
+        Keyword.fetch!(opts, :parent),
+        {:upstream_hit, %{headers: conn.req_headers, body: body}}
+      )
+
+      case Plug.Conn.get_req_header(conn, "x-answer") do
+        [encoded] ->
+          {headers, answer} = encoded |> Base.decode64!() |> :erlang.binary_to_term()
+
+          conn =
+            Enum.reduce(headers, conn, fn {k, v}, conn ->
+              Plug.Conn.put_resp_header(conn, k, v)
+            end)
+
+          Plug.Conn.send_resp(conn, 200, generated(answer))
+
+        [] ->
+          Plug.Conn.send_resp(conn, 200, "upstream")
+      end
+    end
+
+    defp generated({:repeat, text, times}), do: String.duplicate(text, times)
+
+    defp generated({:json, text, times}),
+      do: ~s({"data":") <> String.duplicate(text, times) <> ~s("})
+
+    defp generated(body), do: body
+  end
+
+  setup do
+    tenant = create_tenant()
+    port = start_bandit({UpstreamPlug, parent: self()})
+    Map.merge(spool_storage(), %{tenant: tenant, authority: "127.0.0.1:#{port}"})
+  end
+
+  defp update_settings(tenant, attrs) do
+    tenant =
+      tenant
+      |> Ash.Changeset.for_update(:update, attrs, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    tenant
+  end
+
+  defp spooling_pipeline(tenant, side, transformations) do
+    key = if side == :request, do: :request_transformations, else: :response_transformations
+
+    %{
+      tenant_id: tenant.id,
+      name: "spool #{System.unique_integer([:positive])}",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
+      body_max_bytes: 1_048_576,
+      over_limit: "refuse"
+    }
+    |> Map.put(key, transformations)
+    |> insert_pipeline()
+
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+
+    update_settings(tenant, %{body_transformations_enabled: true, spool_threshold_bytes: 65_536})
+  end
+
+  defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
+  defp append, do: [body_op("append", %{"value" => "!"})]
+  defp unchanged, do: [body_op("json_remove", %{"field" => "missing"})]
+
+  defp post(ctx, body, extra_headers \\ []) do
+    conn = connect(ctx.tenant.id, auth_info: %{})
+    headers = post_headers(ctx.authority, "/orders") ++ extra_headers
+    conn = send_request_streamed(conn, 1, headers, body)
+    {_conn, status, resp_body, _} = read_response(conn, 1)
+    {status, resp_body}
+  end
+
+  defp get(ctx, answer_headers, answer) do
+    encoded = {answer_headers, answer} |> :erlang.term_to_binary() |> Base.encode64()
+    conn = connect(ctx.tenant.id, auth_info: %{})
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+    conn = open_receive_windows(conn, 1, 16 * 1024 * 1024)
+    {_conn, status, body, headers} = read_response(conn, 1)
+    {status, body, headers}
+  end
+
+  defp upstream_hit do
+    assert_receive {:upstream_hit, hit}, 2_000
+    hit
+  end
+
+  defp header(headers, name), do: Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
+
+  describe "a request body over the threshold" do
+    test "is spooled, rewritten, and the file is gone after", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      body = :binary.copy("x", 200_000)
+
+      assert {"200", "upstream"} = post(%{ctx | tenant: tenant}, body)
+
+      hit = upstream_hit()
+      assert hit.body == body <> "!"
+      assert header(hit.headers, "content-length") == "200001"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-request"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a body the steps leave as it was is sent from the file byte for byte", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, unchanged())
+      body = ~s({"data":") <> :binary.copy("y", 200_000) <> ~s("})
+
+      assert {"200", "upstream"} = post(%{ctx | tenant: tenant}, body)
+      assert upstream_hit().body == body
+      assert_received {:spilled, _}
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a gzip body is decoded into a spool of its own", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      plain = :binary.copy("abcdefgh", 25_000)
+
+      assert {"200", "upstream"} =
+               post(%{ctx | tenant: tenant}, :zlib.gzip(plain), [{"content-encoding", "gzip"}])
+
+      assert :zlib.gunzip(upstream_hit().body) == plain <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-request-decoded"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a spool that cannot write bypasses the steps and sends the bytes untouched", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      break_storage(ctx.scratch)
+      body = :binary.copy("x", 200_000)
+
+      assert {"200", "upstream"} = post(%{ctx | tenant: tenant}, body)
+      got = upstream_hit().body
+      assert byte_size(got) == byte_size(body)
+      assert got == body
+
+      assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
+    end
+  end
+
+  describe "a response body over the threshold" do
+    test "is spooled, rewritten, and the file is gone after", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+
+      {"200", body, headers} = get(%{ctx | tenant: tenant}, [], {:repeat, "x", 200_000})
+      assert body == :binary.copy("x", 200_000) <> "!"
+      assert header(headers, "content-length") == "200001"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-response"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a body the steps leave as it was is sent from the file byte for byte", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, unchanged())
+      big = ~s({"data":") <> :binary.copy("y", 200_000) <> ~s("})
+
+      {"200", body, _headers} = get(%{ctx | tenant: tenant}, [], {:json, "y", 200_000})
+      assert body == big
+      assert_received {:spilled, _}
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a gzip response is decoded into a spool of its own", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+      plain = :binary.copy("abcdefgh", 25_000)
+
+      {"200", body, _headers} =
+        get(%{ctx | tenant: tenant}, [{"content-encoding", "gzip"}], :zlib.gzip(plain))
+
+      assert :zlib.gunzip(body) == plain <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-response-decoded"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a spool that cannot write bypasses the steps and sends the bytes untouched", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+      break_storage(ctx.scratch)
+
+      {"200", body, _headers} = get(%{ctx | tenant: tenant}, [], {:repeat, "x", 200_000})
+      assert body == :binary.copy("x", 200_000)
+
+      assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
+               await_body_outcome(tenant.id, :response)
+    end
+  end
+
+  # A held body goes to the HTTP/2 peer paced by its flow-control window: no
+  # more than a fraction of the per-stream send queue is ever waiting, so a
+  # body larger than that queue arrives whole instead of the stream being
+  # reset. The queue cap is lowered for the test
+  # (`:h2_max_pending_send_per_stream`, read by the codec and the holder).
+  describe "a held body larger than the per-stream send queue" do
+    setup do
+      prev = Application.get_env(:reactive_proxy, :h2_max_pending_send_per_stream)
+      Application.put_env(:reactive_proxy, :h2_max_pending_send_per_stream, 131_072)
+
+      on_exit(fn ->
+        if prev,
+          do: Application.put_env(:reactive_proxy, :h2_max_pending_send_per_stream, prev),
+          else: Application.delete_env(:reactive_proxy, :h2_max_pending_send_per_stream)
+      end)
+
+      test_pid = self()
+      handler = {:h2_pacing, System.unique_integer()}
+
+      :telemetry.attach(
+        handler,
+        [:reactive_proxy, :streaming, :send_queue, :overflow],
+        fn _event, measurements, _metadata, _ -> send(test_pid, {:overflow, measurements}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      :ok
+    end
+
+    test "a rewritten request body reaches the upstream whole", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      body = :binary.copy("x", 900_000)
+
+      assert {"200", "upstream"} = post(%{ctx | tenant: tenant}, body)
+      assert upstream_hit().body == body <> "!"
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a rewritten response reaches a client with a small window whole", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+      encoded = {[], {:repeat, "x", 900_000}} |> :erlang.term_to_binary() |> Base.encode64()
+
+      conn = connect(tenant.id, auth_info: %{})
+
+      conn =
+        send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+
+      {status, body} = read_crediting(conn, 1)
+      assert status == "200"
+      assert byte_size(body) == 900_001
+      assert String.ends_with?(body, "x!")
+      refute_received {:overflow, _}
+      assert_no_held_files(ctx.scratch)
+    end
+  end
+
+  # Reads the response on `sid`, crediting each DATA frame back as it
+  # arrives (the client's window never grows past its 65,535 default).
+  defp read_crediting(conn, sid) do
+    {{:headers, ^sid, end_stream?, true, block}, conn} = recv_content_frame(conn)
+    {:ok, decoded, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+    status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+    conn = %{conn | hpack: hpack}
+    if end_stream?, do: {status, ""}, else: {status, credit_loop(conn, sid, [])}
+  end
+
+  defp credit_loop(conn, sid, acc) do
+    case recv_content_frame(conn) do
+      {{:data, ^sid, end_stream?, payload, _}, conn} ->
+        conn =
+          if byte_size(payload) > 0,
+            do: open_receive_windows(conn, sid, byte_size(payload)),
+            else: conn
+
+        acc = [acc | payload]
+        if end_stream?, do: IO.iodata_to_binary(acc), else: credit_loop(conn, sid, acc)
+
+      {{:rst_stream, ^sid, code}, _conn} ->
+        flunk("stream reset (#{code}) after #{IO.iodata_length(acc)} bytes")
+
+      {_other, conn} ->
+        credit_loop(conn, sid, acc)
+    end
+  end
+end

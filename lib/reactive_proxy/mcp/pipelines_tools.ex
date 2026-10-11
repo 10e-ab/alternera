@@ -182,11 +182,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :body_max_bytes, :integer do
-        description "The largest request or response body, in bytes, the pipeline's body steps take, 1..16777216 (16 MiB); omit for the tenant's body inspection cap"
+        description "The largest request or response body, in bytes, the pipeline's body steps take: 0 for no limit, else any number of bytes (past the tenant's spool threshold a held body is written to disk while the steps run); omit for the tenant's body inspection cap. A limit above 16777216 (16 MiB) must use over_limit refuse"
       end
 
       argument :over_limit, :string do
-        description "refuse (default): a body over body_max_bytes fails the body phase with body_too_large (413 request, 502 response; On error can catch it). bypass: the body goes on untouched"
+        description "refuse (default): a body over body_max_bytes fails the body phase with body_too_large (413 request, 502 response; On error can catch it). bypass: the body goes on untouched; only for a body_max_bytes of at most 16777216 (16 MiB)"
       end
 
       argument :labels, :map do
@@ -361,7 +361,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :body_max_bytes, :integer do
-        description "Replacement body limit in bytes, 1..16777216; omit to keep it"
+        description "Replacement body limit in bytes, 0 for no limit; above 16777216 (16 MiB) over_limit must be refuse; omit to keep it"
       end
 
       argument :over_limit, :string do
@@ -531,7 +531,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :body_max_bytes, :integer do
-        description "Body limit in bytes, 1..16777216"
+        description "Body limit in bytes, 0 for no limit; above 16777216 (16 MiB) over_limit must be refuse"
       end
 
       argument :over_limit, :string do
@@ -608,7 +608,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :body_max_bytes, :integer do
-        description "Body limit in bytes, 1..16777216"
+        description "Body limit in bytes, 0 for no limit; above 16777216 (16 MiB) over_limit must be refuse"
       end
 
       argument :over_limit, :string do

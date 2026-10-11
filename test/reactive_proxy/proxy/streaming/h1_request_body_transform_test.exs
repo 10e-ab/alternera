@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   # tenant's settings from the global cache.
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.BodySpoolHelpers
   import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
 
   @moduletag :use_traffic_repo
@@ -542,6 +543,182 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert post(tenant, "/orders", "a needle") == "mock"
       assert post(tenant, "/orders", "hay") == "upstream"
       assert {_head, "other"} = split(upstream_request())
+    end
+  end
+
+  # Over the exchange's spool threshold a held body is written to the body
+  # storage directory while the steps run (`Proxy.BodySpool`), and the file
+  # is gone once the exchange is done.
+  describe "a body over the spool threshold" do
+    setup do
+      spool_storage()
+    end
+
+    defp spooling_pipeline(tenant, transformations) do
+      create_pipeline(tenant, [path_condition("/orders")], transformations, %{
+        body_max_bytes: 1_048_576,
+        over_limit: "refuse"
+      })
+
+      allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+    end
+
+    test "is spooled while the steps run, rewritten, and the file is gone after", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      body = :binary.copy("x", 200_000)
+
+      assert post(tenant, "/orders", body) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body <> "!"
+      assert declared_length(head) == 200_001
+
+      assert_received {:spilled, %{path: path, record_id: record_id}}
+      assert record_id =~ "-held-request"
+      refute File.exists?(path)
+      assert_no_held_files(scratch)
+    end
+
+    test "a body the steps leave as it was is forwarded from the file byte for byte", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("json_remove", %{"field" => "missing"})])
+      body = ~s({"data":") <> :binary.copy("y", 200_000) <> ~s("})
+
+      assert post(tenant, "/orders", body) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body
+      assert declared_length(head) == byte_size(body)
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
+    test "a chunked body over the threshold is spooled and forwarded with a Content-Length", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      chunk = :binary.copy("z", 50_000)
+      framed = String.duplicate("C350\r\n" <> chunk <> "\r\n", 4) <> "0\r\n\r\n"
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+                 "Connection: close\r\n\r\n" <> framed
+             ) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      refute head =~ ~r/transfer-encoding/i
+      assert forwarded == String.duplicate(chunk, 4) <> "!"
+      assert declared_length(head) == 200_001
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
+    test "a gzip body is decoded into a spool of its own", %{tenant: tenant, scratch: scratch} do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      plain = :binary.copy("abcdefgh", 25_000)
+      gzipped = :zlib.gzip(plain)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Encoding: gzip\r\n" <>
+                 "Content-Length: #{byte_size(gzipped)}\r\nConnection: close\r\n\r\n" <>
+                 gzipped
+             ) == "upstream"
+
+      {_head, forwarded} = split(upstream_request())
+      assert :zlib.gunzip(forwarded) == plain <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-request-decoded"
+      assert_no_held_files(scratch)
+    end
+
+    test "a pipeline without a limit (0) holds a body past the tenant's cap", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 0
+        }
+      )
+
+      tenant =
+        allow_transformations(tenant, %{
+          spool_threshold_bytes: 65_536,
+          body_inspect_max_bytes: 1024
+        })
+
+      body = :binary.copy("u", 300_000)
+      assert post(tenant, "/orders", body) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body <> "!"
+      assert declared_length(head) == 300_001
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
+    test "a spooled body whose content type alone changed is recorded by its file", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "retype #{System.unique_integer([:positive])}",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        continue: true,
+        conditions: [path_condition("/orders")],
+        body_max_bytes: 1_048_576,
+        on_receive: [
+          %{"plugin" => "script", "settings" => %{"source" => ~s|return req.body, "text/csv"|}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(tenant.id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+      Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+      body = :binary.copy("x", 200_000)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body
+      assert head =~ ~r/content-type: text\/csv/i
+
+      recorded = await_recorded_exchange(tenant.id)
+
+      assert %{"request" => %{"storage_type" => "file", "file_path" => path, "size" => 200_000}} =
+               recorded.rewritten
+
+      assert File.read!(path) == body
+      assert_no_held_files(scratch)
+    end
+
+    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      break_storage(scratch)
+      body = :binary.copy("x", 200_000)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      assert {_head, ^body} = split(upstream_request())
+
+      assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
     end
   end
 end

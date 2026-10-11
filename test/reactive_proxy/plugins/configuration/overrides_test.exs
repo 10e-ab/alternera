@@ -92,6 +92,44 @@ defmodule ReactiveProxy.Plugins.Configuration.OverridesTest do
     end
   end
 
+  describe "spool_threshold_bytes" do
+    test "is an integer of at least 64 KiB, up to 1 GiB" do
+      {min, max} = Overrides.spool_threshold_bounds()
+      assert {min, max} == {65_536, 1_073_741_824}
+
+      assert {%{spool_threshold_bytes: ^min}, []} =
+               Overrides.parse(%{"spool_threshold_bytes" => min})
+
+      assert {%{spool_threshold_bytes: ^max}, []} =
+               Overrides.parse(%{spool_threshold_bytes: Integer.to_string(max)})
+
+      assert {%{}, [{"spool_threshold_bytes", 65_535}]} =
+               Overrides.parse(%{"spool_threshold_bytes" => 65_535})
+
+      assert {%{}, [{"spool_threshold_bytes", "lots"}]} =
+               Overrides.parse(%{"spool_threshold_bytes" => "lots"})
+
+      assert {%{}, [{"spool_threshold_bytes", 1_073_741_825}]} =
+               Overrides.parse(%{"spool_threshold_bytes" => 1_073_741_825})
+    end
+
+    test "the no-override spellings keep the tenant's" do
+      for spelling <- ["", "auto", "Default", "tenant_default"] do
+        assert {%{}, []} = Overrides.parse(%{"spool_threshold_bytes" => spelling}), spelling
+      end
+    end
+
+    test "is one of the keys, after the other three" do
+      assert Overrides.keys() ==
+               ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes)
+    end
+
+    test "an invalid value is described like the others" do
+      assert Overrides.describe_invalid({"spool_threshold_bytes", 10}) ==
+               "spool_threshold_bytes=10"
+    end
+  end
+
   describe "RetryPolicy.permits?/2" do
     test "the four policies name growing method sets" do
       refute RetryPolicy.permits?(:disabled, "GET")

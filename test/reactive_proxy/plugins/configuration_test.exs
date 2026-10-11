@@ -119,6 +119,19 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
 
       for ms <- [min - 1, max + 1],
           do: assert({:error, _} = Configuration.init(%{"timeout_ms" => ms}))
+
+      %{type: :integer, range: {min, max}} =
+        Enum.find(schema, &(&1.key == "spool_threshold_bytes"))
+
+      assert {min, max} == {65_536, 1_073_741_824}
+
+      for bytes <- [min, max] do
+        assert {:ok, %{spool_threshold_bytes: ^bytes}} =
+                 Configuration.init(%{"spool_threshold_bytes" => bytes})
+      end
+
+      for bytes <- [min - 1, max + 1],
+          do: assert({:error, _} = Configuration.init(%{"spool_threshold_bytes" => bytes}))
     end
   end
 end

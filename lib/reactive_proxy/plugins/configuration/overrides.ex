@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the three keys that replace
+  Reads the settings of a Configuration step: the four keys that replace
   a tenant setting for the requests the step's pipeline matches.
 
   | key                   | values                                         | replaces                                  |
@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   | `retry_policy`        | `disabled`, `safe`, `idempotent`, `all_methods` | the tenant's `retry_policy`               |
   | `timeout_ms`          | integer, 1000..600000                          | the tenant's `read_timeout_ms`            |
   | `protocol_preference` | `http1`, `http2`                               | the tenant's `outbound_protocol_preference` |
+  | `spool_threshold_bytes` | integer, 65536..1073741824                   | the tenant's `spool_threshold_bytes`      |
 
   This module is the single parser: `Plugins.Configuration.init/1` (every
   write, the interpreted cache and the compiler) and the step editor read
@@ -33,10 +34,19 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @key_atoms %{
     "retry_policy" => :retry_policy,
     "timeout_ms" => :timeout_ms,
-    "protocol_preference" => :protocol_preference
+    "protocol_preference" => :protocol_preference,
+    "spool_threshold_bytes" => :spool_threshold_bytes
   }
   # Editor order; also the order invalid entries are reported in.
-  @keys ~w(retry_policy timeout_ms protocol_preference)
+  @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes)
+
+  # The integer keys and their inclusive bounds. The spool threshold's
+  # minimum is the tenant setting's (`Settings.Defaults`); 1 GiB is a
+  # sanity bound, not a memory budget.
+  @integer_bounds %{
+    "timeout_ms" => {1_000, 600_000},
+    "spool_threshold_bytes" => {65_536, 1_073_741_824}
+  }
 
   # Today's values are `RetryPolicy`'s own list, so the policies a step may
   # name and the policies the forwarder honours cannot drift apart.
@@ -58,14 +68,12 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   # "Use tenant default" spellings that mean "no override" rather than a value.
   @no_override ["", "auto", "default", "tenant_default"]
 
-  @timeout_min 1_000
-  @timeout_max 600_000
-
   @typedoc "Parsed overrides. Absent key = use the tenant setting."
   @type t :: %{
           optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
           optional(:timeout_ms) => pos_integer(),
-          optional(:protocol_preference) => :http1 | :http2
+          optional(:protocol_preference) => :http1 | :http2,
+          optional(:spool_threshold_bytes) => pos_integer()
         }
 
   @typedoc "An override key whose value could not be read: `{key, raw_value}`."
@@ -104,10 +112,14 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   @doc "Bounds of `timeout_ms`, inclusive."
   @spec timeout_bounds() :: {pos_integer(), pos_integer()}
-  def timeout_bounds, do: {@timeout_min, @timeout_max}
+  def timeout_bounds, do: Map.fetch!(@integer_bounds, "timeout_ms")
+
+  @doc "Bounds of `spool_threshold_bytes`, inclusive."
+  @spec spool_threshold_bounds() :: {pos_integer(), pos_integer()}
+  def spool_threshold_bounds, do: Map.fetch!(@integer_bounds, "spool_threshold_bytes")
 
   @doc """
-  Reads the three keys out of a Configuration step's settings.
+  Reads the keys out of a Configuration step's settings.
 
   Keys may be strings or atoms (JSONB rows and the editor use strings; an
   MCP or API caller may send atoms). Returns the parsed overrides and the
@@ -153,25 +165,26 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   defp parse_value(_key, nil), do: :none
 
-  defp parse_value(key, raw) when is_atom(raw) and key != "timeout_ms",
+  defp parse_value(key, raw) when is_atom(raw) and not is_map_key(@integer_bounds, key),
     do: parse_value(key, Atom.to_string(raw))
 
   defp parse_value("retry_policy", raw) when is_binary(raw), do: lookup(@retry_policies, raw)
   defp parse_value("protocol_preference", raw) when is_binary(raw), do: lookup(@protocols, raw)
 
-  defp parse_value("timeout_ms", raw) when is_integer(raw) do
-    if raw >= @timeout_min and raw <= @timeout_max, do: {:ok, raw}, else: :error
+  defp parse_value(key, raw) when is_map_key(@integer_bounds, key) and is_integer(raw) do
+    {min, max} = Map.fetch!(@integer_bounds, key)
+    if raw >= min and raw <= max, do: {:ok, raw}, else: :error
   end
 
   # The same "use the tenant default" spellings as the two lookup keys.
-  defp parse_value("timeout_ms", raw) when is_binary(raw) do
+  defp parse_value(key, raw) when is_map_key(@integer_bounds, key) and is_binary(raw) do
     normalized = raw |> String.trim() |> String.downcase()
 
     if normalized in @no_override do
       :none
     else
       case Integer.parse(normalized) do
-        {ms, ""} -> parse_value("timeout_ms", ms)
+        {number, ""} -> parse_value(key, number)
         _ -> :error
       end
     end

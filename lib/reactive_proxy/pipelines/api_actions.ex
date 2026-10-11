@@ -99,15 +99,19 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # (`BodyRewrite.hold_cap/3`, which reads anything but "bypass" as a
   # refusal), so a given limit is checked as the pipeline's attributes are.
   defp check_body_limit(arguments) do
-    ceiling = Defaults.pipeline_body_max_bytes_ceiling()
+    in_memory = Defaults.in_memory_hold_max_bytes()
     limit = Map.get(arguments, :body_max_bytes)
+    over_limit = Map.get(arguments, :over_limit)
 
     cond do
-      Map.get(arguments, :over_limit) not in [nil, "refuse", "bypass"] ->
+      over_limit not in [nil, "refuse", "bypass"] ->
         {:error, invalid(:over_limit, "must be refuse or bypass")}
 
-      not (is_nil(limit) or (is_integer(limit) and limit in 1..ceiling)) ->
-        {:error, invalid(:body_max_bytes, "must be between 1 and #{ceiling} bytes")}
+      not (is_nil(limit) or (is_integer(limit) and limit >= 0)) ->
+        {:error, invalid(:body_max_bytes, "must be 0 (no limit) or a number of bytes")}
+
+      over_limit == "bypass" and is_integer(limit) and limit > in_memory ->
+        {:error, invalid(:over_limit, "a limit above #{in_memory} bytes must refuse, not bypass")}
 
       true ->
         :ok

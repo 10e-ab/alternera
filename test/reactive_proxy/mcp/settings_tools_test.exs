@@ -75,6 +75,21 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     end
   end
 
+  describe "update_tenant_protocol spool_threshold_bytes" do
+    test "tenant_admin sets the spool threshold", %{tenant: tenant} do
+      assert reload(tenant).spool_threshold_bytes == 1_048_576
+
+      assert {:ok, _} = run(:update_tenant_protocol, %{spool_threshold_bytes: 262_144}, tenant)
+
+      assert reload(tenant).spool_threshold_bytes == 262_144
+    end
+
+    test "below 64 KiB is refused", %{tenant: tenant} do
+      assert {:error, _} = run(:update_tenant_protocol, %{spool_threshold_bytes: 1024}, tenant)
+      assert reload(tenant).spool_threshold_bytes == 1_048_576
+    end
+  end
+
   describe "update_tenant_testing" do
     test "tenant_admin writes the testing group, staleness knobs included", %{tenant: tenant} do
       assert {:ok, result} =

@@ -8,10 +8,19 @@ defmodule ReactiveProxy.TempFileCleanup do
   - The collector is cancelled but File.rm fails
 
   This worker scans for files older than a threshold and removes them.
+
+  A second pass does the same for the bodies a pipeline held on disk while
+  its steps ran (`Proxy.BodySpool`, `<exchange>-held-<side>` files): the
+  exchange's process releases them, so one is left only when that process
+  died first. They are written to the tenants' date directories
+  (`BodyStorage.date_dir/3`) on the day they are made, so the pass reads
+  today's and yesterday's directories, not the whole storage tree.
   """
 
   use GenServer
   require Logger
+
+  alias ReactiveProxy.BodyStorage
 
   # Configuration
   @cleanup_interval_ms :timer.hours(1)
@@ -108,17 +117,64 @@ defmodule ReactiveProxy.TempFileCleanup do
   end
 
   defp perform_cleanup(file_age_threshold) do
+    temp = cleanup_temp_dir(file_age_threshold)
+    held = cleanup_held_bodies(file_age_threshold)
+
+    %{
+      deleted_files: temp.deleted_files ++ held.deleted_files,
+      errors: temp.errors ++ held.errors,
+      deleted_count: temp.deleted_count + held.deleted_count,
+      error_count: temp.error_count + held.error_count,
+      timestamp: temp.timestamp
+    }
+  end
+
+  @doc """
+  The second pass on its own: removes the held-body files
+  (`<exchange>-held-<side>`) older than `file_age_threshold` ms in today's
+  and yesterday's date directories of every tenant. Returns the same
+  stats as a sweep.
+  """
+  @spec cleanup_held_bodies(non_neg_integer()) :: map()
+  def cleanup_held_bodies(file_age_threshold) do
+    cutoff_time = System.os_time(:millisecond) - file_age_threshold
+    today = Date.utc_today()
+
+    files =
+      for date <- [today, Date.add(today, -1)],
+          path <- Path.wildcard(Path.join(held_dir_pattern(date), "*-held-*")),
+          do: path
+
+    sweep(files, cutoff_time, "held body")
+  end
+
+  # Every tenant's directory for `date`: `BodyStorage.date_dir/3`'s path for
+  # one tenant, its tenant segment made a wildcard, so the layout stays that
+  # one function's.
+  defp held_dir_pattern(date) do
+    tenant_dir = BodyStorage.date_dir("00000000-0000-0000-0000-000000000000", date)
+    root = Path.join(BodyStorage.storage_root(), "tenants")
+    relative = Path.relative_to(Path.expand(tenant_dir), root)
+    [_tenant | rest] = Path.split(relative)
+    Path.join([root, "*" | rest])
+  end
+
+  defp cleanup_temp_dir(file_age_threshold) do
     temp_dir = System.tmp_dir!()
     now = System.os_time(:millisecond)
     cutoff_time = now - file_age_threshold
 
     Logger.debug("Scanning #{temp_dir} for orphaned temp files matching #{@file_pattern}")
 
-    pattern = Path.join(temp_dir, @file_pattern)
+    temp_dir
+    |> Path.join(@file_pattern)
+    |> Path.wildcard()
+    |> sweep(cutoff_time, "temp file")
+  end
 
+  defp sweep(files, cutoff_time, what) do
     {deleted, errors} =
-      pattern
-      |> Path.wildcard()
+      files
       |> Enum.reduce({[], []}, fn file_path, {deleted_acc, error_acc} ->
         case check_and_delete_if_old(file_path, cutoff_time) do
           {:deleted, file} -> {[file | deleted_acc], error_acc}
@@ -137,13 +193,13 @@ defmodule ReactiveProxy.TempFileCleanup do
 
     if stats.deleted_count > 0 do
       Logger.info(
-        "Cleaned up #{stats.deleted_count} orphaned temp file(s) (#{stats.error_count} errors)"
+        "Cleaned up #{stats.deleted_count} orphaned #{what}(s) (#{stats.error_count} errors)"
       )
     end
 
     if stats.error_count > 0 do
       Logger.warning(
-        "Failed to delete #{stats.error_count} temp file(s): #{inspect(Enum.map(stats.errors, fn {path, _} -> Path.basename(path) end))}"
+        "Failed to delete #{stats.error_count} #{what}(s): #{inspect(Enum.map(stats.errors, fn {path, _} -> Path.basename(path) end))}"
       )
     end
 

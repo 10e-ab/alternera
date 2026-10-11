@@ -162,6 +162,70 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
   end
 
+  # A held body as a `Pipelines.Body` handle: the result comes back in the
+  # same form, and a file the steps left as it was is never read here.
+  describe "rewrite/6 with a body handle" do
+    setup do
+      dir =
+        Path.join(System.tmp_dir!(), "body_rewrite_handle_#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      {:ok, dir: dir}
+    end
+
+    defp file_body(dir, bytes) do
+      path = Path.join(dir, "held-#{System.unique_integer([:positive])}")
+      File.write!(path, bytes)
+      {:file, path, byte_size(bytes)}
+    end
+
+    test "an inline handle comes back as handles" do
+      assert {:ok, {:inline, "hi!"}, {:inline, "hi!"}, _outcomes, nil} =
+               rewrite({:inline, "hi"}, nil, 100, @append)
+    end
+
+    test "a file body a step changed comes back inline, encoded and decoded", %{dir: dir} do
+      large = :binary.copy("a", 70_000)
+
+      assert {:ok, {:inline, encoded}, {:inline, decoded}, _outcomes, nil} =
+               rewrite(file_body(dir, large), nil, 100_000, @append)
+
+      assert encoded == large <> "!"
+      assert decoded == large <> "!"
+    end
+
+    test "a file body the steps left as it was is unchanged", %{dir: dir} do
+      json = [%{"action" => "json_remove", "field" => "missing"}]
+      body = file_body(dir, ~s({"a":1}))
+      assert {:unchanged, [[%{outcome: :applied}]]} = rewrite(body, nil, 100, json)
+    end
+
+    test "a file body over the cap is skipped by its size", %{dir: dir} do
+      assert {:skip, "body over the cap"} = rewrite(file_body(dir, "123456"), nil, 5, @append)
+    end
+
+    test "a compressed file body is decoded within the cap", %{dir: dir} do
+      gzipped = :zlib.gzip(String.duplicate("a", 1_000))
+
+      assert {:skip, "body over the cap"} =
+               rewrite(file_body(dir, gzipped), "gzip", 100, @append)
+
+      assert {:ok, {:inline, rewritten}, {:inline, decoded}, _, nil} =
+               rewrite(file_body(dir, :zlib.gzip("hello")), "gzip", 100, @append)
+
+      assert decoded == "hello!"
+      assert :zlib.gunzip(rewritten) == "hello!"
+    end
+
+    test "a result over the cap keeps the original", %{dir: dir} do
+      grow = [%{"action" => "append", "value" => "123456"}]
+
+      assert {:unchanged, [[%{outcome: :skipped}]]} =
+               rewrite(file_body(dir, "abc"), nil, 5, grow)
+    end
+  end
+
   describe "pipelines_for/2" do
     test "keeps the pipelines with a step asking for that side" do
       header = [%{"type" => "headers", "add" => %{"x" => "1"}}]

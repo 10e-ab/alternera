@@ -1153,7 +1153,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           pending_send_total: 0,
           # Overridable for tests only — production always uses the default.
           max_pending_send_total:
-            Keyword.get(opts, :max_pending_send_total, @max_pending_send_total)
+            Keyword.get(opts, :max_pending_send_total, @max_pending_send_total),
+          # The per-stream cap: the `:h2_max_pending_send_per_stream` app
+          # setting shared with `H2HolderCodec` (tests lower it), else 16 MiB.
+          max_pending_send_per_stream:
+            Application.get_env(
+              :reactive_proxy,
+              :h2_max_pending_send_per_stream,
+              @max_pending_send_per_stream
+            )
         }
 
         # Apply initial-window-size from peer's SETTINGS, then add any
@@ -2204,7 +2212,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       end
 
     cond do
-      current_pending + byte_size(bytes) > @max_pending_send_per_stream ->
+      current_pending + byte_size(bytes) > state.max_pending_send_per_stream ->
         # Upstream stalled with the send window exhausted and the buffer is full —
         # tear the stream down rather than accumulate unbounded memory. The caller
         # gets {:error, :send_queue_overflow} (vs the usual :ok) so it can finalize;

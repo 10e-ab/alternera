@@ -29,7 +29,11 @@ this chapter describes the pipeline as it stands.
 | Failure classification: retry forever, retry bounded, or quarantine.
 
 | `Proxy.BodyTee`, `BodyStorage`
-| Body capture modes and on-disk layout.
+| Body capture modes and on-disk layout; `BodyTee`'s spill path also
+  backs `Proxy.BodySpool`, a pipeline's held body.
+
+| `Proxy.RewrittenBodies`
+| Stores and reads the bodies after the pipelines (`rewritten_bodies`).
 
 | `Proxy.WebSocketRecorder`, `Proxy.WebSocketFrameRecorder`
 | Sessions and the streaming per-message capture beside the relay.
@@ -307,6 +311,13 @@ from the tenant's settings and the target domain:
 * `:discard` captures nothing, for tenants with recording off or a
   per-stream opt-out.
 
+`BodyTee` has a second user besides the recording: `Proxy.BodySpool`,
+which holds a body a pipeline's body steps take, in `:memory` mode with
+`on_overflow: :spill_to_file` at the exchange's spool threshold, and reads
+the result back as a `Pipelines.Body` (<<body-hold>>). Its files are the
+same date tree's, named `<exchange>-held-<side>`, and written without a
+cipher.
+
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
 row references the path. An older period tree written by
@@ -459,6 +470,31 @@ When it goes back, what happens depends on the tee's result:
   memory and there is no streaming redactor, so the file holds exactly the
   bytes the upstream sent. A truncated *compressed* prefix is kept as-is
   for a related reason: it cannot be inflated, so it cannot be searched.
+
+A rewritten body (the body after the pipelines, <<body-transformations>>)
+takes the same boundary. A small one is a binary and goes through
+`DataRedactor.redact_body/2` before `RewrittenBodies.store/4` writes it
+inline or to `<record>-rewritten-<side>`. One that is a pipeline's spool
+file arrives as a hard link `Streaming.Recording.linked_bodies/1` made in
+the codec's process, and `store/4` renames the link into place with
+`File.rename/2`, no copy, since both live under the storage root. Under
+body redaction (`DataRedactor.redaction_enabled?/1`) it is read, redacted
+and written instead, when it is no larger than
+`max_decompressed_body_bytes`; a larger one is renamed unredacted, as a
+spilled original that size is stored. A failed rename or read is logged
+and stored as `capture_failed`.
+
+The spool files a pipeline holds (`<exchange>-held-<side>`, <<body-hold>>)
+are released by the exchange's process when it is done. One is left
+behind only when that process dies first, and `TempFileCleanup` is the
+safety net. Its hourly sweep removes `proxy_body_*.tmp` files older than
+an hour from `System.tmp_dir!()`, and a second pass
+(`cleanup_held_bodies/1`) removes `*-held-*` files older than the same
+age from today's and yesterday's date directory of every tenant (UTC
+dates, the directory `BodyStorage.date_dir/3` gives with the tenant
+segment as a wildcard), not the whole storage tree: a spool is written
+on the day it is made. Partition retention and tenant deletion take any
+older one with the date tree.
 
 Every decode of a recorded body is bounded on its *output*.
 `Compression.decompress_capped/3` and

@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Pipelines.PipelineBodyLimitTest do
   @moduledoc """
-  The pipeline's body limit: `body_max_bytes` (unset by default, 1 to
-  16 MiB) and `over_limit` (`"refuse"` by default, or `"bypass"`), on
+  The pipeline's body limit: `body_max_bytes` (unset by default, 0 for no
+  limit, else at least 1 byte, no maximum) and `over_limit` (`"refuse"` by
+  default, or `"bypass"`, which a limit above 16 MiB cannot take), on
   create and update and as arguments of the `:validate` and `:preview`
   actions.
   """
@@ -13,7 +14,7 @@ defmodule ReactiveProxy.Pipelines.PipelineBodyLimitTest do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
-  @ceiling 16_777_216
+  @in_memory 16_777_216
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -48,26 +49,41 @@ defmodule ReactiveProxy.Pipelines.PipelineBodyLimitTest do
     assert pipeline.over_limit == "refuse"
   end
 
-  test "create accepts the bounds and refuses outside them", %{tenant: tenant} do
-    for ok <- [1, @ceiling] do
+  test "create takes 0 (no limit) and any size, and refuses a negative one", %{tenant: tenant} do
+    for ok <- [0, 1, @in_memory, @in_memory + 1, 10 * 1_073_741_824] do
       assert {:ok, p} = make(tenant, %{body_max_bytes: ok})
       assert p.body_max_bytes == ok
     end
 
-    for bad <- [0, @ceiling + 1] do
-      assert {:error, _} = make(tenant, %{body_max_bytes: bad})
-    end
+    assert {:error, _} = make(tenant, %{body_max_bytes: -1})
   end
 
-  test "update accepts the bounds and refuses outside them", %{tenant: tenant, pipeline: pipeline} do
-    for ok <- [1, @ceiling] do
+  test "update takes 0 and any size, and refuses a negative one", %{
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    for ok <- [0, 1, @in_memory + 1] do
       assert {:ok, p} = change(pipeline, tenant, %{body_max_bytes: ok})
       assert p.body_max_bytes == ok
     end
 
-    for bad <- [0, @ceiling + 1] do
-      assert {:error, _} = change(pipeline, tenant, %{body_max_bytes: bad})
-    end
+    assert {:error, _} = change(pipeline, tenant, %{body_max_bytes: -1})
+  end
+
+  # Bypassing a body over the limit sends on what was read of it, from
+  # memory: a limit that large only refuses.
+  test "a limit above 16 MiB refuses; bypass is refused with it", %{
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    assert {:ok, _} = make(tenant, %{body_max_bytes: @in_memory, over_limit: "bypass"})
+    assert {:ok, _} = make(tenant, %{body_max_bytes: 0, over_limit: "bypass"})
+
+    assert {:error, error} = make(tenant, %{body_max_bytes: @in_memory + 1, over_limit: "bypass"})
+    assert Exception.message(error) =~ "refuse"
+
+    {:ok, large} = change(pipeline, tenant, %{body_max_bytes: @in_memory + 1})
+    assert {:error, _} = change(large, tenant, %{over_limit: "bypass"})
   end
 
   test "over_limit accepts bypass and refuses drop, on create and update", %{
