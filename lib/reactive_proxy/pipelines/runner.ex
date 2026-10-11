@@ -126,6 +126,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
+  alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
 
   @phases [:request, :response, :request_body, :response_body]
@@ -994,7 +995,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
         exchange = exchange(request)
         handled = handle_error(candidates, error, :request, request, exchange)
         applied = record_handler(applied, handled)
-        {Map.put(request, :pipeline_result, handled.summary), applied}
+        summary = with_fail_closed_type(handled.summary, request, request, nil)
+        {Map.put(request, :pipeline_result, summary), applied}
 
       %{status: :respond} = summary ->
         {Map.put(request, :pipeline_result, summary), applied}
@@ -1183,9 +1185,39 @@ defmodule ReactiveProxy.Pipelines.Runner do
             stop(%{result | status: :respond, answer: answer, error: acc.value}, summary)
 
           summary ->
+            {request, failing} = phase_heads(phase, acc.msg, exchange)
+            summary = with_fail_closed_type(summary, request, failing, acc.content_type)
             stop(%{result | error: acc.value}, summary)
         end
     end
+  end
+
+  # The request and the head of the message that failed, in a phase
+  # `run_phase/4` runs (the request head's failures get theirs in
+  # `finish_cascade/2`): the response head's own message, a body phase's
+  # head from the exchange.
+  defp phase_heads(:request_body, _msg, exchange), do: {exchange.request, exchange.request}
+  defp phase_heads(:response, msg, exchange), do: {exchange.request, msg}
+  defp phase_heads(:response_body, _msg, exchange), do: {exchange.request, exchange.response}
+
+  # An error stop names the content type its fail-closed answer takes.
+  defp with_fail_closed_type(%{status: :error} = summary, request, failing, content_type),
+    do: Map.put(summary, :fail_closed_type, fail_closed_type(request, failing, content_type))
+
+  defp with_fail_closed_type(summary, _request, _failing, _content_type), do: summary
+
+  @doc """
+  The content type an exchange that fails closed answers with
+  (`LocalAnswer.fail_closed_type/2`): from the `Accept` of `request`, else
+  the type of the message that failed, `content_type` (a body phase's own)
+  before the `Content-Type` of its head `failing`. Every error stop the
+  runner makes carries it as `fail_closed_type`.
+  """
+  @spec fail_closed_type(map() | nil, map() | nil, String.t() | nil) :: String.t()
+  def fail_closed_type(request, failing, content_type) do
+    accept = request |> Location.headers() |> Map.get("accept")
+    type = content_type || failing |> Location.headers() |> Map.get("content-type")
+    LocalAnswer.fail_closed_type(accept, type)
   end
 
   defp stop(%Result{} = result, summary),
@@ -2332,7 +2364,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # left (the callee's steps see no more budget than that), and returns
   # `{reply, state}`; the
   # reply is `{:ok, %{view: view, current: current}}` (the exchange view
-  # after the call and the phase's message or body) or `{:error, type,
+  # after the call and the phase's message or body, plus, in a body phase,
+  # `content_type`, the body's as the callee left it) or `{:error, type,
   # message}`. The plugin hands the final state back as `:calls_state` in
   # its result's extras, and the step goes on from that frame.
   defp call_handler(%{call?: true}, _frame), do: nil
@@ -2403,7 +2436,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_view(%{phase: phase} = frame) when phase in [:request, :response],
     do: %{view: head_view(frame, frame.msg), current: frame.msg}
 
-  defp call_view(frame), do: %{view: body_view(frame, frame.body || <<>>), current: frame.body}
+  defp call_view(frame),
+    do: %{
+      view: body_view(frame, frame.body || <<>>),
+      current: frame.body,
+      content_type: frame.content_type
+    }
 
   # The frame after the pipelines a script called, the step's own result
   # applied on it; their outcomes nest under the step.

@@ -134,6 +134,14 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @markers :json_markers
   @order :json_order
   @pipeline_call :pipeline_call
+  @encoded :encoded
+  @own :own_message
+  @incoming :incoming_content_type
+
+  # The strings `json.encode` and `xml.encode` returned last in a call, so
+  # a body returned without a content type can be told apart from one the
+  # script wrote itself (`encoded_by/2`).
+  @max_encoded 8
 
   @typedoc "A script ready to run: plain Erlang terms, safe to keep in ETS."
   @type prepared :: %{state: tuple(), chunk: term(), markers: markers()}
@@ -153,14 +161,16 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   @typedoc """
   What a call gets: the request, the response (nil before there is one),
-  the variables, and whether the result is a string (`:string`) or any
-  JSON value (`:value`).
+  the variables, whether the result is a string (`:string`) or any
+  JSON value (`:value`), and which message is the step's own (`own`,
+  whose content type an encoded body is compared with).
   """
   @type env :: %{
           required(:req) => message(),
           required(:res) => message() | nil,
           required(:vars) => map(),
           required(:mode) => :string | :value,
+          optional(:own) => :req | :res,
           optional(:error) => map() | nil,
           optional(:call) => %{pid: pid(), ref: reference()} | nil
         }
@@ -240,6 +250,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@markers, markers, &1))
       |> then(&:luerl.put_private(@order, %{}, &1))
       |> then(&:luerl.put_private(@pipeline_call, nil, &1))
+      |> then(&:luerl.put_private(@encoded, [], &1))
+      |> then(&:luerl.put_private(@own, nil, &1))
+      |> then(&:luerl.put_private(@incoming, nil, &1))
 
     case :luerl.load(source, st) do
       {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
@@ -259,7 +272,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   `{:ok, value, content_type}`: what the script returned (a string for a
   `:string` env, as it is; any JSON value for a `:value` env) and its
   second value, a new `Content-Type` (a string), or nil when it returned
-  none; `{:skip, :no_result}` when it returned nothing or nil;
+  none. A string returned without one that is, byte for byte, what
+  `json.encode` or `xml.encode` returned in the call comes back with
+  `{:encoded, :json | :xml, incoming}` in its place: what made the body
+  and the content type of the step's own message (`env.own`) when the
+  script returned, after any `pipeline.call`; not a header value, for the
+  step to turn into one (`Plugins.Script`); `{:skip, :no_result}` when it returned nothing or nil;
   `:memory_limit` when a string is larger than the cap;
   `{:error, {:lua, message}}` for an error in the script, with its line;
   `{:error, {:result, message}}` when it returned what the target cannot
@@ -271,7 +289,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   (`ReactiveProxy.Plugin.check_content_type/1`).
   """
   @spec run(prepared(), env(), pos_integer()) ::
-          {:ok, term(), String.t() | nil}
+          {:ok, term(), String.t() | {:encoded, :json | :xml, String.t() | nil} | nil}
           | {:skip, :no_result}
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
@@ -293,6 +311,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
     {:ok, st} = :luerl.set_table_keys(["err"], err, st)
     st = :luerl.put_private(@pipeline_call, Map.get(env, :call), st)
+    st = :luerl.put_private(@encoded, [], st)
+    st = :luerl.put_private(@own, Map.get(env, :own), st)
+    st = put_incoming(env, st)
     call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
   end
 
@@ -305,7 +326,23 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
-    st
+    put_incoming(env, st)
+  end
+
+  # The content type of the step's own message (`env.own`, `:req` or
+  # `:res`) as the step got it or a `pipeline.call` left it, for
+  # `encoded_by/2`; nil when the env names no own message.
+  defp put_incoming(env, st) do
+    incoming =
+      case :luerl.get_private(@own, st) do
+        own when own in [:req, :res] ->
+          env |> Map.get(own) |> Kernel.||(%{}) |> Map.get(:content_type)
+
+        nil ->
+          nil
+      end
+
+    :luerl.put_private(@incoming, incoming, st)
   end
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
@@ -398,7 +435,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   defp result(value, content_type, st, _markers)
        when is_binary(value) and (is_binary(content_type) or is_nil(content_type)) do
     case Limits.check(byte_size(value), st) do
-      :ok -> {:ok, value, content_type}
+      :ok -> {:ok, value, content_type || encoded_by(value, st)}
       {:error, _message} -> :memory_limit
     end
   end
@@ -415,6 +452,26 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
      {:result,
       "script must return a string (use json.encode(...) for JSON) or nil; got " <>
         result_kind(value, markers)}}
+  end
+
+  # `{:encoded, kind, incoming}` when `value` is a string an encode helper
+  # returned in this call, with the own message's content type at the
+  # time (`put_incoming/2`), nil otherwise. Sizes are compared first, so a body is
+  # compared byte for byte only with a string of its own size.
+  defp encoded_by(value, st) do
+    size = byte_size(value)
+
+    case Enum.find(:luerl.get_private(@encoded, st), fn {_kind, string} ->
+           byte_size(string) == size and string == value
+         end) do
+      {kind, _string} -> {:encoded, kind, :luerl.get_private(@incoming, st)}
+      nil -> nil
+    end
+  end
+
+  defp put_encoded(st, kind, string) do
+    encoded = :luerl.get_private(@encoded, st)
+    :luerl.put_private(@encoded, Enum.take([{kind, string} | encoded], @max_encoded), st)
   end
 
   defp result_kind(null, %{null: null}), do: "json.null"
@@ -451,24 +508,33 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   # Luerl's message for the error, with the line of the innermost Lua frame
-  # the stack trace names.
+  # the stack trace names. Calling a nil value is Luerl's
+  # `{:undefined_function, nil}`, "undefined function nil": it does not
+  # know the name the script used, so the message says what happened.
   defp error_message(error, st) do
     message =
-      try do
-        error |> :luerl_lib.format_error() |> IO.chardata_to_string()
-      rescue
-        _error -> inspect(error, limit: 5)
+      case error do
+        {:undefined_function, nil} ->
+          "attempt to call a nil value (a function that is not defined: is its name misspelled?)"
+
+        error ->
+          try do
+            error |> :luerl_lib.format_error() |> IO.chardata_to_string()
+          rescue
+            _error -> inspect(error, limit: 5)
+          end
       end
 
-    case lua_line(st) do
+    case lua_line(error, st) do
       nil -> message
       line -> "line #{line}: #{message}"
     end
   end
 
-  defp lua_line(st) do
+  defp lua_line(error, st) do
     st
     |> :luerl.get_stacktrace()
+    |> drop_called_value(error)
     |> Enum.find_value(fn
       {_name, _args, info} when is_list(info) -> Keyword.get(info, :line)
       _frame -> nil
@@ -476,6 +542,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   rescue
     _error -> nil
   end
+
+  # A call of what is not a function (`{:undefined_function, value}`) puts
+  # a frame of its own on top, named after the value and always at line 1;
+  # the call is in the frame below it.
+  defp drop_called_value([{value, _args, _info} | rest], {:undefined_function, value}), do: rest
+  defp drop_called_value(trace, _error), do: trace
 
   ## JSON → Lua
 
@@ -779,8 +851,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     iodata = value |> from_lua(st, markers, Limits.cap(st)) |> Jason.encode_to_iodata!()
 
     case Limits.check(:erlang.iolist_size(iodata), st) do
-      :ok -> {[IO.iodata_to_binary(iodata)], st}
-      {:error, message} -> lua_error("json.encode: #{message}", st)
+      :ok ->
+        string = IO.iodata_to_binary(iodata)
+        {[string], put_encoded(st, :json, string)}
+
+      {:error, message} ->
+        lua_error("json.encode: #{message}", st)
     end
   rescue
     error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
@@ -813,7 +889,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
     with {:ok, iodata} <- Xml.encode(read_tree(node, "xml.encode", st), declaration: declaration?),
          :ok <- Limits.check(:erlang.iolist_size(iodata), st) do
-      {[IO.iodata_to_binary(iodata)], st}
+      string = IO.iodata_to_binary(iodata)
+      {[string], put_encoded(st, :xml, string)}
     else
       {:error, message} -> lua_error("xml.encode: " <> message, st)
     end

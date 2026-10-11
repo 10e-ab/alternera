@@ -142,6 +142,71 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
     assert applied.result.status == :error
   end
 
+  describe "the content type a failure fails closed with" do
+    test "the request's Accept, else its own content type, else JSON" do
+      p = pipeline("route", %{on_receive: [fail("failed")]})
+
+      for {headers, type} <- [
+            {%{"Accept" => "application/xml"}, "application/xml"},
+            {%{"accept" => "*/*", "content-type" => "text/xml"}, "text/xml"},
+            {%{"accept" => "application/json", "content-type" => "text/xml"}, "application/json"},
+            {%{}, "application/json"}
+          ] do
+        {request, _applied} = cascade([p], %{@request | headers: headers})
+        assert %{status: :error, fail_closed_type: ^type} = request.pipeline_result
+      end
+    end
+
+    test "a response-phase failure: the response's type when Accept names none" do
+      p = pipeline("route", %{on_send: [fail("failed")]})
+      response = %{status: 200, headers: %{"content-type" => "application/xml"}}
+
+      result = Runner.run_response([p], response, Runner.exchange(@request))
+      assert %{status: :error, fail_closed_type: "application/xml"} = Runner.stop(result.exchange)
+
+      request = %{@request | headers: %{"accept" => "application/json"}}
+      result = Runner.run_response([p], response, Runner.exchange(request))
+      assert %{fail_closed_type: "application/json"} = Runner.stop(result.exchange)
+    end
+
+    test "a body phase: the body's content type as the earlier steps left it" do
+      # A step that reads the body runs in the body phase; this one fails.
+      script = %{
+        "plugin" => "script",
+        "settings" => %{
+          "direction" => "response",
+          "language" => "lua",
+          "source" => "if res.body then error('boom') end"
+        }
+      }
+
+      p = pipeline("route", %{on_send: [script]})
+
+      exchange =
+        Runner.exchange(@request)
+        |> Map.put(:response, %{status: 200, headers: %{"content-type" => "application/json"}})
+
+      capture_log(fn ->
+        send(
+          self(),
+          {:result, Runner.run_body([p], :response_body, "<a/>", "text/xml", exchange)}
+        )
+      end)
+
+      assert_received {:result, result}
+      assert %{status: :error, fail_closed_type: "text/xml"} = Runner.stop(result.exchange)
+    end
+
+    test "an answered failure names none" do
+      p = pipeline("route", %{on_receive: [fail("failed")], on_error: [respond(500)]})
+
+      {request, _applied} =
+        cascade([p], %{@request | headers: %{"accept" => "application/xml"}})
+
+      refute Map.has_key?(request.pipeline_result, :fail_closed_type)
+    end
+  end
+
   test "an On error that does not answer leaves the error" do
     p = pipeline("route", %{on_receive: [fail("failed")], on_error: [set("X-Seen", "1")]})
     {request, _applied} = cascade([p])

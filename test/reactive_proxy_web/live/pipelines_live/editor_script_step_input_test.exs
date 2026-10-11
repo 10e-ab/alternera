@@ -110,7 +110,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     )
   )
 
-  return json.encode(output), req.content_type
+  return json.encode(output)
   """
 
   test "the starter follows the body as the earlier steps on its side leave it", ctx do
@@ -146,7 +146,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
 
     assert source(view, 0, "on_send") ==
              "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
-               "\nreturn json.encode(output), res.content_type\n"
+               "\nreturn json.encode(output)\n"
   end
 
   test "a disabled earlier step does not change the starter", ctx do
@@ -190,7 +190,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
       total and xml.element("total", nil, { xml.text(total) })
     })
 
-    return xml.encode(output), req.content_type
+    return xml.encode(output)
     """
 
     assert source(view, 0) == starter

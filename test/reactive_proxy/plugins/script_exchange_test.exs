@@ -221,6 +221,46 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
       assert Runner.run_request(p, @request).message.pipeline_vars["out"] == "42"
     end
 
+    test "in a body phase, the script reads the content type the callee left", %{tenant: t} do
+      # The callee writes a JSON body of a vendor type.
+      vendor = %{
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => ~s|return '{"a":1}', 'application/vnd.api+json'|
+        }
+      }
+
+      cache(t, [tax(t, [vendor])])
+
+      p =
+        pipeline(
+          [step("request", ~s|pipeline.call("tax") return req.content_type|, nil)],
+          %{tenant_id: t, id: "caller-id"}
+        )
+
+      result = Runner.run_body([p], :request_body, "x", "text/plain", Runner.exchange(@request))
+      assert result.body == "application/vnd.api+json"
+
+      # A body json.encode makes after the call is compared with that type,
+      # not the one the step got: JSON already, so the vendor type stays.
+      p =
+        pipeline(
+          [
+            step(
+              "request",
+              ~s|pipeline.call("tax") return json.encode(json.decode(req.body))|,
+              nil
+            )
+          ],
+          %{tenant_id: t, id: "caller-id"}
+        )
+
+      result = Runner.run_body([p], :request_body, "x", "text/plain", Runner.exchange(@request))
+      assert result.body == ~s({"a":1})
+      assert result.content_type == "application/vnd.api+json"
+    end
+
     test "a failed call raises in the script and fails the step with the callee's error",
          %{tenant: t} do
       fail = %{"plugin" => "fail", "settings" => %{"type" => "tax_down", "message" => "no tax"}}

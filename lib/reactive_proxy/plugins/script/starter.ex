@@ -11,13 +11,12 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
     * a JSON object or array gets a Lua chunk that decodes the body into
       `input` (`json.decode(res.body)`), rebuilds it as it is into `output`,
       every key in its place and in its order, and returns
-      `json.encode(output)` with the incoming `res.content_type`, so the header
-      stays as it was and the place to change it is in view
-      (`from_json/2`);
+      `json.encode(output)`, with no content type: JSON in, JSON out, the
+      header stays as it was (`Plugins.Script`) (`from_json/2`);
     * an XML document gets a chunk that decodes it into `input`
       (`xml.decode(res.body)`), rebuilds its structure with `xml.element`
-      into `output` and returns `xml.encode(output)` with the incoming
-      `res.content_type` (`from_xml/2`, rules below);
+      into `output` and returns `xml.encode(output)`, the header again as
+      it was (`from_xml/2`, rules below);
     * any other body that is not empty (text, a JSON scalar, bytes that
       are not UTF-8, a JSON body whose starter would be over the size a
       step takes) gets `return res.body`, which sends it on byte for byte.
@@ -43,7 +42,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         end)
       )
 
-      return json.encode(output), res.content_type
+      return json.encode(output)
 
   The rules:
 
@@ -82,7 +81,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         end)
       })
 
-      return xml.encode(output), res.content_type
+      return xml.encode(output)
 
   The rules:
 
@@ -140,7 +139,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   defp base(:response), do: "res"
 
   defp decode(side), do: "local input = json.decode(#{base(side)}.body)\n"
-  defp return(side), do: "\nreturn json.encode(output), #{base(side)}.content_type\n"
+  defp return, do: "\nreturn json.encode(output)\n"
   defp xml_decode(side), do: "local input = xml.decode(#{base(side)}.body)\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
@@ -207,9 +206,9 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   The XML starter for `body`, or `:error` when it is not XML
   (`Script.Xml.decode/1`: a DOCTYPE, not well-formed). The script
   decodes the body into `input`, rebuilds the document's structure with
-  `xml.element` into `output` and returns `xml.encode(output)` with the
-  incoming `content_type` (and `{declaration = true}` when the body has
-  an XML declaration). Over the size a step takes, it is the tree as it
+  `xml.element` into `output` and returns `xml.encode(output)` (with
+  `{declaration = true}` when the body has an XML declaration), leaving
+  the content type as it was. Over the size a step takes, it is the tree as it
   is: `local output = input`.
   """
   @spec from_xml(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
@@ -223,7 +222,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
         if byte_size(source) <= Settings.max_source_bytes(),
           do: {:ok, source},
-          else: {:ok, xml_decode(side) <> "\nlocal output = input\n" <> xml_return(options, side)}
+          else: {:ok, xml_decode(side) <> "\nlocal output = input\n" <> xml_return(options)}
 
       {:error, _reason} ->
         :error
@@ -232,8 +231,8 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   def from_xml(_body, _side), do: :error
 
-  defp xml_return(options, side),
-    do: "\nreturn xml.encode(output" <> options <> "), #{base(side)}.content_type\n"
+  defp xml_return(options),
+    do: "\nreturn xml.encode(output" <> options <> ")\n"
 
   ## The XML shape
 
@@ -336,7 +335,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       end
 
     xml_decode(side) <>
-      locals_block(locals) <> "local output = " <> body <> "\n" <> xml_return(options, side)
+      locals_block(locals) <> "local output = " <> body <> "\n" <> xml_return(options)
   end
 
   # `xml.element(name, attrs, children)` for the element in the variable
@@ -504,12 +503,12 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    decode(side) <> locals_block(locals) <> "local output = " <> body <> "\n" <> return(side)
+    decode(side) <> locals_block(locals) <> "local output = " <> body <> "\n" <> return()
   end
 
   defp render({:map, fields}, side) do
     {body, _st} = map_call(fields, "input", 0, new_state())
-    decode(side) <> "\nlocal output = " <> body <> "\n" <> return(side)
+    decode(side) <> "\nlocal output = " <> body <> "\n" <> return()
   end
 
   defp render(:value, side), do: default_source(side)

@@ -353,6 +353,23 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert body =~ "pipeline_failed"
     end
 
+    test "the fail-closed 502 of an XML response is XML, as live traffic sends it" do
+      xml = %{
+        response_headers: %{"content-type" => "application/xml"},
+        response_text_body: "<ok/>"
+      }
+
+      for steps <- [[@deny, @append], [@append, @deny]] do
+        result = run(pipeline([], %{on_send: steps}), exchange(xml))
+
+        assert result.response.after.status == 502
+        assert result.response.after.headers["content-type"] == "application/xml"
+
+        assert %{answer?: true, after: body} = result.bodies.response
+        assert body =~ "<error>pipeline_failed</error>"
+      end
+    end
+
     test "a failure in the response body phase nothing answered previews the 502 too" do
       result = run(pipeline([], %{on_send: [@append, @deny]}), exchange())
 

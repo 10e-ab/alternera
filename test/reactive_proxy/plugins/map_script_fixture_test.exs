@@ -19,7 +19,10 @@ defmodule ReactiveProxy.Plugins.MapScriptFixtureTest do
     pipeline_id: "00000000-0000-0000-0000-000000000001",
     pipeline_name: "fixture",
     step: 0,
-    phase: :response_body
+    phase: :response_body,
+    # The fixture is JSON, so the body the script's `json.encode` makes
+    # leaves the header as it was.
+    content_type: "application/json"
   }
 
   @items 400

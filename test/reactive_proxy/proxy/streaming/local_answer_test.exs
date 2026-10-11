@@ -42,9 +42,82 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       refute answer.body =~ "script-1"
     end
 
+    test "a failure the client reads as XML fails closed in XML" do
+      for type <- ["application/xml", "text/xml"] do
+        stop = %{status: :error, error: %{type: "script_error"}, fail_closed_type: type}
+        assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
+        assert answer.status == 502
+
+        assert answer.body ==
+                 ~s(<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>)
+
+        assert answer.headers == [{"content-type", type}]
+        assert answer.content_type == type
+      end
+    end
+
+    test "a fail-closed answer is never labelled with a vendor type" do
+      assert %{content_type: "application/xml", body: "<?xml" <> _} =
+               LocalAnswer.fail_closed("application/soap+xml")
+
+      assert %{content_type: "application/json"} =
+               LocalAnswer.fail_closed("application/vnd.x+json")
+
+      assert %{content_type: "application/json"} = LocalAnswer.fail_closed(nil)
+    end
+
     test "no stop, nothing to send" do
       assert LocalAnswer.for_stop(nil) == nil
       assert LocalAnswer.for_stop(%{status: :cont}) == nil
+    end
+  end
+
+  describe "fail_closed_type/2" do
+    test "the message's kind when the client takes it" do
+      # A browser's Accept ends in */*: it gets what the API speaks, and
+      # application/xhtml+xml (a page, not XML data) does not count.
+      browser =
+        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8"
+
+      assert LocalAnswer.fail_closed_type(browser, "application/json") == "application/json"
+      assert LocalAnswer.fail_closed_type(browser, "application/xml") == "application/xml"
+      assert LocalAnswer.fail_closed_type("*/*", "text/xml; charset=utf-8") == "text/xml"
+
+      assert LocalAnswer.fail_closed_type("application/*", "application/json") ==
+               "application/json"
+
+      # A range of the same kind takes it too.
+      assert LocalAnswer.fail_closed_type("application/vnd.api+json", "application/json") ==
+               "application/json"
+
+      # An Accept that names neither JSON nor XML leaves it to the message.
+      assert LocalAnswer.fail_closed_type("text/html", "application/xml") == "application/xml"
+
+      assert LocalAnswer.fail_closed_type("application/json;q=0", "application/xml") ==
+               "application/xml"
+    end
+
+    test "else the first JSON or XML type the client asks for, by preference" do
+      assert LocalAnswer.fail_closed_type("application/xml", "application/json") ==
+               "application/xml"
+
+      assert LocalAnswer.fail_closed_type("application/json", "text/xml") == "application/json"
+
+      assert LocalAnswer.fail_closed_type("text/html, text/xml;q=0.9, */*;q=0.1", nil) ==
+               "text/xml"
+
+      assert LocalAnswer.fail_closed_type("application/xml;q=0.5, application/json", "text/csv") ==
+               "application/json"
+
+      # xhtml alone is not a request for XML.
+      assert LocalAnswer.fail_closed_type("application/xhtml+xml", nil) == "application/json"
+    end
+
+    test "the message's kind, a vendor type as its base, else JSON" do
+      assert LocalAnswer.fail_closed_type(nil, "application/soap+xml") == "application/xml"
+      assert LocalAnswer.fail_closed_type(nil, "application/vnd.api+json") == "application/json"
+      assert LocalAnswer.fail_closed_type(nil, "text/csv") == "application/json"
+      assert LocalAnswer.fail_closed_type(nil, nil) == "application/json"
     end
   end
 

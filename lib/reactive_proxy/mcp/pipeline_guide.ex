@@ -167,7 +167,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "on_error" on a step is its error policy: absent means fail (the
     failure goes to the nearest try, else the On error section of this
     pipeline or of an earlier matched one, else the client gets 502
-    {"error": "pipeline_failed"}); "continue" records the failure and goes
+    {"error": "pipeline_failed"}, or <error>pipeline_failed</error> as XML
+    when the failing message is XML and the client's Accept takes it, or
+    the Accept asks for XML alone);
+    "continue" records the failure and goes
     on with the message as it was. The proxy's own error types:
     #{error_types()}.
     A Fail step may name its own type (a slug). In a catch and On error,

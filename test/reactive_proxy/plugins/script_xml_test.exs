@@ -30,9 +30,14 @@ defmodule ReactiveProxy.Plugins.ScriptXmlTest do
     Script.run(body, opts, @context, limits)
   end
 
+  # The new body; one `json.encode` or `xml.encode` made also sets its
+  # content type, which these tests do not look at.
   defp result(source, body) do
-    assert {:ok, out, _meta} = run(source, body)
-    out
+    case run(source, body) do
+      {:ok, out, _meta} -> out
+      {:ok, out, _meta, %{content_type: _}} -> out
+      other -> flunk("expected a new body, got #{inspect(other)}")
+    end
   end
 
   defp error(source, body) do

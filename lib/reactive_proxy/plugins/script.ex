@@ -34,7 +34,12 @@ defmodule ReactiveProxy.Plugins.Script do
   more than its own body gets the exchange view.
 
   For a body target, a second return value sets the message's
-  `Content-Type`; for any other target it is ignored, so a script written for a body can be pointed at a variable as
+  `Content-Type`. Without one, a body that is byte for byte what
+  `json.encode` or `xml.encode` returned in the call (`Script.Lua`
+  reports it as `{:encoded, kind}`) gets `application/json` or
+  `application/xml`, with `content_type_from` in the summary, unless the
+  incoming type is already of that kind (`+json`, `text/xml` and the
+  like), which stays. For any other target it is ignored, so a script written for a body can be pointed at a variable as
   it is:
 
       return json.encode(rows), "application/json"
@@ -84,6 +89,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
   require Logger
 
+  alias ReactiveProxy.MediaType
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Reads
@@ -193,7 +199,7 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On send `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On send `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
       },
       Location.schema_field(
         "target",
@@ -233,14 +239,37 @@ defmodule ReactiveProxy.Plugins.Script do
     elapsed = System.monotonic_time(:microsecond) - started
 
     result
+    |> encoded_type(body)
     |> settle(body, target, whole_body?, elapsed, limits, context)
     |> after_calls(calls, whole_body?, body)
   end
+
+  # A body `json.encode` or `xml.encode` made, returned without a content
+  # type: its kind's type, unless the message's type when the script
+  # returned (`incoming`, after any `pipeline.call`) is already of that
+  # kind (a vendor `+json` type or a charset stays as it was), or the body
+  # is the one the step got, unchanged: an encode that happened to give the
+  # same bytes made nothing new.
+  defp encoded_type({:ok, value, {:encoded, kind, incoming}}, body) do
+    if value == body or MediaType.kind(incoming) == kind,
+      do: {:ok, value, nil},
+      else: {:ok, value, {:encoded, kind, MediaType.base_type(kind)}}
+  end
+
+  defp encoded_type(result, _body), do: result
+
+  defp own_key(:request), do: :req
+  defp own_key(:response), do: :res
 
   defp settle(result, body, target, whole_body?, elapsed, limits, context) do
     case result do
       {:ok, new_body, nil} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed}}
+
+      {:ok, new_body, {:encoded, kind, content_type}} when whole_body? ->
+        {:ok, new_body,
+         %{time_us: elapsed, content_type: content_type, content_type_from: "#{kind}.encode"},
+         %{content_type: content_type}}
 
       {:ok, new_body, content_type} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed, content_type: content_type},
@@ -283,9 +312,9 @@ defmodule ReactiveProxy.Plugins.Script do
       state: %{inner: state, called?: false, current: nil, error: nil},
       run: fn name, acc, time_left_ms ->
         case run.(name, acc.inner, time_left_ms) do
-          {{:ok, %{view: view, current: current}}, inner} ->
+          {{:ok, %{current: current} = reply}, inner} ->
             body = if is_map(current), do: nil, else: current
-            env = env(body, opts, Map.put(context, :view, view), mode)
+            env = env(body, opts, called_context(context, reply), mode)
 
             {{:ok, Map.take(env, [:req, :res, :vars])},
              %{acc | inner: inner, called?: true, current: current, error: nil}}
@@ -298,6 +327,17 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   defp calls(_context, _opts, _mode), do: nil
+
+  # The context after a call: its view and, in a body phase, the content
+  # type the callee left the body with.
+  defp called_context(context, %{view: view} = reply) do
+    context = Map.put(context, :view, view)
+
+    case reply do
+      %{content_type: content_type} -> Map.put(context, :content_type, content_type)
+      _head_phase -> context
+    end
+  end
 
   # What the calls left joins the step's result: the runner goes on from
   # the exchange after them (`:calls_state`), with the step's own write on
@@ -377,6 +417,7 @@ defmodule ReactiveProxy.Plugins.Script do
     %{
       req: req,
       res: res,
+      own: own_key(direction),
       vars: (view && view.vars) || %{},
       mode: mode,
       error: error_table(Map.get(context, :error))

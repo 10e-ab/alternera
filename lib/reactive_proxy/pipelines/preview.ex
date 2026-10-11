@@ -519,8 +519,24 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # when the steps went on.
   defp stop_of(%{status: :cont}), do: nil
 
-  defp stop_of(%{status: status, answer: answer, error: error}),
-    do: %{status: status, answer: answer, error: error}
+  defp stop_of(%{status: status, answer: answer, error: error} = result),
+    do: put_fail_closed_type(%{status: status, answer: answer, error: error}, result)
+
+  # A failure fails closed in the type the runner chose for it, as live
+  # traffic does (`LocalAnswer.for_stop/1`): the one on the phase's stop,
+  # or, for the request phase (`Runner.run_request/2` sets no stop; the
+  # cascade does), the one its request gives.
+  defp put_fail_closed_type(%{status: :error} = stop, result) do
+    type =
+      case Runner.stop(result.exchange) do
+        %{fail_closed_type: type} -> type
+        _request_phase -> Runner.fail_closed_type(result.message, result.message, nil)
+      end
+
+    Map.put(stop, :fail_closed_type, type)
+  end
+
+  defp put_fail_closed_type(stop, _result), do: stop
 
   # -- the upstream call ------------------------------------------------------
 

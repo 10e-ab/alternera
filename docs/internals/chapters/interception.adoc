@@ -1571,9 +1571,25 @@ forwarder, the holder codec and the H1→H2 bridge send the same bytes:
 `for_stop/1` gives `{:respond, answer}` for an answer (its
 `content_type` added as a header when the headers name none,
 `with_content_type/1`) and `{:fail_closed, answer}` for an error nobody
-answered: `502` with `content-type: application/json` and the body
-`{"error":"pipeline_failed"}`, which names nothing internal; the step,
-the type and the message go to the execution only. `put_recording/2`
+answered: `502` and a body that names nothing internal (`fail_closed/1`):
+`{"error":"pipeline_failed"}` as `application/json`, or
+`<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
+as `application/xml` or `text/xml`, after the stop's `fail_closed_type`.
+`Runner` puts that on every error stop it makes (`with_fail_closed_type/4`,
+in the phase stop and in `finish_cascade/2`) from
+`LocalAnswer.fail_closed_type/2`: the failing message's kind (its content
+type, a body phase's own before its head's; JSON or XML by
+`MediaType.kind/1`) when the request's `Accept` takes it, else the first
+media range of the `Accept` that is JSON or XML, else JSON. The ranges
+come by `q`, `q=0` left out (`MediaType.accepted/1`), and
+`application/xhtml+xml` is dropped: a browser asks for pages with it, not
+for XML. The `Accept` takes the kind when it is absent, has a range that
+matches the type (`*/*`, `type/*`, the type, `MediaType.matches?/2`) or
+one of the same kind, or has no JSON or XML range at all. `text/xml`
+stays `text/xml`, any other XML type is `application/xml`, any JSON one
+`application/json` (`fail_closed/1` applies the same mapping to what it is
+given). A stop without the key fails closed in JSON. The
+step, the type and the message go to the execution only. `put_recording/2`
 puts the stop on the applied pipelines' executions
 (`StepOutcomes.record_stop/2`) and `answered_by: "pipeline"` on the meta
 for an answer, which `Streaming.Recording` writes to the new
@@ -2119,7 +2135,13 @@ recorded keys first and keys the script added after; `json.null` is
 null. A function, userdata or a boolean key cannot be JSON and is a Lua
 error in `json.encode`; a table nested deeper than 512 levels is taken
 to contain itself. Runtime errors come back as `:lua_error`, and the message gets
-the line of the innermost Lua frame of `:luerl.get_stacktrace/1`.
+the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
+of what is not a function (`{:undefined_function, value}`) puts a frame
+of its own on top, named after the value and always at line 1, so that
+frame is dropped and the line is the call's; Luerl does not know the
+name the script used, so a call of nil reads "attempt to call a nil
+value (a function that is not defined: is its name misspelled?)" instead
+of "undefined function nil".
 
 `xml.decode` (`Script.Lua.lua_xml_decode/2`) parses with
 `Plugins.Script.Xml.decode/1`, which drives `:xmerl_sax_parser.stream/2`
@@ -2213,13 +2235,26 @@ variable (a body target is always the whole body:
 `Script.Settings.init/1` refuses a path). The call fetches or prepares the state, calls
 the chunk, and sends back what it returned: in `:string` mode a string,
 after the cap check, with its second value (a string is the new content
-type, nil or none no change, anything else `{:error, {:result, …}}`, and
-so is a content type with a nil value); in `:value` mode the value read
+type, anything else `{:error, {:result, …}}`, and so is a content type
+with a nil value; nil or none is no change, unless the string is byte for
+byte one that `json.encode` or `xml.encode` returned in the call: the last
+eight are kept in the state's private `:encoded`, and the second value
+is then `{:encoded, :json | :xml, incoming}`, `incoming` the content type
+of the step's own message, `env.own`, as the step got it or the last
+`pipeline.call` left it); in `:value` mode the value read
 back with `from_lua/4` (a function or userdata is `{:error, {:result,
 …}}`), with its second value checked the same way. `Plugins.Script.run/4` turns what comes
 back into the phase result: for a whole-body target
 `{:ok, body, %{time_us: n}}`, or with a content type
 `{:ok, body, %{time_us: n, content_type: value}, %{content_type: value}}`;
+an `{:encoded, kind, incoming}` becomes `application/json` or
+`application/xml` with `content_type_from: "json.encode"` (or
+`"xml.encode"`) in the summary, or no change when `incoming` is already
+of that kind (`application/json`, `text/json`, `+json`; the XML ones
+alike) or the body is the one the step got, unchanged. A `pipeline.call`
+in a body phase replies with the content type the callee left the body
+with (`Runner`'s `call_view/1`), and the script reads it as its own
+message's `content_type`;
 for any other target the phase's message unchanged with
 `%{writes: [{target, value}]}` (a body phase returns the body as it came;
 a head phase, `run(nil, …)`, returns `{:cont, message, extras}`) and

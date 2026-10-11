@@ -12,9 +12,12 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
       a response-phase answer replaces the upstream's response as it
       stands.
     * `:error` — a failure no try and no On error answered: the exchange
-      fails closed with `fail_closed/0`, 502 and a short JSON body that
-      names nothing internal; no On send runs on it. The step id, the
-      error type and the message go to the execution record only.
+      fails closed with `fail_closed/1`, 502 and a short body that names
+      nothing internal, `{"error":"pipeline_failed"}` or, for a client of
+      XML, `<error>pipeline_failed</error>` (`fail_closed_type/2`, which
+      the runner puts on the stop as `fail_closed_type`); no On send runs
+      on it. The step id, the error type and the message go to the
+      execution record only.
 
   When the response head has already gone to the client there is no
   answer to give: the codec closes the connection (HTTP/1.1) or resets the
@@ -26,10 +29,12 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   (`Pipelines.StepOutcomes.record_stop/2`).
   """
 
+  alias ReactiveProxy.MediaType
   alias ReactiveProxy.Pipelines.StepOutcomes
 
   @fail_closed_status 502
   @fail_closed_body ~s({"error":"pipeline_failed"})
+  @fail_closed_xml_body ~s(<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>)
 
   @type answer :: %{
           required(:status) => 100..599,
@@ -38,15 +43,82 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
           optional(:content_type) => String.t() | nil
         }
 
-  @doc ~s[The answer of an exchange that fails closed: 502, `{"error":"pipeline_failed"}`.]
-  @spec fail_closed() :: answer()
-  def fail_closed do
+  @doc """
+  The answer of an exchange that fails closed: 502, with a body of the
+  kind `content_type` names (`fail_closed_type/2`):
+  `<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
+  for XML, `{"error":"pipeline_failed"}` for anything else (nil included).
+  The content type is the kind's own (`answer_type/1`), never a vendor type
+  the body does not follow.
+  """
+  @spec fail_closed(String.t() | nil) :: answer()
+  def fail_closed(content_type) do
+    content_type = answer_type(content_type)
+
+    body =
+      if MediaType.kind(content_type) == :xml,
+        do: @fail_closed_xml_body,
+        else: @fail_closed_body
+
     %{
       status: @fail_closed_status,
-      headers: [{"content-type", "application/json"}],
-      body: @fail_closed_body,
-      content_type: "application/json"
+      headers: [{"content-type", content_type}],
+      body: body,
+      content_type: content_type
     }
+  end
+
+  @doc """
+  The content type a fail-closed answer takes: the kind of the message
+  that failed (`content_type`, JSON or XML) when the client takes it, else
+  the first JSON or XML type the client's `Accept` names, else JSON.
+
+  The client takes the message's kind when `Accept` is absent, has a range
+  that matches the type (`*/*`, `application/*`, the type itself) or one of
+  the same kind, or names neither JSON nor XML at all. So a browser, whose
+  `Accept` ends in `*/*`, gets what the API it opened speaks, and a client
+  that asks for XML alone gets XML from a JSON API. HTML document types
+  (`application/xhtml+xml`) do not count as XML here: they say the client
+  renders pages, not that it reads XML data.
+
+  JSON is `application/json`; XML is `text/xml` when that is the type it
+  came from and `application/xml` otherwise (`answer_type/1`). A vendor
+  type (`application/vnd.x+json`) is not echoed: the body follows no
+  vendor's schema.
+  """
+  @spec fail_closed_type(String.t() | nil, String.t() | nil) :: String.t()
+  def fail_closed_type(accept, content_type) do
+    ranges = accept |> MediaType.accepted() |> Enum.reject(&document_type?/1)
+    essence = MediaType.essence(content_type)
+    kind = MediaType.kind(content_type)
+    asked = Enum.find(ranges, &(MediaType.kind(&1) != nil))
+
+    cond do
+      kind != nil and (asked == nil or Enum.any?(ranges, &takes?(&1, essence, kind))) ->
+        answer_type(content_type)
+
+      asked != nil ->
+        answer_type(asked)
+
+      true ->
+        answer_type(nil)
+    end
+  end
+
+  defp takes?(range, essence, kind),
+    do: MediaType.matches?(range, essence) or MediaType.kind(range) == kind
+
+  defp document_type?(range), do: range == "application/xhtml+xml"
+
+  # The content type of a fail-closed answer of the kind `content_type`
+  # names: `text/xml` kept, any other XML type `application/xml`, anything
+  # else `application/json`.
+  defp answer_type(content_type) do
+    case {MediaType.kind(content_type), MediaType.essence(content_type)} do
+      {:xml, "text/xml"} -> "text/xml"
+      {:xml, _type} -> MediaType.base_type(:xml)
+      _json_or_none -> MediaType.base_type(:json)
+    end
   end
 
   @doc """
@@ -58,7 +130,9 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   def for_stop(%{status: :respond, answer: %{} = answer}),
     do: {:respond, with_content_type(answer)}
 
-  def for_stop(%{status: :error}), do: {:fail_closed, fail_closed()}
+  def for_stop(%{status: :error} = stop),
+    do: {:fail_closed, fail_closed(Map.get(stop, :fail_closed_type))}
+
   def for_stop(_stop), do: nil
 
   @doc """

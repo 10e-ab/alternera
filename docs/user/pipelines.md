@@ -267,8 +267,21 @@ What follows is the step's **On failure** (`on_error` in the stored step):
   whose catch takes the error handles it; with none, the pipeline's
   [On error](#on-error) does. When nothing answers the error, the
   exchange **fails closed**: the client gets `502` with the body
-  `{"error":"pipeline_failed"}`, which names nothing internal, and the
-  request is not forwarded (or the response is not returned). The
+  `{"error":"pipeline_failed"}` as `application/json`, which names
+  nothing internal, and the request is not forwarded (or the response is
+  not returned). A client of XML gets
+  `<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
+  instead, as `application/xml` (or `text/xml`). The proxy answers in the
+  kind of the message that failed (the response's in On send, the
+  request's in On receive) when the client takes it: its `Accept` is
+  absent, ends in `*/*` as a browser's does, or names that kind or no
+  JSON or XML type at all. Otherwise it answers in the first JSON or XML
+  type the `Accept` asks for, and with neither, in JSON.
+  `application/xhtml+xml` in a browser's `Accept` asks for pages, not XML,
+  and does not count. A vendor type such as `application/vnd.api+json` gets the
+  plain JSON type, since the body follows no vendor's schema, and an XML
+  answer is a plain `<error>` element, not a SOAP fault. For any other
+  answer, answer the error yourself in [On error](#on-error). The
   execution records the step, the type and the message.
 - **Continue** (`"on_error": "continue"`): the failure is recorded, the
   message stays as it was before the step, and the steps after it run.
@@ -853,12 +866,22 @@ stored as `target`. What the chunk returns is written there:
 `return res.body` on a response step sends the body on unchanged. The
 proxy writes a new `Content-Length` for a new body, and compresses it
 again when the body came compressed. Without a second value the
-`Content-Type` header stays what it was, so a script that turns one
-format into another names the new one:
+`Content-Type` header stays what it was, with one exception: a body that
+is exactly what `json.encode` or `xml.encode` returned in the script
+gets `application/json` or `application/xml`, unless the header already
+names that kind (`application/json`, `text/json` or a `+json` type for
+JSON, `application/xml`, `text/xml` or a `+xml` type for XML), which
+then stays as it was, charset included. So an XML body turned into JSON
+with `return json.encode(output)` goes on as `application/json`, and
+the step's outcome says the header came from `json.encode`. A body the
+script builds or edits after the encode keeps the header it had, so a
+script that turns one format into another that way names the new one:
 
 ```
 return json.encode(rows), "application/json"
 ```
+
+A second value always wins.
 
 The header is replaced where it stands, its name written as it was
 (`Content-Type`, `content-type`), and added when the message had none.
@@ -1184,7 +1207,7 @@ and neither does the script, so there is no input to build from). For a
 JSON object or array the script decodes the body into `local input`,
 builds `local output` with an `obj(...)` per object, keys in the input's
 order, and a `map(...)` per array of objects, and returns it through
-`json.encode` with the incoming `res.content_type`, so that as written it
+`json.encode`, with no content type, so that as written it
 returns its input unchanged and every field is there to rename, drop or
 compute. Only key names go into it, never values. A key that is not a
 Lua name is read with brackets (`input["temperature 2m"]`), and each
@@ -1194,7 +1217,7 @@ without it gives nulls rather than an error.
 For an XML input the script decodes it with `xml.decode` and rebuilds
 the document's structure with `xml.element`, element names and
 attribute names only, never text or values, and returns
-`xml.encode(output)` with the incoming `res.content_type`:
+`xml.encode(output)`:
 
 ```
 <order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
@@ -1213,7 +1236,7 @@ local output = xml.element("order", obj("id", xml.attr(input, "id")), {
   end)
 })
 
-return xml.encode(output), res.content_type
+return xml.encode(output)
 ```
 
 - Attributes are `obj(...)` of `xml.attr` reads, in the document's

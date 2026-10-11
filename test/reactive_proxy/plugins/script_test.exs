@@ -28,6 +28,10 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
     phase: :response_body
   }
 
+  # A JSON body coming in: a body `json.encode` makes leaves the header as
+  # it was, so the result is the body alone.
+  @json_context Map.put(@context, :content_type, "application/json")
+
   defp init!(source, direction \\ "response") do
     assert {:ok, opts} =
              Script.init(%{"direction" => direction, "language" => "lua", "source" => source})
@@ -36,7 +40,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
   end
 
   defp run(source, body \\ "{}", limits \\ []),
-    do: Script.run(body, init!(source), @context, limits)
+    do: Script.run(body, init!(source), @json_context, limits)
 
   # The new body the script returns.
   defp result(source, body \\ "{}") do
@@ -198,10 +202,13 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       opts = init!("return json.encode(arr(res.content_type == nil, res.content_type))")
 
       context = Map.put(@context, :content_type, "text/csv; charset=utf-8")
-      assert {:ok, ~s([false,"text/csv; charset=utf-8"]), _} = Script.run("x", opts, context)
-      assert {:ok, ~s([true,null]), _} = Script.run("x", opts, @context)
+      # The body json.encode made is JSON, whatever came in.
+      assert {:ok, ~s([false,"text/csv; charset=utf-8"]), _, %{content_type: "application/json"}} =
+               Script.run("x", opts, context)
 
-      assert {:ok, ~s([true,null]), _} =
+      assert {:ok, ~s([true,null]), _, _} = Script.run("x", opts, @context)
+
+      assert {:ok, ~s([true,null]), _, _} =
                Script.run("x", opts, Map.put(@context, :content_type, nil))
     end
 
@@ -271,6 +278,87 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       assert {:ok, ~s({"prices":["1.50","2"]}), _summary, %{content_type: "application/json"}} =
                Script.run("<r><price>1.50</price><price>2</price></r>", init!(xml), @context)
+    end
+
+    test "a body json.encode or xml.encode made sets its content type" do
+      xml_in = Map.put(@context, :content_type, "application/xml")
+
+      assert {:ok, ~s({"a":1}),
+              %{content_type: "application/json", content_type_from: "json.encode"},
+              %{content_type: "application/json"}} =
+               Script.run("<a>1</a>", init!(~s|return json.encode(obj("a", 1))|), xml_in)
+
+      assert {:ok, "<a>1</a>",
+              %{content_type: "application/xml", content_type_from: "xml.encode"},
+              %{content_type: "application/xml"}} =
+               Script.run(
+                 "a,1",
+                 init!(~s|return xml.encode(xml.element("a", nil, { "1" }))|),
+                 Map.put(@context, :content_type, "text/csv")
+               )
+
+      # No incoming type, and on the request side.
+      assert {:ok, "1", _summary, %{content_type: "application/json"}} =
+               Script.run("x", init!("return json.encode(1)"), @context)
+
+      assert {:ok, "1", _summary, %{content_type: "application/json"}} =
+               Script.run(
+                 "x",
+                 init!("return json.encode(1)", "request"),
+                 Map.put(@context, :content_type, "text/plain")
+               )
+
+      # Any string an encode returned in the call, not only the last.
+      assert {:ok, "1", _summary, %{content_type: "application/json"}} =
+               Script.run(
+                 "x",
+                 init!("local a = json.encode(1)\nlocal b = json.encode(obj())\nreturn a"),
+                 xml_in
+               )
+    end
+
+    test "an incoming type of the encode's kind, a body edited after the encode, or a second value wins" do
+      for type <- ["application/json", "application/vnd.api+json; charset=utf-8", "text/json"] do
+        assert {:ok, "1", summary} =
+                 Script.run(
+                   "x",
+                   init!("return json.encode(1)"),
+                   Map.put(@context, :content_type, type)
+                 )
+
+        refute Map.has_key?(summary, :content_type)
+      end
+
+      assert {:ok, "<a/>", summary} =
+               Script.run(
+                 "x",
+                 init!(~s|return xml.encode(xml.element("a"))|),
+                 Map.put(@context, :content_type, "application/atom+xml")
+               )
+
+      refute Map.has_key?(summary, :content_type)
+
+      assert {:ok, "1\n", summary} =
+               Script.run("x", init!(~s|return json.encode(1) .. "\\n"|), @context)
+
+      refute Map.has_key?(summary, :content_type)
+
+      # The body the step got, returned unchanged, is not one the script
+      # made, even when an encode gave the same bytes.
+      plain = Map.put(@context, :content_type, "text/plain")
+
+      for source <- [
+            "local s = json.encode(json.decode(res.body))\nreturn res.body",
+            "return json.encode(json.decode(res.body))"
+          ] do
+        assert {:ok, ~s({"a":1}), summary} = Script.run(~s({"a":1}), init!(source), plain)
+        refute Map.has_key?(summary, :content_type)
+      end
+
+      assert {:ok, "1", summary, %{content_type: "text/plain"}} =
+               Script.run("x", init!(~s|return json.encode(1), "text/plain"|), @context)
+
+      refute Map.has_key?(summary, :content_type_from)
     end
 
     test "a content type without a body, or that is not a string, fails the step" do
@@ -485,6 +573,19 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert message =~ "field"
     end
 
+    test "calling an undefined function names the line of the call, not line 1" do
+      assert {:error, :script_error,
+              "line 3: attempt to call a nil value (a function that is not defined: " <>
+                "is its name misspelled?)"} =
+               capture(fn -> run("local a = 1\n\nreturn mapddd(a)") end)
+
+      source = "local function f(x)\n  local y = 1\n  return nofn(x)\nend\n\nreturn f(1)"
+      assert {:error, :script_error, "line 3: " <> _} = capture(fn -> run(source) end)
+
+      assert {:error, :script_error, "line 3: " <> _} =
+               capture(fn -> run("local n = 5\n\nreturn n(1)") end)
+    end
+
     test "error() inside a function names the function's line" do
       source =
         "local function check(x)\n  if not x then\n    error('no x')\n  end\nend\ncheck(nil)"
@@ -606,7 +707,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       opts = init!(source)
 
       for v <- ["first", "second"] do
-        assert {:ok, out, _} = Script.response_body(~s({"v": "#{v}"}), opts, @context)
+        assert {:ok, out, _} = Script.response_body(~s({"v": "#{v}"}), opts, @json_context)
         assert out == ~s([1,"#{v}"])
       end
     end
@@ -619,7 +720,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
         """)
 
       assert {:ok, "poisoned", _} = Script.response_body(~s({"poison": true}), opts, @context)
-      assert {:ok, ~s({"upper":"A"}), _} = Script.response_body(~s({}), opts, @context)
+      assert {:ok, ~s({"upper":"A"}), _} = Script.response_body(~s({}), opts, @json_context)
     end
 
     test "many calls at once each get their own answer" do

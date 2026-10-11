@@ -323,7 +323,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert source(view) =~ "map(input.lines or {}, function(item)"
       assert source(view) =~ ~r/\Alocal input = json.decode\(req.body\)\n/
       assert source(view) =~ "local output = obj(\n"
-      assert source(view) =~ ~r/\nreturn json.encode\(output\), req.content_type\n\z/
+      assert source(view) =~ ~r/\nreturn json.encode\(output\)\n\z/
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
 
