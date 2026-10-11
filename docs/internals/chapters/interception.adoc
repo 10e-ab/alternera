@@ -2138,7 +2138,9 @@ to contain itself. Runtime errors come back as `:lua_error`, and the message get
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
 of what is not a function (`{:undefined_function, value}`) puts a frame
 of its own on top, named after the value and always at line 1, so that
-frame is dropped and the line is the call's; Luerl does not know the
+frame is dropped and the line is the statement's (Luerl's code generator
+marks lines per statement, so a call inside a statement over several
+lines reports the line the statement starts on); Luerl does not know the
 name the script used, so a call of nil reads "attempt to call a nil
 value (a function that is not defined: is its name misspelled?)" instead
 of "undefined function nil".
