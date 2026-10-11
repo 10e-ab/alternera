@@ -187,6 +187,42 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
                StepOutputs.fingerprint(["a", "body bytes", nil])
     end
 
+    # The file holds the client's body as it came: a stamp-like token in it
+    # is data, hashed as it is, alike in both runs.
+    test "the dry run and the real run name a file source with a stamp-like token alike",
+         %{dir: dir} do
+      path = Path.join(dir, "stamped")
+      File.write!(path, :binary.copy("d", 100_000) <> "{{secret.KEY.not-a-real-token}}")
+      file = {:file, path, File.stat!(path).size}
+      script([{200, "{}"}])
+
+      fingerprint = fn identity ->
+        pipeline =
+          Map.merge(
+            %{id: "p", name: "t", tenant_id: "tenant-1"},
+            Runner.prepare(
+              %{on_receive: [step("a", settings(%{"source" => %{"in" => "request_body"}}))]},
+              Map.merge(%{tenant_id: "tenant-1"}, identity)
+            )
+          )
+
+        [pipeline]
+        |> Runner.run_body(:request_body, file, nil, Runner.exchange(@request))
+        |> Map.fetch!(:outcomes)
+        |> List.flatten()
+        |> Enum.find(&(Map.get(&1, :id) == "a"))
+        |> then(& &1.summary.fingerprint)
+      end
+
+      dry = fingerprint.(%{dry_run?: true})
+      refute_received {:called, _}
+      real = fingerprint.(%{})
+      assert_received {:called, %{body: ^file}}
+
+      assert "hmac-sha256:" <> _ = dry
+      assert real == dry
+    end
+
     test "a played call records the source cut at 64 KB, with its whole size", %{dir: dir} do
       path = Path.join(dir, "played")
       File.write!(path, :binary.copy("p", 70_000))
