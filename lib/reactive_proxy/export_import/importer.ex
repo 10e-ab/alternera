@@ -673,6 +673,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
     on_send: [],
     on_error: [],
     deadline_ms: 10_000,
+    body_max_bytes: nil,
+    over_limit: "refuse",
     labels: %{}
   }
 
@@ -840,6 +842,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"on_send", :on_send},
       {"on_error", :on_error},
       {"deadline_ms", :deadline_ms},
+      {"body_max_bytes", :body_max_bytes},
+      {"over_limit", :over_limit},
       {"labels", :labels}
     ]
 
@@ -1602,6 +1606,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       on_send: import_section(data, "on_send"),
       on_error: import_section(data, "on_error"),
       deadline_ms: data["deadline_ms"],
+      body_max_bytes: data["body_max_bytes"],
+      over_limit: data["over_limit"],
       labels: data["labels"]
     }
   end

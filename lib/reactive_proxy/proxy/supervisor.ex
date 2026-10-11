@@ -76,6 +76,10 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # StreamBudget is designed to be recoverable:
           # ETS tables are recreated in init, and in-flight streams gracefully degrade.
           ReactiveProxy.Proxy.StreamBudget,
+          # The bytes held in memory for pipelines' body steps, instance-wide
+          # (`body_max_bytes` lets a pipeline raise the tenant cap). Its
+          # tables are recreated empty on a restart, like StreamBudget's.
+          ReactiveProxy.Proxy.HeldBytesBudget,
           # Settings cache MUST come before proxy server (server depends on it)
           ReactiveProxy.SettingsCache,
           # Connection admission controller for overload protection

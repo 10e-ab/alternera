@@ -994,6 +994,28 @@ process and releases its outstanding claims when it dies, because a
 hard-killed handler never runs its `after` block; before it existed a
 long-running node leaked one slot per such kill.
 
+[[held-bytes-budget]]
+`HeldBytesBudget` bounds the bodies held in memory for pipelines' body
+steps, summed over the instance rather than per tenant: a pipeline's
+`body_max_bytes` lets each held body be up to 16 MiB, so the tenant caps
+alone no longer bound a burst (<<body-hold>>). A codec claims the bytes
+a hold may take before it holds the body; a claim that would pass the
+limit is refused, the body goes through untouched and the pipelines
+record "held-bytes budget";
+`[:reactive_proxy, :held_bytes_budget, :exhausted]` is emitted for every
+refusal and a warning is logged for at most one a second. The limit
+is the proxy setting `held_bytes_budget_bytes`
+(`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+system's memory read from `:memsup` when the process starts, 1 GiB when
+that reads zero; 0 turns it off. Claims are ETS counter updates from the
+claiming process, the table reference kept in a `persistent_term`; this
+process monitors each claimant and gives a dead one's bytes back, and a
+release and the janitor both take the claim's ledger row, so a claim is
+given back once. `set_limit/2` replaces the limit of a running instance.
+A restart recreates the tables empty, and until it is up a claim succeeds
+uncounted rather than raising in the codec. MCP `get_stream_budget` and
+the metrics tab show the limit, the bytes held and the open holds.
+
 `MemoryPressure` polls available RAM every five seconds and publishes an
 HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more
 than 6 GB available down to the protocol default of 65,535 bytes under
@@ -1017,7 +1039,8 @@ fixed 4 MiB per-stream window to the client, followed by a stream-0
 
 `InspectionBuffer` is the bounded body buffer behind body conditions
 (capped at `body_match_max_bytes`) and body assertions (capped at
-`body_inspect_max_bytes`). An HTTP/2 stream held for its body claims its
+`body_inspect_max_bytes`, or a pipeline's larger `body_max_bytes` for a
+body its steps transform, <<body-hold>>). An HTTP/2 stream held for its body claims its
 `StreamBudget` slot when it is held, not when it is forwarded: the forward
 carries the slot over, a mock answer returns it, and a tenant at its
 budget has the stream refused with `RST_STREAM(REFUSED_STREAM)` instead of

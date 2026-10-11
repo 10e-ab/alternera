@@ -866,7 +866,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
       constraints min: 0, max: Defaults.body_inspect_max_bytes_ceiling()
 
-      description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds. Maximum 2097152 (2 MiB): the buffer has to stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream stalls before the buffer can fill."
+      description "Per-tenant cap (bytes) on how much of a request/response body the streaming path will buffer for inspection (matchers, predicates, inline assertions). Above the cap, body inspection is skipped but forwarding still proceeds. Maximum 2097152 (2 MiB), which bounds what one exchange makes the proxy hold in memory; a pipeline that needs a larger body sets its own body_max_bytes."
     end
 
     attribute :body_matching_enabled, :boolean do

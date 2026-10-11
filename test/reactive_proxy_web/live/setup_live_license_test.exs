@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.SetupLiveLicenseTest do
     # A Free-mode install, which is what an unlicensed first run is.
     Licensing.put_test_override(:pro, false)
 
+    LicenseFixtures.pause_loader()
     {pub, priv} = LicenseFixtures.keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
 

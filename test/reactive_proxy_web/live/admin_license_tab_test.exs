@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.AdminLicenseTabTest do
         is_super_admin: true
       })
 
+    LicenseFixtures.pause_loader()
     {pub, priv} = LicenseFixtures.keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
 

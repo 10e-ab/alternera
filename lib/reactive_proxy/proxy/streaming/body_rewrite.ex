@@ -21,6 +21,12 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   original bytes are forwarded too (`{:unchanged, outcomes}`), and the
   steps' outcomes are kept: each step that changed the body is recorded as
   skipped with the reason, so the execution still shows which steps ran.
+
+  The cap is the exchange's hold (`hold_cap/3`): the tenant's
+  `body_inspect_max_bytes`, or the largest `body_max_bytes` of the matched
+  pipelines that take this side's body phase when one sets a larger
+  limit. The reasons name which: "body over the cap" for the tenant's,
+  "body over the limit" for a pipeline's.
   """
 
   require Logger
@@ -28,8 +34,10 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.HeldBytesBudget
 
   @over_cap "rewritten body over the cap"
+  @over_limit "rewritten body over the limit"
 
   @rewritable_codings ~w(identity gzip x-gzip deflate br zstd)
 
@@ -39,6 +47,17 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @brotli_quality 5
 
   @type side :: :request | :response
+
+  @typedoc """
+  How much of one side's body the codec holds for the matched pipelines
+  (`hold_cap/3`), what becomes of a larger body (`:refuse` fails the body
+  phase, `:bypass` sends it on untouched) and whose limit it is.
+  """
+  @type hold :: %{
+          cap: pos_integer(),
+          over_limit: :refuse | :bypass,
+          source: :tenant | {:pipeline, String.t() | nil}
+        }
 
   @typedoc "Per pipeline given, the outcomes of its steps that took the body."
   @type step_outcomes :: [[Runner.outcome()]]
@@ -67,6 +86,107 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   def pipelines_for(_pipelines, _side), do: []
 
   @doc """
+  The hold for one side of an exchange: the tenant's cap (`tenant_cap`,
+  its `body_inspect_max_bytes`) unless a pipeline in `pipelines_for(pipelines, side)`
+  sets a larger `body_max_bytes`, in which case the largest such limit.
+  A pipeline's limit only raises the hold: one below the tenant's cap
+  leaves the tenant's.
+
+  Over a pipeline's limit the hold refuses (`over_limit: :refuse`) when
+  any pipeline that set a limit above the tenant's cap says `"refuse"`
+  (the default), and bypasses when all of them say `"bypass"`. Over the
+  tenant's own cap it always bypasses, as before pipelines had limits.
+  """
+  @spec hold_cap([map()] | term(), side(), pos_integer()) :: hold()
+  def hold_cap(pipelines, side, tenant_cap) when is_list(pipelines) do
+    raising =
+      pipelines
+      |> pipelines_for(side)
+      |> Enum.flat_map(fn pipeline ->
+        case field(pipeline, :body_max_bytes) do
+          limit when is_integer(limit) and limit > tenant_cap -> [{limit, pipeline}]
+          _ -> []
+        end
+      end)
+
+    case raising do
+      [] ->
+        tenant_hold(tenant_cap)
+
+      _ ->
+        {limit, pipeline} = Enum.max_by(raising, &elem(&1, 0))
+
+        over_limit =
+          if Enum.any?(raising, fn {_, p} -> field(p, :over_limit) != "bypass" end),
+            do: :refuse,
+            else: :bypass
+
+        %{cap: limit, over_limit: over_limit, source: {:pipeline, field(pipeline, :name)}}
+    end
+  end
+
+  def hold_cap(_pipelines, _side, tenant_cap), do: tenant_hold(tenant_cap)
+
+  defp tenant_hold(tenant_cap), do: %{cap: tenant_cap, over_limit: :bypass, source: :tenant}
+
+  # A prepared pipeline carries atom keys (the interpreter's struct map,
+  # the compiler's prepared map); a compiled payload may carry strings.
+  defp field(pipeline, key) do
+    case Map.fetch(pipeline, key) do
+      {:ok, value} -> value
+      :error -> Map.get(pipeline, Atom.to_string(key))
+    end
+  end
+
+  @doc """
+  Claims the bytes a hold may take from the instance's held-bytes budget
+  (`Proxy.HeldBytesBudget`): the message's `Content-Length` when it is
+  known and within the cap, the cap otherwise. `{:error, :budget_exhausted}`
+  means the codec does not hold the body: it goes through untouched and the
+  pipelines record `budget_reason/0`. The claim is released with
+  `HeldBytesBudget.release/1` when the codec drops the buffer. The budget
+  logs a refusal itself, once a second, and emits one telemetry event per
+  refusal; the execution's reason is the per-exchange record.
+  """
+  @spec claim_hold(hold(), non_neg_integer() | nil) ::
+          {:ok, HeldBytesBudget.claim()} | {:error, :budget_exhausted}
+  def claim_hold(%{cap: cap}, content_length) do
+    bytes =
+      if is_integer(content_length) and content_length >= 0,
+        do: min(content_length, cap),
+        else: cap
+
+    HeldBytesBudget.claim(bytes)
+  end
+
+  @doc """
+  The `Content-Length` a header list declares, or nil when it declares none
+  or one that is not a single non-negative integer.
+  """
+  @spec declared_length([{String.t(), String.t()}]) :: non_neg_integer() | nil
+  def declared_length(headers) when is_list(headers) do
+    Enum.find_value(headers, fn {name, value} ->
+      if String.downcase(to_string(name)) == "content-length" do
+        case Integer.parse(String.trim(to_string(value))) do
+          {n, ""} when n >= 0 -> n
+          _ -> false
+        end
+      end
+    end) || nil
+  end
+
+  def declared_length(_headers), do: nil
+
+  @doc "Why a body was not held when the held-bytes budget refused the claim."
+  @spec budget_reason() :: String.t()
+  def budget_reason, do: "held-bytes budget"
+
+  @doc "The byte cap of a hold, or the cap itself when given as a number."
+  @spec cap_bytes(hold() | pos_integer()) :: pos_integer()
+  def cap_bytes(%{cap: cap}), do: cap
+  def cap_bytes(cap) when is_integer(cap), do: cap
+
+  @doc """
   Rewrites `entity`, encoded with `content_encoding` (a header value, or
   nil), within `cap` decoded bytes, by running the body phase of the given
   pipelines' steps (`Pipelines.Runner.run_body/4`) on the decoded body.
@@ -83,7 +203,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   the cap (forward the original bytes and head), or `{:skip, reason}` when
   the steps did not run.
   """
-  @spec rewrite(binary(), String.t() | nil, pos_integer(), [map()], side(), String.t() | nil) ::
+  @spec rewrite(
+          binary(),
+          String.t() | nil,
+          pos_integer() | hold(),
+          [map()],
+          side(),
+          String.t() | nil
+        ) ::
           {:ok, binary(), binary(), step_outcomes(), String.t() | nil}
           | {:unchanged, step_outcomes()}
           | {:skip, String.t()}
@@ -124,7 +251,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @spec rewrite(
           binary(),
           String.t() | nil,
-          pos_integer(),
+          pos_integer() | hold(),
           [map()],
           side(),
           String.t() | nil,
@@ -133,12 +260,13 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           {:ok, binary(), binary(), step_outcomes(), String.t() | nil, Runner.exchange()}
           | {:unchanged, step_outcomes(), Runner.exchange()}
           | {:skip, String.t()}
-  def rewrite(entity, content_encoding, cap, pipelines, side, content_type, exchange)
+  def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
       when is_binary(entity) do
     coding = Compression.normalize_encoding(content_encoding)
+    cap = cap_bytes(hold)
 
     with :ok <- rewritable(coding),
-         {:ok, decoded} <- decode(entity, coding, cap) do
+         {:ok, decoded} <- decode(entity, coding, hold) do
       result = Runner.run_body(pipelines, phase(side), decoded, content_type, exchange)
 
       case {result.body, result.outcomes, result.content_type, result.exchange} do
@@ -159,7 +287,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
               "#{byte_size(new_body)} bytes, over the #{cap}-byte cap"
           )
 
-          {:unchanged, over_cap(outcomes), exchange}
+          {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
 
         # Only the content type changed: the entity goes as it came.
         {^decoded, outcomes, new_type, new_exchange} ->
@@ -176,7 +304,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           end
       end
     else
-      {:skip, reason} -> unheld(pipelines, side, reason, content_type, exchange)
+      # Decoded past a refusing hold (a chunked or compressed body the codec
+      # could only measure by decoding): refused as one over the limit is.
+      {:skip, reason} when is_map(hold) and hold.over_limit == :refuse ->
+        if reason == over_body_reason(hold),
+          do: refused(pipelines, side, hold, content_type, exchange),
+          else: unheld(pipelines, side, reason, content_type, exchange)
+
+      {:skip, reason} ->
+        unheld(pipelines, side, reason, content_type, exchange)
     end
   end
 
@@ -207,6 +343,55 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
   def bodiless(pipelines, side, reason, content_type \\ nil, exchange \\ nil),
     do: run_without_body(pipelines, side, reason, content_type, exchange, bodiless: true)
+
+  @doc """
+  What becomes of a body over the hold of a pipeline that refuses it
+  (`hold_cap/3` gave `over_limit: :refuse`). The body phase runs without
+  the body: in each pipeline that sets a `body_max_bytes` and whose
+  `over_limit` is not `"bypass"`, the body steps fail with
+  `body_too_large` (status 413 for a request body, 502 for a response
+  body), which its policy, a try or On error handles. That includes a
+  pipeline whose limit is at or below the tenant's cap and so did not set
+  the hold: the body is over the hold, so it is over that limit too. Every other
+  pipeline's steps run as for a body not held, with the reason "body over
+  the limit". The result is `{:unchanged, outcomes, exchange}`; the stop the
+  exchange carries (an On error answer, or the refusal itself) is what the
+  codec sends. No stop means every refusing step was under `continue`: the
+  body goes on untouched, as for a bypass.
+  """
+  @spec refused([map()], side(), hold(), String.t() | nil, Runner.exchange() | nil) ::
+          {:unchanged, step_outcomes(), Runner.exchange()}
+  def refused(pipelines, side, %{cap: cap} = hold, content_type, exchange) do
+    pipelines = pipelines_for(pipelines, side)
+
+    ids =
+      for pipeline <- pipelines,
+          limit = field(pipeline, :body_max_bytes),
+          is_integer(limit) and limit > 0 and field(pipeline, :over_limit) != "bypass",
+          do: Runner.pipeline_id(pipeline)
+
+    Logger.info(
+      "Body #{side} over the pipelines' body limit of #{cap} bytes; refused (#{inspect(hold.source)})"
+    )
+
+    result =
+      Runner.run_body(pipelines, phase(side), <<>>, content_type, exchange,
+        unheld: over_body_reason(hold),
+        refused: %{
+          type: "body_too_large",
+          message: "the #{side} body is over the pipeline's body limit of #{cap} bytes",
+          status: refused_status(side),
+          pipelines: ids
+        }
+      )
+
+    {:unchanged, result.outcomes, result.exchange}
+  end
+
+  @doc "The status a refused body asks for: 413 for a request body, 502 for a response body."
+  @spec refused_status(side()) :: 413 | 502
+  def refused_status(:request), do: 413
+  def refused_status(:response), do: 502
 
   defp run_without_body(pipelines, side, reason, content_type, exchange, opts) do
     phase = phase(side)
@@ -270,12 +455,23 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     if lower?, do: "content-type", else: "Content-Type"
   end
 
+  @doc """
+  Why a body was not held: "body over the limit" when the hold is a
+  pipeline's, "body over the cap" when it is the tenant's.
+  """
+  @spec over_body_reason(hold() | pos_integer()) :: String.t()
+  def over_body_reason(%{source: {:pipeline, _}}), do: "body over the limit"
+  def over_body_reason(_hold), do: "body over the cap"
+
+  defp over_reason(%{source: {:pipeline, _}}), do: @over_limit
+  defp over_reason(_hold), do: @over_cap
+
   # Applied steps had their change undone; failed ones keep their error.
-  defp over_cap(outcomes) do
+  defp over_cap(outcomes, reason) do
     Enum.map(outcomes, fn pipeline_outcomes ->
       Enum.map(pipeline_outcomes, fn
         %{outcome: :applied} = outcome ->
-          %{outcome | outcome: :skipped, summary: %{reason: @over_cap}}
+          %{outcome | outcome: :skipped, summary: %{reason: reason}}
 
         outcome ->
           outcome
@@ -337,13 +533,21 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   end
 
   defp describe(status, steps) do
-    if over_cap?(steps),
-      do: %{status: "skipped", reason: @over_cap},
-      else: describe_ran(status, steps)
+    case over_cap_reason(steps) do
+      nil -> describe_ran(status, steps)
+      reason -> %{status: "skipped", reason: reason}
+    end
   end
 
-  defp over_cap?(steps),
-    do: Enum.any?(steps, &match?(%{outcome: :skipped, summary: %{reason: @over_cap}}, &1))
+  defp over_cap_reason(steps) do
+    Enum.find_value(steps, fn
+      %{outcome: :skipped, summary: %{reason: reason}} when reason in [@over_cap, @over_limit] ->
+        reason
+
+      _ ->
+        nil
+    end)
+  end
 
   defp describe_ran(status, steps) do
     failed = Enum.filter(steps, &(&1.outcome == :failed))
@@ -382,14 +586,19 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   defp rewritable(coding) when coding in @rewritable_codings, do: :ok
   defp rewritable(coding), do: {:skip, "content-encoding #{inspect(coding)} cannot be decoded"}
 
-  defp decode(entity, "identity", cap) when byte_size(entity) > cap,
-    do: {:skip, "body over the cap"}
+  defp decode(entity, coding, hold) do
+    cap = cap_bytes(hold)
 
-  defp decode(entity, coding, cap) do
+    if coding == "identity" and byte_size(entity) > cap,
+      do: {:skip, over_body_reason(hold)},
+      else: decode_capped(entity, coding, hold, cap)
+  end
+
+  defp decode_capped(entity, coding, hold, cap) do
     case Compression.decompress_capped(entity, coding, cap) do
-      {:ok, decoded} when byte_size(decoded) > cap -> {:skip, "body over the cap"}
+      {:ok, decoded} when byte_size(decoded) > cap -> {:skip, over_body_reason(hold)}
       {:ok, decoded} -> {:ok, decoded}
-      {:error, :decompressed_too_large} -> {:skip, "body over the cap"}
+      {:error, :decompressed_too_large} -> {:skip, over_body_reason(hold)}
       {:error, reason} -> {:skip, "body cannot be decoded (#{inspect(reason)})"}
     end
   end

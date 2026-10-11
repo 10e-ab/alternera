@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.ForwardedTarget
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -1446,59 +1447,88 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp rewrite_request_body(state, parsed, pipelines) do
-    cap = inspection_buf_cap(state)
+    # The tenant's cap, or the largest body limit of the pipelines that
+    # take the body (`BodyRewrite.hold_cap/3`).
+    hold = BodyRewrite.hold_cap(pipelines, :request, inspection_buf_cap(state))
 
-    case read_request_entity(state, parsed, cap) do
-      {:ok, state, parsed, entity} ->
-        encoding = header_value(parsed.headers, "content-encoding")
-        content_type = header_value(parsed.headers, "content-type")
-        exchange = exchange_of(parsed)
-
-        case BodyRewrite.rewrite(
-               entity,
-               encoding,
-               cap,
-               pipelines,
-               :request,
-               content_type,
-               exchange
-             ) do
-          {:ok, new_entity, rewritten, skipped, new_type, new_exchange} ->
-            changes = request_head_changes(exchange, new_exchange)
-
-            parsed =
-              parsed
-              |> keep_original_request(state, if(changes == [], do: new_type, else: :head))
-              |> put_rewritten_request_body(entity, new_entity, new_type)
-              |> put_request_head_changes(changes)
-              |> record_request_body_outcome({:applied, skipped})
-              |> put_rewritten_meta(:request, rewritten, new_type || content_type)
-              |> put_exchange(new_exchange)
-
-            {:ok, state, parsed}
-
-          {:unchanged, skipped, new_exchange} ->
-            changes = request_head_changes(exchange, new_exchange)
-
-            parsed =
-              parsed
-              |> keep_original_request(state, if(changes == [], do: nil, else: :head))
-              |> put_request_head_changes(changes)
-              |> record_request_body_outcome({:unchanged, skipped})
-              |> put_exchange(new_exchange)
-
-            {:ok, state, parsed}
-
-          {:skip, reason} ->
-            {:ok, state, skip_request_body_rewrite(parsed, reason)}
+    # The body is held only when the instance's held-bytes budget takes the
+    # claim; it is released once the steps ran (the rewritten body is then
+    # the one forwarded, and goes with the request).
+    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length)) do
+      {:ok, claim} ->
+        try do
+          rewrite_held_request_body(state, parsed, pipelines, hold)
+        after
+          HeldBytesBudget.release(claim)
         end
 
+      {:error, :budget_exhausted} ->
+        {:ok, state, unheld_request_body(parsed, pipelines, BodyRewrite.budget_reason())}
+    end
+  end
+
+  defp rewrite_held_request_body(state, parsed, pipelines, hold) do
+    case read_request_entity(state, parsed, hold) do
+      {:ok, state, parsed, entity} ->
+        {:ok, state, apply_request_rewrite(state, parsed, entity, pipelines, hold)}
+
       {:skip, state, reason} ->
+        {:ok, state, unheld_request_body(parsed, pipelines, reason)}
+
+      # Over the hold: refused when a pipeline's limit says so
+      # (`BodyRewrite.refused/5`), otherwise sent on as it came. The body is
+      # still on the socket, unread; the connection closes after an answer.
+      {:over_hold, state, _reason} when hold.over_limit == :refuse ->
+        {:ok, state, refused_request_body(parsed, pipelines, hold)}
+
+      {:over_hold, state, reason} ->
         {:ok, state, unheld_request_body(parsed, pipelines, reason)}
 
       :failed ->
         :failed
     end
+  end
+
+  defp apply_request_rewrite(state, parsed, entity, pipelines, hold) do
+    encoding = header_value(parsed.headers, "content-encoding")
+    content_type = header_value(parsed.headers, "content-type")
+    exchange = exchange_of(parsed)
+
+    case BodyRewrite.rewrite(entity, encoding, hold, pipelines, :request, content_type, exchange) do
+      {:ok, new_entity, rewritten, skipped, new_type, new_exchange} ->
+        changes = request_head_changes(exchange, new_exchange)
+
+        parsed
+        |> keep_original_request(state, if(changes == [], do: new_type, else: :head))
+        |> put_rewritten_request_body(entity, new_entity, new_type)
+        |> put_request_head_changes(changes)
+        |> record_request_body_outcome({:applied, skipped})
+        |> put_rewritten_meta(:request, rewritten, new_type || content_type)
+        |> put_exchange(new_exchange)
+
+      {:unchanged, skipped, new_exchange} ->
+        changes = request_head_changes(exchange, new_exchange)
+
+        parsed
+        |> keep_original_request(state, if(changes == [], do: nil, else: :head))
+        |> put_request_head_changes(changes)
+        |> record_request_body_outcome({:unchanged, skipped})
+        |> put_exchange(new_exchange)
+
+      {:skip, reason} ->
+        skip_request_body_rewrite(parsed, reason)
+    end
+  end
+
+  defp refused_request_body(parsed, pipelines, hold) do
+    content_type = header_value(parsed.headers, "content-type")
+
+    {:unchanged, outcomes, exchange} =
+      BodyRewrite.refused(pipelines, :request, hold, content_type, exchange_of(parsed))
+
+    %{parsed | keep_alive?: false}
+    |> record_request_body_outcome({:unchanged, outcomes})
+    |> put_exchange(exchange)
   end
 
   # A request body the forwarder did not hold for the steps (`reason`). A
@@ -1634,21 +1664,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The request's entity body (chunked framing removed, content coding
-  # kept). Already read for matching, or read now, up to `cap`.
-  defp read_request_entity(state, %{prebuffered_body: raw} = parsed, _cap),
+  # kept). Already read for matching, or read now, up to the hold's cap
+  # (`BodyRewrite.hold_cap/3`).
+  defp read_request_entity(state, %{prebuffered_body: raw} = parsed, _hold),
     do: {:ok, state, parsed, recordable_request_body(parsed, raw)}
 
   # A transformation rewrites a body the client sent; it does not give a
   # request without one a body (the H2 codec could not, without reframing
   # a stream the client already ended).
-  defp read_request_entity(state, %{body_mode: :none}, _cap),
+  defp read_request_entity(state, %{body_mode: :none}, _hold),
     do: {:skip, state, "request has no body"}
 
-  defp read_request_entity(state, %{body_mode: :content_length, content_length: n}, cap)
+  defp read_request_entity(
+         state,
+         %{body_mode: :content_length, content_length: n},
+         %{cap: cap} = hold
+       )
        when is_integer(n) and n > cap,
-       do: {:skip, state, "body over the cap"}
+       do: {:over_hold, state, BodyRewrite.over_body_reason(hold)}
 
-  defp read_request_entity(state, parsed, cap) do
+  defp read_request_entity(state, parsed, %{cap: cap} = hold) do
     result =
       case parsed.body_mode do
         :content_length ->
@@ -1670,7 +1705,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:over_cap, state, prefix_raw} ->
         # Put the consumed prefix back; the body streams on unread.
-        {:skip, %{state | recv_buffer: prefix_raw <> state.recv_buffer}, "body over the cap"}
+        {:over_hold, %{state | recv_buffer: prefix_raw <> state.recv_buffer},
+         BodyRewrite.over_body_reason(hold)}
 
       {:error, reason, state, partial_raw} ->
         partial =
@@ -6966,14 +7002,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         answer_response(state, conn, parsed, acc, status, resp_headers, stop)
 
       rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) ->
-        recv_spy_buffered_body(
-          state,
-          conn,
-          Map.put(parsed, :response_rewrite, rewrite),
-          acc,
-          status,
-          resp_headers
-        )
+        try do
+          recv_spy_buffered_body(
+            state,
+            conn,
+            Map.put(parsed, :response_rewrite, rewrite),
+            acc,
+            status,
+            resp_headers
+          )
+        after
+          HeldBytesBudget.release(Map.get(parsed, :response_held_claim))
+        end
 
       # T103: a spy matched but asserts only on URL/headers (or no
       # spy at all). Inject the `reactive-proxy-test-*` result headers
@@ -7117,7 +7157,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # — so `response_body`/`response_body_size` stay accurate without ever
   # buffering the full body for the recording.
   defp recv_spy_buffered_body(state, conn, parsed, acc, status, resp_headers) do
-    cap = SpyInjection.body_cap(state.tenant_id)
+    # One buffer serves the spy and the pipelines' response steps: the
+    # tenant's cap, raised to the largest body limit of the pipelines that
+    # take the response body (`BodyRewrite.hold_cap/3`). A spy on such an
+    # exchange evaluates the body the pipelines held.
+    hold = response_hold(state, parsed)
+    parsed = Map.put(parsed, :response_hold, hold)
+    cap = hold.cap
 
     # One fold accumulator for both callbacks: the sink maintains the
     # eval buffer (`buf`/`size`/`head_sent?`, capped at `cap`), the tee
@@ -7152,6 +7198,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, _total, fold, conn} ->
         acc = append_response_trailers(fold.rec, conn.response_trailers)
         finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, fold)
+
+      {:error, refused, fold, conn}
+      when refused in [:response_body_refused, {:inbound_send_failed, :response_body_refused}] ->
+        refused = refused_response_body(parsed, parsed.response_rewrite, hold, resp_headers)
+        stop = Runner.stop(exchange_of(refused))
+        answer_response(state, conn, refused, fold.rec, status, resp_headers, stop)
 
       {:error, reason, fold, _conn} ->
         # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that the
@@ -7196,6 +7248,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A body over the hold is refused (rather than sent on) when the hold
+  # refuses and the refusal leaves a stop: an On error answer or the 502.
+  defp refuses_response?(parsed, resp_headers) do
+    case {Map.get(parsed, :response_hold), Map.get(parsed, :response_rewrite, [])} do
+      {%{over_limit: :refuse} = hold, [_ | _] = pipelines} ->
+        refused = refused_response_body(parsed, pipelines, hold, resp_headers)
+        Runner.stop(exchange_of(refused)) != nil
+
+      _ ->
+        false
+    end
+  end
+
   # Per-chunk fold sink for the spy body-buffering path. Accumulates into
   # the eval buffer until the cap is crossed; on overflow it switches to
   # pass-through (the H1 analogue of H2's overflow leg): evaluate with
@@ -7212,37 +7277,50 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       fold.size + byte_size(bytes) > cap ->
-        new_size = fold.size + byte_size(bytes)
-        if spied?(parsed), do: emit_spy_body_truncated(state, parsed, new_size)
-
-        {head_headers, rec, _spied?} =
-          evaluate_buffered_spy(parsed, fold.rec, resp_headers, status, <<>>)
-
-        head = build_buffered_response_head(parsed, status, head_headers)
-
-        buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
-
-        case send_inbound(state, head) do
-          {:error, _} = err ->
-            err
-
-          :ok ->
-            # The head is on the wire from here on. On a chunk-send failure
-            # the collector's error fold is the PRE-call one (H1Connection
-            # contract: "the acc is the value from before the failing
-            # call"), i.e. head_sent?: false — so a bare {:error, _} would
-            # make the recv error branch misclassify this as "nothing sent
-            # yet" and splice a 502 after the head. Tag the reason instead.
-            with :ok <- send_chunk_if_any(state, buffered),
-                 :ok <- send_chunk_if_any(state, bytes) do
-              {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec}}
-            else
-              {:error, reason} -> {:error, {:head_sent, reason}}
-            end
-        end
+        spy_overflow(state, parsed, resp_headers, status, bytes, fold)
 
       true ->
         {:ok, %{fold | buf: [bytes | fold.buf], size: fold.size + byte_size(bytes)}}
+    end
+  end
+
+  # The chunk that takes the buffer past the cap. Over a refusing hold,
+  # nothing sent yet: the receive stops here and `recv_spy_buffered_body/6`
+  # answers with the refusal. Otherwise the overflow leg below.
+  defp spy_overflow(state, parsed, resp_headers, status, bytes, fold) do
+    if refuses_response?(parsed, resp_headers),
+      do: {:error, :response_body_refused},
+      else: spy_overflow_leg(state, parsed, resp_headers, status, bytes, fold)
+  end
+
+  defp spy_overflow_leg(state, parsed, resp_headers, status, bytes, fold) do
+    new_size = fold.size + byte_size(bytes)
+    if spied?(parsed), do: emit_spy_body_truncated(state, parsed, new_size)
+
+    {head_headers, rec, _spied?} =
+      evaluate_buffered_spy(parsed, fold.rec, resp_headers, status, <<>>)
+
+    head = build_buffered_response_head(parsed, status, head_headers)
+
+    buffered = fold.buf |> Enum.reverse() |> IO.iodata_to_binary()
+
+    case send_inbound(state, head) do
+      {:error, _} = err ->
+        err
+
+      :ok ->
+        # The head is on the wire from here on. On a chunk-send failure
+        # the collector's error fold is the PRE-call one (H1Connection
+        # contract: "the acc is the value from before the failing
+        # call"), i.e. head_sent?: false — so a bare {:error, _} would
+        # make the recv error branch misclassify this as "nothing sent
+        # yet" and splice a 502 after the head. Tag the reason instead.
+        with :ok <- send_chunk_if_any(state, buffered),
+             :ok <- send_chunk_if_any(state, bytes) do
+          {:ok, %{fold | head_sent?: true, size: new_size, buf: [], rec: rec}}
+        else
+          {:error, reason} -> {:error, {:head_sent, reason}}
+        end
     end
   end
 
@@ -7263,7 +7341,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Overflow leg: head and leading chunks are on the wire; end the stream.
   defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status) do
-    parsed = skip_response_body_rewrite(parsed, "body over the cap")
+    parsed =
+      skip_response_body_rewrite(
+        parsed,
+        BodyRewrite.over_body_reason(response_hold(state, parsed))
+      )
 
     case send_inbound(state, "0\r\n\r\n") do
       :ok ->
@@ -7424,7 +7506,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       pipelines ->
         case response_skip_reason(state, parsed, conn, status, resp_headers) do
           nil ->
-            {parsed, pipelines}
+            claim_response_hold(state, parsed, pipelines, resp_headers)
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
@@ -7435,6 +7517,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {unheld_response_body(parsed, pipelines, reason, resp_headers), []}
         end
     end
+  end
+
+  # The response body is held for the steps only when the instance's
+  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/2`); the
+  # claim is released when the buffered response is done
+  # (`recv_phase_continue/7`).
+  defp claim_response_hold(state, parsed, pipelines, resp_headers) do
+    hold = BodyRewrite.hold_cap(pipelines, :response, SpyInjection.body_cap(state.tenant_id))
+
+    declared = BodyRewrite.declared_length(resp_headers)
+
+    case BodyRewrite.claim_hold(hold, declared) do
+      # A declared length over a refusing hold: refused before a byte of
+      # the body is read (the connection is not reused).
+      {:ok, claim}
+      when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
+        HeldBytesBudget.release(claim)
+        {refused_response_body(parsed, pipelines, hold, resp_headers), []}
+
+      {:ok, claim} ->
+        {Map.put(parsed, :response_held_claim, claim), pipelines}
+
+      {:error, :budget_exhausted} ->
+        {unheld_response_body(parsed, pipelines, BodyRewrite.budget_reason(), resp_headers), []}
+    end
+  end
+
+  # The response steps for a body over a refusing hold: an On error answer
+  # or the refusal (502) becomes the exchange's stop, which
+  # `recv_phase_continue/7` or the buffered path answers; with no stop
+  # (every refusing step under `continue`) the body is sent on untouched.
+  defp refused_response_body(parsed, pipelines, hold, resp_headers) do
+    content_type = header_value(resp_headers, "content-type")
+
+    pipelines
+    |> BodyRewrite.refused(:response, hold, content_type, exchange_of(parsed))
+    |> settle_response_without_body(parsed)
   end
 
   defp response_skip_reason(state, parsed, conn, status, resp_headers) do
@@ -7496,6 +7615,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # new_content_type}` (nil when no step set one), or
   # `{:as_is, parsed}` when no transformation applies or the body cannot be
   # rewritten. `body` still carries its Content-Encoding.
+  # The response side's hold: kept on `parsed` once the buffer is sized,
+  # derived from the response-body pipelines (`response_rewrite`) before.
+  defp response_hold(state, parsed) do
+    Map.get(parsed, :response_hold) ||
+      BodyRewrite.hold_cap(
+        Map.get(parsed, :response_rewrite, []),
+        :response,
+        SpyInjection.body_cap(state.tenant_id)
+      )
+  end
+
   defp rewrite_response_body(state, parsed, resp_headers, body) do
     case Map.get(parsed, :response_rewrite, []) do
       [] ->
@@ -7504,13 +7634,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       pipelines ->
         encoding = header_value(resp_headers, "content-encoding")
         content_type = header_value(resp_headers, "content-type")
-        cap = inspection_buf_cap(state)
+        hold = response_hold(state, parsed)
         exchange = exchange_of(parsed)
 
         case BodyRewrite.rewrite(
                body,
                encoding,
-               cap,
+               hold,
                pipelines,
                :response,
                content_type,

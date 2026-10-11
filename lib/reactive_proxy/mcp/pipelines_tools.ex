@@ -181,6 +181,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "The pipeline's budget of step time per exchange, 1..600000 ms (default 10000)"
       end
 
+      argument :body_max_bytes, :integer do
+        description "The largest request or response body, in bytes, the pipeline's body steps take, 1..16777216 (16 MiB); omit for the tenant's body inspection cap"
+      end
+
+      argument :over_limit, :string do
+        description "refuse (default): a body over body_max_bytes fails the body phase with body_too_large (413 request, 502 response; On error can catch it). bypass: the body goes on untouched"
+      end
+
       argument :labels, :map do
         description ~s(Key-value labels for organizing and filtering pipelines, e.g. {"team": "payments"})
         default %{}
@@ -209,6 +217,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             on_send: input.arguments[:on_send] || [],
             on_error: input.arguments[:on_error] || [],
             deadline_ms: input.arguments[:deadline_ms],
+            body_max_bytes: input.arguments[:body_max_bytes],
+            over_limit: input.arguments[:over_limit],
             labels: input.arguments[:labels] || %{}
           }
 
@@ -348,6 +358,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :deadline_ms, :integer do
         description "Replacement budget of step time per exchange, 1..600000 ms"
+      end
+
+      argument :body_max_bytes, :integer do
+        description "Replacement body limit in bytes, 1..16777216; omit to keep it"
+      end
+
+      argument :over_limit, :string do
+        description "Replacement over-limit policy, refuse or bypass; omit to keep it"
       end
 
       argument :labels, :map do
@@ -512,6 +530,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Budget of step time per exchange, 1..600000 ms"
       end
 
+      argument :body_max_bytes, :integer do
+        description "Body limit in bytes, 1..16777216"
+      end
+
+      argument :over_limit, :string do
+        description "Over-limit policy, refuse or bypass"
+      end
+
       argument :labels, :map do
         description "Labels (a map of strings)"
       end
@@ -579,6 +605,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :deadline_ms, :integer do
         description "Budget of step time, 1..600000 ms"
+      end
+
+      argument :body_max_bytes, :integer do
+        description "Body limit in bytes, 1..16777216"
+      end
+
+      argument :over_limit, :string do
+        description "Over-limit policy, refuse or bypass"
       end
 
       run fn input, context ->
@@ -1177,6 +1211,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       on_send: section_labels(rule.on_send),
       on_error: section_labels(rule.on_error),
       deadline_ms: rule.deadline_ms,
+      body_max_bytes: rule.body_max_bytes,
+      over_limit: rule.over_limit,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
     }
@@ -1197,6 +1233,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       on_send: rule.on_send,
       on_error: rule.on_error,
       deadline_ms: rule.deadline_ms,
+      body_max_bytes: rule.body_max_bytes,
+      over_limit: rule.over_limit,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,

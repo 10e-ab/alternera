@@ -16,7 +16,8 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
       nothing internal, `{"error":"pipeline_failed"}` or, for a client of
       XML, `<error>pipeline_failed</error>` (`fail_closed_type/2`, which
       the runner puts on the stop as `fail_closed_type`); no On send runs
-      on it. The step id, the error type and the message go to the
+      on it. A `body_too_large` refusal keeps its own status, 413 for a
+      request body. The step id, the error type and the message go to the
       execution record only.
 
   When the response head has already gone to the client there is no
@@ -129,6 +130,13 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   @spec for_stop(map() | nil) :: {:respond | :fail_closed, answer()} | nil
   def for_stop(%{status: :respond, answer: %{} = answer}),
     do: {:respond, with_content_type(answer)}
+
+  # A body refused over a pipeline's limit keeps its 413 (request) or 502
+  # (response): the status says what the client did wrong. Any other
+  # failure's status stays in the execution record.
+  def for_stop(%{status: :error, error: %{type: "body_too_large", status: status}} = stop)
+      when status in [413, 502],
+      do: {:fail_closed, %{fail_closed(Map.get(stop, :fail_closed_type)) | status: status}}
 
   def for_stop(%{status: :error} = stop),
     do: {:fail_closed, fail_closed(Map.get(stop, :fail_closed_type))}

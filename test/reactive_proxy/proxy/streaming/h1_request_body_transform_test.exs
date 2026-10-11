@@ -9,12 +9,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   # tenant's settings from the global cache.
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
+
   @moduletag :use_traffic_repo
 
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.{Test, TestMatcher}
@@ -55,8 +58,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   defp body_condition(needle),
     do: %{"type" => "request_body", "operator" => "contains", "value" => needle}
 
-  defp create_pipeline(tenant, conditions, transformations) do
-    insert_pipeline(%{
+  defp create_pipeline(tenant, conditions, transformations, extra \\ %{}) do
+    %{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -65,7 +68,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       continue: true,
       conditions: conditions,
       request_transformations: transformations
-    })
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
 
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
@@ -145,7 +150,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
   end
 
-  defp request(tenant, raw) do
+  defp request(tenant, raw, opts \\ []) do
     upstream_port = start_upstream()
 
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
@@ -178,8 +183,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     response = recv_all(client)
     assert Task.await(task, 3_000) == :ok
 
-    [_head, body] = :binary.split(response, "\r\n\r\n")
-    body
+    [head, body] = :binary.split(response, "\r\n\r\n")
+    if opts[:full], do: {head, body}, else: body
   end
 
   defp recv_all(sock, acc \\ <<>>) do
@@ -206,6 +211,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     do: update_settings(tenant, Map.merge(%{body_transformations_enabled: true}, attrs))
 
   defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
+
+  # The instance's held-bytes budget set to `bytes` for this test. The
+  # module is async: false, so no other test holds a body meanwhile.
+  defp with_held_bytes_limit(bytes) do
+    before = HeldBytesBudget.set_limit(bytes)
+    on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+  end
 
   defp split(upstream) do
     [head, body] = :binary.split(upstream, "\r\n\r\n")
@@ -339,6 +351,157 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       {head, forwarded} = split(upstream_request())
       assert forwarded == body
       assert declared_length(head) == 32
+    end
+
+    test "a body over the tenant's cap but under a pipeline's limit is rewritten", %{
+      tenant: tenant
+    } do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 64,
+          over_limit: "bypass"
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert post(tenant, "/orders", body) == "upstream"
+
+      {head, forwarded} = split(upstream_request())
+      assert forwarded == body <> "!"
+      assert declared_length(head) == 33
+    end
+
+    test "with bypass, a body over the pipeline's limit goes through, recorded as over the limit",
+         %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 16,
+          over_limit: "bypass"
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      assert {_head, ^body} = split(upstream_request())
+
+      assert {%{"status" => "skipped", "reason" => "body over the limit"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
+    end
+
+    test "a body over a refusing pipeline's limit is answered 413 before it is read", %{
+      tenant: tenant
+    } do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 16
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      {head, answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 32\r\n" <>
+            "Connection: close\r\n\r\n" <> body,
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      assert answer == ~s({"error":"pipeline_failed"})
+      refute_receive {:upstream_request, _}, 100
+
+      assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
+
+      assert [%{"request_body" => %{"outcome" => "failed", "error_type" => "body_too_large"}}] =
+               summary["steps"]
+    end
+
+    test "a chunked body that crosses a refusing pipeline's limit is answered 413", %{
+      tenant: tenant
+    } do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 16
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+      {head, _answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+            "Connection: close\r\n\r\n" <>
+            "10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n",
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      refute_receive {:upstream_request, _}, 100
+    end
+
+    test "On error answers a refused body", %{tenant: tenant} do
+      on_error = [
+        %{
+          "plugin" => "respond",
+          "settings" => %{"status" => "${error.status}", "body" => "too big: ${error.type}"}
+        }
+      ]
+
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 16,
+          on_error: on_error
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+      {head, answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 32\r\n" <>
+            "Connection: close\r\n\r\n" <> String.duplicate("x", 32),
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      assert answer == "too big: body_too_large"
+    end
+
+    test "a body the held-bytes budget cannot take goes through, recorded as such", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+      with_held_bytes_limit(4)
+
+      assert post(tenant, "/orders", "hello world") == "upstream"
+      assert {_head, "hello world"} = split(upstream_request())
+
+      assert {%{"status" => "skipped", "reason" => "held-bytes budget"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
     end
 
     test "a JSON transformation of a body that is not JSON leaves it as it is", %{

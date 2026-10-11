@@ -34,10 +34,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     def call(conn, _opts) do
       [encoded] = Plug.Conn.get_req_header(conn, "x-answer")
       {status, headers, body} = encoded |> Base.decode64!() |> :erlang.binary_to_term()
+      body = generated(body)
 
-      headers
-      |> Enum.reduce(conn, fn {k, v}, conn -> Plug.Conn.put_resp_header(conn, k, v) end)
-      |> Plug.Conn.send_resp(status, body)
+      {chunk_size, headers} =
+        case List.keytake(headers, "x-stream-in-chunks", 0) do
+          nil -> {nil, headers}
+          {{_name, size}, rest} -> {String.to_integer(size), rest}
+        end
+
+      conn =
+        Enum.reduce(headers, conn, fn {k, v}, conn -> Plug.Conn.put_resp_header(conn, k, v) end)
+
+      if chunk_size do
+        # No content-length: the body arrives in chunks of `chunk_size`.
+        conn = Plug.Conn.send_chunked(conn, status)
+        send_in_chunks(conn, body, chunk_size)
+      else
+        Plug.Conn.send_resp(conn, status, body)
+      end
+    end
+
+    # A large body is asked for as `{:repeat, text, times}`: it is built
+    # here rather than carried in the request header.
+    defp generated({:repeat, text, times}), do: String.duplicate(text, times)
+    defp generated(body), do: body
+
+    defp send_in_chunks(conn, <<>>, _size), do: conn
+
+    defp send_in_chunks(conn, body, size) do
+      take = min(size, byte_size(body))
+      <<part::binary-size(^take), rest::binary>> = body
+      {:ok, conn} = Plug.Conn.chunk(conn, part)
+      send_in_chunks(conn, rest, size)
     end
   end
 
@@ -79,8 +107,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
   defp path_condition(path),
     do: %{"type" => "path", "pattern" => path, "operator" => "equals"}
 
-  defp create_pipeline(tenant, conditions, transformations) do
-    insert_pipeline(%{
+  defp create_pipeline(tenant, conditions, transformations, extra \\ %{}) do
+    %{
       tenant_id: tenant.id,
       name: "rewrite #{System.unique_integer([:positive])}",
       host_pattern: "127.0.0.1",
@@ -89,7 +117,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       continue: true,
       conditions: conditions,
       response_transformations: transformations
-    })
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
 
     Pipelines.Engine.clear_cache(tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
@@ -160,6 +190,107 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     big = String.duplicate("x", 64)
 
     assert {"200", _headers, ^big} = fetch(ctx, 200, [], big)
+  end
+
+  test "a body over the tenant's cap but under a pipeline's limit is rewritten", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 128, over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    big = String.duplicate("x", 64)
+    expected = big <> "!"
+
+    assert {"200", _headers, ^expected} = fetch(ctx, 200, [], big)
+  end
+
+  # The reason recorded is checked in `H2BodyTransformRecordingTest`, which
+  # reaches the recorder's sandbox.
+  test "with bypass, a body over the pipeline's limit goes through", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16, over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    big = String.duplicate("x", 64)
+
+    assert {"200", _headers, ^big} = fetch(ctx, 200, [], big)
+  end
+
+  test "a response over a refusing pipeline's limit is answered 502", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+             fetch(ctx, 200, [], String.duplicate("x", 64))
+  end
+
+  test "a response without a length that crosses a refusing limit is answered 502", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+             fetch(ctx, 200, [{"x-stream-in-chunks", "16"}], String.duplicate("x", 64))
+  end
+
+  # A buffered response larger than the upstream holder's 4 MiB stream
+  # window: the codec acks what it buffers (`accumulate_spy_buffer/5`), so
+  # the upstream keeps sending until the whole body is held.
+  test "a response larger than the stream window is buffered and rewritten", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 8 * 1024 * 1024}
+    )
+
+    allow_transformations(ctx.tenant)
+    size = 6 * 1024 * 1024
+    answer = {200, [{"x-stream-in-chunks", "65536"}], {:repeat, "x", size}}
+    encoded = answer |> :erlang.term_to_binary() |> Base.encode64()
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+    conn = open_receive_windows(conn, 1, 16 * 1024 * 1024)
+
+    {_conn, "200", body, _headers} = read_response(conn, 1)
+    assert byte_size(body) == size + 1
+    assert String.ends_with?(body, "x!")
+  end
+
+  test "On error answers a refused response", ctx do
+    on_error = [
+      %{"plugin" => "respond", "settings" => %{"status" => 507, "body" => "${error.type}"}}
+    ]
+
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{body_max_bytes: 16, on_error: on_error}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"507", _headers, "body_too_large"} = fetch(ctx, 200, [], String.duplicate("x", 64))
   end
 
   test "a 206 is not rewritten", ctx do

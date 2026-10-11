@@ -286,6 +286,74 @@ defmodule ReactiveProxy.H2TestClient do
   end
 
   @doc """
+  Sends a request on `sid` whose body goes in DATA frames of at most
+  `:frame_size` bytes (default 16,384), within the stream and connection
+  windows the codec gave (`:window`, 4 MiB: its SETTINGS and the stream-0
+  WINDOW_UPDATE `connect/2` read). When a window is spent it waits for a
+  WINDOW_UPDATE, so an upload stalls here, and the test times out, when the
+  codec holds bytes without crediting them. Any other frame that arrives
+  meanwhile is kept for `read_response/2`, and the upload stops there: the
+  codec answered early. `content_length: false` sends no `content-length`.
+  """
+  def send_request_streamed(conn, sid, headers, body, opts \\ []) do
+    headers =
+      if Keyword.get(opts, :content_length, true),
+        do: headers ++ [{"content-length", Integer.to_string(byte_size(body))}],
+        else: headers
+
+    {:ok, block, hpack} = H2HpackCodecPair.encode(conn.hpack, headers)
+    conn = %{conn | hpack: hpack}
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, 0x4, sid, block))
+
+    window = Keyword.get(opts, :window, 4_194_304)
+    frame_size = Keyword.get(opts, :frame_size, 16_384)
+    send_windowed(conn, sid, body, frame_size, %{stream: window, conn: window})
+  end
+
+  defp send_windowed(conn, sid, body, frame_size, windows) do
+    room = min(windows.stream, windows.conn)
+
+    if room == 0 do
+      await_window(conn, sid, body, frame_size, windows)
+    else
+      size = Enum.min([frame_size, room, byte_size(body)])
+      <<chunk::binary-size(^size), rest::binary>> = body
+      flags = if rest == <<>>, do: 0x1, else: 0x0
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, flags, sid, chunk))
+      windows = %{stream: windows.stream - size, conn: windows.conn - size}
+
+      if rest == <<>>,
+        do: conn,
+        else: send_windowed(conn, sid, rest, frame_size, windows)
+    end
+  end
+
+  defp await_window(conn, sid, body, frame_size, windows) do
+    case recv_frame(conn) do
+      {{:window_update, 0, increment}, conn} ->
+        send_windowed(conn, sid, body, frame_size, %{windows | conn: windows.conn + increment})
+
+      {{:window_update, ^sid, increment}, conn} ->
+        send_windowed(conn, sid, body, frame_size, %{windows | stream: windows.stream + increment})
+
+      {other, conn} ->
+        %{conn | pending: conn.pending ++ [other]}
+    end
+  end
+
+  @doc """
+  Grants the codec `bytes` more to send on `sid` and on the connection
+  (WINDOW_UPDATE on both), so a response larger than the 65,535-byte
+  default window this client advertises can arrive. Call it once the
+  stream is open.
+  """
+  def open_receive_windows(conn, sid, bytes) do
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x8, 0, 0, <<0::1, bytes::31>>))
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x8, 0, sid, <<0::1, bytes::31>>))
+    conn
+  end
+
+  @doc """
   Reads the response HEADERS (and DATA until END_STREAM) for `sid`.
   Returns `{conn, status, body, decoded_headers}`.
   """

@@ -55,6 +55,17 @@ assertion. Worst-case in-flight memory for a tenant is approximately:
 worst-case headroom — but in practice most exchanges complete well below the
 cap and release the buffer immediately on stream end.
 
+A pipeline may raise the cap for the bodies its steps transform
+(`Pipeline.body_max_bytes`, at most 16 MiB), so for exchanges such a
+pipeline matches the per-buffer figure above is that limit instead. The
+instance-wide `held_bytes_budget_bytes` proxy setting
+(`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`, default a quarter of system
+memory, 0 = off) bounds the sum of those pipeline-held bodies across all
+tenants: a hold that would pass it is not taken and the body goes through
+untouched. A body step over 64 KiB also runs in its own process under a heap
+limit of 16 words per body byte (at least 128 MiB), so a step that parses a
+large body cannot grow the connection's process.
+
 A non-positive `body_inspect_max_bytes` falls back to
 `BodyStorage.inline_threshold()` rather than disabling buffering outright.
 

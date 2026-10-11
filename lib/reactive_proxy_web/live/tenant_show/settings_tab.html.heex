@@ -1027,7 +1027,7 @@
                   <p>
                     Default 1,048,576 (1&nbsp;MiB), maximum {format_integer(
                       Defaults.body_inspect_max_bytes_ceiling()
-                    )} ({div(Defaults.body_inspect_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), which keeps the buffer below the HTTP/2 per-stream window; an empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
+                    )} ({div(Defaults.body_inspect_max_bytes_ceiling(), 1_048_576)}&nbsp;MiB), which bounds what one exchange makes the proxy hold in memory; a pipeline that needs a larger body sets its own body limit. An empty box writes the default back. A value of 0 or less does not turn the cap off: the inline storage threshold is used instead.
                   </p>
                 </div>
               </div>

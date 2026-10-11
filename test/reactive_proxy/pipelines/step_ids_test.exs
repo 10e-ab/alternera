@@ -483,47 +483,7 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
     end
   end
 
-  describe "failure logs" do
-    defmodule Raiser do
-      use ReactiveProxy.Plugin,
-        id: "ids_raiser",
-        name: "Raiser",
-        description: "Raises in the request phase.",
-        feature: nil
-
-      def init(_settings), do: {:ok, %{}}
-      def request(_request, _opts, _context), do: raise("named boom")
-      def editor, do: __MODULE__
-      def describe(_settings), do: "raises"
-    end
-
-    setup do
-      Logger.put_module_level(Runner, :warning)
-      on_exit(fn -> Logger.delete_module_level(Runner) end)
-      :ok
-    end
-
-    test "name the step by its path and its id, or its plugin without one" do
-      # `continue`, so the second step runs after the first one failed.
-      named =
-        Runner.prepare_with(Raiser, %{}, 0, %{pipeline_name: "logs"}, "explode",
-          policy: :continue
-        )
-
-      unnamed =
-        Runner.prepare_with(Raiser, %{}, 1, %{pipeline_name: "logs"}, nil, policy: :continue)
-
-      log =
-        capture_log(fn ->
-          %Runner.Result{status: :cont, outcomes: outcomes} =
-            Runner.run_request(%{on_receive: [named, unnamed], name: "logs"}, %{headers: %{}})
-
-          assert [%{id: "explode", outcome: :failed}, %{outcome: :failed} = second] = outcomes
-          refute Map.has_key?(second, :id)
-        end)
-
-      assert log =~ ~s(step on_receive/0 "explode" \(ids_raiser\) failed in request)
-      assert log =~ ~s(step on_receive/1 "ids_raiser" \(ids_raiser\) failed in request)
-    end
-  end
+  # The failure-log assertion (a failed step is logged by its path and its
+  # id) lives in `runner_failure_test.exs`: it needs the Runner's module log
+  # level, which is global, and this file is async.
 end

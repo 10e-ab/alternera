@@ -42,13 +42,33 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc """
   Largest value a tenant may set for `body_inspect_max_bytes`: 2 MiB.
 
-  The inspection buffer has to stay below the HTTP/2 per-stream window of
-  about 4 MiB, or an upstream stalls before the buffer can fill. Enforced
+  The cap bounds what one exchange makes the proxy hold in memory, a request
+  body and a response body each, on every exchange that buffers for a spy,
+  a body assertion, a bridged recording or a pipeline's body steps. A
+  pipeline that needs a larger body sets its own `body_max_bytes`
+  (`pipeline_body_max_bytes_ceiling/0`), under the held-bytes budget. The
+  HTTP/2 receive windows are no bound on it: every buffer credits what it
+  takes in (`H2HolderCodec` and `H1ToH2Translator` ack on accumulation, a
+  held request body is credited on receipt). Enforced
   as a constraint on the attribute and clamped again when the setting is
   read, so a row stored before the maximum existed is bounded too.
   """
   @spec body_inspect_max_bytes_ceiling() :: pos_integer()
   def body_inspect_max_bytes_ceiling, do: 2_097_152
+
+  @doc """
+  Largest value a pipeline may set for `body_max_bytes`: 16 MiB. A pipeline
+  with a limit holds its bodies up to it, in memory, under the held-bytes
+  budget and a heap-limited step process.
+
+  The bound is HTTP/2's: a held body is written to the peer in one go, and
+  the codec (`H2HolderCodec`) and the upstream holder
+  (`H2ConnectionHolder`) reset a stream once more than 16 MiB of it waits
+  for the peer's flow-control window. A body at most this large never
+  queues more than that.
+  """
+  @spec pipeline_body_max_bytes_ceiling() :: pos_integer()
+  def pipeline_body_max_bytes_ceiling, do: 16_777_216
 
   @doc """
   Largest value a tenant may set for `body_match_max_bytes`: 1 MiB.

@@ -52,6 +52,63 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     def describe(_settings), do: "exiter"
   end
 
+  defmodule Hog do
+    use ReactiveProxy.Plugin,
+      id: "hog",
+      name: "Hog",
+      description: "Allocates far past any step's memory limit in the body phase.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, _opts, _context) do
+      list = Enum.to_list(1..40_000_000)
+      {:ok, body <> Integer.to_string(length(list)), %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "hog"
+  end
+
+  defmodule SlowBody do
+    use ReactiveProxy.Plugin,
+      id: "slow_body",
+      name: "Slow body",
+      description: "Outlasts any short timeout in the body phase.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, _opts, _context) do
+      Process.sleep(500)
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "slow body"
+  end
+
+  defmodule WhereAmI do
+    use ReactiveProxy.Plugin,
+      id: "where_am_i",
+      name: "Where am I",
+      description: "Tells the test which process ran it.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request_body]
+
+    def request_body(body, %{test: pid}, _context) do
+      send(pid, {:ran_in, self()})
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "where am i"
+  end
+
   defmodule Raiser do
     use ReactiveProxy.Plugin,
       id: "body_raiser",
@@ -468,6 +525,108 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
       assert log =~ "bad_init"
       assert log =~ "cannot prepare"
+    end
+  end
+
+  describe "a body step's memory" do
+    # Over the inline threshold (64 KiB) a body step runs in a process of
+    # its own under a heap limit (`Plugins.Script.Sandbox.max_heap_words/1`).
+    @large String.duplicate("x", 70_000)
+
+    test "a step that allocates past its limit is stopped and fails with memory_limit" do
+      log =
+        capture_log(fn ->
+          result = Runner.run_body([pipeline(%{on_receive: [raw(Hog)]})], :request_body, @large)
+          assert result.status == :error
+          assert result.body == @large
+          assert result.error.type == "memory_limit"
+          assert result.error.message =~ "MiB"
+        end)
+
+      assert log =~ "memory"
+      assert_received {:step_error, %{phase: :request_body}}
+    end
+
+    test "a large body runs the step in a process of its own" do
+      step = raw(WhereAmI, %{opts: %{test: self()}})
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, @large)
+      assert_received {:ran_in, pid}
+      refute pid == self()
+    end
+
+    test "a small body runs the step in the exchange's process" do
+      step = raw(WhereAmI, %{opts: %{test: self()}})
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, "small")
+      assert_received {:ran_in, pid}
+      assert pid == self()
+    end
+
+    # The task is killed at the timeout too (`Task.shutdown(:brutal_kill)`),
+    # but that is a timeout, never a memory limit.
+    test "a step past its timeout in its own process fails with timeout" do
+      capture_log(fn ->
+        step = raw(SlowBody, %{timeout_ms: 20})
+        result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, @large)
+        assert result.status == :error
+        assert result.body == @large
+        assert result.error.type == "timeout"
+      end)
+    end
+
+    test "an exit in a step's own process is crashed, not a memory limit" do
+      capture_log(fn ->
+        result = Runner.run_body([pipeline(%{on_receive: [raw(Exiter)]})], :request_body, @large)
+        assert result.error.type == "crashed"
+      end)
+    end
+
+    test "a raise in a step's own process is reported as inline" do
+      capture_log(fn ->
+        result = Runner.run_body([pipeline(%{on_receive: [raw(Raiser)]})], :request_body, @large)
+        assert result.error.type == "crashed"
+        assert result.error.message =~ "body boom"
+      end)
+    end
+  end
+
+  # Here rather than in `step_ids_test.exs`, whose tests are async: the
+  # Runner's module log level is global, and an async sibling deleting it on
+  # exit dropped the lines this test asserts.
+  describe "failure logs name the step" do
+    defmodule IdsRaiser do
+      use ReactiveProxy.Plugin,
+        id: "ids_raiser",
+        name: "Raiser",
+        description: "Raises in the request phase.",
+        feature: nil
+
+      def init(_settings), do: {:ok, %{}}
+      def request(_request, _opts, _context), do: raise("named boom")
+      def editor, do: __MODULE__
+      def describe(_settings), do: "raises"
+    end
+
+    test "by its path and its id, or its plugin without one" do
+      # `continue`, so the second step runs after the first one failed.
+      named =
+        Runner.prepare_with(IdsRaiser, %{}, 0, %{pipeline_name: "logs"}, "explode",
+          policy: :continue
+        )
+
+      unnamed =
+        Runner.prepare_with(IdsRaiser, %{}, 1, %{pipeline_name: "logs"}, nil, policy: :continue)
+
+      log =
+        capture_log(fn ->
+          %Result{status: :cont, outcomes: outcomes} =
+            Runner.run_request(%{on_receive: [named, unnamed], name: "logs"}, %{headers: %{}})
+
+          assert [%{id: "explode", outcome: :failed}, %{outcome: :failed} = second] = outcomes
+          refute Map.has_key?(second, :id)
+        end)
+
+      assert log =~ ~s(step on_receive/0 "explode" \(ids_raiser\) failed in request)
+      assert log =~ ~s(step on_receive/1 "ids_raiser" \(ids_raiser\) failed in request)
     end
   end
 end

@@ -14,6 +14,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.TrafficRepo
 
   defmodule AnswerPlug do
@@ -85,6 +86,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
       other ->
         flunk("no recorded exchange with rewritten bodies: #{inspect(other)}")
     end
+  end
+
+  test "bodies over the pipeline's limit, with bypass, are recorded as over the limit", ctx do
+    [pipeline] =
+      Pipelines.Pipeline
+      |> Ash.Query.for_read(:read, %{}, tenant: ctx.tenant.id, authorize?: false)
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{body_max_bytes: 10, over_limit: "bypass"},
+      authorize?: false,
+      tenant: ctx.tenant.id
+    )
+    |> Ash.update!(tenant: ctx.tenant.id, authorize?: false)
+
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 8}, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+
+    sent = String.duplicate("x", 32)
+    conn = connect(tenant.id, auth_info: %{})
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/orders"), sent)
+    {_conn, "200", body, _headers} = read_response(conn, 1)
+
+    # 13 bytes, over the 10-byte limit: sent as it came.
+    assert body == "from upstream"
+
+    assert %{
+             "body" => %{
+               "request" => %{"status" => "skipped", "reason" => "body over the limit"},
+               "response" => %{"status" => "skipped", "reason" => "body over the limit"}
+             }
+           } = await_execution_summary(tenant.id)
+  end
+
+  test "bodies the held-bytes budget cannot take go through, recorded as such", ctx do
+    before = HeldBytesBudget.set_limit(4)
+    on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+
+    conn = connect(ctx.tenant.id, auth_info: %{})
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/orders"), "order body")
+    {_conn, "200", body, _headers} = read_response(conn, 1)
+
+    assert body == "from upstream"
+
+    assert %{
+             "body" => %{
+               "request" => %{"status" => "skipped", "reason" => "held-bytes budget"},
+               "response" => %{"status" => "skipped", "reason" => "held-bytes budget"}
+             }
+           } = await_execution_summary(ctx.tenant.id)
   end
 
   test "both bodies are recorded as sent, with the rewritten ones next to them", ctx do

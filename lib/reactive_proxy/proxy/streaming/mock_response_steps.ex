@@ -160,11 +160,13 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   defp run_rewrite(pipeline_meta, pipelines, headers, body, opts) do
     encoding = header_value(headers, "content-encoding")
     content_type = header_value(headers, "content-type")
-    cap = Keyword.fetch!(opts, :cap)
+    # `cap` is the tenant's; a pipeline's body limit raises it
+    # (`BodyRewrite.hold_cap/3`). The mock's whole body is in hand already.
+    hold = BodyRewrite.hold_cap(pipelines, :response, Keyword.fetch!(opts, :cap))
     exchange = exchange_of(pipeline_meta)
     head_opts = [lowercase_names: Keyword.get(opts, :lowercase_names, false)]
 
-    case BodyRewrite.rewrite(body, encoding, cap, pipelines, :response, content_type, exchange) do
+    case BodyRewrite.rewrite(body, encoding, hold, pipelines, :response, content_type, exchange) do
       {:ok, new_body, rewritten, outcomes, new_type, new_exchange} ->
         pipeline_meta =
           pipeline_meta

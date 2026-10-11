@@ -13,6 +13,7 @@ defmodule ReactiveProxy.LicensingInstallTest do
 
   setup do
     Licensing.put_test_override(:pro, false)
+    pause_loader()
     {pub, priv} = keypair()
     Application.put_env(:reactive_proxy, :licensing_public_key, pub)
 

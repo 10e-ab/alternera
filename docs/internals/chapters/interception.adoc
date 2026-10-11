@@ -378,9 +378,11 @@ matched, so the codec reads the body of that one exchange on demand, up to
 `body_inspect_max_bytes_ceiling/0`) that the tenant resource enforces on
 a save and the `Settings` getters apply on a read, so a value stored
 before the ceiling existed is bounded as well. The match buffer is held
-in memory before the request is forwarded; the inspection buffer has to
-stay below the HTTP/2 per-stream window of about 4 MiB, or an upstream
-stalls before the buffer can fill. The match was made on the head and stays made: the request keeps
+in memory before the request is forwarded. The inspection ceiling bounds
+what one exchange makes the proxy hold, a request and a response body
+each; a pipeline that needs more sets its own `body_max_bytes`
+(<<body-hold>>). The HTTP/2 receive windows are no bound on it, since
+every buffer credits what it takes in. The match was made on the head and stays made: the request keeps
 its `:unavailable` marker while the assertion reads the body.
 
 === Pipelines
@@ -1730,10 +1732,18 @@ END_STREAM) goes through `BodyRewrite.bodiless/5` (`run_body/6`'s
 checked. A response body over the cap that a spy-buffered response has
 already started to send cannot fail: its head is out.
 
-The editor's preview (`Pipelines.Preview`) runs the same: a body it cannot
-hold runs the phase without it when `runs_unheld?/3` says so, and the
-result is `%{unheld: reason, outcomes, stop}`, whose stop answers the
-request as a head step's would. The body of an answer the request side
+The editor's preview (`Pipelines.Preview`) runs the same: it holds a
+side's body by `BodyRewrite.hold_cap/3` over the pipeline it previews
+and the tenant's cap, so a `body_max_bytes` above the cap raises it; a
+body it cannot hold runs the phase without it when `runs_unheld?/3` says
+so, and the result is `%{unheld: reason, outcomes, stop}`, whose stop
+answers the request as a head step's would. A body over a refusing
+pipeline's limit goes through `BodyRewrite.refused/5`, so the preview
+shows the `body_too_large` failure and the 413 or 502 (or the On error
+answer) traffic gets. `ApiActions.preview/2` refuses an `over_limit`
+other than `refuse` or `bypass` and a `body_max_bytes` outside the
+attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
+refusal. The body of an answer the request side
 gave (a Respond, the fail-closed 502) that no response body step runs on
 is shown as it is, marked `answer?`; the panel renders it whole and open
 in one pane, not as an "Unchanged" before/after behind a toggle. A
@@ -1815,6 +1825,94 @@ body in `transform_request_body/2` before `forward/2` writes the head
 stream whose request body a step takes (`body_match: :transform`) until
 `flush_deferred_to_upstream/5` has rewritten the body, and only then
 opens the upstream stream, on the holder or through the H2→H1 bridge.
+
+[[body-hold]]
+==== How much is held, and what a larger body gets
+
+The cap above is the tenant's. A pipeline may raise it for the exchanges
+it matches: `Pipeline.body_max_bytes` (nullable, at most
+`Defaults.pipeline_body_max_bytes_ceiling/0`, 16 MiB) and `over_limit`
+(`"refuse"`, the default, or `"bypass"`). `BodyRewrite.hold_cap/3` gives
+each codec the hold for one side: the tenant's cap, unless a pipeline in
+`pipelines_for/2` for that side sets a larger limit, in which case the
+largest one. A limit at or below the tenant's cap leaves the tenant's.
+The hold refuses (`over_limit: :refuse`) when any pipeline whose limit
+raised it says `"refuse"`, and bypasses when all of them say `"bypass"`;
+a hold that is the tenant's cap always bypasses, as before pipelines had
+limits. The reasons name which hold a body was over: "body over the cap"
+for the tenant's, "body over the limit" (and "rewritten body over the
+limit") for a pipeline's.
+
+The ceiling is HTTP/2's. A held body is written to its peer in one go,
+and `H2HolderCodec` and `H2ConnectionHolder` reset a stream once more
+than 16 MiB of it waits for the peer's flow-control window
+(`@max_pending_send_per_stream`). A body no larger never queues more than
+that. The 4 MiB receive windows are no bound: every hold credits what it
+consumes (the request hold on receipt, the response holds on
+accumulation), so a hold larger than the window still fills.
+
+One buffer serves the spy and the response-body pipelines on H1, H2 and
+the bridge: its cap is the response hold (`response_hold/2` in each
+codec), so a spy on an exchange whose pipeline raised the hold evaluates
+the body the pipeline held.
+
+Over a refusing hold the body is not sent on. `BodyRewrite.refused/5`
+runs the side's body phase without it (`Runner.run_body/6` with
+`refused:` and `unheld:`): in each pipeline that sets a `body_max_bytes`
+and does not say `"bypass"`, including one whose limit is at or below the
+tenant's cap and so did not set the hold (the body is over its limit
+too), every body step but an any-phase one fails with `body_too_large`, status 413
+for a request body and 502 for a response body, so the step's policy, a
+try or On error decides what the client gets; the other pipelines run as
+for a body not held. An unanswered refusal fails closed through
+`LocalAnswer.for_stop/1`, which keeps the 413 or 502 of a
+`body_too_large` error (any other error's status stays in the execution
+record and the wire gets 502). When every refusing step is under
+`continue` the refusal leaves no stop and the body goes on as for a
+bypass. Where each codec refuses:
+
+* A declared `Content-Length` over the hold is refused before a byte of
+  the body is read: H1 `read_request_entity/3` (`{:over_hold, …}`) and
+  `claim_response_hold/4`, H2 `hold_for_transform/5` and
+  `claim_response_hold/4`, the bridge's `claim_response_hold/3`. The H1
+  connection closes after the answer (the body is still on the socket);
+  an H1 upstream connection whose response was refused is not reused.
+* A chunked or `Content-Length`-less body that crosses the hold while it
+  is held: H1 request `read_chunked_raw` (`{:over_hold, …}`, the prefix
+  pushed back), H1 response `spy_collect_chunk/7`, which stops the receive
+  with `:response_body_refused` for `recv_spy_buffered_body/6` to answer,
+  H2 request `flush_deferred_overcap/3` (`refused_held_stream/4` serves
+  the answer in place of the held stream), H2 response
+  `accumulate_spy_buffer/5` (`answer_response_stream/5`, the upstream side
+  cancelled), and the bridge's `spy_flush_over_cap/5` (`answer_in_place/4`,
+  the upstream stream reset).
+* A body that only decoding shows to be over (a compressed body):
+  `rewrite/7` itself refuses, so a mock's answer and every codec get it.
+
+Two guards bound what a raised hold costs. A body step whose body is
+over the inline threshold (`BodyStorage.inline_threshold/0`, 64 KiB) runs
+in a task of its own (`Runner.invoke/4`, the same
+`Task.Supervisor.async_nolink` path as `run_in_task?/1`) under
+`max_heap_size` of `Plugins.Script.Sandbox.max_heap_words/1` (16 words
+per body byte, at least 16 Mi words) with `kill: true` and
+`include_shared_binaries: true`; a kill is the step error `memory_limit`,
+and the step's time left now stops it instead of being measured after it
+returns. A raise, throw or exit in the task is re-raised in the exchange's
+process, so it is reported as an inline step's is. A Script step stays
+inline: its call already runs in a limited process of its own. The task
+gets the caller's `SettingsCache.instance_pdict_entries/0`.
+
+The other guard is instance-wide: `Proxy.HeldBytesBudget`
+(<<held-bytes-budget>>). Before holding a body for the steps each codec
+claims `min(Content-Length, cap)`, or the cap when the length is not
+declared (`BodyRewrite.claim_hold/2`); a refused claim skips the phase
+with the reason "held-bytes budget" and the body goes on untouched. The
+claim is released where the codec drops the buffer: on H1 when
+`rewrite_request_body/3` and the buffered response path return, on H2 at
+`flush_deferred_to_upstream/5`, `flush_deferred_overcap/3`,
+`flush_spy_buffer/7`, `serve_held_answer/4` and `release_stream/3`, and
+in the bridge when the buffer is rewritten or overflows; the budget's
+monitor of the claiming process is the backstop.
 
 Where each codec applies it, and records it:
 
@@ -1993,8 +2091,9 @@ it (`restore_response_header_case/2`). A header a step added keeps the
 transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 
 [[body-rewrite-outcomes]]
-A body is forwarded untouched when it is over the cap or the
-transformations would make it so, when its
+A body is forwarded untouched when it is over the cap or a bypassing
+limit, or the transformations would make it so, when the held-bytes
+budget refused the hold ("held-bytes budget"), when its
 coding cannot be decoded (an unknown coding or several), when it is not a
 complete encoded stream, for a request without a body, and for a 206, a
 HEAD, 204 or 304 response or a `text/event-stream` response. A JSON

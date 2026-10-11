@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings.Defaults
 
   test "describe/0 is JSON-ready: it round-trips through JSON unchanged" do
     described = Catalogue.describe()
@@ -134,6 +135,14 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
              }
 
       assert limits.deadline_ms.default == Runner.default_deadline_ms()
+
+      assert limits.body_max_bytes == %{
+               min: 1,
+               max: Defaults.pipeline_body_max_bytes_ceiling(),
+               default: nil
+             }
+
+      assert limits.over_limit == %{values: ["refuse", "bypass"], default: "refuse"}
       assert limits.max_id_length == Step.max_id_length()
       assert limits.max_description_length == Step.max_description_length()
     end

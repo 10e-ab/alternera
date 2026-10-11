@@ -265,6 +265,10 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       priority: pipeline["priority"] || 100,
       continue: pipeline["continue"] == true,
       deadline_ms: pipeline["deadline_ms"] || Runner.default_timeout_ms(),
+      # The pipeline's own body limit and what happens over it
+      # (`BodyRewrite.hold_cap/3`); nil keeps the tenant's cap.
+      body_max_bytes: pipeline["body_max_bytes"],
+      over_limit: pipeline["over_limit"] || "refuse",
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).
@@ -339,7 +343,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "on_receive" => pipeline["on_receive"] || [],
         "on_send" => pipeline["on_send"] || [],
         "on_error" => pipeline["on_error"] || [],
-        "deadline_ms" => pipeline["deadline_ms"]
+        "deadline_ms" => pipeline["deadline_ms"],
+        "body_max_bytes" => pipeline["body_max_bytes"],
+        "over_limit" => pipeline["over_limit"] || "refuse"
       }
     end)
   end

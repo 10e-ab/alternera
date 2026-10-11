@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.SSL.ClientIdentityStore
 
   # RFC 7540 §7 error code — stream no longer needed.
@@ -342,6 +343,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # spy. What became of them rides home on the summary as
               # `response_body_rewrite` for the pipeline executions.
               response_rewrite: [],
+              # The held-bytes budget's claim for the response body the
+              # steps hold (`BodyRewrite.claim_hold/2`), nil when none.
+              response_held_claim: nil,
               response_rewrite_outcome: nil,
               # The response steps' outcomes, keyed by pipeline
               # (`Pipelines.StepOutcomes`), for the owner's executions.
@@ -1319,6 +1323,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  defp response_hold(state),
+    do:
+      BodyRewrite.hold_cap(
+        state.response_rewrite,
+        :response,
+        SpyInjection.body_cap(state.tenant_id)
+      )
+
   defp hold_or_emit_response_head(state, status, h1_headers, end_stream?) do
     if state.response_rewrite != [] or spy_needs_body_buffering?(state, status, end_stream?) do
       # Body-assertion spy on a body-bearing response: hold the head, accumulate
@@ -1326,15 +1338,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # headers in one write (or fall back to overflow-passthrough). Mirrors
       # `H1PoolForwarder.recv_spy_buffered_body/6`. `response_status` is set
       # now so the `:exchange_done` summary still carries the real status even
-      # if the response aborts before the body completes.
-      cap = SpyInjection.body_cap(state.tenant_id)
+      # if the response aborts before the body completes. The cap is the
+      # tenant's, raised to the largest body limit of the response-body
+      # pipelines (`BodyRewrite.hold_cap/3`); the spy shares the buffer.
+      hold = response_hold(state)
 
       %{
         state
         | spy_buffer: %{
             buf: [],
             size: 0,
-            cap: cap,
+            cap: hold.cap,
+            hold: hold,
             status: status,
             h1_headers: h1_headers,
             head_sent?: false
@@ -1715,12 +1730,34 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Buffer overflowed the inspection cap: evaluate the spy on the truncated
   # body, flush head + buffered prefix + current chunk, then switch to
   # streaming for the rest of the response.
-  defp spy_flush_over_cap(state, bytes, end_stream?, sb, new_size) do
+  # Over a refusing hold with a stop to answer: answered in place, the
+  # upstream stream reset (`answer_in_place/4`); nothing was sent yet.
+  defp spy_flush_over_cap(%{response_rewrite: [_ | _]} = state, bytes, end_stream?, sb, new_size)
+       when is_map_key(sb, :hold) and :erlang.map_get(:over_limit, sb.hold) == :refuse do
+    refused = refused_response(state, state.response_rewrite, sb.hold, sb.h1_headers)
+
+    case Runner.stop(refused.exchange) do
+      nil ->
+        bypass_over_cap(state, bytes, end_stream?, sb, new_size)
+
+      stop ->
+        refused
+        |> release_response_hold()
+        |> answer_in_place(sb.status, sb.h1_headers, stop)
+    end
+  end
+
+  defp spy_flush_over_cap(state, bytes, end_stream?, sb, new_size),
+    do: bypass_over_cap(state, bytes, end_stream?, sb, new_size)
+
+  defp bypass_over_cap(state, bytes, end_stream?, sb, new_size) do
+    state = release_response_hold(state)
     if state.spy_info, do: emit_body_truncated_telemetry(state, new_size)
 
     state =
       if state.response_rewrite != [],
-        do: skip_response_rewrite(state, "body over the cap"),
+        do:
+          skip_response_rewrite(state, BodyRewrite.over_body_reason(Map.get(sb, :hold) || sb.cap)),
         else: state
 
     {head_headers, state} = evaluate_buffered_spy(state, sb, sb.h1_headers, <<>>)
@@ -1880,7 +1917,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       transformations ->
         case response_rewrite_skip(state, status, h1_headers, end_stream?) do
           nil ->
-            %{state | response_rewrite: transformations}
+            claim_response_hold(state, transformations, h1_headers)
 
           :interim ->
             state
@@ -1905,6 +1942,58 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             )
         end
     end
+  end
+
+  # The response body is held for the steps only when the instance's
+  # held-bytes budget takes the claim. It is released when the buffer is
+  # dropped (`rewrite_buffered_body/3`, `spy_flush_over_cap/5`), and with
+  # this process at the end of the exchange.
+  defp claim_response_hold(state, transformations, h1_headers) do
+    hold =
+      BodyRewrite.hold_cap(transformations, :response, SpyInjection.body_cap(state.tenant_id))
+
+    declared = BodyRewrite.declared_length(h1_headers)
+
+    case BodyRewrite.claim_hold(hold, declared) do
+      # A declared length over a refusing hold: refused before the body is
+      # read; `handle_transformed_response_headers/4` answers the stop.
+      {:ok, claim}
+      when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
+        HeldBytesBudget.release(claim)
+        refused_response(state, transformations, hold, h1_headers)
+
+      {:ok, claim} ->
+        %{state | response_rewrite: transformations, response_held_claim: claim}
+
+      {:error, :budget_exhausted} ->
+        response_without_body(
+          state,
+          transformations,
+          BodyRewrite.budget_reason(),
+          h1_headers,
+          &BodyRewrite.unheld/5
+        )
+    end
+  end
+
+  # The response steps for a body over a refusing hold
+  # (`BodyRewrite.refused/5`): the stop they leave (On error's answer, or the
+  # refusal's 502) is answered in place; none leaves the body to go on.
+  defp refused_response(state, pipelines, hold, h1_headers) do
+    content_type =
+      Enum.find_value(h1_headers, fn {k, v} ->
+        if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+      end)
+
+    {:unchanged, outcomes, exchange} =
+      BodyRewrite.refused(pipelines, :response, hold, content_type, state.exchange)
+
+    %{state | response_rewrite_outcome: {:unchanged, outcomes}, exchange: exchange}
+  end
+
+  defp release_response_hold(state) do
+    HeldBytesBudget.release(Map.get(state, :response_held_claim))
+    Map.put(state, :response_held_claim, nil)
   end
 
   # A response body not held for the steps: a step that requires it
@@ -1962,6 +2051,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     do: {:as_is, state}
 
   defp rewrite_buffered_body(state, h1_headers, body) do
+    case do_rewrite_buffered_body(state, h1_headers, body) do
+      {:rewritten, state, new_body, new_type} ->
+        {:rewritten, release_response_hold(state), new_body, new_type}
+
+      {:as_is, state} ->
+        {:as_is, release_response_hold(state)}
+    end
+  end
+
+  defp do_rewrite_buffered_body(state, h1_headers, body) do
     encoding =
       Enum.find_value(h1_headers, fn {k, v} ->
         if String.downcase(to_string(k)) == "content-encoding", do: v
@@ -1972,12 +2071,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         if String.downcase(to_string(k)) == "content-type", do: to_string(v)
       end)
 
-    cap = SpyInjection.body_cap(state.tenant_id)
-
     case BodyRewrite.rewrite(
            body,
            encoding,
-           cap,
+           response_hold(state),
            state.response_rewrite,
            :response,
            content_type,

@@ -33,6 +33,21 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       assert answer.body == ""
     end
 
+    test "an unanswered body_too_large fails closed with its own status" do
+      stop = %{status: :error, error: %{type: "body_too_large", status: 413}}
+      assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
+      assert answer.status == 413
+      assert answer.body == ~s({"error":"pipeline_failed"})
+
+      stop = %{status: :error, error: %{type: "body_too_large", status: 502}}
+      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
+    end
+
+    test "another error's status does not reach the wire" do
+      stop = %{status: :error, error: %{type: "failed", status: 418}}
+      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
+    end
+
     test "an unanswered failure fails closed with a body that names nothing internal" do
       stop = %{status: :error, error: %{type: "timeout", step_id: "script-1"}}
       assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)

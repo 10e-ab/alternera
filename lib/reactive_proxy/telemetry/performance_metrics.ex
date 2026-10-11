@@ -69,6 +69,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.MemoryPressure
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.PoolStats
@@ -2790,6 +2791,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pool_config: pool_config,
       perf_metrics: perf_metrics,
       stream_budget: build_stream_budget_stats(),
+      held_bytes_budget: HeldBytesBudget.stats(),
       memory_pressure: build_memory_pressure_stats(),
       instance_health: instance_health,
       system: system_live_view(metrics.system)

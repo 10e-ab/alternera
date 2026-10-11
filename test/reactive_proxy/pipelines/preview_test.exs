@@ -598,6 +598,92 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
              run(pipeline([transform([append])]), exchange(%{request_text_body: nil})).bodies.request
   end
 
+  # The hold live traffic takes (`BodyRewrite.hold_cap/3`): a pipeline's
+  # `body_max_bytes` above the tenant's cap raises it, and over that limit
+  # a refusing pipeline fails its body steps with `body_too_large`.
+  describe "a pipeline's body limit" do
+    @append %{"type" => "body", "action" => "append", "value" => "!"}
+
+    defp sized(side, size) do
+      body = String.duplicate("a", size)
+
+      case side do
+        :request -> exchange(%{request_text_body: body, request_body_size: size})
+        :response -> exchange(%{response_text_body: body})
+      end
+    end
+
+    test "one above the tenant's cap holds a body between the two" do
+      result =
+        run(pipeline([transform([@append])], %{body_max_bytes: 100}), sized(:request, 50),
+          body_cap: 10
+        )
+
+      assert %{after: after_body, changed?: true} = result.bodies.request
+      assert after_body == String.duplicate("a", 50) <> "!"
+    end
+
+    test "one below the tenant's cap leaves the tenant's" do
+      assert {:skipped, reason} =
+               run(pipeline([transform([@append])], %{body_max_bytes: 5}), sized(:request, 50),
+                 body_cap: 10
+               ).bodies.request
+
+      assert reason == "the recorded body is over the 10-byte cap"
+    end
+
+    test "over a bypassing pipeline's limit the body is skipped, named by the limit" do
+      limited = pipeline([transform([@append])], %{body_max_bytes: 100, over_limit: "bypass"})
+
+      assert {:skipped, "the recorded body is over the pipeline's 100-byte limit"} =
+               run(limited, sized(:request, 200), body_cap: 10).bodies.request
+
+      assert {:error, "the recorded body is over the pipeline's 100-byte limit"} =
+               Preview.step_input(limited, sized(:request, 200), :request,
+                 body_transformations_enabled: true,
+                 body_cap: 10
+               )
+    end
+
+    test "over a refusing pipeline's limit a request body step fails body_too_large: 413" do
+      result =
+        run(pipeline([transform([@append])], %{body_max_bytes: 100}), sized(:request, 200),
+          body_cap: 10
+        )
+
+      assert %{
+               unheld: "the recorded body is over the pipeline's 100-byte limit",
+               outcomes: [step]
+             } =
+               result.bodies.request
+
+      assert step.outcome == :failed
+      assert %{status: :error, error: %{type: "body_too_large"}} = result.request_stop
+      assert result.response.after.status == 413
+    end
+
+    test "over a refusing pipeline's limit a response body step fails body_too_large: 502" do
+      result =
+        run(pipeline([transform([], [@append])], %{body_max_bytes: 100}), sized(:response, 200),
+          body_cap: 10
+        )
+
+      # The refusal ends the exchange as traffic serves it: the fail-closed
+      # answer replaces the recorded response.
+      assert %{answer?: true, outcomes: [step], stop: stop} = result.bodies.response
+      assert %{outcome: :failed, error_type: "body_too_large"} = step
+      assert %{status: :error, error: %{type: "body_too_large", status: 502}} = stop
+      assert result.response.after.status == 502
+    end
+
+    test "a rewritten body over the pipeline's limit is skipped, named by the limit" do
+      assert {:skipped, "the rewritten body would be over the pipeline's 100-byte limit"} =
+               run(pipeline([transform([@append])], %{body_max_bytes: 100}), sized(:request, 100),
+                 body_cap: 10
+               ).bodies.request
+    end
+  end
+
   describe "the recorded body" do
     @append %{"type" => "body", "action" => "append", "value" => "!"}
 

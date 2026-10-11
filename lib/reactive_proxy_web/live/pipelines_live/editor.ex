@@ -256,6 +256,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   }
 
   @default_deadline_ms 10_000
+  @body_max_bytes_ceiling ReactiveProxy.Settings.Defaults.pipeline_body_max_bytes_ceiling()
+  @over_limit_values ["refuse", "bypass"]
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -1825,7 +1827,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # preview only when one of them changed.
   defp preview_form_fields(%Ecto.Changeset{} = changeset) do
     {Ecto.Changeset.get_field(changeset, :host_pattern),
-     Ecto.Changeset.get_field(changeset, :deadline_ms)}
+     Ecto.Changeset.get_field(changeset, :deadline_ms),
+     Ecto.Changeset.get_field(changeset, :body_max_bytes),
+     Ecto.Changeset.get_field(changeset, :over_limit)}
   end
 
   defp preview_pipeline(socket, sections \\ nil) do
@@ -1848,6 +1852,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       on_send: Map.get(stored, "on_send", []),
       on_error: Map.get(stored, "on_error", []),
       deadline_ms: deadline(Ecto.Changeset.get_field(form.source, :deadline_ms)),
+      body_max_bytes: body_limit(Ecto.Changeset.get_field(form.source, :body_max_bytes)),
+      over_limit: over_limit(Ecto.Changeset.get_field(form.source, :over_limit)),
       step_outputs: Map.get(socket.assigns, :step_outputs) || %{}
     }
   end
@@ -1864,6 +1870,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp deadline(ms) when is_integer(ms) and ms >= 1 and ms <= 600_000, do: ms
   defp deadline(_ms), do: @default_deadline_ms
+
+  defp body_limit(bytes)
+       when is_integer(bytes) and bytes >= 1 and bytes <= @body_max_bytes_ceiling,
+       do: bytes
+
+  defp body_limit(_bytes), do: nil
+
+  defp over_limit(value) when value in @over_limit_values, do: value
+  defp over_limit(_value), do: "refuse"
 
   # Why the editor is read-only, for the message: "not a tenant admin" and
   # "could not be determined" must not read the same.
@@ -1920,6 +1935,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           enabled: params["enabled"],
           continue: params["continue"],
           deadline_ms: params["deadline_ms"],
+          body_max_bytes: params["body_max_bytes"],
+          over_limit: params["over_limit"] || "refuse",
           conditions: params["conditions"] || [],
           on_receive: Map.get(sections, "on_receive", []),
           on_send: Map.get(sections, "on_send", []),
@@ -1958,6 +1975,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       enabled: params["enabled"],
       continue: params["continue"],
       deadline_ms: params["deadline_ms"],
+      # Always present: nil (the field cleared) unsets the limit.
+      body_max_bytes: params["body_max_bytes"],
+      # The select is shown only with a limit; without one the stored
+      # policy is kept.
+      over_limit: params["over_limit"] || socket.assigns.given_pipeline.over_limit || "refuse",
       conditions: params["conditions"] || [],
       on_receive: Map.get(sections, "on_receive", []),
       on_send: Map.get(sections, "on_send", []),
@@ -2370,13 +2392,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       host_pattern: :string,
       priority: :integer,
       deadline_ms: :integer,
+      body_max_bytes: :integer,
+      over_limit: :string,
       enabled: :boolean,
       continue: :boolean,
       conditions: :map
     }
 
     pipeline =
-      Map.put(pipeline, :deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
+      pipeline
+      |> Map.put(:deadline_ms, Map.get(pipeline, :deadline_ms) || @default_deadline_ms)
+      |> Map.put(:body_max_bytes, Map.get(pipeline, :body_max_bytes))
+      |> Map.put(:over_limit, Map.get(pipeline, :over_limit) || "refuse")
 
     {pipeline, types}
     |> Ecto.Changeset.cast(params, Map.keys(types))
@@ -2392,6 +2419,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       greater_than: 0,
       less_than_or_equal_to: 600_000
     )
+    |> Ecto.Changeset.validate_number(:body_max_bytes,
+      greater_than: 0,
+      less_than_or_equal_to: @body_max_bytes_ceiling
+    )
+    |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
   end
 
   defp prepare_params(params, tenant_id) do
@@ -2411,6 +2443,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       end
     end)
     |> Map.update("deadline_ms", @default_deadline_ms, &parse_deadline/1)
+    |> Map.update("body_max_bytes", nil, &parse_body_limit/1)
     |> Map.update("conditions", %{}, &convert_map_to_list/1)
     |> Map.update("labels", %{}, &prepare_labels/1)
   end
@@ -2433,6 +2466,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp parse_deadline(_value), do: @default_deadline_ms
+
+  # The Body limit field as typed: a whole number, else as typed for the
+  # resource to refuse by name; blank is no limit (nil, which unsets it).
+  defp parse_body_limit(value) when is_integer(value), do: value
+
+  defp parse_body_limit(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {bytes, ""} -> bytes
+          _ -> value
+        end
+    end
+  end
+
+  defp parse_body_limit(_value), do: nil
 
   defp prepare_labels(labels) when is_map(labels) do
     labels
@@ -4982,6 +5034,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       class="mt-1 text-xs text-red-600 dark:text-red-400"
                     >
                       Deadline {message}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label
+                      for="pipeline_body_max_bytes"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Body limit (bytes)
+                    </label>
+                    <input
+                      type="number"
+                      id="pipeline_body_max_bytes"
+                      name="pipeline[body_max_bytes]"
+                      value={@form[:body_max_bytes].value}
+                      min="1"
+                      max={ReactiveProxy.Settings.Defaults.pipeline_body_max_bytes_ceiling()}
+                      phx-debounce="300"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                      placeholder="Tenant's body inspection cap"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                      The largest body this pipeline's body steps take, at most 16 MiB.
+                    </p>
+                    <p
+                      :for={{message, _opts} <- Keyword.get_values(@form.errors, :body_max_bytes)}
+                      id="pipeline_body_max_bytes-error"
+                      class="mt-1 text-xs text-red-600 dark:text-red-400"
+                    >
+                      Body limit {message}
+                    </p>
+                  </div>
+
+                  <div :if={@form[:body_max_bytes].value not in [nil, ""]}>
+                    <label
+                      for="pipeline_over_limit"
+                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                    >
+                      Over the limit
+                    </label>
+                    <select
+                      id="pipeline_over_limit"
+                      name="pipeline[over_limit]"
+                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                    >
+                      {Phoenix.HTML.Form.options_for_select(
+                        [{"Refuse (413 / 502)", "refuse"}, {"Bypass (send on untouched)", "bypass"}],
+                        @form[:over_limit].value || "refuse"
+                      )}
+                    </select>
+                    <p
+                      :for={{message, _opts} <- Keyword.get_values(@form.errors, :over_limit)}
+                      id="pipeline_over_limit-error"
+                      class="mt-1 text-xs text-red-600 dark:text-red-400"
+                    >
+                      Over the limit {message}
                     </p>
                   </div>
 

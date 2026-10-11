@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
 
@@ -58,6 +59,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # Streams the response (no Content-Length). For a HEAD request the H2
   # upstream emits response HEADERS with END_STREAM and no body — the exact
   # "HEAD response without Content-Length" case the framing fix targets.
+  defmodule LargePlug do
+    @behaviour Plug
+
+    @size 6 * 1024 * 1024
+
+    def size, do: @size
+
+    @impl Plug
+    def init(opts), do: opts
+
+    # 6 MiB in 64 KiB chunks, no content-length: more than the holder's
+    # 4 MiB stream window.
+    @impl Plug
+    def call(conn, _opts) do
+      conn = Plug.Conn.send_chunked(conn, 200)
+      chunk = String.duplicate("x", 65_536)
+
+      Enum.reduce(1..div(@size, 65_536), conn, fn _, conn ->
+        {:ok, conn} = Plug.Conn.chunk(conn, chunk)
+        conn
+      end)
+    end
+  end
+
   defmodule HeadNoCLPlug do
     @behaviour Plug
 
@@ -314,10 +339,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   end
 
   describe "response body transformations" do
-    defp transforming_tenant do
+    defp transforming_tenant(attrs \\ %{}) do
       tenant =
         ReactiveProxy.TestHelpers.create_tenant()
-        |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+        |> Ash.Changeset.for_update(
+          :update,
+          Map.merge(%{body_transformations_enabled: true}, attrs),
           authorize?: false
         )
         |> Ash.update!(authorize?: false)
@@ -328,7 +355,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
     defp start_rewriting_translator(tenant, transformations, opts \\ []) do
       Process.flag(:trap_exit, true)
-      {bandit_sup, upstream_port} = start_bandit()
+      {bandit_sup, upstream_port} = start_bandit(Keyword.get(opts, :plug, EchoPlug))
 
       on_exit(fn ->
         if Process.alive?(bandit_sup) do
@@ -353,6 +380,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                 [%{"plugin" => "transform", "settings" => %{"actions" => transformations}}]
           })
         )
+        |> Map.merge(Keyword.get(opts, :fields, %{}))
 
       {:ok, handle} =
         H1ToH2Translator.start(
@@ -407,6 +435,96 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       assert head =~ ~r/\r\nX-Body: h2-upstream-echoed:(\r\n|$)/
 
       assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{reason: :complete}}}, 5_000
+      :gen_tcp.close(sock)
+    end
+
+    test "a body over the tenant's cap but under a pipeline's limit is rewritten" do
+      tenant = transforming_tenant(%{body_inspect_max_bytes: 4})
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          fields: %{body_max_bytes: 4_096, over_limit: "bypass", name: "large"}
+        )
+
+      raw = recv_until(sock, "rewritten", 5_000)
+      [_head, body] = :binary.split(raw, "\r\n\r\n")
+      assert body == "rewritten"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    test "with bypass, a body over the pipeline's limit goes through, skipped as over the limit" do
+      tenant = transforming_tenant(%{body_inspect_max_bytes: 4})
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          fields: %{body_max_bytes: 8, over_limit: "bypass", name: "small"}
+        )
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done,
+                       %{response_body_rewrite: {:skipped, "body over the limit"}}}},
+                     5_000
+
+      raw = recv_until(sock, "0\r\n\r\n", 5_000)
+      refute raw =~ "rewritten"
+      :gen_tcp.close(sock)
+    end
+
+    test "a body over a refusing pipeline's limit is answered 502 and the upstream reset" do
+      tenant = transforming_tenant(%{body_inspect_max_bytes: 4})
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          fields: %{body_max_bytes: 8, over_limit: "refuse", name: "small"}
+        )
+
+      raw = recv_until(sock, "pipeline_failed", 5_000)
+      assert raw =~ ~r/^HTTP\/1.1 502/
+      refute raw =~ "rewritten"
+
+      assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{status: 502}}}, 5_000
+      :gen_tcp.close(sock)
+    end
+
+    # The translator acks what it buffers, so a body larger than the
+    # holder's 4 MiB stream window fills the buffer instead of stalling.
+    test "a body larger than the stream window is buffered and rewritten" do
+      tenant = transforming_tenant()
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "append", "value" => "!"}],
+          fields: %{body_max_bytes: 8 * 1024 * 1024, over_limit: "bypass", name: "large"},
+          plug: LargePlug
+        )
+
+      raw = recv_until(sock, "x!", 20_000)
+      [_head, body] = :binary.split(raw, "\r\n\r\n")
+      assert byte_size(body) == LargePlug.size() + 1
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
+                     5_000
+
+      :gen_tcp.close(sock)
+    end
+
+    test "a body the held-bytes budget cannot take is not held" do
+      tenant = transforming_tenant()
+      before = HeldBytesBudget.set_limit(4)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}])
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:skipped, "held-bytes budget"}}}},
+                     5_000
+
       :gen_tcp.close(sock)
     end
 

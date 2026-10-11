@@ -122,7 +122,14 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
     cond do
       line =~ " /slow " ->
-        Process.sleep(10_000)
+        # Never answers, and never closes either while the test runs: a
+        # fixed sleep ended in a close, which the forwarder answered with a
+        # 502, finishing the call under a test that still expected it open.
+        ref = Process.monitor(parent)
+
+        receive do
+          {:DOWN, ^ref, :process, ^parent, _reason} -> :ok
+        end
 
       # The entity's length, no body: a HEAD's answer, and a 304's.
       line =~ " /head-only " ->
@@ -345,17 +352,42 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       end)
 
     assert_receive {:caller, ^caller}
-    assert_receive {:upstream_request, _}, 5_000
 
-    handlers =
-      Task.Supervisor.children(ReactiveProxy.TaskSupervisor)
-      |> Enum.filter(&(caller in (Process.info(&1, :links) |> elem(1))))
-
-    assert [handler] = handlers
+    # Monitored as soon as it exists, before the upstream has the request:
+    # found and monitored afterwards, a handler that had already exited
+    # showed only as `:noproc` (twice in CI), hiding why it went.
+    handler = await_handler(caller, 5_000)
     ref = Process.monitor(handler)
+    assert_receive {:upstream_request, _}, 5_000
+    refute_received {:DOWN, ^ref, :process, ^handler, _early_reason}
+
     Process.exit(caller, :kill)
-    assert_receive {:DOWN, ^ref, :process, ^handler, :killed}, 2_000
+    assert_receive {:DOWN, ^ref, :process, ^handler, reason}, 2_000
+    assert reason == :killed
   end
+
+  defp await_handler(caller, wait_ms) when wait_ms > 0 do
+    linked =
+      ReactiveProxy.TaskSupervisor
+      |> Task.Supervisor.children()
+      |> Enum.filter(fn pid ->
+        case Process.info(pid, :links) do
+          {:links, links} -> caller in links
+          nil -> false
+        end
+      end)
+
+    case linked do
+      [handler] ->
+        handler
+
+      [] ->
+        Process.sleep(10)
+        await_handler(caller, wait_ms - 10)
+    end
+  end
+
+  defp await_handler(_caller, _wait_ms), do: flunk("the call's handler never started")
 
   # The forward side refuses such an upstream response itself (a 502 the
   # handler reports); ForwardCall's own check guards the bytes it reads.

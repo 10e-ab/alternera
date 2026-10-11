@@ -183,6 +183,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     fails with timeout or deadline. Pipeline calls nest at most
     #{Runner.max_call_depth()} deep.
 
+    #### Body size
+    Body steps take a body up to the tenant's body inspection cap. A
+    pipeline's "body_max_bytes" (at most 16 MiB) raises that for the
+    exchanges it matches; the largest among the matched pipelines applies.
+    Over it, "over_limit": "refuse" (default) fails the body phase with
+    body_too_large (413 for a request body, 502 for a response body; a
+    catch or On error can answer instead), "bypass" sends the body on
+    untouched. A body step whose working memory passes its limit fails with
+    memory_limit.
+
     #### Step ids and descriptions
     "id" identifies the node in its pipeline ("plugin" is the plugin id).
     It is optional: a slug of lowercase letters, digits and "-", starting

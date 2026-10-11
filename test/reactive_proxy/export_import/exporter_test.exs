@@ -165,6 +165,8 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert result["on_send"] == []
       assert result["on_error"] == []
       assert result["deadline_ms"] == 10_000
+      assert result["body_max_bytes"] == nil
+      assert result["over_limit"] == "refuse"
     end
 
     test "exports pipeline labels", %{tenant: tenant, user: user} do
