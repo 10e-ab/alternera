@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings.Defaults
 
   @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
 
@@ -129,7 +130,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     removed), depth_exceeded, invalid_request. The call is an exchange of
     its own; search_http_proxy_logs takes parent_exchange_id to list a
     call's. A whole-body source held on disk is sent from the file; a
-    source with a JSON path reads at most 16 MiB (else invalid_source).
+    source with a JSON path reads at most #{div(Defaults.in_memory_hold_max_bytes(), 1_048_576)} MiB (else invalid_source).
     """
   }
 
