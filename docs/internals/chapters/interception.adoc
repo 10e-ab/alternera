@@ -1858,8 +1858,10 @@ the body the pipeline held.
 
 Over a refusing hold the body is not sent on. `BodyRewrite.refused/5`
 runs the side's body phase without it (`Runner.run_body/6` with
-`refused:` and `unheld:`): in each pipeline whose limit refuses, every
-body step but an any-phase one fails with `body_too_large`, status 413
+`refused:` and `unheld:`): in each pipeline that sets a `body_max_bytes`
+and does not say `"bypass"`, including one whose limit is at or below the
+tenant's cap and so did not set the hold (the body is over its limit
+too), every body step but an any-phase one fails with `body_too_large`, status 413
 for a request body and 502 for a response body, so the step's policy, a
 try or On error decides what the client gets; the other pipelines run as
 for a body not held. An unanswered refusal fails closed through

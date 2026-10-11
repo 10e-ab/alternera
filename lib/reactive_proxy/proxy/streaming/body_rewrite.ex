@@ -347,10 +347,12 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   What becomes of a body over the hold of a pipeline that refuses it
   (`hold_cap/3` gave `over_limit: :refuse`). The body phase runs without
-  the body: in each pipeline whose `body_max_bytes` raised the hold and
-  whose `over_limit` is not `"bypass"`, the body steps fail with
+  the body: in each pipeline that sets a `body_max_bytes` and whose
+  `over_limit` is not `"bypass"`, the body steps fail with
   `body_too_large` (status 413 for a request body, 502 for a response
-  body), which its policy, a try or On error handles; every other
+  body), which its policy, a try or On error handles. That includes a
+  pipeline whose limit is at or below the tenant's cap and so did not set
+  the hold: the body is over the hold, so it is over that limit too. Every other
   pipeline's steps run as for a body not held, with the reason "body over
   the limit". The result is `{:unchanged, outcomes, exchange}`; the stop the
   exchange carries (an On error answer, or the refusal itself) is what the
