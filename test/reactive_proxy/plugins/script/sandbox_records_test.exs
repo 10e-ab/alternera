@@ -77,6 +77,38 @@ defmodule ReactiveProxy.Plugins.Script.SandboxRecordsTest do
     refute Process.alive?(worker.worker)
   end
 
+  # The watchdog alone knows the worker: a setup past its time must not
+  # leave the worker running the script's top level. The processes
+  # `start_records/4` spawns are traced to find it.
+  test "a setup past its time is stopped, its worker with it" do
+    :erlang.trace(self(), true, [:procs, :set_on_spawn])
+
+    assert :timeout =
+             start("while true do end\nfunction each(r) return r end", timeout_ms: 100)
+
+    :erlang.trace(self(), false, [:procs, :set_on_spawn])
+    delivered = :erlang.trace_delivered(:all)
+    assert_receive {:trace_delivered, :all, ^delivered}, 1_000
+    spawned = Enum.uniq(spawned_pids([]))
+    assert length(spawned) == 2
+
+    for pid <- spawned do
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
+    end
+  end
+
+  defp spawned_pids(acc) do
+    receive do
+      {:trace, _parent, :spawn, pid, _mfa} -> spawned_pids([pid | acc])
+      {:trace, pid, :spawned, _parent, _mfa} -> spawned_pids([pid | acc])
+      {:trace, _pid, _event, _info} -> spawned_pids(acc)
+      {:trace, _pid, _event, _info, _extra} -> spawned_pids(acc)
+    after
+      0 -> acc
+    end
+  end
+
   test "a record past the memory limit is stopped" do
     source = """
     function each(r)

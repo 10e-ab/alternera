@@ -262,21 +262,38 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       records_worker(caller, ref, {source, hash, env, cache}, div(max_bytes, 4), idle_ms)
     end
 
-    {watchdog, _monitor} =
+    {watchdog, monitor} =
       spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
 
     receive do
       {^ref, {:ready, worker}} ->
+        Process.demonitor(monitor, [:flush])
         {:ok, %{worker: worker, watchdog: watchdog, ref: ref, timeout: timeout}}
 
       {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
         result
     after
       timeout ->
-        Process.exit(watchdog, :kill)
-        flush_records(ref)
+        stop_setup(watchdog, monitor, ref)
         :timeout
     end
+  end
+
+  # A setup past its time: only the watchdog knows the worker, so it is
+  # asked to kill it and go. Killing the watchdog alone would leave the
+  # worker running the script's top level with nothing watching it.
+  defp stop_setup(watchdog, monitor, ref) do
+    send(watchdog, {ref, :stop})
+
+    receive do
+      {:DOWN, ^monitor, :process, ^watchdog, _reason} -> :ok
+    after
+      @poll_ms * 10 -> Process.exit(watchdog, :kill)
+    end
+
+    Process.demonitor(monitor, [:flush])
+    flush_records(ref)
   end
 
   @doc """
@@ -345,6 +362,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
         send(w.caller, {w.ref, {:error, {:crash, crash_message(reason)}}})
 
       {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
+        Process.exit(worker, :kill)
+
+      {ref, :stop} when ref == w.ref ->
         Process.exit(worker, :kill)
     after
       @poll_ms ->
