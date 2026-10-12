@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     refute Map.has_key?(stored(pipeline, tenant), "target")
   end
 
-  test "a variable as the source takes a path inside it; a variable as the target does not", %{
+  test "a variable as the source or the target takes a path inside it", %{
     conn: conn,
     tenant: tenant
   } do
@@ -152,13 +152,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> element("##{path_name}")
     |> render_change(%{"_target" => [path_name], path_name => "items.0"})
 
-    pick(view, "target", "vars", "first")
-    refute has_element?(view, "#pipeline-step-on_receive-0-loc-target-path")
+    pick(view, "target", "vars", "ctx")
+    target_path = "pipeline-step-on_receive-0-loc-target-path"
+
+    view
+    |> element("##{target_path}")
+    |> render_change(%{"_target" => [target_path], target_path => "first"})
+
     save(view, pipeline)
 
     assert %{
              "source" => %{"in" => "vars", "name" => "order", "path" => "items.0"},
-             "target" => %{"in" => "vars", "name" => "first"}
+             "target" => %{"in" => "vars", "name" => "ctx", "path" => "first"}
            } = stored(pipeline, tenant)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

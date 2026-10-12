@@ -1398,8 +1398,17 @@ a body path decodes the body (`JsonPath.decode/1`) and reads with
 when it has segments (`%{in: :vars, name: n, path: segments}`), so every
 pattern on a plain variable still matches; it reads the value there with
 `JsonPath.dig/2` (`fetch/2` that decodes text as JSON first and walks a
-plain map by key, as a headers variable is) and is read only:
-`allowed/3` refuses it for `:write`. A Variable condition's `path`
+plain map by key, as a headers variable is). `write/3` sets the value
+there with `JsonPath.put/3` (which walks a plain map too) into the
+variable as it stands, an unset one starting as an empty ordered object
+and JSON text decoded (`var_root/2`; text that is not JSON is a write
+error), then writes the whole variable through the plain `:vars` clause,
+so `check_var/4` counts what it holds after the write; a path that
+cannot be set (`put/3`'s error, prefixed with the location) refuses the
+write and fails the step. In a To list `Targets.place/1` keys a variable
+by name, its address the whole or a path, and two paths clash when one
+is a prefix of the other; a `headers` row may not write a variable path,
+since `header_vars` marks whole variables. A Variable condition's `path`
 (`Matcher`) reads the same way, checked as text at save. A write keeps a header's existing spelling and value
 shape (a list on a `Proxy.Response` or where the value already is one),
 drops its other spellings, refuses `Content-Length` and

@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Plugins.Location do
       {"in": "request_body"}                      (the whole body)
       {"in": "response_body", "path": "$.user.id"}
       {"in": "vars", "name": "order_id"}
-      {"in": "vars", "name": "order", "path": "items.0.sku"}  (read only)
+      {"in": "vars", "name": "order", "path": "items.0.sku"}
 
   `parse/1` turns that into a `t:t/0`, plain data the compiler can embed.
 
@@ -24,10 +24,12 @@ defmodule ReactiveProxy.Plugins.Location do
       without regard to case, or, without a name, all of them;
     * `request_body` / `response_body` — the whole body, or the value at a
       JSON path in it (`Plugins.JsonPath`);
-    * `vars` — a variable of the exchange, by name; as a source, with an
-      optional `path`, the value at that JSON path inside it
-      (`JsonPath.dig/2`: a plain map is walked by key, text is read as
-      JSON first). A path is never written (`allowed/3`);
+    * `vars` — a variable of the exchange, by name, with an optional
+      `path`, the value at that JSON path inside it: read with
+      `JsonPath.dig/2` (a plain map is walked by key, text is read as JSON
+      first), written with `JsonPath.put/3` into the variable, which an
+      unset variable starts as an empty object and JSON text is decoded
+      for, and stored back whole (`write/3`);
     * `response_status` — the response's status, an integer: read in the
       response phases, written by an On send head step (100..599);
     * `error` — the error a catch or On error handles, read only, by
@@ -221,8 +223,8 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  # A variable's path, read only, is kept only when it names something
-  # inside it: an empty path is the variable itself.
+  # A variable's path is kept only when it names something inside it: an
+  # empty path is the variable itself.
   defp parse_address(:vars, settings) do
     with {:ok, location} <- parse_name(:vars, settings) do
       case Map.get(settings, "path") do
@@ -318,11 +320,6 @@ defmodule ReactiveProxy.Plugins.Location do
   def allowed(%{in: :error} = location, _direction, :write),
     do: {:error, "the #{describe(location)} is read only"}
 
-  def allowed(%{in: :vars, path: [_ | _]} = location, _direction, :write),
-    do:
-      {:error,
-       "a path inside a variable is read only: write the #{describe(%{location | path: []})}"}
-
   def allowed(%{name: nil} = location, _direction, :write) do
     {:error, "the #{describe(location)} cannot be written at once: name one"}
   end
@@ -386,8 +383,8 @@ defmodule ReactiveProxy.Plugins.Location do
         description <>
           " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
           "`name` for a query parameter, a header or a variable; for a body, " <>
-          "an optional JSON `path` (the whole body without one); for a variable read, " <>
-          "an optional `path` inside it (never on a write)."
+          "an optional JSON `path` (the whole body without one); for a variable, " <>
+          "an optional `path` inside it (a write into an unset variable creates it as an object)."
     }
   end
 
@@ -634,10 +631,44 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
+  # A value inside a variable: set where the path says in the variable as
+  # it stands (an unset one starts as an empty object, JSON text is
+  # decoded and stays decoded), and the whole variable written back, so
+  # its limits are checked on what it holds after the write.
+  def write(%{in: :vars, name: name, path: [_ | _] = segments} = location, value, view) do
+    with {:ok, root} <- var_root(view.vars, name),
+         {:ok, updated} <- prefixed_put(location, root, segments, value) do
+      write(%{in: :vars, name: name}, updated, view)
+    end
+  end
+
   def write(%{in: :vars, name: name}, value, view) do
     with {:ok, encoded} <- encode(value),
          :ok <- check_var(view.vars, name, encoded, var_bytes(view)) do
       {:ok, %{view | vars: Map.put(view.vars, name, value)}}
+    end
+  end
+
+  defp var_root(vars, name) do
+    case Map.get(vars, name) do
+      nil ->
+        {:ok, %Jason.OrderedObject{values: []}}
+
+      text when is_binary(text) ->
+        case JsonPath.decode(text) do
+          {:ok, json} -> {:ok, json}
+          {:error, _reason} -> {:error, "variable #{name} holds text that is not JSON"}
+        end
+
+      value ->
+        {:ok, value}
+    end
+  end
+
+  defp prefixed_put(location, root, segments, value) do
+    case JsonPath.put(root, segments, value) do
+      {:ok, updated} -> {:ok, updated}
+      {:error, reason} -> {:error, "#{describe(location)}: #{reason}"}
     end
   end
 

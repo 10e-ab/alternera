@@ -165,13 +165,49 @@ defmodule ReactiveProxy.Plugins.LocationTest do
       assert read.(%{"name" => "nope", "path" => "a"}) == :missing
     end
 
-    test "is read only" do
-      location = parse!(%{"in" => "vars", "name" => "order", "path" => "status"})
+    test "is written into the variable, which is stored back whole" do
+      at = fn name, path -> parse!(%{"in" => "vars", "name" => name, "path" => path}) end
+      assert :ok = Location.allowed(at.("order", "status"), :request, :write)
 
-      assert {:error, "a path inside a variable is read only: write the variable order"} =
-               Location.allowed(location, :request, :write)
+      {:ok, order} = JsonPath.decode(~s({"items":[{"sku":"a"}]}))
 
-      assert :ok = Location.allowed(location, :request, :read)
+      vars = %{
+        "order" => order,
+        "h" => %{"etag" => "v1"},
+        "text" => ~s({"a":1}),
+        "n" => 5,
+        "words" => "not json"
+      }
+
+      write = fn location, value ->
+        case Location.write(location, value, view(%{vars: vars})) do
+          {:ok, view} -> {:ok, view.vars}
+          error -> error
+        end
+      end
+
+      plain = fn value -> value |> Jason.encode!() |> Jason.decode!() end
+
+      # An unset variable starts as an empty object.
+      assert {:ok, %{"ctx" => ctx}} = write.(at.("ctx", "tenant.id"), "acme")
+      assert plain.(ctx) == %{"tenant" => %{"id" => "acme"}}
+
+      # Key order kept; an array element set inside.
+      assert {:ok, %{"order" => order}} = write.(at.("order", "items.0.qty"), 2)
+      assert Jason.encode!(order) == ~s({"items":[{"sku":"a","qty":2}]})
+
+      # A plain map is set by key; JSON text is decoded and stays decoded.
+      assert {:ok, %{"h" => %{"etag" => "v1", "x" => "y"}}} = write.(at.("h", "x"), "y")
+      assert {:ok, %{"text" => text}} = write.(at.("text", "b"), 2)
+      assert plain.(text) == %{"a" => 1, "b" => 2}
+
+      assert {:error, "variable order at items.5.qty: no array element 5"} =
+               write.(at.("order", "items.5.qty"), 1)
+
+      assert {:error, "variable n at x: x is not inside an object or array"} =
+               write.(at.("n", "x"), 1)
+
+      assert {:error, "variable words holds text that is not JSON"} = write.(at.("words", "a"), 1)
     end
   end
 

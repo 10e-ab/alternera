@@ -22,12 +22,16 @@ defmodule ReactiveProxy.Pipelines.Targets do
     * the location fits the output's kind: a status goes to a variable
       or the response status, one header to a variable or one header of
       the step's side, the whole headers to a variable (a head's headers
-      are never written at once, `Location.allowed/3`); a body or any other value goes where the direction
-      allows (`Location.allowed/3`, checked for every row);
-    * one write per body: at most one row to a whole body, and rows into
-      the same body name different JSON paths and never the whole of it;
-    * no two rows to the same variable, the same header or the response
-      status.
+      are never written at once, `Location.allowed/3`), and a header only
+      to a whole variable, never a path inside one (its masking marks the
+      variable, `Pipelines.StepVars`); a body or any other value goes
+      where the direction allows (`Location.allowed/3`, checked for every
+      row);
+    * one write per body and per variable: at most one row to the whole
+      of it, and rows into the same one name paths neither of which leads
+      into the other (`a` and `b`, never `a` and `a.b`), and never the
+      whole of it;
+    * no two rows to the same header or the response status.
 
   A refusal names the row: `To row 2 (headers · etag): …`.
 
@@ -247,6 +251,11 @@ defmodule ReactiveProxy.Pipelines.Targets do
   defp fits(:status, _key, _to),
     do: {:error, "a status goes to a variable or the response status"}
 
+  # Header masking marks a whole variable (`header_vars`), not a path
+  # inside one: a header written into a path would escape its rule.
+  defp fits(:headers, _key, %{in: :vars, path: [_ | _]}),
+    do: {:error, "a header goes to a whole variable, not to a path inside one"}
+
   defp fits(:headers, _key, %{in: :vars}), do: :ok
 
   defp fits(:headers, key, %{in: kind, name: name})
@@ -258,9 +267,10 @@ defmodule ReactiveProxy.Pipelines.Targets do
   defp fits(_kind, _key, _to), do: :ok
 
   # What a row writes, for telling two rows to one place apart.
+  defp place(%{in: :vars, name: name, path: path}), do: {{:vars, name}, {:path, path}}
+  defp place(%{in: :vars, name: name}), do: {{:vars, name}, :whole}
   defp place(%{in: kind, path: nil}), do: {kind, :whole}
   defp place(%{in: kind, path: path}), do: {kind, {:path, path}}
-  defp place(%{in: :vars, name: name}), do: {:vars, name}
   defp place(%{in: kind, name: nil}) when kind in @headers, do: {kind, :whole}
   defp place(%{in: kind, name: name}) when kind in @headers, do: {kind, String.downcase(name)}
   defp place(%{in: kind, name: name}), do: {kind, name}
@@ -291,11 +301,15 @@ defmodule ReactiveProxy.Pipelines.Targets do
     end
   end
 
-  # One write per body and per head: the whole and any part of it clash,
-  # two parts clash when they are the same.
+  # One write per body, per head and per variable: the whole and any part
+  # of it clash, two paths clash when one leads into the other.
   defp clashes?(:whole, _other), do: true
   defp clashes?(_other, :whole), do: true
   defp clashes?(address, address), do: true
+
+  defp clashes?({:path, a}, {:path, b}),
+    do: List.starts_with?(a, b) or List.starts_with?(b, a)
+
   defp clashes?(_address, _other), do: false
 
   defp row_label(%{output: output, key: key}, index), do: label(output, key, index)
