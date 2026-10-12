@@ -4,9 +4,10 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreLimitsTest do
   (`Defaults.max_decompressed_body_bytes/0`), past which a held file is
   never read whole, so under body redaction it is not kept at all rather
   than kept unredacted; and the recording size limit
-  (`body_max_size_bytes`), past which no body is kept. Lowers both through
-  application env, so not async.
+  (`body_max_size_bytes`), past which no body is kept.
   """
+
+  # async: false — lowers both limits through the global :proxy_defaults app env.
   use ReactiveProxy.DataCase, async: false
 
   import ExUnit.CaptureLog

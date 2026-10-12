@@ -5,10 +5,10 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingBodyLimitTest do
   marked truncated with the body's whole size, whether the tee's file is
   stored as it is or goes back through the recorder's redaction pipeline.
   A request feeding auto-mock is exempt: the mock gets the whole body.
-
-  Not async: the recorder redacts a spilled body in its commit task, which
-  reads the global settings cache, not an async test's own instance.
   """
+
+  # async: false — the recorder redacts a spilled body in its commit task,
+  # which reads the global settings cache, not an async test's own instance.
 
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
