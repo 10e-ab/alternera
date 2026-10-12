@@ -77,6 +77,23 @@ defmodule ReactiveProxy.Plugins.JsonArrayStreamTest do
     assert {:error, :bad_nesting} = ArrayStream.feed(ArrayStream.new(), "[1}")
   end
 
+  test "an element, or the whitespace before the array, over the cap is refused" do
+    small = ArrayStream.new(max_element_bytes: 8)
+
+    assert {:ok, ["12345678"], _st} = ArrayStream.feed(small, "[12345678]")
+    assert {:error, :element_too_large} = ArrayStream.feed(small, "[123456789]")
+
+    # Across pieces, before the element completes.
+    {:ok, [], st} = ArrayStream.feed(small, ~s(["abcd))
+    assert {:error, :element_too_large} = ArrayStream.feed(st, "efgh")
+
+    {:ok, [], st} = ArrayStream.feed(small, "     ")
+    assert {:error, :element_too_large} = ArrayStream.feed(st, "    ")
+
+    # The count starts over for each element.
+    assert {:ok, ["1234567", "1234567"], _st} = ArrayStream.feed(small, "[1234567,1234567]")
+  end
+
   property "elements decode to what the whole array decodes to" do
     check all(
             values <-

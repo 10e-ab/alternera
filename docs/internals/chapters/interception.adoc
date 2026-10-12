@@ -2675,7 +2675,11 @@ it holds, since the scanner gets no key before its value.
 `Plugins.JsonArrayStream` splits the array as it arrives into each
 element's text, tracking only strings (with escapes), the depth and the
 top-level commas and closing bracket, so memory is bounded by the largest
-element. Each element is decoded with `JsonPath.decode/1` and mapped by
+element. A streamed body passes no hold cap, and an element is decoded whole
+in memory, so one over `:max_element_bytes` (16 MiB, the per-stream
+send-queue cap), or more whitespace than that before the array, is refused
+with `:element_too_large`, which the codec treats as any filter error. Each
+element is decoded with `JsonPath.decode/1` and mapped by
 `Mapper.element/2`, the held path's own functions, so the output is the
 same bytes. The filter sends `[` once the opening bracket is read, `,`
 between elements and `]` at the end. A body whose first byte that is not

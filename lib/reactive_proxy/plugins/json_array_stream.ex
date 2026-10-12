@@ -19,7 +19,11 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
   A body whose first byte that is not whitespace is not `[` is no array:
   `feed/2` answers `{:not_array, bytes}` with every byte fed so far, for
   the caller to send on as it came. Memory is bounded by the largest
-  element, which is held until it is complete.
+  element, which is held until it is complete, and an element (or the
+  whitespace before the array) over `:max_element_bytes` (default
+  #{16 * 1024 * 1024} bytes, the per-stream send-queue cap) is refused
+  with `:element_too_large`: a streamed body passes no hold cap, and an
+  element is decoded whole in memory.
   """
 
   defstruct phase: :start,
@@ -28,16 +32,19 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
             string?: false,
             escape?: false,
             current: [],
+            current_bytes: 0,
             started?: false,
-            after_comma?: false
+            after_comma?: false,
+            max: 16 * 1024 * 1024
 
   @type t :: %__MODULE__{}
 
   @ws ~c" \t\n\r"
 
-  @doc "A scanner before the first byte."
-  @spec new() :: t()
-  def new, do: %__MODULE__{}
+  @doc "A scanner before the first byte (`max_element_bytes:` to change the cap)."
+  @spec new(keyword()) :: t()
+  def new(opts \\ []),
+    do: %__MODULE__{max: Keyword.get(opts, :max_element_bytes, %__MODULE__{}.max)}
 
   @doc """
   The next piece: `{:ok, elements, scanner}` with the elements it
@@ -47,9 +54,14 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
   @spec feed(t(), binary()) :: {:ok, [binary()], t()} | {:not_array, binary()} | {:error, atom()}
   def feed(%__MODULE__{phase: :start} = st, bytes) do
     case skip_ws(bytes) do
-      <<>> -> {:ok, [], %{st | seen: [st.seen, bytes]}}
-      <<"[", rest::binary>> -> scan(rest, %{st | phase: :elements, seen: []}, nil, [])
-      _other -> {:not_array, IO.iodata_to_binary([st.seen, bytes])}
+      <<>> ->
+        seen_whitespace(st, bytes)
+
+      <<"[", rest::binary>> ->
+        scan(rest, %{st | phase: :elements, seen: [], current_bytes: 0}, nil, [])
+
+      _other ->
+        {:not_array, IO.iodata_to_binary([st.seen, bytes])}
     end
   end
 
@@ -60,6 +72,11 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
 
   def feed(%__MODULE__{phase: :done} = st, bytes) do
     if skip_ws(bytes) == <<>>, do: {:ok, [], st}, else: {:error, :text_after_array}
+  end
+
+  defp seen_whitespace(st, bytes) do
+    st = %{st | seen: [st.seen, bytes], current_bytes: st.current_bytes + byte_size(bytes)}
+    if st.current_bytes > st.max, do: {:error, :element_too_large}, else: {:ok, [], st}
   end
 
   @doc "Whether the array's opening bracket has been read."
@@ -83,9 +100,15 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
 
   # `seg` is the rest of the piece where the current element's text in
   # this piece began (nil while between elements).
+  defp scan(<<>>, st, nil, elements), do: {:ok, Enum.reverse(elements), st}
+
   defp scan(<<>>, st, seg, elements) do
-    current = if seg, do: [st.current, seg], else: st.current
-    {:ok, Enum.reverse(elements), %{st | current: current}}
+    bytes = st.current_bytes + byte_size(seg)
+
+    if bytes > st.max,
+      do: {:error, :element_too_large},
+      else:
+        {:ok, Enum.reverse(elements), %{st | current: [st.current, seg], current_bytes: bytes}}
   end
 
   defp scan(rest, %{string?: true, escape?: true} = st, seg, elements) do
@@ -134,7 +157,12 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
 
   defp top_level(?,, after_byte, rest, st, seg, elements) do
     with {:ok, elements} <- flush(st, slice(seg, rest), elements) do
-      scan(after_byte, %{st | current: [], started?: false, after_comma?: true}, nil, elements)
+      scan(
+        after_byte,
+        %{st | current: [], current_bytes: 0, started?: false, after_comma?: true},
+        nil,
+        elements
+      )
     end
   end
 
@@ -145,7 +173,7 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
         else: {:ok, elements}
 
     with {:ok, elements} <- result do
-      st = %{st | phase: :done, current: [], started?: false}
+      st = %{st | phase: :done, current: [], current_bytes: 0, started?: false}
 
       if skip_ws(rest) == <<>>,
         do: {:ok, Enum.reverse(elements), st},
@@ -156,6 +184,7 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
   defp flush(st, text, elements) do
     case [st.current, text] |> IO.iodata_to_binary() |> trim_trailing_ws() do
       "" -> {:error, :empty_element}
+      element when byte_size(element) > st.max -> {:error, :element_too_large}
       element -> {:ok, [element | elements]}
     end
   end
