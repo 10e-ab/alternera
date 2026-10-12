@@ -169,8 +169,12 @@ defmodule ReactiveProxy.Plugins.Script do
         state = %{state | scan: scan, opened?: opened?}
 
         case each_records(elements, state) do
-          {:ok, out, state} -> {:ok, [opening, out], state}
-          {:error, _reason} = error -> stop_worker(state) && error
+          {:ok, out, state} ->
+            {:ok, [opening, out], state}
+
+          {:error, _reason} = error ->
+            stop_worker(state)
+            error
         end
 
       {:not_array, seen} ->
@@ -255,8 +259,8 @@ defmodule ReactiveProxy.Plugins.Script do
       else: {:error, :timeout}
   end
 
-  defp stop_worker(%{worker: nil}), do: true
-  defp stop_worker(%{worker: worker}), do: Sandbox.stop_records(worker) == :ok
+  defp stop_worker(%{worker: nil}), do: :ok
+  defp stop_worker(%{worker: worker}), do: Sandbox.stop_records(worker)
 
   defp stream_error({:error, {:lua, message}}), do: {:script_error, message}
   defp stream_error({:error, {:crash, message}}), do: {:script_error, message}
@@ -269,11 +273,15 @@ defmodule ReactiveProxy.Plugins.Script do
   defp stream_error(:memory_limit), do: :memory_limit
 
   # A batch has the step's time left; the whole stream the tenant's read
-  # timeout (what a client would wait for anyway).
+  # timeout (what a client would wait for anyway). The worker stays that
+  # long between batches too: one that left after its own idle time would
+  # make the next batch wait out its timeout instead of failing at once.
   defp stream_limits(context) do
+    idle = [idle_ms: stream_total_ms(context)]
+
     case Map.get(context, :time_left_ms) do
-      ms when is_integer(ms) and ms > 0 -> [timeout_ms: ms]
-      _none -> []
+      ms when is_integer(ms) and ms > 0 -> [timeout_ms: ms] ++ idle
+      _none -> idle
     end
   end
 
