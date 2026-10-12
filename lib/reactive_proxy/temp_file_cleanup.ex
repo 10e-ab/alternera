@@ -13,9 +13,12 @@ defmodule ReactiveProxy.TempFileCleanup do
   its steps ran (`Proxy.BodySpool`, `<exchange>-held-<side>` files): the
   exchange's process releases them, so one is left only when that process
   died first. They are written to the tenants' date directories
-  (`BodyStorage.date_dir/3`) on the day they are made, so the pass reads
-  today's and yesterday's directories, not the whole storage tree; older
-  date directories go with partition retention and tenant deletion. A
+  (`BodyStorage.date_dir/3`) on the day they are made, so the hourly pass
+  reads today's and yesterday's directories (`:recent`). A body held past
+  midnight by an exchange that dies later is in an older one, so the first
+  pass after start, every `full_held_scan_every`-th pass after it (24, once
+  a day) and `trigger_cleanup/0` read every date directory of every tenant
+  (`:all`): one listing of the date tree a day, not one an hour. A
   file is a held body when `Proxy.BodySpool.held_file?/1` says so. Its
   age is its mtime, which every reader refreshes while it sends the body
   (`Pipelines.Body.keep_fresh/2`), so a body still being sent to a slow
@@ -32,6 +35,9 @@ defmodule ReactiveProxy.TempFileCleanup do
   @cleanup_interval_ms :timer.hours(1)
   @file_age_threshold_ms :timer.hours(1)
   @file_pattern "proxy_body_*.tmp"
+  # Every this many scheduled passes, the held pass reads every date
+  # directory instead of today's and yesterday's.
+  @full_held_scan_every 24
 
   ## Client API
 
@@ -43,8 +49,9 @@ defmodule ReactiveProxy.TempFileCleanup do
   end
 
   @doc """
-  Manually triggers cleanup (useful for testing).
-  Returns {:ok, cleanup_stats} where cleanup_stats contains files deleted and errors.
+  Manually triggers cleanup (useful for testing); its held pass reads
+  every date directory. Returns {:ok, cleanup_stats} where cleanup_stats
+  contains files deleted and errors.
   """
   def trigger_cleanup do
     GenServer.call(__MODULE__, :trigger_cleanup, :timer.minutes(5))
@@ -63,10 +70,16 @@ defmodule ReactiveProxy.TempFileCleanup do
   def init(opts) do
     cleanup_interval = Keyword.get(opts, :cleanup_interval_ms, @cleanup_interval_ms)
     file_age_threshold = Keyword.get(opts, :file_age_threshold_ms, @file_age_threshold_ms)
+    full_held_scan_every = Keyword.get(opts, :full_held_scan_every, @full_held_scan_every)
+
+    unless is_integer(full_held_scan_every) and full_held_scan_every > 0,
+      do: raise(ArgumentError, "full_held_scan_every must be a positive integer")
 
     state = %{
       cleanup_interval: cleanup_interval,
       file_age_threshold: file_age_threshold,
+      full_held_scan_every: full_held_scan_every,
+      passes: 0,
       last_cleanup: nil,
       total_files_deleted: 0,
       total_errors: 0
@@ -85,7 +98,7 @@ defmodule ReactiveProxy.TempFileCleanup do
 
   @impl true
   def handle_call(:trigger_cleanup, _from, state) do
-    stats = perform_cleanup(state.file_age_threshold)
+    stats = perform_cleanup(state.file_age_threshold, :all)
     new_state = update_stats(state, stats)
     {:reply, {:ok, stats}, new_state}
   end
@@ -107,8 +120,9 @@ defmodule ReactiveProxy.TempFileCleanup do
   def handle_info(:cleanup, state) do
     Logger.debug("Running scheduled temp file cleanup")
 
-    stats = perform_cleanup(state.file_age_threshold)
-    new_state = update_stats(state, stats)
+    scope = if rem(state.passes, state.full_held_scan_every) == 0, do: :all, else: :recent
+    stats = perform_cleanup(state.file_age_threshold, scope)
+    new_state = %{update_stats(state, stats) | passes: state.passes + 1}
 
     # Schedule next cleanup
     schedule_cleanup(state.cleanup_interval)
@@ -122,9 +136,9 @@ defmodule ReactiveProxy.TempFileCleanup do
     Process.send_after(self(), :cleanup, interval)
   end
 
-  defp perform_cleanup(file_age_threshold) do
+  defp perform_cleanup(file_age_threshold, held_scope) do
     temp = cleanup_temp_dir(file_age_threshold)
-    held = cleanup_held_bodies(file_age_threshold)
+    held = cleanup_held_bodies(file_age_threshold, held_scope)
 
     %{
       deleted_files: temp.deleted_files ++ held.deleted_files,
@@ -137,33 +151,51 @@ defmodule ReactiveProxy.TempFileCleanup do
 
   @doc """
   The second pass on its own: removes the held-body files
-  (`<exchange>-held-<side>`) older than `file_age_threshold` ms in today's
-  and yesterday's date directories of every tenant. Returns the same
-  stats as a sweep.
+  (`<exchange>-held-<side>`) older than `file_age_threshold` ms in every
+  tenant's date directories: today's and yesterday's for `:recent`, all of
+  them for `:all`. Returns the same stats as a sweep.
   """
-  @spec cleanup_held_bodies(non_neg_integer()) :: map()
-  def cleanup_held_bodies(file_age_threshold) do
+  @spec cleanup_held_bodies(non_neg_integer(), :recent | :all) :: map()
+  def cleanup_held_bodies(file_age_threshold, scope \\ :recent) do
     cutoff_time = System.os_time(:millisecond) - file_age_threshold
-    today = Date.utc_today()
 
     files =
-      for date <- [today, Date.add(today, -1)],
-          path <- Path.wildcard(Path.join(held_dir_pattern(date), "*-held-*")),
+      for pattern <- held_dir_patterns(scope),
+          path <- Path.wildcard(Path.join(pattern, "*-held-*")),
           BodySpool.held_file?(path),
           do: path
 
     sweep(files, cutoff_time, "held body")
   end
 
-  # Every tenant's directory for `date`: `BodyStorage.date_dir/3`'s path for
-  # one tenant, its tenant segment made a wildcard, so the layout stays that
+  defp held_dir_patterns(:recent) do
+    today = Date.utc_today()
+
+    for date <- [today, Date.add(today, -1)] do
+      {root, year_month_day} = tenants_root_and_date(date)
+      Path.join([root, "*" | year_month_day])
+    end
+  end
+
+  # Each digit of the date segments a digit wildcard, so every date matches
+  # and a `ws/` subtree (`date_dir/3` with a subdir) never does.
+  defp held_dir_patterns(:all) do
+    {root, year_month_day} = tenants_root_and_date(Date.utc_today())
+    any_date = Enum.map(year_month_day, &String.replace(&1, ~r/[0-9]/, "[0-9]"))
+    [Path.join([root, "*" | any_date])]
+  end
+
+  # The tenants root and `date`'s segments under a tenant, taken from
+  # `BodyStorage.date_dir/3`'s path for one tenant, so the layout stays that
   # one function's.
-  defp held_dir_pattern(date) do
+  defp tenants_root_and_date(date) do
     tenant_dir = BodyStorage.date_dir("00000000-0000-0000-0000-000000000000", date)
     root = Path.join(BodyStorage.storage_root(), "tenants")
-    relative = Path.relative_to(Path.expand(tenant_dir), root)
-    [_tenant | rest] = Path.split(relative)
-    Path.join([root, "*" | rest])
+
+    [_tenant | year_month_day] =
+      tenant_dir |> Path.expand() |> Path.relative_to(root) |> Path.split()
+
+    {root, year_month_day}
   end
 
   defp cleanup_temp_dir(file_age_threshold) do
