@@ -288,4 +288,71 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       assert {:discarded, 1_000_005} = BodyTee.finalize(tee)
     end
   end
+
+  describe ":max_size" do
+    defp spilling(max_size) do
+      BodyTee.init(
+        on_overflow: :spill_to_file,
+        threshold: @threshold,
+        max_size: max_size,
+        tenant_id: nil,
+        record_id: "cap-#{:erlang.unique_integer([:positive])}",
+        url: "http://example.test/big",
+        content_type: "text/plain"
+      )
+    end
+
+    test "a spilled file stops growing at the cap and finalizes truncated" do
+      body = :binary.copy("x", 5_000)
+      tee = spilling(3_000) |> BodyTee.capture(binary_part(body, 0, 2_000))
+      assert tee.mode == :file
+
+      tee = tee |> BodyTee.capture(binary_part(body, 2_000, 2_000)) |> BodyTee.capture("tail")
+      assert tee.mode == :capped
+
+      assert {:file_truncated, path, 4_004} = BodyTee.finalize(tee)
+      assert File.read!(path) == binary_part(body, 0, 3_000)
+    end
+
+    test "a cap crossed by the chunk that overflows the threshold applies at once" do
+      tee = spilling(1_500) |> BodyTee.capture(:binary.copy("y", 4_000))
+
+      assert tee.mode == :capped
+      assert {:file_truncated, path, 4_000} = BodyTee.finalize(tee)
+      assert File.stat!(path).size == 1_500
+    end
+
+    test "the recording result marks a capped file truncated with the whole size" do
+      tee = spilling(1_500) |> BodyTee.capture(:binary.copy("y", 4_000))
+
+      assert {<<>>, 4_000, {:ok, storage}, "text/plain"} =
+               BodyTee.to_recording_result(tee, %{"content-type" => "text/plain"})
+
+      assert %{storage_type: :file, is_truncated: true, size: 4_000} = storage
+    end
+
+    test "a cap at or below the threshold truncates in memory" do
+      tee = spilling(100) |> BodyTee.capture(:binary.copy("z", 4_000))
+
+      assert tee.mode == :memory
+      assert {:inline, kept, 4_000, true} = BodyTee.finalize(tee)
+      assert byte_size(kept) == 100
+    end
+
+    test "nil and 0 are no cap" do
+      for cap <- [nil, 0] do
+        tee = spilling(cap) |> BodyTee.capture(:binary.copy("x", 4_000))
+        assert {:file, path, 4_000} = BodyTee.finalize(tee)
+        assert File.stat!(path).size == 4_000
+      end
+    end
+
+    test "discard removes a capped file" do
+      tee = spilling(1_500) |> BodyTee.capture(:binary.copy("y", 4_000))
+      path = tee.file_path
+      assert File.exists?(path)
+      assert :ok = BodyTee.discard(tee)
+      refute File.exists?(path)
+    end
+  end
 end

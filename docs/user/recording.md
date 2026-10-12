@@ -286,7 +286,13 @@ host**, which opens the tenant's SSL Verification tab with the host and
 port filled in
 ([adding a CA from a host](certificates.md#adding-a-ca-by-upload-or-from-a-host)).
 
-A body larger than the tenant's **Max Body Size** (100 MiB by default) is not stored at all; the exchange is still recorded. A
+A body larger than the tenant's **Max Body Size** (100 MiB by default)
+keeps only its first **Max Body Size** bytes, in a file or within the
+inline 64 KiB as above; the record is marked **truncated** with the true
+total size, and the client still receives the whole body. A request that
+creates or updates a mock (the `REACTIVE-PROXY-TEST-*` headers, see
+[mocks](mocks.md)) keeps its whole response body whatever the limit,
+because the mock is built from it. A
 compressed body is decompressed before storage so that it can be searched,
 and the size column marks it as stored decompressed.
 
@@ -372,8 +378,14 @@ pipelines** switch: **After pipelines** (shown first) is the body the
 pipelines turned it into, masked the same way as the recorded body but
 without a peek button or **Raw**; **Before pipelines** is the body as the
 client or the upstream sent it — for an exchange a mock answered, the
-mock's own body. A body after the pipelines
-that could not be stored says it could not be read.
+mock's own body. A body after the pipelines is stored by the same rule as
+the recorded body (see [Bodies](#bodies)): beyond the inline threshold it
+is kept whole only for a domain under **Large Payload File Storage**; for
+any other host the switch shows its first 64 KiB and its full size. It is
+not kept at all when it is larger than 32 MiB on a tenant that redacts
+bodies (see the redaction limit below), or larger than the recording
+size limit. A body after the pipelines that was not kept or could not be
+stored says why it cannot be read.
 
 The request method and headers are the ones forwarded, after the
 pipelines; the URL and the `Host` header are the ones the client sent,
@@ -438,7 +450,8 @@ opens:
 - the request and response bodies as a line diff when a pipeline rewrote
   them, with the full bodies behind **Show full bodies**. When the body
   before the rewrite was stored only in part, the reason is shown instead
-  of a diff.
+  of a diff; when the body after it was kept only in part or not at all,
+  the panel says so.
 
 With several pipelines on one exchange this is their net effect.
 
@@ -609,7 +622,8 @@ still apply to everything else.
 
 Body redaction has one limit: a body spilled to a file and larger than
 32 MiB is stored exactly as the upstream sent it, because it is never
-held in memory as a whole. A secret that must never reach disk should be
+held in memory as a whole. A body after the pipelines that large is not
+kept at all on a tenant with body redaction patterns. A secret that must never reach disk should be
 kept out of recording by scope — ignore the host, or switch the tenant to
 **Record Selected**. A text WebSocket message is redacted in full before
 it is stored, whatever its size; a binary message is stored as sent.

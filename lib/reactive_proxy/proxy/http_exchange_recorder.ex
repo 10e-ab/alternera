@@ -900,6 +900,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             prepared_request
             |> Map.put(:body_storage, nil)
             |> Map.put(:body, body)
+            |> put_truncated(storage_info, :body_truncated)
             |> store_request_body(record_id, tenant_id, tenant)
 
           :too_large ->
@@ -1117,7 +1118,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         # task and run the regular decompression/redaction/storage pipeline.
         case realize_staged_body(storage_info) do
           {:ok, body} ->
-            store_regular_response_body(body, storage_context)
+            storage_context
+            |> put_truncated(storage_info, :response_body_truncated)
+            |> then(&store_regular_response_body(body, &1))
 
           # Past the realization ceiling: store the staged file verbatim —
           # see the request-side twin above.
@@ -1140,6 +1143,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # deferred (`realize_before_store: true`), deleting the staging file —
   # the pipeline below writes its own file at the canonical path when the
   # body is large enough to spill again.
+  # A staged file the tee cut at the tenant's recording limit
+  # (`is_truncated`) holds a prefix: the pipeline must keep saying so, since
+  # the prefix may well fit the inline threshold or a file whole.
+  defp put_truncated(map, %{is_truncated: true}, key), do: Map.put(map, key, true)
+  defp put_truncated(map, _storage_info, _key), do: map
+
   defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
        when is_binary(path) do
     # Defense-in-depth twin of Streaming.Recording's staged_too_large?/1:
@@ -1148,7 +1157,13 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
     # fall back to stat.
     cap = Defaults.max_decompressed_body_bytes()
-    size = Map.get(storage_info, :size) || file_size(path)
+
+    # A truncated file holds less than `size` (the body's whole size), so
+    # its own size decides.
+    size =
+      if storage_info[:is_truncated] == true,
+        do: file_size(path),
+        else: Map.get(storage_info, :size) || file_size(path)
 
     if is_integer(size) and size > cap do
       :too_large

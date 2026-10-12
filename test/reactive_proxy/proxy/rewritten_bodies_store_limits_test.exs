@@ -1,0 +1,154 @@
+defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreLimitsTest do
+  @moduledoc """
+  `RewrittenBodies.store/4` and the size limits: the redaction ceiling
+  (`Defaults.max_decompressed_body_bytes/0`), past which a held file is
+  never read whole, so under body redaction it is not kept at all rather
+  than kept unredacted; and the recording size limit
+  (`body_max_size_bytes`), past which no body is kept. Lowers both through
+  application env, so not async.
+  """
+  use ReactiveProxy.DataCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.RewrittenBodies
+  alias ReactiveProxy.SettingsCache
+
+  @url "http://api.example.com/orders"
+  @ceiling 100_000
+  @limit 1_000_000
+
+  setup do
+    defaults = Application.get_env(:reactive_proxy, :proxy_defaults, [])
+
+    Application.put_env(
+      :reactive_proxy,
+      :proxy_defaults,
+      defaults
+      |> Keyword.put(:max_decompressed_body_bytes, @ceiling)
+      |> Keyword.put(:body_max_size_bytes, @limit)
+    )
+
+    on_exit(fn -> Application.put_env(:reactive_proxy, :proxy_defaults, defaults) end)
+
+    tenant =
+      update_tenant(ReactiveProxy.TestHelpers.create_tenant(), :update_recording, %{
+        save_large_payload_to_file_domains: ["api.example.com"]
+      })
+
+    {:ok, tenant: tenant}
+  end
+
+  defp update_tenant(tenant, action, params) do
+    tenant |> Ash.Changeset.for_update(action, params) |> Ash.update!(authorize?: false)
+
+    SettingsCache.update_tenant_settings_sync(
+      tenant.id,
+      Ash.get!(Tenant, tenant.id, authorize?: false)
+    )
+
+    tenant
+  end
+
+  defp record_id, do: "rec-#{System.unique_integer([:positive])}"
+
+  defp held_file(tenant, bytes) do
+    path = BodyStorage.generate_file_path("#{record_id()}-held-request", tenant.id, @url, "")
+    File.write!(path, bytes)
+    on_exit(fn -> File.rm(path) end)
+    {:file, path, byte_size(bytes)}
+  end
+
+  defp store(tenant, body) do
+    RewrittenBodies.store(
+      %{request: %{body: body, content_type: "text/plain"}},
+      record_id(),
+      tenant.id,
+      @url
+    )
+  end
+
+  test "under body redaction, a held file over the ceiling is not kept", %{tenant: tenant} do
+    tenant =
+      update_tenant(tenant, :update_masking, %{
+        redaction_enabled: true,
+        redact_body_patterns: ["secret=\\w+"]
+      })
+
+    {:file, source, size} = body = held_file(tenant, "secret=abc " <> :binary.copy("z", @ceiling))
+
+    Logger.put_module_level(RewrittenBodies, :warning)
+    on_exit(fn -> Logger.delete_module_level(RewrittenBodies) end)
+
+    log =
+      capture_log(fn ->
+        stored = store(tenant, body)
+
+        assert stored == %{
+                 "request" => %{
+                   "storage_type" => "not_kept",
+                   "reason" => "too_large_to_redact",
+                   "size" => size,
+                   "content_type" => "text/plain"
+                 }
+               }
+
+        exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
+        assert RewrittenBodies.read(exchange, :request) == {:error, :too_large_to_redact}
+      end)
+
+    assert log =~ "too large to redact"
+    refute File.exists?(source)
+  end
+
+  test "redaction without body patterns still renames a held file over the ceiling",
+       %{tenant: tenant} do
+    tenant =
+      update_tenant(tenant, :update_masking, %{redaction_enabled: true, redact_body_patterns: []})
+
+    body = held_file(tenant, :binary.copy("z", @ceiling + 1))
+
+    assert %{"request" => %{"storage_type" => "file", "file_path" => target}} =
+             store(tenant, body)
+
+    on_exit(fn -> File.rm(target) end)
+  end
+
+  test "without body redaction, a held file over the ceiling is renamed", %{tenant: tenant} do
+    body = held_file(tenant, :binary.copy("z", @ceiling + 1))
+
+    assert %{"request" => %{"storage_type" => "file", "file_path" => target}} =
+             store(tenant, body)
+
+    on_exit(fn -> File.rm(target) end)
+  end
+
+  test "a body over the recording size limit is not kept", %{tenant: tenant} do
+    {:file, source, _} = body = held_file(tenant, :binary.copy("y", @limit + 1))
+
+    Logger.put_module_level(RewrittenBodies, :warning)
+    on_exit(fn -> Logger.delete_module_level(RewrittenBodies) end)
+
+    log =
+      capture_log(fn ->
+        stored = store(tenant, body)
+
+        assert stored == %{
+                 "request" => %{
+                   "storage_type" => "not_kept",
+                   "reason" => "over_size_limit",
+                   "size" => @limit + 1,
+                   "content_type" => "text/plain"
+                 }
+               }
+
+        exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
+        assert RewrittenBodies.read(exchange, :request) == {:error, :over_size_limit}
+      end)
+
+    assert log =~ "recording limit"
+    refute File.exists?(source)
+  end
+end

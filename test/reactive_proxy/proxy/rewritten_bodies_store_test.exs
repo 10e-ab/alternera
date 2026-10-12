@@ -1,9 +1,14 @@
 defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
   @moduledoc """
   `RewrittenBodies.store/4`: the bodies a pipeline rewrote, kept next to an
-  exchange's own. A body held in a file (`Pipelines.Body`, spooled while the
-  steps ran) is renamed into place rather than copied, unless the tenant
-  redacts bodies: then it is read, redacted and written like any other.
+  exchange's own and under the same rules. A large body for a host on the
+  tenant's file-storage list is a file; for any other host only its start
+  is kept. A body held in a file (`Pipelines.Body`, spooled while the steps
+  ran) is renamed into place rather than copied, unless the tenant redacts
+  bodies: then it is read, redacted and written like any other.
+
+  The 32 MiB redaction ceiling and the recording size limit are in
+  `RewrittenBodiesStoreLimitsTest` (it changes application env).
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -30,12 +35,22 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
   end
 
   defp redacting(tenant) do
+    update_tenant(tenant, :update_masking, %{
+      redaction_enabled: true,
+      redact_body_patterns: ["secret=\\w+"]
+    })
+  end
+
+  defp storing_to_file(tenant) do
+    update_tenant(tenant, :update_recording, %{
+      save_large_payload_to_file_domains: ["api.example.com"]
+    })
+  end
+
+  defp update_tenant(tenant, action, params) do
     tenant =
       tenant
-      |> Ash.Changeset.for_update(:update_masking, %{
-        redaction_enabled: true,
-        redact_body_patterns: ["secret=\\w+"]
-      })
+      |> Ash.Changeset.for_update(action, params)
       |> Ash.update!(authorize?: false)
 
     SettingsCache.update_tenant_settings_sync(
@@ -78,6 +93,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
   end
 
   test "a held file is renamed into place, not copied", %{tenant: tenant} do
+    tenant = storing_to_file(tenant)
     bytes = :binary.copy("y", 100_000)
     {:file, source, _} = body = held_file(tenant, bytes)
     %{inode: inode} = File.stat!(source)
@@ -103,7 +119,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
   end
 
   test "a held file under body redaction is read, redacted and written", %{tenant: tenant} do
-    tenant = redacting(tenant)
+    tenant = tenant |> storing_to_file() |> redacting()
 
     {:file, source, _} =
       body = held_file(tenant, "token secret=abc " <> :binary.copy("z", 100_000))
@@ -122,6 +138,108 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
     content = File.read!(target)
     refute content =~ "secret=abc"
     assert content =~ "[REDACTED]"
+  end
+
+  describe "a body over the inline threshold for a host off the file-storage list" do
+    test "keeps the start of a text body, marked truncated, with the whole size",
+         %{tenant: tenant} do
+      threshold = BodyStorage.inline_threshold()
+      # A two-byte character straddles the threshold: the cut keeps it out.
+      bytes = :binary.copy("a", threshold - 1) <> "é" <> :binary.copy("b", 10_000)
+
+      stored =
+        RewrittenBodies.store(
+          %{response: %{body: bytes, content_type: "text/plain"}},
+          record_id(),
+          tenant.id,
+          @url
+        )
+
+      assert %{
+               "response" => %{
+                 "storage_type" => "inline_text",
+                 "truncated" => true,
+                 "size" => size,
+                 "text" => text
+               }
+             } = stored
+
+      assert size == byte_size(bytes)
+      assert text == :binary.copy("a", threshold - 1)
+
+      exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
+      assert RewrittenBodies.read(exchange, :response) == {:error, :truncated}
+
+      assert RewrittenBodies.read_shown(exchange, :response) ==
+               {:ok, text, "text/plain", true}
+    end
+
+    test "reads only the start of a held file, and releases it", %{tenant: tenant} do
+      threshold = BodyStorage.inline_threshold()
+      {:file, source, _} = body = held_file(tenant, :binary.copy("y", threshold * 3))
+
+      assert %{"request" => %{"storage_type" => "inline_text", "text" => text, "size" => size}} =
+               RewrittenBodies.store(
+                 %{request: %{body: body, content_type: "application/json"}},
+                 record_id(),
+                 tenant.id,
+                 @url
+               )
+
+      assert byte_size(text) == threshold
+      assert size == threshold * 3
+      refute File.exists?(source)
+    end
+
+    test "keeps the start of a binary body base64-encoded", %{tenant: tenant} do
+      threshold = BodyStorage.inline_threshold()
+      bytes = :crypto.strong_rand_bytes(threshold + 1_000)
+
+      stored =
+        RewrittenBodies.store(
+          %{response: %{body: bytes, content_type: "application/octet-stream"}},
+          record_id(),
+          tenant.id,
+          @url
+        )
+
+      assert %{"response" => %{"storage_type" => "inline_binary", "truncated" => true}} = stored
+      exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
+
+      assert RewrittenBodies.read_shown(exchange, :response) ==
+               {:ok, binary_part(bytes, 0, threshold), "application/octet-stream", true}
+    end
+
+    test "redacts a match the cut would split", %{tenant: tenant} do
+      tenant = redacting(tenant)
+      threshold = BodyStorage.inline_threshold()
+      bytes = :binary.copy("a", threshold - 5) <> " secret=abcdefgh " <> :binary.copy("b", 10)
+
+      assert %{"request" => %{"text" => text, "truncated" => true}} =
+               RewrittenBodies.store(
+                 %{request: %{body: bytes, content_type: "text/plain"}},
+                 record_id(),
+                 tenant.id,
+                 @url
+               )
+
+      refute text =~ "secret=abc"
+    end
+  end
+
+  test "a body over the tenant's own recording size limit is not kept", %{tenant: tenant} do
+    tenant = update_tenant(tenant, :update_storage_settings, %{body_max_size_bytes: 1_000})
+    {:file, source, _} = body = held_file(tenant, :binary.copy("y", 2_000))
+
+    assert %{"response" => %{"storage_type" => "not_kept", "reason" => "over_size_limit"}} =
+             RewrittenBodies.store(
+               %{response: %{body: body, content_type: nil}},
+               record_id(),
+               tenant.id,
+               @url
+             )
+
+    refute File.exists?(source)
   end
 
   test "a held file that cannot be renamed is recorded as capture_failed", %{tenant: tenant} do

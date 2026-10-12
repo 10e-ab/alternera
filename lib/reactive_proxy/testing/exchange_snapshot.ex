@@ -188,9 +188,13 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshot do
       "text" => cut_body(text),
       "size" => entry["size"],
       "content_type" => entry["content_type"],
-      "truncated" => is_binary(text) and byte_size(text) > @max_body_size
+      "truncated" =>
+        entry["truncated"] == true or (is_binary(text) and byte_size(text) > @max_body_size)
     }
   end
+
+  defp copy_rewritten_entry(%{"storage_type" => "not_kept"} = entry),
+    do: Map.take(entry, ["storage_type", "reason", "size", "content_type"])
 
   defp copy_rewritten_entry(entry) when is_map(entry) do
     storage =

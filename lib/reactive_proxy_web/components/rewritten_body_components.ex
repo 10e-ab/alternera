@@ -38,15 +38,16 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
 
   A text body longer than the inline threshold is masked whole under `scope`
   and cut to the same 1 KB preview a file-stored original gets (`cut?` is
-  then true); masking it again on display changes nothing.
+  then true); masking it again on display changes nothing. A body the
+  recording kept only in part shows that part, with `cut?` true.
   """
   @spec after_pipelines_record(map(), side(), term()) ::
           {:ok, map(), boolean()} | :none | {:error, term()}
   def after_pipelines_record(exchange, side, scope) do
-    case RewrittenBodies.read(exchange, side) do
-      {:ok, body, content_type} ->
+    case RewrittenBodies.read_shown(exchange, side) do
+      {:ok, body, content_type, truncated?} ->
         {fields, cut?} = body_fields(side, body, content_type, scope)
-        {:ok, Map.merge(exchange, fields), cut?}
+        {:ok, Map.merge(exchange, fields), cut? or truncated?}
 
       :none ->
         :none
@@ -278,18 +279,9 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
         </p>
       <% {:error, reason} -> %>
         <p id={@id} class="text-xs text-red-600 dark:text-red-400">
-          The body after the pipelines could not be read ({error_text(reason)}).
+          The body after the pipelines could not be read ({RewrittenBodies.error_text(reason)}).
         </p>
     <% end %>
     """
   end
-
-  defp error_text(:capture_failed), do: "it could not be stored when the exchange was recorded"
-  defp error_text(:enoent), do: "its file is gone"
-  defp error_text(:outside_storage), do: "its file is outside the tenant's storage"
-
-  defp error_text(reason) when is_atom(reason),
-    do: reason |> Atom.to_string() |> String.replace("_", " ")
-
-  defp error_text(reason), do: inspect(reason)
 end

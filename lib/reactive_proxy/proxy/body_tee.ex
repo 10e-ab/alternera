@@ -24,6 +24,13 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   A fourth mode, `:discard`, captures no bytes at all (for tenants with
   recording disabled or per-stream opt-out).
 
+  `:max_size` caps what is kept: the tenant's recording limit
+  (`body_max_size_bytes`). A file stops growing at that many bytes (the
+  file is closed, later bytes are only counted, mode `:capped`), and
+  `finalize/1` returns `{:file_truncated, path, total_size}`; a cap below
+  the threshold lowers the threshold and truncates in memory instead of
+  spilling. nil or 0 is no cap.
+
   This module **does not** read from sockets, decompress, or redact. Those
   concerns live with the recorder and `BodyStorage`. BodyTee is a pure
   byte sink with deterministic, threshold-driven mode transitions.
@@ -48,6 +55,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         {:inline, body, size, false} -> ...      # in-memory, complete
         {:inline, body, size, true}  -> ...      # in-memory, truncated
         {:file, path, size}          -> ...      # spilled to disk
+        {:file_truncated, path, size} -> ...     # spilled, cut at :max_size
         {:discarded, size}           -> ...      # nothing captured
         {:capture_failed, size}      -> ...      # file write failed mid-stream
       end
@@ -66,6 +74,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   @type result ::
           {:inline, binary(), non_neg_integer(), boolean()}
           | {:file, String.t(), non_neg_integer()}
+          | {:file_truncated, String.t(), non_neg_integer()}
           | {:discarded, non_neg_integer()}
           | {:capture_failed, non_neg_integer()}
 
@@ -80,6 +89,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     :file_path,
     :fd,
     :file_mode,
+    :max_size,
     acc: [],
     acc_size: 0,
     total_size: 0,
@@ -88,7 +98,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   ]
 
   @type t :: %__MODULE__{
-          mode: :memory | :file | :discard,
+          mode: :memory | :file | :capped | :discard,
           on_overflow: on_overflow(),
           threshold: non_neg_integer(),
           tenant_id: String.t() | nil,
@@ -97,6 +107,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           content_type: String.t() | nil,
           file_path: String.t() | nil,
           file_mode: non_neg_integer() | nil,
+          max_size: pos_integer() | nil,
           fd: :file.io_device() | nil,
           acc: iodata(),
           acc_size: non_neg_integer(),
@@ -119,6 +130,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     * `:file_mode`     — permission bits set on the file right after it is
       created (with the umask's mode) and before the first byte is written
       (`Proxy.BodySpool`: `0o600`); the umask's when absent
+    * `:max_size`      — the most bytes kept (see the moduledoc); nil or 0
+      for no cap. Recording only: a pipeline's spool must hold the whole
+      body it forwards
 
   When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
   except for size accounting and `finalize/1` returns `{:discarded, size}`.
@@ -136,10 +150,21 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         }
 
       mode when mode in [:spill_to_file, :truncate] ->
+        threshold = Keyword.get(opts, :threshold, BodyStorage.inline_threshold())
+        max_size = max_size(Keyword.get(opts, :max_size))
+
+        # A cap at or below the threshold never needs a file: whatever is
+        # kept fits in memory.
+        {threshold, mode} =
+          if max_size && max_size <= threshold,
+            do: {max_size, :truncate},
+            else: {threshold, mode}
+
         %__MODULE__{
           mode: :memory,
           on_overflow: mode,
-          threshold: Keyword.get(opts, :threshold, BodyStorage.inline_threshold()),
+          threshold: threshold,
+          max_size: max_size,
           tenant_id: Keyword.get(opts, :tenant_id),
           record_id: Keyword.get(opts, :record_id),
           url: Keyword.get(opts, :url),
@@ -148,6 +173,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         }
     end
   end
+
+  defp max_size(size) when is_integer(size) and size > 0, do: size
+  defp max_size(_none), do: nil
 
   @doc """
   Append bytes to the capture. Always updates `total_size`. Below the
@@ -163,7 +191,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   def capture(%__MODULE__{mode: :memory, truncated?: true} = tee, iodata),
     do: %{tee | total_size: tee.total_size + IO.iodata_length(iodata)}
 
-  def capture(%__MODULE__{mode: :discard} = tee, iodata),
+  def capture(%__MODULE__{mode: mode} = tee, iodata) when mode in [:discard, :capped],
     do: %{tee | total_size: tee.total_size + IO.iodata_length(iodata)}
 
   def capture(tee, iodata) do
@@ -172,49 +200,35 @@ defmodule ReactiveProxy.Proxy.BodyTee do
 
   defp capture_binary(tee, <<>>), do: tee
 
-  defp capture_binary(%__MODULE__{mode: :discard, total_size: total} = tee, bytes) do
+  defp capture_binary(%__MODULE__{mode: mode, total_size: total} = tee, bytes)
+       when mode in [:discard, :capped] do
     %{tee | total_size: total + byte_size(bytes)}
   end
 
-  defp capture_binary(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee, bytes) do
-    # :file.write/2 (not IO.binwrite/2): the fd is a :raw device, and
-    # IO.binwrite raises ErlangError on write failure instead of
-    # returning an error tuple — which would crash the capture instead
-    # of degrading it.
-    case :file.write(fd, bytes) do
-      :ok ->
-        %{tee | total_size: total + byte_size(bytes)}
+  # The bytes that reach the cap: the part that fits is written, the file
+  # closed, and the rest only counted.
+  defp capture_binary(%__MODULE__{mode: :file, max_size: max, total_size: total} = tee, bytes)
+       when is_integer(max) and total + byte_size(bytes) > max do
+    room = max - total
+    tee = write_file(tee, binary_part(bytes, 0, room))
 
-      {:error, reason} ->
-        Logger.error(
-          "[BodyTee] file write failed for #{tee.file_path}: #{inspect(reason)} — " <>
-            "body capture failed; removing partial file"
+    case tee do
+      %__MODULE__{mode: :file, fd: fd} ->
+        _ = File.close(fd)
+
+        Logger.info(
+          "[BodyTee] #{tee.file_path} reached the #{max}-byte recording limit; " <>
+            "the rest of the body is counted, not kept"
         )
 
-        # Close the broken FD and remove the partial file. The in-memory
-        # accumulator was cleared when file mode opened, so there is no
-        # retrievable prefix left — keeping the partial file would only
-        # orphan it on disk, and reporting it as a truncated-inline body
-        # would fabricate a plausible-looking empty capture. Mark the tee
-        # as capture-failed: subsequent bytes are only counted
-        # (`truncated?` short-circuits the memory path), and `finalize/1`
-        # reports `{:capture_failed, total_size}` so recorders store an
-        # honest "no content captured" result. total_size still reflects
-        # true size.
-        _ = File.close(fd)
-        _ = File.rm(tee.file_path)
+        %{tee | mode: :capped, fd: nil, total_size: total + byte_size(bytes)}
 
-        %{
-          tee
-          | mode: :memory,
-            fd: nil,
-            file_path: nil,
-            truncated?: true,
-            capture_failed?: true,
-            total_size: total + byte_size(bytes)
-        }
+      failed ->
+        %{failed | total_size: total + byte_size(bytes)}
     end
   end
+
+  defp capture_binary(%__MODULE__{mode: :file} = tee, bytes), do: write_file(tee, bytes)
 
   defp capture_binary(%__MODULE__{mode: :memory} = tee, bytes) do
     bytes_size = byte_size(bytes)
@@ -256,6 +270,48 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     end
   end
 
+  defp write_file(tee, <<>>), do: tee
+
+  defp write_file(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee, bytes) do
+    # :file.write/2 (not IO.binwrite/2): the fd is a :raw device, and
+    # IO.binwrite raises ErlangError on write failure instead of
+    # returning an error tuple — which would crash the capture instead
+    # of degrading it.
+    case :file.write(fd, bytes) do
+      :ok ->
+        %{tee | total_size: total + byte_size(bytes)}
+
+      {:error, reason} ->
+        Logger.error(
+          "[BodyTee] file write failed for #{tee.file_path}: #{inspect(reason)} — " <>
+            "body capture failed; removing partial file"
+        )
+
+        # Close the broken FD and remove the partial file. The in-memory
+        # accumulator was cleared when file mode opened, so there is no
+        # retrievable prefix left — keeping the partial file would only
+        # orphan it on disk, and reporting it as a truncated-inline body
+        # would fabricate a plausible-looking empty capture. Mark the tee
+        # as capture-failed: subsequent bytes are only counted
+        # (`truncated?` short-circuits the memory path), and `finalize/1`
+        # reports `{:capture_failed, total_size}` so recorders store an
+        # honest "no content captured" result. total_size still reflects
+        # true size.
+        _ = File.close(fd)
+        _ = File.rm(tee.file_path)
+
+        %{
+          tee
+          | mode: :memory,
+            fd: nil,
+            file_path: nil,
+            truncated?: true,
+            capture_failed?: true,
+            total_size: total + byte_size(bytes)
+        }
+    end
+  end
+
   # The accumulator outlives the chunk it was handed, so it keeps a copy of a
   # slice rather than the slice: a 64 KiB prefix of a 16 MiB inflate output,
   # or a chunk cut out of a large socket read, otherwise holds all of it in
@@ -276,10 +332,14 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         # Flush the in-memory accumulator (which is now exactly `threshold`
         # bytes) to the file, then write the suffix that triggered overflow.
         # :file.write/2 rather than IO.binwrite/2 — see capture_binary/2.
-        with :ok <- :file.write(fd, tee.acc),
-             :ok <- :file.write(fd, suffix) do
-          %{tee | mode: :file, fd: fd, file_path: path, acc: [], acc_size: 0}
-        else
+        case :file.write(fd, tee.acc) do
+          :ok ->
+            # The suffix goes through the file path so that a cap it crosses
+            # is applied; `total_size` already counts it.
+            %{tee | mode: :file, fd: fd, file_path: path, acc: [], acc_size: 0}
+            |> Map.update!(:total_size, &(&1 - byte_size(suffix)))
+            |> capture_binary(suffix)
+
           {:error, reason} ->
             Logger.error(
               "[BodyTee] failed to write to overflow file #{path}: #{inspect(reason)} — degrading to truncate"
@@ -367,6 +427,8 @@ defmodule ReactiveProxy.Proxy.BodyTee do
 
     * `{:inline, body, total_size, truncated?}`
     * `{:file, path, total_size}`
+    * `{:file_truncated, path, total_size}` — the file holds the first
+      `:max_size` bytes
     * `{:discarded, total_size}`
     * `{:capture_failed, total_size}` — a mid-stream file write failed;
       no captured bytes are retrievable, but `total_size` is the true
@@ -386,6 +448,10 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     {:file, path, total}
   end
 
+  def finalize(%__MODULE__{mode: :capped, file_path: path, total_size: total}) do
+    {:file_truncated, path, total}
+  end
+
   def finalize(%__MODULE__{mode: :memory} = tee) do
     {:inline, IO.iodata_to_binary(tee.acc), tee.total_size, tee.truncated?}
   end
@@ -397,6 +463,11 @@ defmodule ReactiveProxy.Proxy.BodyTee do
   @spec discard(t()) :: :ok
   def discard(%__MODULE__{mode: :file, fd: fd, file_path: path}) do
     _ = File.close(fd)
+    _ = File.rm(path)
+    :ok
+  end
+
+  def discard(%__MODULE__{mode: :capped, file_path: path}) do
     _ = File.rm(path)
     :ok
   end
@@ -448,18 +519,12 @@ defmodule ReactiveProxy.Proxy.BodyTee do
         {body, size, {:ok, storage}, content_type}
 
       {:file, path, size} ->
-        storage = %{
-          storage_type: :file,
-          content: nil,
-          file_path: path,
-          content_type: content_type || "application/octet-stream",
-          size: size,
-          is_truncated: false,
-          was_decompressed: false,
-          content_encoding: content_encoding
-        }
+        {<<>>, size, {:ok, file_storage(path, size, false, content_type, content_encoding)},
+         content_type}
 
-        {<<>>, size, {:ok, storage}, content_type}
+      {:file_truncated, path, size} ->
+        {<<>>, size, {:ok, file_storage(path, size, true, content_type, content_encoding)},
+         content_type}
 
       {:discarded, size} ->
         {<<>>, size, nil, content_type}
@@ -489,6 +554,19 @@ defmodule ReactiveProxy.Proxy.BodyTee do
 
         {<<>>, size, {:ok, storage}, content_type}
     end
+  end
+
+  defp file_storage(path, size, truncated?, content_type, content_encoding) do
+    %{
+      storage_type: :file,
+      content: nil,
+      file_path: path,
+      content_type: content_type || "application/octet-stream",
+      size: size,
+      is_truncated: truncated?,
+      was_decompressed: false,
+      content_encoding: content_encoding
+    }
   end
 
   defp detect_inline_storage_type(body) when is_binary(body) do

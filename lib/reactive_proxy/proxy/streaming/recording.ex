@@ -252,11 +252,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
       overflow when overflow in [:spill_to_file, :truncate, :discard] ->
         tenant_id = Keyword.get(opts, :tenant_id)
+        request_headers = Keyword.get(opts, :request_headers, [])
 
         %{
-          on_overflow:
-            mock_recording_overflow(overflow, tenant_id, Keyword.get(opts, :request_headers, [])),
+          on_overflow: mock_recording_overflow(overflow, tenant_id, request_headers),
           threshold: Keyword.get(opts, :threshold, BodyStorage.inline_threshold()),
+          max_size: recording_limit(tenant_id, request_headers),
           tenant_id: tenant_id,
           url: Keyword.get(opts, :url) || Keyword.get(opts, :request_url),
           request_content_type: Keyword.get(opts, :request_content_type),
@@ -288,6 +289,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   end
 
   defp mock_recording_overflow(overflow, _tenant_id, _request_headers), do: overflow
+
+  # The tenant's recording limit (`body_max_size_bytes`) caps what a tee
+  # keeps; past it the body is recorded truncated. A request feeding
+  # auto-mock is exempt for the reason above: the mock gets the whole body.
+  defp recording_limit(nil, _request_headers), do: nil
+
+  defp recording_limit(tenant_id, request_headers) do
+    if auto_mock_view_consumer?(request_headers),
+      do: nil,
+      else: ReactiveProxy.Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
+  end
 
   @doc "Append more decoded request headers (e.g. trailing-headers block)."
   @spec append_request_headers(Accumulator.t(), [{binary(), binary()}]) :: Accumulator.t()
@@ -741,7 +753,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       tenant_id: config.tenant_id,
       record_id: acc.record_id,
       url: config.url || acc.request_url,
-      content_type: content_type
+      content_type: content_type,
+      max_size: Map.get(config, :max_size)
     )
   end
 
@@ -1722,7 +1735,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # materialize whole large bodies in RAM
       # (docs/WS_RECORDER_DROP_RETHINK.md audit). Same trade as truncated
       # compressed captures: we can't redact what we won't inflate.
-      Map.get(storage, :storage_type) == :file and staged_too_large?(storage) ->
+      Map.get(storage, :storage_type) == :file and staged_too_large?(storage, tenant_id) ->
         {body, original_size, bs, ct, false}
 
       Map.get(storage, :storage_type) == :file and not sync_view? ->
@@ -1803,8 +1816,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp decoded_headers(headers, _acc), do: headers
 
-  defp staged_too_large?(storage) do
-    (Map.get(storage, :size) || 0) > Defaults.max_decompressed_body_bytes()
+  # A file the tee cut at the tenant's recording limit (`is_truncated`)
+  # holds at most that many bytes, whatever the body's whole `size`.
+  defp staged_too_large?(storage, tenant_id) do
+    size = Map.get(storage, :size) || 0
+
+    kept =
+      case {Map.get(storage, :is_truncated), tenant_id} do
+        {true, tenant_id} when is_binary(tenant_id) ->
+          case ReactiveProxy.Settings.get_storage_setting(tenant_id, :body_max_size_bytes) do
+            limit when limit > 0 -> min(size, limit)
+            _no_limit -> size
+          end
+
+        _whole ->
+          size
+      end
+
+    kept > Defaults.max_decompressed_body_bytes()
   end
 
   # A capture_failed marker has no bytes to decompress or redact — keep the

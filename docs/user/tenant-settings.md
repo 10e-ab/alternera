@@ -514,8 +514,9 @@ Fields: [Connection pool](reference-settings.md#connection-pool).
 holds the two body-size caps: **Max Body Size** and **Max Message Body
 Size**, in bytes, up to 500 MiB. Empty means the global default (100 MB
 for both), `0` means no limit. Past the cap an HTTP body stops being
-collected for the record, the exchange is marked truncated and
-forwarding continues; a WebSocket message past the cap is still
+collected for the record: its first **Max Body Size** bytes are kept,
+the exchange is marked truncated and forwarding continues (a request
+that creates or updates a mock keeps its whole body); a WebSocket message past the cap is still
 recorded, cut to the inline threshold and marked truncated. The card
 mentions buffer settings but has none; the inline threshold is
 installation config, not a field here (see [recording](#recording)).
