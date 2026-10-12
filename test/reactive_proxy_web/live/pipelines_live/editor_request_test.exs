@@ -131,8 +131,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     assert has_element?(view, "##{@card}-header-add")
     assert has_element?(view, "##{@card}-send-body")
     refute has_element?(view, "##{@card}-loc-source-in")
-    assert has_element?(view, "##{@card}-loc-target-in option[value='vars'][selected]")
-    assert has_element?(view, "##{@card}-loc-target-address[value='response']")
+    # One To row: the response body to the variable `response`.
+    assert has_element?(view, "##{@card}-to-0-output option[value='body'][selected]")
+    refute has_element?(view, "##{@card}-to-1")
+    refute has_element?(view, "##{@card}-to-0-key")
+    assert has_element?(view, "##{@card}-to-0-loc-target-in option[value='vars'][selected]")
+    assert has_element?(view, "##{@card}-to-0-loc-target-address[value='response']")
     assert has_element?(view, "##{@card}-success[value='2xx']")
     assert has_element?(view, "##{@card}-follow-redirects")
     # The only granted user is preselected.
@@ -222,7 +226,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     type_into(view, "#{@card}-header-0-value", "application/json")
     type_into(view, "#{@card}-send-body", "true")
     assert has_element?(view, "##{@card}-loc-source-in")
-    type_into(view, "#{@card}-loc-target-address", "translation")
+    type_into(view, "#{@card}-to-0-loc-target-address", "translation")
     type_into(view, "#{@card}-proxy-user", first.id)
     type_into(view, "#{@card}-success", "2xx, 304")
     type_into(view, "#{@card}-follow-redirects", "true")
@@ -242,7 +246,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
              "url" => "https://api.example.test/translate?lang=${var.lang}",
              "headers" => [%{"name" => "Accept", "value" => "application/json"}],
              "source" => %{"in" => "request_body"},
-             "target" => %{"in" => "vars", "name" => "translation"},
+             "targets" => [
+               %{"output" => "body", "to" => %{"in" => "vars", "name" => "translation"}}
+             ],
              "proxy_user_id" => first.id,
              "success_statuses" => ["2xx", "304"],
              "follow_redirects" => true,
@@ -253,6 +259,157 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
                "on" => ["5xx", "connection", "tls"]
              }
            }
+  end
+
+  describe "the To list" do
+    test "offers the Request step's outputs only", %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+
+      values =
+        view
+        |> element("##{@card}-to-0-output")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("option")
+        |> LazyHTML.attribute("value")
+
+      assert values == ["body", "status", "headers"]
+    end
+
+    test "a status row and two header rows are saved, and load back as rows", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      _bot = granted(tenant, "Only bot")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+      type_into(view, "#{@card}-url", "https://api.example.test/orders")
+
+      # The next output no row writes, to a suggested variable.
+      view |> element("##{@card}-to-add") |> render_click()
+      assert has_element?(view, "##{@card}-to-1-output option[value='status'][selected]")
+      assert has_element?(view, "##{@card}-to-1-loc-target-address[value='request_status']")
+      refute has_element?(view, "##{@card}-to-1-key")
+
+      view |> element("##{@card}-to-add") |> render_click()
+      assert has_element?(view, "##{@card}-to-2-output option[value='headers'][selected]")
+      # Without a call or an exchange to take names from: the common ones.
+      assert has_element?(view, "##{@card}-to-key-options option[value='etag']")
+      # The whole headers go to a variable only.
+      refute has_element?(view, "##{@card}-to-2-loc-target-in option[value='request_headers']")
+
+      # The suggested variable follows the key while it is untouched.
+      type_into(view, "#{@card}-to-2-key", "ETag")
+      assert has_element?(view, "##{@card}-to-2-loc-target-address[value='request_etag']")
+
+      # Every output written: another header row.
+      view |> element("##{@card}-to-add") |> render_click()
+      assert has_element?(view, "##{@card}-to-3-output option[value='headers'][selected]")
+      type_into(view, "#{@card}-to-3-key", "Location")
+      type_into(view, "#{@card}-to-3-loc-target-in", "request_headers")
+      type_into(view, "#{@card}-to-3-loc-target-address", "X-Order-Location")
+
+      save(view, pipeline)
+
+      assert [%{"plugin" => "request", "settings" => settings}] =
+               stored(pipeline, tenant).on_receive
+
+      assert settings["targets"] == [
+               %{"output" => "body", "to" => %{"in" => "vars", "name" => "response"}},
+               %{"output" => "status", "to" => %{"in" => "vars", "name" => "request_status"}},
+               %{
+                 "output" => "headers",
+                 "key" => "ETag",
+                 "to" => %{"in" => "vars", "name" => "request_etag"}
+               },
+               %{
+                 "output" => "headers",
+                 "key" => "Location",
+                 "to" => %{"in" => "request_headers", "name" => "X-Order-Location"}
+               }
+             ]
+
+      refute Map.has_key?(settings, "target")
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "##{@card}-to-1-output option[value='status'][selected]")
+      assert has_element?(view, "##{@card}-to-2-key[value='ETag']")
+
+      assert has_element?(
+               view,
+               "##{@card}-to-3-loc-target-in option[value='request_headers'][selected]"
+             )
+
+      assert has_element?(view, "##{@card}-to-3-loc-target-address[value='X-Order-Location']")
+    end
+
+    test "a step stored with a single target shows as one Body row and saves as targets", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      bot = granted(tenant, "Only bot")
+
+      pipeline =
+        create_pipeline(tenant, %{
+          on_receive: [
+            %{
+              "id" => "lookup",
+              "plugin" => "request",
+              "settings" => %{
+                "method" => "GET",
+                "url" => "https://api.example.test/lookup",
+                "target" => %{"in" => "vars", "name" => "lookup"},
+                "proxy_user_id" => bot.id
+              }
+            }
+          ]
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "##{@card}-to-0-output option[value='body'][selected]")
+      assert has_element?(view, "##{@card}-to-0-loc-target-address[value='lookup']")
+      refute has_element?(view, "##{@card}-to-1")
+
+      type_into(view, "#{@card}-url", "https://api.example.test/lookup/v2")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = stored(pipeline, tenant).on_receive
+
+      assert settings["targets"] == [
+               %{"output" => "body", "to" => %{"in" => "vars", "name" => "lookup"}}
+             ]
+
+      refute Map.has_key?(settings, "target")
+    end
+
+    test "two rows to one variable show the error under the second row", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      _bot = granted(tenant, "Only bot")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+      type_into(view, "#{@card}-url", "https://api.example.test/orders")
+
+      view |> element("##{@card}-to-add") |> render_click()
+      type_into(view, "#{@card}-to-1-loc-target-address", "response")
+
+      save(view, pipeline)
+
+      assert has_element?(view, "##{@card}-to-1-error", "Writes where row 1 writes")
+      refute has_element?(view, "##{@card}-to-0-error")
+      # Shown at its row, not in the step's error box.
+      refute has_element?(view, "##{@card}-errors", "To row")
+      assert stored(pipeline, tenant).on_receive == []
+
+      # Removing the row clears the clash.
+      view |> element("##{@card}-to-1-remove") |> render_click()
+      refute has_element?(view, "##{@card}-to-1")
+    end
   end
 
   test "the preview says what the step would call and as whom, and sends nothing", %{

@@ -1,13 +1,18 @@
 defmodule ReactiveProxy.Plugins.Request do
   @moduledoc """
-  Calls an HTTP or HTTPS service and writes its response body into the
+  Calls an HTTP or HTTPS service and writes what it returned into the
   exchange (FR-040 to FR-057). Settings:
 
       %{"method" => "POST",
         "url" => "https://api.example.com/v2/translate?lang=${var.lang}",
         "headers" => [%{"name" => "Accept", "value" => "application/json"}],
         "source" => %{"in" => "request_body"},
-        "target" => %{"in" => "vars", "name" => "translation"},
+        "targets" => [
+          %{"output" => "body", "to" => %{"in" => "vars", "name" => "translation"}},
+          %{"output" => "status", "to" => %{"in" => "vars", "name" => "translation_status"}},
+          %{"output" => "headers", "key" => "etag",
+            "to" => %{"in" => "vars", "name" => "translation_etag"}}
+        ],
         "proxy_user_id" => "0192…",
         "success_statuses" => ["2xx"],
         "follow_redirects" => false,
@@ -20,10 +25,17 @@ defmodule ReactiveProxy.Plugins.Request do
   and query may hold templates (`${var.lang}`), resolved against the
   exchange (FR-041). Header values may hold templates too (FR-040). The
   `source`, when set, is the body sent; a value that is not text is sent
-  as JSON. The response body is written to the `target`, a
-  `Plugins.Location`, as a Transform step writes its result: a whole body
-  as it came, a JSON path or a variable as JSON when the body is JSON
-  (FR-042). The direction bounds both (`Location.allowed/3`).
+  as JSON. What the call returned goes where the To list says
+  (`"targets"`, `Pipelines.Targets`): the step registers `body`, `status`
+  and `headers` (`outputs/0`). The body is written as a Transform step
+  writes its result: a whole body as it came, a JSON path or a variable
+  as JSON when the body is JSON (FR-042), to one place at most. The
+  status is the final response's, after redirects and retries; a headers
+  row writes one header by its key, or all of them to a variable as an
+  object of lower-case names. A single `"target"` is one body row. The
+  direction bounds every location (`Location.allowed/3`). The summary
+  marks the variables header rows write (`header_vars`) so the recording
+  redacts them as those headers (`Pipelines.StepVars`).
 
   The call goes to the forward side as the proxy user `proxy_user_id`
   names, in process (`Proxy.ForwardCall`): forward-side pipelines matched
@@ -37,7 +49,7 @@ defmodule ReactiveProxy.Plugins.Request do
   ## Results and errors
 
   A status in `success_statuses` (default `["2xx"]`; entries are `"2xx"`,
-  `"201"` or `"200-204"`) writes the target. Any other status fails with
+  `"201"` or `"200-204"`) writes the To list. Any other status fails with
   `http_status`, the status in `error.status` (FR-048). A failed call
   keeps its type: `blocked`, `connection`, `tls`, `timeout`,
   `unavailable`, `forward_pipeline_failed`, `not_found`,
@@ -83,13 +95,14 @@ defmodule ReactiveProxy.Plugins.Request do
     directional: true,
     name: "Request",
     description:
-      "Calls an HTTP or HTTPS service as a proxy user and writes its response into the exchange. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews.",
+      "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews.",
     feature: nil
 
   require Logger
 
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
@@ -120,7 +133,7 @@ defmodule ReactiveProxy.Plugins.Request do
          {:ok, origin, rest} <- url(settings),
          {:ok, headers} <- headers(settings),
          {:ok, source} <- location(settings, "source", direction, :read),
-         {:ok, target} <- location(settings, "target", direction, :write),
+         {:ok, targets} <- targets(settings, direction),
          {:ok, user} <- proxy_user(settings),
          {:ok, statuses} <- success_statuses(settings),
          {:ok, follow?} <- follow_redirects(settings),
@@ -133,7 +146,8 @@ defmodule ReactiveProxy.Plugins.Request do
          path: rest,
          headers: headers,
          source: source,
-         target: target,
+         target: body_target(targets),
+         targets: targets,
          proxy_user_id: user,
          success_statuses: statuses,
          follow_redirects: follow?,
@@ -233,6 +247,115 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   defp header(_entry, _acc), do: {:halt, {:error, "a header is a {name, value} object"}}
+
+  @impl true
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Response body",
+        description:
+          "The response body: as it came to a whole body, as JSON (when it is) to a variable or a JSON path",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      },
+      %{
+        name: "status",
+        label: "Status",
+        description: "The status of the final response, after redirects and retries",
+        kind: :status,
+        keyed?: false,
+        default?: false
+      },
+      %{
+        name: "headers",
+        label: "Headers",
+        description:
+          "The final response's headers: one by name (any case), or all of them to a variable " <>
+            "as an object of lower-case names; a header sent twice is its values joined with \", \"",
+        kind: :headers,
+        keyed?: true,
+        default?: false
+      }
+    ]
+  end
+
+  # The To list (`Pipelines.Targets`), or the single target every step had
+  # before it, which keeps its own messages. At least one row; the
+  # response body to one place at most, since a spooled body is consumed
+  # by the write.
+  defp targets(settings, direction) do
+    if Map.has_key?(settings, "targets") do
+      case Targets.parse(settings, outputs(), direction) do
+        {:ok, []} ->
+          {:error, "targets: add at least one row: where the response body, status or headers go"}
+
+        {:ok, rows} ->
+          cond do
+            Enum.count(rows, &(&1.output == "body")) > 1 ->
+              {:error, "targets: the response body goes to one place"}
+
+            body_phase?(rows, direction) and
+                Enum.any?(rows, &match?(%{to: %{in: :response_status}}, &1)) ->
+              {:error,
+               "targets: a step that writes the response body runs in the body phase, " <>
+                 "where the response status is no longer written; write the status to a variable"}
+
+            true ->
+              {:ok, rows}
+          end
+
+        {:error, message} ->
+          {:error, message}
+      end
+    else
+      with {:ok, target} <- location(settings, "target", direction, :write) do
+        {:ok, [%{output: "body", key: nil, kind: :body, to: target}]}
+      end
+    end
+  end
+
+  defp body_phase?(rows, direction) do
+    case body_target(rows) do
+      nil -> false
+      target -> Location.body(target) == own_body(direction)
+    end
+  end
+
+  defp body_target(rows) do
+    Enum.find_value(rows, fn
+      %{output: "body", to: to} -> to
+      _row -> nil
+    end)
+  end
+
+  # A step prepared (and embedded by a compile) before the To list: its one
+  # target.
+  defp rows(%{targets: rows}) when is_list(rows), do: rows
+  defp rows(%{target: %{} = target}), do: [%{output: "body", key: nil, kind: :body, to: target}]
+  defp rows(_opts), do: []
+
+  # What one response gives the rows: the body only when a row takes it
+  # (as `written_value/2` reads it for that row's location), else its
+  # spooled file is removed.
+  defp written(opts, response) do
+    body =
+      case opts.target do
+        nil ->
+          release_body(response)
+          nil
+
+        target ->
+          written_value(target, response)
+      end
+
+    Targets.writes(rows(opts), %{
+      "body" => body,
+      "status" => response.status,
+      "headers" => Location.headers(response)
+    })
+  end
 
   defp location(settings, key, direction, access) do
     case Map.get(settings, key) do
@@ -508,7 +631,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   @impl true
   def replay_recorded(opts, exchange) do
-    with {:ok, response_body} <- recorded_body(exchange, :response) do
+    with {:ok, response_body} <- replayed_body(opts, exchange) do
       request_body =
         case recorded_body(exchange, :request) do
           {:ok, body} -> body
@@ -546,8 +669,16 @@ defmodule ReactiveProxy.Plugins.Request do
         status: status
       }
 
-      {:ok, [{opts.target, written_value(opts.target, response)}], summary,
-       record(request, response)}
+      {:ok, written(opts, response), with_marks(summary, opts), record(request, response)}
+    end
+  end
+
+  # A step no row of which takes the body replays without it when the
+  # recorded body cannot be read.
+  defp replayed_body(opts, exchange) do
+    case {recorded_body(exchange, :response), opts.target} do
+      {{:error, _reason}, nil} -> {:ok, <<>>}
+      {result, _target} -> result
     end
   end
 
@@ -587,14 +718,53 @@ defmodule ReactiveProxy.Plugins.Request do
           {"(#{message})", nil, nil}
       end
 
-    %{
-      would_call: "#{opts.method} #{url}",
-      as_proxy_user_id: opts.proxy_user_id,
-      target: Location.describe(opts.target),
-      fingerprint: fingerprint,
-      call: call
-    }
+    with_marks(
+      %{
+        would_call: "#{opts.method} #{url}",
+        as_proxy_user_id: opts.proxy_user_id,
+        targets: Enum.map(rows(opts), &describe_row/1),
+        fingerprint: fingerprint,
+        call: call
+      },
+      opts
+    )
   end
+
+  # The variables the step's header rows write, for the header's own
+  # redaction and masking (`Pipelines.StepVars.header_marks/1`): variable
+  # name to the header's lower-case name, `"*"` for all of them.
+  defp with_marks(summary, opts) do
+    case header_marks(rows(opts)) do
+      marks when marks == %{} -> summary
+      marks -> Map.put(summary, :header_vars, marks)
+    end
+  end
+
+  defp header_marks(rows) do
+    for %{output: "headers", key: key, to: %{in: :vars, name: name}} <- rows,
+        into: %{},
+        do: {name, key || "*"}
+  end
+
+  # What an `http_status` failure carries: the status, and what the rows
+  # but the body's select from the response (its body is released).
+  defp failed_outputs(opts, status, response) do
+    rows = Enum.reject(rows(opts), &(&1.output == "body"))
+
+    outputs =
+      Targets.selected(rows, %{
+        "status" => response.status,
+        "headers" => Location.headers(response)
+      })
+
+    %{status: status, outputs: outputs, header_vars: header_marks(rows)}
+  end
+
+  defp describe_row(%{output: output, key: nil, to: to}),
+    do: "#{output} → #{Location.describe(to)}"
+
+  defp describe_row(%{output: output, key: key, to: to}),
+    do: "#{output} #{key} → #{Location.describe(to)}"
 
   @doc """
   The fingerprint of a resolved call (`StepOutputs.fingerprint/1`, a keyed
@@ -668,9 +838,15 @@ defmodule ReactiveProxy.Plugins.Request do
 
       case result do
         {:ok, response} ->
-          {:ok, [{opts.target, written_value(opts.target, response)}],
-           Map.put(summary, :status, response.status),
-           record_if_played(request, response, context)}
+          record = record_if_played(request, response, context)
+
+          {:ok, written(opts, response),
+           summary |> Map.put(:status, response.status) |> with_marks(opts), record}
+
+        # A status the step does not take: what the To rows select from
+        # that response, but its body, goes on the error (`error.outputs`).
+        {:error, type, message, status, response} ->
+          {:error, type, message, failed_outputs(opts, status, response)}
 
         # The contract's failure carries a status only when there is one.
         {:error, type, message, nil} ->
@@ -874,7 +1050,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
       true ->
         release_body(response)
-        {{:error, "http_status", "the call answered #{status}", status}, calls}
+        {{:error, "http_status", "the call answered #{status}", status, response}, calls}
     end
   end
 
@@ -890,11 +1066,11 @@ defmodule ReactiveProxy.Plugins.Request do
       false ->
         {{:error, "http_status",
           "the call redirected #{response.status} past #{@max_redirects} hops or to another origin",
-          response.status}, calls}
+          response.status, response}, calls}
 
       :error ->
         {{:error, "http_status", "the call answered #{response.status} without a usable Location",
-          response.status}, calls}
+          response.status, response}, calls}
     end
   end
 
@@ -961,7 +1137,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   defp retry?({:ok, _response}, _on), do: false
 
-  defp retry?({:error, "http_status", _message, status}, on),
+  defp retry?({:error, "http_status", _message, status, _response}, on),
     do: (status in 500..599 and "5xx" in on) or (status in 400..499 and "4xx" in on)
 
   defp retry?({:error, type, _message, _status}, on), do: type in on
@@ -1078,8 +1254,12 @@ defmodule ReactiveProxy.Plugins.Request do
       ),
       Location.schema_field(
         "target",
-        "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON.",
-        true
+        "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON. Required unless `targets` is given.",
+        false
+      ),
+      Targets.schema_field(
+        outputs(),
+        "At least one row; the response body to one place at most. A step whose body row writes its direction's body runs in the body phase, where the response status is no longer written."
       ),
       %{
         key: "proxy_user_id",

@@ -16,7 +16,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   The inputs are named `<prefix>-loc-<role>-in` and
   `<prefix>-loc-<role>-address` and report through the editor's own
-  `location` event, which hands its params to `changed/4`. Changing the
+  `location` event (or the one `event` names), which hands its params to
+  `changed/4`. A caller that knows better than the side what fits (a row
+  of a To list, `TargetList`) passes the `kinds` itself; the response
+  status, one of them, takes no name. Changing the
   kind clears the field. A field reports alone (its own `phx-change`), so
   its kind is the one stored.
   """
@@ -126,7 +129,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   `Script target: …`, or `Transform: a request step cannot read …` /
   `… cannot write …` for one its direction does not allow, and a Request
   step's as `Request: source: …` / `Request: target…`
-  (`Plugins.Location.allowed/3`). The pipeline editor leaves these out of
+  (`Plugins.Location.allowed/3`), and a row of its To list's as
+  `Request: To row 2 (…): …` (`Pipelines.Targets`), a target shown at its
+  row by `TargetList`. The pipeline editor leaves these out of
   the step's error box, since the picker shows them at its row.
   """
   @spec role_of_error(String.t()) :: String.t() | nil
@@ -135,7 +140,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       String.starts_with?(message, ["Transform source:", "Script source:", "Request: source:"]) ->
         "source"
 
-      String.starts_with?(message, ["Transform target:", "Script target:", "Request: target"]) ->
+      String.starts_with?(message, [
+        "Transform target:",
+        "Script target:",
+        "Request: target",
+        "Request: To row"
+      ]) ->
         "target"
 
       not String.starts_with?(message, ["Transform: ", "Script: "]) ->
@@ -172,6 +182,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   # What the field asks for; a source may leave a query or header name
   # empty for all of them.
+  defp placeholder("response_status", _role), do: nil
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
@@ -184,6 +195,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon(kind) when kind in ["request_headers", "response_headers"], do: "hero-queue-list"
   defp kind_icon(kind) when kind in @bodies, do: "hero-document-text"
   defp kind_icon("vars"), do: "hero-variable"
+  defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon(_kind), do: "hero-question-mark-circle"
 
   @doc """
@@ -216,6 +228,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   attr :error, :string, default: nil, doc: "a save error about this role, shown under its row"
 
+  attr :kinds, :list,
+    default: nil,
+    doc: "the kinds offered, as `{value, label}` (default: what the role may name on the side)"
+
+  attr :event, :string, default: "location", doc: "the editor's event the inputs report through"
+
   attr :paths, :boolean,
     default: true,
     doc: "whether a body takes a JSON path (Transform) or is always whole (Script)"
@@ -239,7 +257,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
             do: Map.get(location, "path", ""),
             else: Map.get(location, "name", "")
           ),
-        kinds: kinds(assigns.role, assigns.side),
+        kinds: assigns.kinds || kinds(assigns.role, assigns.side),
+        custom_kinds?: assigns.kinds != nil,
+        named?: kind != "response_status",
         suggestions: Map.get(assigns.hints, kind),
         placeholder: placeholder(kind, assigns.role)
       )
@@ -255,7 +275,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       <select
         id={"#{@prefix}-loc-#{@role}-in"}
         name={"#{@prefix}-loc-#{@role}-in"}
-        phx-change="location"
+        phx-change={@event}
         phx-target={@target}
         aria-label={"#{@label}: kind"}
         aria-invalid={@error && "true"}
@@ -272,19 +292,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           {label}
         </option>
         <option :if={@kind not in Enum.map(@kinds, &elem(&1, 0))} value={@kind} selected>
-          {@kind} (not allowed on the {@side})
+          {@kind} {if(@custom_kinds?,
+            do: "(does not fit here)",
+            else: "(not allowed on the #{@side})"
+          )}
         </option>
       </select>
       <span :if={@body? and not @paths} class="text-xs text-gray-500 dark:text-gray-300">
         the whole body
       </span>
-      <div :if={not @body? or @paths} class="relative min-w-0">
+      <span :if={not @named?} class="text-xs text-gray-500 dark:text-gray-300">
+        the status code
+      </span>
+      <div :if={@named? and (not @body? or @paths)} class="relative min-w-0">
         <input
           type="text"
           id={"#{@prefix}-loc-#{@role}-address"}
           name={"#{@prefix}-loc-#{@role}-address"}
           value={@address}
-          phx-change="location"
+          phx-change={@event}
           phx-debounce="300"
           phx-target={@target}
           phx-hook={@suggestions && "SuggestInput"}

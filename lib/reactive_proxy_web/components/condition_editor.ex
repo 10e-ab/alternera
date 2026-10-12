@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     ]
   }
 
-  @error_fields ~w(type message step_id status attempt)
+  @error_fields ~w(type message step_id status attempt outputs)
 
   @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
@@ -871,6 +871,15 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         label="Error field"
         options={@names}
         default="type"
+      />
+      <.field_input
+        :if={Map.get(@condition, "name") == "outputs"}
+        key={@key}
+        field="key"
+        condition={@condition}
+        opts={@opts}
+        label="Output"
+        placeholder="a variable a To row writes"
       />
       <.field_select
         key={@key}

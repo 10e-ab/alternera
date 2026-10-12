@@ -514,7 +514,7 @@ defmodule ReactiveProxy.Plugins.TransformTest do
 
     test "Transform: lists every body action init/1 takes" do
       assert Enum.map(Transform.settings_schema(), & &1.key) ==
-               ["direction", "source", "target", "actions", "content_type"]
+               ["direction", "source", "target", "targets", "actions", "content_type"]
 
       variants = check_list_schema(Transform, "actions")
 

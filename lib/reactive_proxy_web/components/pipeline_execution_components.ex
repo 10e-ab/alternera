@@ -1336,6 +1336,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       "rendered under the row of a step that reaches outside, given `%{step_id, saved_output}` (the editor's preview: the saved output)"
 
   def step_outcomes(assigns) do
+    # A variable a step wrote from a response header is masked as that
+    # header too (`StepVars.header_marks/1`).
+    marks = StepVars.header_marks(assigns.steps)
+
     assigns =
       assign(
         assigns,
@@ -1395,7 +1399,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             skipped: List.wrap(detail(step, :skipped_entries)),
             response: response,
             bodies: bodies,
-            vars: shown_vars(step, assigns.vars_scope)
+            vars: shown_vars(step, assigns.vars_scope, marks)
           }
         end)
       )
@@ -1605,7 +1609,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   What a step that reaches outside uses in the editor's preview, from its
   `saved_output` (`Pipelines.StepOutputs.shown/2`, nil for none): `"dry"`
   (no output: its dry run writes nothing), `"dropped"` (the output's writes
-  were too large to keep), `"stale"` (the call it resolves now differs),
+  were too large to keep), `"partial"` (some of its writes were, the rest
+  are used), `"stale"` (the call it resolves now differs),
   `"recorded"` (an output from a call live traffic recorded) or `"ran"` (an output
   of a run from the editor).
   """
@@ -1614,6 +1619,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   def output_state(%{} = saved) do
     cond do
+      detail(saved, :writes_partial?) == true -> "partial"
       detail(saved, :writes_kept?) == false -> "dropped"
       detail(saved, :stale?) == true -> "stale"
       detail(saved, :source) == "recorded" -> "recorded"
@@ -1663,7 +1669,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp state_class("stale"),
     do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
 
-  defp state_class("dropped"),
+  defp state_class(state) when state in ["dropped", "partial"],
     do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
 
   defp state_icon("dry"), do: "hero-minus-circle"
@@ -1671,11 +1677,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp state_icon("recorded"), do: "hero-clock"
   defp state_icon("stale"), do: "hero-exclamation-triangle"
   defp state_icon("dropped"), do: "hero-archive-box-x-mark"
+  defp state_icon("partial"), do: "hero-archive-box"
 
   defp state_label("dry", _saved), do: "Dry run · writes nothing"
   defp state_label("ran", _saved), do: "Using output of a run"
   defp state_label("recorded", _saved), do: "Using recorded call"
   defp state_label("dropped", _saved), do: "Output too large to keep"
+  defp state_label("partial", _saved), do: "Using output of a run · part too large to keep"
 
   defp state_label("stale", saved) do
     if detail(saved, :source) == "recorded",
@@ -1717,9 +1725,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     :fingerprint,
     :saved_output,
     :call,
+    :header_vars,
     "fingerprint",
     "saved_output",
-    "call"
+    "call",
+    "header_vars"
   ]
 
   defp without_internal(%{} = summary), do: Map.drop(summary, @internal_summary_keys)
@@ -1764,7 +1774,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   # The variables after the step's last phase that wrote them, sorted by
   # name, as text: masked under `scope` when one is given.
-  defp shown_vars(step, scope) do
+  defp shown_vars(step, scope, marks) do
     vars =
       [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
       |> Enum.filter(&is_map/1)
@@ -1777,11 +1787,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         []
 
       vars when scope == nil ->
-        vars |> StepVars.shown(nil, :unmasked) |> Enum.sort()
+        vars |> StepVars.shown(nil, :unmasked, marks) |> Enum.sort()
 
       vars ->
         tenant_id = if is_binary(scope), do: scope
-        vars |> StepVars.shown(tenant_id, scope) |> Enum.sort()
+        vars |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
   end
 

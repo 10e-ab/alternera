@@ -1,0 +1,456 @@
+defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
+  @moduledoc """
+  The **To** of a step whose plugin registers several outputs
+  (`ReactiveProxy.Plugin`'s `outputs/0`, read by `Pipelines.Targets`): a
+  list of rows, each one output written to one place. Mounted by the
+  `RequestEditor`.
+
+  Each row has:
+
+    * an **output** select of the plugin's registered outputs, and only
+      those;
+    * a **key** field for a keyed output (one header by name), with the
+      names the editor knows as suggestions (`key_suggestions/3`, a
+      `<datalist>`); blank means the whole set;
+    * a `LocationPicker` (role `target`) offering only the kinds that fit
+      the output (`kinds/3`): a status goes to a variable or the response
+      status, one header to a variable or one header of the side, the
+      whole headers to a variable, a body anywhere the side allows;
+    * a remove button.
+
+  **Add target** appends a row of the next output no row writes yet (all
+  written: the first keyed output, which may repeat with another key,
+  else the first), to a suggested variable (`suggested_name/2`).
+
+  A row is stored as `Targets` reads it, `%{"output" => name, "key" =>
+  text, "to" => location}` (no `"key"` when blank), always with its `to`
+  explicit. A step with the single `"target"` it had before shows as one
+  row of the default output (`rows/2`).
+
+  The inputs are named `<prefix>-to-<row>-output`, `<prefix>-to-<row>-key`
+  and `<prefix>-to-<row>-loc-target-in|address` (rows from 0) and report
+  through the editor's `targets` event, whose params go to `changed/5`;
+  the buttons send `add_target` and `remove_target` (`phx-value-row`),
+  for `add/2` and `remove/2`. A save error about a row (`To row N …`,
+  rows from 1) shows under it; one about the list as a whole above the
+  rows.
+  """
+  use ReactiveProxyWeb, :html
+
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+
+  # A response's header names a key is most often one of, when the editor
+  # knows none of the call's own.
+  @common_headers ~w(content-type etag location cache-control last-modified retry-after x-request-id)
+
+  @doc """
+  The rows of `settings`: its `"targets"` (the maps in it), or the legacy
+  `"target"` as one row of the default output, or none.
+  """
+  @spec rows(map(), [map()]) :: [map()]
+  def rows(%{"targets" => rows}, _outputs) when is_list(rows), do: Enum.filter(rows, &is_map/1)
+  def rows(%{"targets" => _not_a_list}, _outputs), do: []
+
+  def rows(%{"target" => target}, outputs) do
+    case Enum.find(outputs, & &1.default?) do
+      nil -> []
+      output -> [%{"output" => output.name, "to" => target}]
+    end
+  end
+
+  def rows(_settings, _outputs), do: []
+
+  @doc """
+  The rows after a `targets` event: `{:ok, rows}` with the changed field
+  of its row stored, `:error` when the event is not about a row.
+  """
+  @spec changed(map(), String.t(), [map()], String.t(), [map()]) :: {:ok, [map()]} | :error
+  def changed(%{"_target" => [name]} = params, prefix, rows, side, outputs)
+      when is_map_key(params, name) do
+    with true <- String.starts_with?(name, "#{prefix}-to-"),
+         {at, "-" <> field} <- Integer.parse(String.replace_prefix(name, "#{prefix}-to-", "")),
+         true <- at >= 0 and at < length(rows),
+         {:ok, row} <-
+           change_row(field, Map.fetch!(params, name), params, prefix, at, rows, side, outputs) do
+      {:ok, List.replace_at(rows, at, row)}
+    else
+      _ -> :error
+    end
+  end
+
+  def changed(_params, _prefix, _rows, _side, _outputs), do: :error
+
+  defp change_row("output", name, _params, _prefix, at, rows, side, outputs)
+       when is_binary(name) do
+    case Enum.find(outputs, &(&1.name == name)) do
+      nil ->
+        :error
+
+      output ->
+        old = Enum.at(rows, at)
+        row = %{"output" => name, "to" => Map.get(old, "to")}
+        row = if output.keyed? and is_binary(old["key"]), do: put_key(row, old["key"]), else: row
+        {:ok, refit(row, old, List.delete_at(rows, at), side, outputs)}
+    end
+  end
+
+  defp change_row("key", key, _params, _prefix, at, rows, side, outputs) when is_binary(key) do
+    old = Enum.at(rows, at)
+
+    case output_of(old, outputs) do
+      %{keyed?: true} ->
+        {:ok, old |> put_key(key) |> refit(old, List.delete_at(rows, at), side, outputs)}
+
+      _not_keyed ->
+        :error
+    end
+  end
+
+  defp change_row("loc-" <> _part, _value, params, prefix, at, rows, side, _outputs) do
+    row = Enum.at(rows, at)
+
+    case LocationPicker.changed(params, "#{prefix}-to-#{at}", %{"target" => row["to"]}, side) do
+      # The picker leaves out a location that is the side's whole body;
+      # a row keeps it.
+      {:ok, settings} ->
+        {:ok, Map.put(row, "to", Map.get(settings, "target", %{"in" => "#{side}_body"}))}
+
+      :error ->
+        :error
+    end
+  end
+
+  defp change_row(_field, _value, _params, _prefix, _at, _rows, _side, _outputs), do: :error
+
+  defp put_key(row, key) do
+    case String.trim(key) do
+      "" -> Map.delete(row, "key")
+      _key -> Map.put(row, "key", key)
+    end
+  end
+
+  # After a row's output or key changed: a location that no longer fits
+  # it becomes a variable, and a variable still named as suggested for the
+  # row as it was is renamed for the row as it is.
+  defp refit(row, old, others, side, outputs) do
+    allowed = row |> kinds(side, outputs) |> Enum.map(&elem(&1, 0))
+    suggested = %{"in" => "vars", "name" => suggested_name(row, others)}
+
+    case row["to"] do
+      %{"in" => "vars", "name" => name} ->
+        if name in ["", suggested_name(old, others)],
+          do: Map.put(row, "to", suggested),
+          else: row
+
+      %{"in" => kind} ->
+        if kind in allowed, do: row, else: Map.put(row, "to", suggested)
+
+      _none ->
+        Map.put(row, "to", suggested)
+    end
+  end
+
+  @doc """
+  The rows with one more: the next output no row writes, else the first
+  keyed output, else the first, to a suggested variable.
+  """
+  @spec add([map()], [map()]) :: [map()]
+  def add(rows, [first | _] = outputs) do
+    used = MapSet.new(rows, & &1["output"])
+
+    output =
+      Enum.find(outputs, &(not MapSet.member?(used, &1.name))) ||
+        Enum.find(outputs, & &1.keyed?) || first
+
+    row = %{"output" => output.name}
+    rows ++ [Map.put(row, "to", %{"in" => "vars", "name" => suggested_name(row, rows)})]
+  end
+
+  def add(rows, []), do: rows
+
+  @doc "The rows without the one at `at` (from 0), or `:error`."
+  @spec remove([map()], term()) :: {:ok, [map()]} | :error
+  def remove(rows, at) do
+    case Integer.parse(to_string(at)) do
+      {at, ""} when at >= 0 and at < length(rows) -> {:ok, List.delete_at(rows, at)}
+      _ -> :error
+    end
+  end
+
+  @doc """
+  The variable a row is suggested to write: `response` for a body,
+  `request_status` for a status, `request_<key>` for one header (other
+  than letters, digits and `_` becomes `_`), `request_headers` for all of
+  them, `request_<output>` otherwise; with `_2`, `_3`… when another of
+  `rows` writes a variable of that name.
+  """
+  @spec suggested_name(map(), [map()]) :: String.t()
+  def suggested_name(row, rows) do
+    base =
+      case row do
+        %{"output" => "body"} ->
+          "response"
+
+        %{"output" => "headers", "key" => key} when is_binary(key) and key != "" ->
+          "request_" <> safe(key)
+
+        %{"output" => output} when is_binary(output) ->
+          "request_" <> safe(output)
+
+        _ ->
+          "response"
+      end
+
+    taken = for %{"to" => %{"in" => "vars", "name" => name}} <- rows, do: name
+
+    2
+    |> Stream.iterate(&(&1 + 1))
+    |> Stream.map(&"#{base}_#{&1}")
+    |> then(&Stream.concat([base], &1))
+    |> Enum.find(&(&1 not in taken))
+  end
+
+  defp safe(text),
+    do: text |> String.trim() |> String.downcase() |> String.replace(~r/[^A-Za-z0-9_]/, "_")
+
+  @doc """
+  The kinds a row's location may take on `side`, as `{value, label}`.
+  """
+  @spec kinds(map(), String.t(), [map()]) :: [{String.t(), String.t()}]
+  def kinds(row, side, outputs) do
+    target_kinds = LocationPicker.kinds("target", side)
+    only = fn names -> Enum.filter(target_kinds, &(elem(&1, 0) in names)) end
+
+    case {output_of(row, outputs), row["key"]} do
+      {%{kind: :status}, _key} ->
+        only.(["vars"]) ++
+          if(side == "response", do: [{"response_status", "Response status"}], else: [])
+
+      {%{kind: :headers}, key} when is_binary(key) and key != "" ->
+        only.(["#{side}_headers", "vars"])
+
+      {%{kind: :headers}, _no_key} ->
+        only.(["vars"])
+
+      _body_or_value ->
+        target_kinds
+    end
+  end
+
+  defp output_of(row, outputs), do: Enum.find(outputs, &(&1.name == row["output"]))
+
+  @doc """
+  The names a key is suggested from, lower-cased (an output's keys are):
+  the headers of the step's played call or saved output (`played`), else
+  the preview exchange's response headers (`PipelinesLive.NameHints`),
+  else the common ones.
+  """
+  @spec key_suggestions([String.t()], map()) :: [String.t()]
+  def key_suggestions(played, name_hints) do
+    exchange = name_hints |> Map.get(:response_headers, []) |> Enum.map(&elem(&1, 0))
+
+    [played, exchange, @common_headers]
+    |> Enum.map(fn names -> names |> Enum.map(&String.downcase/1) |> Enum.uniq() end)
+    |> Enum.find(&(&1 != []))
+  end
+
+  # The error about the row at `at` (from 0), without its "To row N (…):".
+  defp row_error(errors, at) do
+    Enum.find_value(errors || [], fn message ->
+      case Regex.run(~r/^(?:Request: )?To row (\d+)(?: \([^)]*\))?: (.*)$/s, message) do
+        [_, index, text] -> if String.to_integer(index) == at + 1, do: capitalize(text)
+        nil -> nil
+      end
+    end)
+  end
+
+  # An error about the To list as a whole: a target's that names no row.
+  defp list_error(errors) do
+    Enum.find(errors || [], fn message ->
+      LocationPicker.role_of_error(message) == "target" and
+        not Regex.match?(~r/^(?:Request: )?To row \d+/, message)
+    end)
+  end
+
+  defp capitalize(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp capitalize(text), do: text
+
+  attr :prefix, :string, required: true
+  attr :rows, :list, required: true
+  attr :outputs, :list, required: true, doc: "the plugin's registered outputs"
+  attr :side, :string, required: true
+  attr :errors, :list, default: []
+
+  attr :hints, :map,
+    required: true,
+    doc: "the location fields' suggestions (`LocationPicker.hints/2`)"
+
+  attr :key_suggestions, :list, default: []
+  attr :target, :any, required: true
+  attr :input_class, :string, required: true
+  attr :select_class, :string, required: true
+
+  @doc "The To list: its rows, their errors and Add target."
+  def list(assigns) do
+    assigns =
+      assign(assigns,
+        list_error: list_error(assigns.errors),
+        keyed?: Enum.any?(assigns.outputs, & &1.keyed?)
+      )
+
+    ~H"""
+    <div id={"#{@prefix}-to"} class="space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">To</span>
+        <button
+          type="button"
+          id={"#{@prefix}-to-add"}
+          phx-click="add_target"
+          phx-target={@target}
+          class="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+        >
+          <.icon name="hero-plus" class="w-3 h-3" /> Add target
+        </button>
+      </div>
+      <p
+        :if={@list_error}
+        id={"#{@prefix}-to-error"}
+        role="alert"
+        class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+      >
+        <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        {@list_error}
+      </p>
+      <p :if={@rows == []} id={"#{@prefix}-to-empty"} class="text-xs text-gray-500 dark:text-gray-300">
+        Nothing is written: add a target.
+      </p>
+      <datalist :if={@keyed?} id={"#{@prefix}-to-key-options"}>
+        <option :for={name <- @key_suggestions} value={name} />
+      </datalist>
+      <.row
+        :for={{row, at} <- Enum.with_index(@rows)}
+        prefix={@prefix}
+        at={at}
+        row={row}
+        outputs={@outputs}
+        side={@side}
+        error={row_error(@errors, at)}
+        hints={@hints}
+        target={@target}
+        input_class={@input_class}
+        select_class={@select_class}
+      />
+    </div>
+    """
+  end
+
+  attr :prefix, :string, required: true
+  attr :at, :integer, required: true
+  attr :row, :map, required: true
+  attr :outputs, :list, required: true
+  attr :side, :string, required: true
+  attr :error, :string, default: nil
+  attr :hints, :map, required: true
+  attr :target, :any, required: true
+  attr :input_class, :string, required: true
+  attr :select_class, :string, required: true
+
+  defp row(assigns) do
+    %{row: row, outputs: outputs, prefix: prefix, at: at} = assigns
+    output = output_of(row, outputs)
+
+    assigns =
+      assign(assigns,
+        dom: "#{prefix}-to-#{at}",
+        output: output,
+        keyed?: match?(%{keyed?: true}, output),
+        kinds: kinds(row, assigns.side, outputs)
+      )
+
+    ~H"""
+    <div
+      id={@dom}
+      data-output={@row["output"]}
+      class={[
+        "rounded border p-2 space-y-1.5",
+        if(@error,
+          do: "border-red-300 dark:border-red-700",
+          else: "border-gray-200 dark:border-gray-700"
+        )
+      ]}
+    >
+      <div class="flex items-center gap-2">
+        <select
+          id={"#{@dom}-output"}
+          name={"#{@dom}-output"}
+          phx-change="targets"
+          phx-target={@target}
+          aria-label={"To row #{@at + 1}: output"}
+          class={@select_class}
+        >
+          <option
+            :for={output <- @outputs}
+            value={output.name}
+            title={output.description}
+            selected={output.name == @row["output"]}
+          >
+            {output.label}
+          </option>
+          <option :if={is_nil(@output)} value={@row["output"]} selected>
+            {@row["output"]} (not an output of this step)
+          </option>
+        </select>
+        <input
+          :if={@keyed?}
+          type="text"
+          id={"#{@dom}-key"}
+          name={"#{@dom}-key"}
+          value={@row["key"] || ""}
+          list={"#{@prefix}-to-key-options"}
+          placeholder="Name (empty: all of them)"
+          aria-label={"To row #{@at + 1}: name"}
+          autocomplete="off"
+          phx-change="targets"
+          phx-debounce="300"
+          phx-target={@target}
+          class={[@input_class, "flex-1 min-w-0 font-mono"]}
+        />
+        <button
+          type="button"
+          id={"#{@dom}-remove"}
+          phx-click="remove_target"
+          phx-value-row={@at}
+          phx-target={@target}
+          aria-label={"Remove To row #{@at + 1}"}
+          class="ml-auto p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+        >
+          <.icon name="hero-trash" class="h-3 w-3" />
+        </button>
+      </div>
+      <LocationPicker.grid id={"#{@dom}-locations"}>
+        <LocationPicker.picker
+          prefix={@dom}
+          role="target"
+          label="To"
+          event="targets"
+          kinds={@kinds}
+          side={@side}
+          settings={%{"target" => @row["to"]}}
+          hints={@hints}
+          target={@target}
+          input_class={@input_class}
+        />
+      </LocationPicker.grid>
+      <p
+        :if={@error}
+        id={"#{@dom}-error"}
+        role="alert"
+        class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+      >
+        <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        {@error}
+      </p>
+    </div>
+    """
+  end
+end

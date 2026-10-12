@@ -80,7 +80,9 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   (`streams`), whether its steps reach outside the proxy (`side_effect`: a
   call; the preview can play such a step) and whether it can take its
   output from a call live traffic recorded (`replays_recorded`), the
-  `phases` it implements and its `settings`
+  `phases` it implements, the `outputs` it registers (`outputs/0`: what
+  a step's To list may write, with each one's kind, whether it takes a
+  key and which one a single `target` writes) and its `settings`
   (`settings_schema/0` without `direction`, which a step takes from its
   section).
   """
@@ -105,6 +107,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       streams: function_exported?(plugin, :stream_init, 2),
       replays_recorded: function_exported?(plugin, :replay_recorded, 2),
       phases: phases(plugin),
+      outputs: Enum.map(plugin.outputs(), &output/1),
       settings: plugin |> settings_fields(meta) |> Enum.map(&field/1)
     }
   end
@@ -149,6 +152,17 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
     if Map.get(meta, :directional),
       do: Enum.reject(fields, &(&1.key == "direction")),
       else: fields
+  end
+
+  defp output(output) do
+    %{
+      name: output.name,
+      label: output.label,
+      description: output.description,
+      kind: Atom.to_string(output.kind),
+      keyed: output.keyed?,
+      default: output.default?
+    }
   end
 
   defp field(field) do
@@ -276,7 +290,12 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       type: "error",
       operators: SectionsCheck.var_operators(),
       names: SectionsCheck.error_fields(),
-      keys: %{"name" => "the error field", "value" => "compared as text"},
+      keys: %{
+        "name" => "the error field",
+        "key" =>
+          "with name outputs: a value the failed step's To rows selected, by the variable a row writes, else its output (headers.etag)",
+        "value" => "compared as text"
+      },
       sections: Sections.names()
     }
   end

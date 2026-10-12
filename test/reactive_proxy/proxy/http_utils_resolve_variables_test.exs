@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Proxy.HttpUtils
 
   @data %{client_ip: "10.1.2.3", request_id: "req-1", method: "POST", path: "/api"}
@@ -38,6 +39,23 @@ defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
   test "an unknown placeholder is left as written" do
     assert HttpUtils.resolve_variables("${unknown} ${client_ip}", @data) ==
              "${unknown} 10.1.2.3"
+  end
+
+  test "${error.outputs.<name>} reads what a failed step's To rows selected" do
+    error =
+      Error.new("http_status", "the call answered 404",
+        status: 404,
+        outputs: %{"st" => 404, "headers.etag" => "\"v1\"", "h" => %{"a" => "1"}}
+      )
+
+    data = Map.put(@data, :pipeline_error, error)
+
+    assert HttpUtils.resolve_variables("${error.status}/${error.outputs.st}", data) == "404/404"
+    assert HttpUtils.resolve_variables("${error.outputs.headers.etag}", data) == "\"v1\""
+    assert HttpUtils.resolve_variables("${error.outputs.h}", data) == ~s({"a":"1"})
+    assert HttpUtils.resolve_variables("[${error.outputs.missing}]", data) == "[]"
+    # Outside a catch or On error there is nothing.
+    assert HttpUtils.resolve_variables("[${error.outputs.st}]", @data) == "[]"
   end
 
   test "a value that is not a binary is returned unchanged" do

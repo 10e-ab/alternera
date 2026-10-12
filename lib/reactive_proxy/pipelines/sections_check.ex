@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists contains regex)
   @status_operators ~w(equals in_list class range)
-  @error_fields ~w(type message step_id status attempt)
+  @error_fields ~w(type message step_id status attempt outputs)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
 
   @doc "The pipeline match types a branch or catch condition may use (no body types)."
@@ -551,6 +551,10 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     cond do
       Map.get(condition, "name", "type") not in @error_fields ->
         "an error condition reads one of #{Enum.join(@error_fields, ", ")}"
+
+      condition["name"] == "outputs" and
+          not (is_binary(condition["key"]) and String.trim(condition["key"]) != "") ->
+        "an error condition on outputs needs a key: the variable a To row writes, or its output"
 
       operator not in @var_operators ->
         "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"

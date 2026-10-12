@@ -722,10 +722,17 @@ defmodule ReactiveProxy.Pipelines.Engine do
   defp bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id) do
     now = DateTime.utc_now()
 
+    # A variable one pipeline wrote from a response header is redacted as
+    # that header in every execution that shows it (`StepVars.header_marks/1`).
+    marks =
+      matching_pipelines
+      |> Enum.map(&get_in(&1, [Access.key(:execution_data), Access.key(:summary)]))
+      |> StepVars.header_marks()
+
     # Build all execution records, skipping pipelines without execution_data
     {db_records, broadcast_records} =
       matching_pipelines
-      |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now))
+      |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now, marks))
       |> Enum.reject(&is_nil/1)
       |> Enum.unzip()
 
@@ -808,14 +815,14 @@ defmodule ReactiveProxy.Pipelines.Engine do
     Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
   end
 
-  defp build_execution_record(pipeline, exchange_id, tenant_id, now) do
+  defp build_execution_record(pipeline, exchange_id, tenant_id, now, marks) do
     case Map.get(pipeline, :execution_data) do
       nil ->
         nil
 
       execution_data ->
         execution_id = Uniq.UUID.uuid7()
-        summary = StepVars.redact_summary(execution_data[:summary] || %{}, tenant_id)
+        summary = StepVars.redact_summary(execution_data[:summary] || %{}, tenant_id, marks)
 
         db_record = %{
           id: Ecto.UUID.dump!(execution_id),

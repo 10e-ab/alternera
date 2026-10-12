@@ -18,15 +18,18 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
         "summary" => map,                     # the plugin's summary
         "writes" => [[location settings, value], …] | nil,
         "writes_kept" => boolean,
+        "writes_partial" => boolean,           # some kept, not all
         "writes_bytes" => integer,
         "record" => map                       # the plugin's copy, redacted
       }
 
   The writes are what a later preview feeds into the step
-  (`Pipelines.Runner`). They are kept only when every value is JSON and at
-  most 64 KB as JSON (`max_value_bytes/0`), the cap of the
-  pipeline's copy of its linked exchange; otherwise the entry says so
-  (`"writes_kept" => false`) and the preview reports the step as skipped.
+  (`Pipelines.Runner`). Each is kept when its value is JSON and at most
+  64 KB as JSON (`max_value_bytes/0`), the cap of the pipeline's copy of
+  its linked exchange: a step whose To list writes a large body and a
+  small status keeps the status (`"writes_partial" => true`). When one is
+  not kept the entry says so (`"writes_kept" => false`) and the preview
+  says what the steps after it miss.
   Nothing is kept that the tenant's recording would not store
   (`DataRedactor`): a write is redacted as an execution's variables and the
   exchange are (a variable or header by its name, the whole value; a query
@@ -43,6 +46,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -141,7 +145,11 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     # the run that stamped it (`Pipelines.WireSecrets`).
     played = WireSecrets.unstamp_term(played)
     tenant_id = Map.get(meta, :tenant_id)
-    {writes, kept?, bytes} = played.writes |> redact_writes(tenant_id) |> stored_writes()
+    marks = StepVars.header_marks(played.summary)
+
+    {writes, kept?, bytes} =
+      played.writes |> redact_writes(tenant_id, marks) |> stored_writes()
+
     summary = jsonable(played.summary)
 
     %{
@@ -155,6 +163,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       "summary" => summary |> Map.delete("fingerprint") |> redact_urls(tenant_id),
       "writes" => writes,
       "writes_kept" => kept?,
+      "writes_partial" => not kept? and writes != nil,
       "writes_bytes" => bytes,
       "record" => redact_record(played.record, tenant_id)
     }
@@ -176,26 +185,31 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
     end
   end
 
-  # Each value is encoded once: its size decides whether the writes are
-  # kept, and `writes_bytes` is their sum.
+  # Each value is encoded once: its size decides whether it is kept, and
+  # `writes_bytes` is the sum of all of them. Nil when none is kept.
   defp stored_writes(writes) do
-    encoded = Enum.map(writes, fn {_location, value} -> Jason.encode(value) end)
+    sized =
+      Enum.map(writes, fn {location, value} = write ->
+        case Jason.encode(value) do
+          {:ok, json} ->
+            {write, byte_size(json), byte_size(json) <= max_value_bytes()}
 
-    case Enum.find(encoded, &match?({:error, _}, &1)) do
-      nil ->
-        sizes = Enum.map(encoded, fn {:ok, json} -> byte_size(json) end)
-        bytes = Enum.sum(sizes)
+          {:error, error} ->
+            Logger.info(
+              "Step output write to #{Location.describe(location)} not kept: " <>
+                "its value is not JSON (#{Exception.message(error)})"
+            )
 
-        if Enum.all?(sizes, &(&1 <= max_value_bytes())),
-          do:
-            {Enum.map(writes, fn {location, value} -> [Location.to_settings(location), value] end),
-             true, bytes},
-          else: {nil, false, bytes}
+            {write, approx_bytes(value), false}
+        end
+      end)
 
-      {:error, error} ->
-        Logger.info("Step output not kept: its value is not JSON (#{Exception.message(error)})")
-        {nil, false, writes |> Enum.map(fn {_l, v} -> approx_bytes(v) end) |> Enum.sum()}
-    end
+    kept =
+      for {{location, value}, _size, true} <- sized, do: [Location.to_settings(location), value]
+
+    bytes = sized |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+    {if(kept == [], do: nil, else: kept), length(kept) == length(writes), bytes}
   end
 
   # The plugin's summary may name URLs (a Request step's `calls`): each
@@ -203,11 +217,20 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   defp redact_urls(summary, tenant_id), do: DataRedactor.redact_url_queries(summary, tenant_id)
 
   # A write as the tenant's recording would store it (see the module doc).
-  defp redact_writes(writes, tenant_id),
+  # A variable a header row wrote is redacted as that header too
+  # (`StepVars.header_marks/1`).
+  defp redact_writes(writes, tenant_id, marks),
     do:
       Enum.map(writes, fn {location, value} ->
-        {location, redact_write(location, value, tenant_id)}
+        {location, redact_write(location, value, tenant_id, marks)}
       end)
+
+  defp redact_write(%{in: :vars, name: name}, value, tenant_id, marks)
+       when is_binary(name) and is_map_key(marks, name),
+       do: %{name => value} |> StepVars.redact_vars_map(tenant_id, marks) |> Map.fetch!(name)
+
+  defp redact_write(location, value, tenant_id, _marks),
+    do: redact_write(location, value, tenant_id)
 
   defp redact_write(%{in: kind, name: name}, value, tenant_id)
        when kind in [:vars, :request_headers, :response_headers] and is_binary(name),
@@ -268,12 +291,13 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   defp approx_bytes(value), do: value |> :erlang.term_to_binary() |> byte_size()
 
   @doc """
-  The writes of a stored entry for the runner, `{:ok, [{location, value}]}`,
-  `{:not_kept, bytes}` when the entry did not keep them, or `:error` (logged)
-  when a stored location no longer parses.
+  The writes of a stored entry for the runner, `{:ok, [{location, value}]}`
+  (all of them, or those kept when only some were), `{:not_kept, bytes}`
+  when the entry kept none, or `:error` (logged) when a stored location no
+  longer parses.
   """
   @spec writes(entry()) :: {:ok, [{map(), term()}]} | {:not_kept, integer()} | :error
-  def writes(%{"writes_kept" => true, "writes" => writes}) when is_list(writes) do
+  def writes(%{"writes" => writes}) when is_list(writes) do
     Enum.reduce_while(writes, {:ok, []}, fn
       [settings, value], {:ok, acc} ->
         case Location.parse(settings) do
@@ -324,6 +348,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
       call_now: call_now,
       changed: if(stale?, do: changed(call_then, redact_call(call_now, tenant_id)), else: []),
       writes_kept?: Map.get(entry, "writes_kept") == true,
+      writes_partial?: Map.get(entry, "writes_partial") == true,
       writes_bytes: Map.get(entry, "writes_bytes"),
       record: Map.get(entry, "record")
     }

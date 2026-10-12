@@ -14,6 +14,13 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     * `status` — the status the error asks the answer to have (set by a
       Fail step, or the status the proxy itself would have answered an
       upstream failure with), or nil.
+    * `outputs` — what the failed step's To rows selected from the result
+      that failed (a Request step's status and headers on `http_status`),
+      by the variable a row writes, else its output
+      (`Pipelines.Targets.selected/2`), or nil. The step wrote none of it.
+    * `header_vars` — which of `outputs` came from a response header, as
+      a step summary marks them (`Pipelines.StepVars.header_marks/1`), so
+      a recorded error redacts them as those headers; or nil.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.
@@ -25,7 +32,9 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             step_id: nil,
             pipeline_id: nil,
             attempt: 1,
-            status: nil
+            status: nil,
+            outputs: nil,
+            header_vars: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -33,7 +42,9 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           step_id: String.t() | nil,
           pipeline_id: String.t() | nil,
           attempt: pos_integer(),
-          status: 100..599 | nil
+          status: 100..599 | nil,
+          outputs: map() | nil,
+          header_vars: map() | nil
         }
 
   @type_pattern ~r/^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -165,7 +176,9 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       step_id: Keyword.get(opts, :step_id),
       pipeline_id: Keyword.get(opts, :pipeline_id),
       attempt: Keyword.get(opts, :attempt, 1),
-      status: Keyword.get(opts, :status)
+      status: Keyword.get(opts, :status),
+      outputs: Keyword.get(opts, :outputs),
+      header_vars: Keyword.get(opts, :header_vars)
     }
   end
 
@@ -190,7 +203,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       "step_id" => error.step_id,
       "pipeline_id" => error.pipeline_id,
       "attempt" => error.attempt,
-      "status" => error.status
+      "status" => error.status,
+      "outputs" => error.outputs
     }
   end
 

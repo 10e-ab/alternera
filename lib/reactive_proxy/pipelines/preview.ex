@@ -472,13 +472,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @spec mask(result(), :unmasked | String.t()) :: result()
   def mask(result, scope) do
     tenant_id = Map.get(result, :tenant_id) || if(is_binary(scope), do: scope)
+    # A variable a step wrote from a response header is masked as that
+    # header too, wherever it shows (`StepVars.header_marks/1`).
+    marks = StepVars.header_marks(result)
 
     result
     |> Map.delete(:played)
     |> Map.update(:upstream, nil, &mask_upstream(&1, tenant_id, scope))
     |> update_in([:request, :before], &mask_request(&1, tenant_id, scope))
     |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
-    |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope))
+    |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope, marks))
     |> Map.update(:request_stop, nil, &mask_stop(&1, tenant_id, scope))
     |> Map.update!(:response, fn
       nil ->
@@ -489,7 +492,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
           response
           | before: mask_response(response.before, tenant_id, scope),
             after: mask_response(response.after, tenant_id, scope),
-            outcomes: mask_outcomes(response.outcomes, tenant_id, scope),
+            outcomes: mask_outcomes(response.outcomes, tenant_id, scope, marks),
             stop: mask_stop(Map.get(response, :stop), tenant_id, scope)
         }
     end)
@@ -502,7 +505,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
              body
              | before: DataMasker.shown_body(before, tenant_id, scope),
                after: DataMasker.shown_body(after_body, tenant_id, scope),
-               outcomes: mask_outcomes(Map.get(body, :outcomes, []), tenant_id, scope)
+               outcomes: mask_outcomes(Map.get(body, :outcomes, []), tenant_id, scope, marks)
            }
            |> Map.update(:stop, nil, &mask_stop(&1, tenant_id, scope))}
 
@@ -510,7 +513,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
           {side,
            %{
              body
-             | outcomes: mask_outcomes(body.outcomes, tenant_id, scope),
+             | outcomes: mask_outcomes(body.outcomes, tenant_id, scope, marks),
                stop: mask_stop(body.stop, tenant_id, scope)
            }}
 
@@ -1353,15 +1356,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # A Rewrite step's summary lists its rewrites, with the header and query
   # values it writes: those under a masked or redacted name are shown as
   # the after column shows them. The variables a step leaves are shown as
-  # header values are (`StepVars.shown/3`).
-  defp mask_outcomes(outcomes, tenant_id, scope) when is_list(outcomes) do
+  # header values are (`StepVars.shown/4`).
+  defp mask_outcomes(outcomes, tenant_id, scope, marks) when is_list(outcomes) do
     outcomes
-    |> Enum.map(&mask_vars(&1, tenant_id, scope))
+    |> Enum.map(&mask_vars(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
     |> Enum.map(fn
       # A called pipeline's outcomes are masked like the caller's.
       %{calls: calls} = outcome when is_list(calls) ->
-        %{outcome | calls: mask_outcomes(calls, tenant_id, scope)}
+        %{outcome | calls: mask_outcomes(calls, tenant_id, scope, marks)}
 
       outcome ->
         outcome
@@ -1381,7 +1384,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     end)
   end
 
-  defp mask_outcomes(outcomes, _tenant_id, _scope), do: outcomes
+  defp mask_outcomes(outcomes, _tenant_id, _scope, _marks), do: outcomes
 
   # An answer's headers and body are shown as the exchange's would be.
   defp mask_stop(%{answer: %{} = answer} = stop, tenant_id, scope) do
@@ -1502,10 +1505,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
     end
   end
 
-  defp mask_vars(%{vars: vars} = outcome, tenant_id, scope),
-    do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope)}
+  defp mask_vars(%{vars: vars} = outcome, tenant_id, scope, marks),
+    do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope, marks)}
 
-  defp mask_vars(outcome, _tenant_id, _scope), do: outcome
+  defp mask_vars(outcome, _tenant_id, _scope, _marks), do: outcome
 
   defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
        when type in ["headers", "header", "query"] do

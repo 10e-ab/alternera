@@ -77,7 +77,11 @@ defmodule ReactiveProxy.Plugin do
   response phase). A phase may fail on purpose with `{:error, type,
   message}` or `{:error, type, message, status}`: `type` is a slug
   (`Pipelines.Runner.Error`), `status` the status the error asks an
-  answer to have.
+  answer to have. In place of the status, a map `%{status:, outputs:,
+  header_vars:}` also hands the error what the step's To rows selected
+  from the result that failed (`error.outputs`,
+  `Pipelines.Targets.selected/2`) and the marks of those a header row
+  selected; a failed step still writes nothing.
 
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
   catches around each call, so a plugin may raise, throw or exit: that is
@@ -120,6 +124,18 @@ defmodule ReactiveProxy.Plugin do
   most 16 MiB). The step may return the handle it got, unchanged. The
   Request step says it, so a large source is sent from its file and never
   read into the step's memory. Every other step gets binaries.
+
+  ## Outputs and the To list
+
+  `outputs/0` (default `[]`) registers the values one run of the
+  plugin's steps can produce (`t:output/0`): a name, a label and a
+  description for the editor and the APIs, a kind, whether it takes a
+  key (a set of named values, headers, from which a row picks one) and
+  which output is the default. A step's settings say which of them go
+  where in `"targets"`, its To list (`Pipelines.Targets`); a single
+  `"target"`, the shape every step had before, is one row of the
+  default output. `Pipelines.Catalogue` publishes the registration, so
+  the editor offers only outputs the plugin registered.
 
   ## Steps that reach outside
 
@@ -307,6 +323,12 @@ defmodule ReactiveProxy.Plugin do
   @type failure ::
           {:error, atom() | String.t(), String.t()}
           | {:error, atom() | String.t(), String.t(), 100..599}
+          | {:error, atom() | String.t(), String.t(),
+             %{
+               optional(:status) => 100..599 | nil,
+               optional(:outputs) => map(),
+               optional(:header_vars) => map()
+             }}
 
   @type head_result ::
           {:cont, map()}
@@ -363,6 +385,23 @@ defmodule ReactiveProxy.Plugin do
         }
 
   @typedoc """
+  A value the plugin's steps can produce (`outputs/0`). `kind` says what
+  the value is, which bounds where a row may write it
+  (`Pipelines.Targets`): `:body` a body, `:status` a status code,
+  `:headers` a head's headers (lower-cased names to values), `:value`
+  anything else. `keyed?` says a row may pick one named value of it
+  (`"key"`); `default?` marks the output a single `"target"` writes.
+  """
+  @type output :: %{
+          required(:name) => String.t(),
+          required(:label) => String.t(),
+          required(:description) => String.t(),
+          required(:kind) => :body | :status | :headers | :value,
+          required(:keyed?) => boolean(),
+          required(:default?) => boolean()
+        }
+
+  @typedoc """
   The objects of a list, told apart by the value of their `tag` key
   (`"type"`, `"action"`). Each variant has its own fields besides the tag;
   `only` limits it to settings whose other keys hold one of the listed
@@ -413,6 +452,7 @@ defmodule ReactiveProxy.Plugin do
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
   @callback templates(settings()) :: [{String.t(), :plain | :secret}]
   @callback tenant_vars?(opts()) :: boolean()
+  @callback outputs() :: [output()]
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -513,8 +553,9 @@ defmodule ReactiveProxy.Plugin do
 
   # The defaults for a plugin that does not define its own: `requirements/1`
   # names the request phase when the plugin has it, `settings_schema/0`
-  # describes no settings, `sections/0` allows all three sections, and
-  # `load/1` is `init/1` skipping nothing, and `side_effect?/0` is false.
+  # describes no settings, `sections/0` allows all three sections,
+  # `load/1` is `init/1` skipping nothing, `side_effect?/0` is false and
+  # `outputs/0` registers none.
   defmacro __before_compile__(env) do
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
@@ -533,6 +574,11 @@ defmodule ReactiveProxy.Plugin do
        quote do
          @impl ReactiveProxy.Plugin
          def side_effect?, do: false
+       end},
+      {{:outputs, 0},
+       quote do
+         @impl ReactiveProxy.Plugin
+         def outputs, do: []
        end},
       {{:settings_schema, 0},
        quote do

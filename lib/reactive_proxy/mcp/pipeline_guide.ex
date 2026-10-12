@@ -39,14 +39,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "transform" => """
     settings: {"source": <location>, "target": <location>,
                "actions": [<body action>...]}
-    source and target default to the section's whole body;
+    source and target default to the section's whole body; target may
+    also be given as a one-row "targets": [{"output": "body", "to": <location>}];
     no actions copies the value; an action has no "type". A value that
     is not a string goes through the actions as JSON. A source with
     nothing there skips the step.
     """,
     "script" => """
     settings: {"language": "lua", "source": "<Lua>", "target": <location>}
-    target defaults to the section's whole body. The script reads
+    target (or a one-row "targets" of output "body") defaults to the
+    section's whole body. The script reads
     req (the request) and, on a response step, res (the response), each
     with headers (lower-case names), body (a string, nil when not held)
     and content_type, req.query (parameters by name), and vars. It
@@ -121,13 +123,24 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",
                "headers": [{"name": ..., "value": "<template>"}],
                "source": <location> (the body sent; optional),
-               "target": <location> (required), "proxy_user_id": "<id>",
+               "targets": [{"output": "body|status|headers", "key": "<header, for headers>",
+                            "to": <location>}...],
+               "proxy_user_id": "<id>",
                "success_statuses": ["2xx"], "follow_redirects": false,
                "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
                          "backoff": "none|linear|exponential",
                          "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"]}}
     Calls an HTTP(S) service through the forward side as the proxy user
-    and writes the response body to target. The URL's scheme, host and
+    and writes what it returned where its "targets" rows say (the To
+    list; describe_pipelines lists each plugin's outputs): "body" (as it
+    came to a whole body, as JSON to a JSON path or a variable; one row at
+    most), "status" (the final status, to a variable or response_status)
+    and "headers" (with "key" one header by name, to a variable or one
+    header; without a key all of them as an object of lower-case names,
+    to a variable). At least one row; no two rows to one variable or
+    header. A single "target": <location> still works as one body row
+    (never beside "targets"). A variable a headers row writes is redacted
+    and masked as that header. The URL's scheme, host and
     port are fixed; only the path and query take templates (each value
     percent-encoded, a . or .. segment refused). The proxy user must be
     the tenant's, active, with pipelines_may_act_as granted
@@ -176,7 +189,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "xml"}
     (both On send and On error only; a header condition reads the request) and
-    {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}.
+    {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}
+    ("outputs" takes a "key": a value the failed step's To rows selected, by
+    the variable a row writes; templates read it as ${error.outputs.<key>}).
 
     #### Errors
     "on_error" on a step is its error policy: absent means fail (the

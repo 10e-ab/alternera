@@ -77,6 +77,28 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert Script.requirements(init!("return res.body", "response")) == [:response_body]
     end
 
+    test "a one-row To list is the target it names; more rows are refused" do
+      to = %{"in" => "vars", "name" => "out"}
+      base = %{"direction" => "response", "source" => "return res.body"}
+
+      assert Script.init(Map.put(base, "targets", [%{"output" => "body", "to" => to}])) ==
+               Script.init(Map.put(base, "target", to))
+
+      row = %{"output" => "body", "to" => to}
+
+      assert {:error, ["Script: this step takes one To row"]} =
+               Script.init(Map.put(base, "targets", [row, row]))
+
+      assert {:error, ["Script target: a script writes a whole body" <> _]} =
+               Script.init(
+                 Map.put(base, "targets", [
+                   %{"output" => "body", "to" => %{"in" => "response_body", "path" => "a"}}
+                 ])
+               )
+
+      assert [%{name: "body", default?: true}] = Script.outputs()
+    end
+
     test "a step without a source asks for no phase and skips" do
       assert {:ok, %{source: nil} = opts} = Script.init(%{"direction" => "response"})
       assert Script.requirements(opts) == []
@@ -119,7 +141,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
     test "settings_schema/0 lists the keys init/1 takes, with its values" do
       schema = Script.settings_schema()
-      assert Enum.map(schema, & &1.key) == ~w(direction language source target)
+      assert Enum.map(schema, & &1.key) == ~w(direction language source target targets)
       by_key = Map.new(schema, &{&1.key, &1})
 
       for direction <- by_key["direction"].values, language <- by_key["language"].values do

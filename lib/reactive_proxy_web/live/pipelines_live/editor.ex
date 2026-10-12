@@ -1417,7 +1417,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         %{"_target" => ["condition", key, field]} = params,
         socket
       )
-      when field in ["name", "operator", "value"] do
+      when field in ["name", "operator", "value", "key"] do
     case get_in(params, ["condition", key, field]) do
       value when is_binary(value) ->
         {:noreply, change_condition(socket, key, &Map.put(&1, field, value))}
@@ -3263,7 +3263,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         <%= case @node.kind do %>
           <% :step -> %>
-            <.step_body node={@node} dom={@dom} section={@section} ctx={@ctx} />
+            <.step_body
+              node={@node}
+              dom={@dom}
+              section={@section}
+              ctx={@ctx}
+              effective_id={@effective_id}
+            />
           <% :choice -> %>
             <.choice_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
           <% :try -> %>
@@ -3519,6 +3525,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The response header names of a step's played call or saved output
+  # (its record, `StepOutputs.shown/2`), for a To row's key suggestions;
+  # [] when it has none. Names only, never values.
+  defp played_header_names(%{outputs: %{} = outputs}, step_id) when is_binary(step_id) do
+    case get_in(outputs, [step_id, :record, "response", "headers"]) do
+      headers when is_list(headers) -> for [name, _value] <- headers, is_binary(name), do: name
+      _none -> []
+    end
+  end
+
+  defp played_header_names(_run, _step_id), do: []
+
   # Each run step's saved output for its card, `step id => shown output`
   # (`StepOutputs.shown/2`): as the last preview run judged it (stale or
   # not), across the request, response and body steps; a stored entry the
@@ -3594,6 +3612,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :dom, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :effective_id, :string, default: nil
 
   defp step_body(assigns) do
     %{node: node, section: section} = assigns
@@ -3602,6 +3621,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assigns
       |> assign(:settings, editor_settings(node.plugin, node.settings, section))
       |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
+      |> assign(:played_header_names, played_header_names(assigns.ctx.run, assigns.effective_id))
 
     ~H"""
     <%= case step_state(@node.plugin) do %>
@@ -3619,6 +3639,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           read_only={@ctx.read_only}
           json_paths={@ctx.json_paths}
           name_hints={@ctx.name_hints}
+          played_header_names={@played_header_names}
           step_input?={@ctx.step_input?}
           starter={Map.get(@node, :generated)}
           pipelines={@ctx.call_targets}

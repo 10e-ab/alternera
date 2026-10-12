@@ -50,6 +50,25 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
       end
     end
 
+    test "lists what each plugin registers as outputs" do
+      by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
+
+      assert [
+               %{
+                 name: "body",
+                 kind: "body",
+                 keyed: false,
+                 default: true,
+                 label: _,
+                 description: _
+               }
+             ] =
+               by_id["transform"].outputs
+
+      assert [%{name: "body", default: true}] = by_id["script"].outputs
+      assert by_id["respond"].outputs == []
+    end
+
     test "says which plugins have steps that can stream their body" do
       by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
       assert by_id["transform"].streams

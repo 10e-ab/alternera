@@ -279,7 +279,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   other JSON value as JSON text, nothing for a variable no step set, and
   `${error.<name>}` (`type`, `message`, `step_id`, `status`, `attempt`),
   the error a catch or On error handles, from `data[:pipeline_error]`:
-  nothing outside one. A value without `${` or `{{` is returned as it
+  nothing outside one; `${error.outputs.<name>}`, a value the failed
+  step's To rows selected (`Runner.Error`'s `outputs`, by the variable a
+  row writes, else its output, `headers.etag`), as a variable is read. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
   passes cost more than the rest of a header rewrite together.
 
@@ -328,20 +330,39 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
   @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
+  @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
 
   defp substitute_error_fields(value, error) do
     if String.contains?(value, "${error.") do
       fields = error_fields(error)
 
-      Regex.replace(@error_field, value, fn _whole, name ->
-        case Map.get(fields, name) do
-          nil -> ""
-          text -> to_string(text)
-        end
-      end)
+      value
+      |> substitute_error_field(fields)
+      |> substitute_error_output(Map.get(fields, "outputs"))
     else
       value
     end
+  end
+
+  defp substitute_error_field(value, fields) do
+    Regex.replace(@error_field, value, fn _whole, name ->
+      case Map.get(fields, name) do
+        nil -> ""
+        text -> to_string(text)
+      end
+    end)
+  end
+
+  # A selected value reads as a variable does: a string as it is, any
+  # other JSON value as JSON text, nothing when absent.
+  defp substitute_error_output(value, outputs) do
+    Regex.replace(@error_output, value, fn _whole, name ->
+      case if(is_map(outputs), do: Map.get(outputs, name)) do
+        nil -> ""
+        text when is_binary(text) -> text
+        other -> Jason.encode!(other)
+      end
+    end)
   end
 
   defp error_fields(%{__struct__: _} = error), do: error |> Map.from_struct() |> error_fields()
