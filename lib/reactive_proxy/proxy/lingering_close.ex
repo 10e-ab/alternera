@@ -26,33 +26,46 @@ defmodule ReactiveProxy.Proxy.LingeringClose do
   `close_notify`; otherwise it is closed after the grace. A client that
   sends nothing within the grace and resumes later is not covered.
 
-  The drain is bounded in time (`:linger_ms`, default 2000 ms) and in bytes
+  The drain is bounded in time (`:linger_ms`, default 2000 ms), in the gap
+  between two reads (`:quiet_ms`, default 500 ms) and in bytes
   (`:max_bytes`, default 16 MiB), so a slow or endless client cannot hold
-  the connection; past either bound the socket is closed as before.
+  the connection, and a client that has stopped sending but keeps its side
+  open is let go after the gap rather than the whole linger; past any bound
+  the socket is closed as before. The byte bound is the one that lets a
+  real upload of several MiB finish: what the kernel buffers is far less
+  than what a client streaming its body still has to write. The bytes read
+  are discarded as they come, so the bound costs reads, not memory.
   """
 
   require Logger
 
   @linger_ms 2_000
   @max_bytes 16 * 1024 * 1024
+  @quiet_ms 500
   @tls_grace_ms 50
 
-  @type outcome :: :closed | :idle | :timeout | :limit | {:error, term()}
+  @type outcome :: :closed | :idle | :quiet | :timeout | :limit | {:error, term()}
 
   @doc """
   Half-closes `socket`, drains it within the bounds, then closes it.
 
   Returns how the drain ended and how many bytes it discarded: `:closed`
   (the client closed its side), `:idle` (a TLS socket that received nothing
-  within the grace, closed without a drain), `:timeout` (`:linger_ms` passed), `:limit`
-  (`:max_bytes` read) or `{:error, reason}`.
+  within the grace, closed without a drain), `:quiet` (nothing arrived for
+  `:quiet_ms`), `:timeout` (`:linger_ms` passed), `:limit` (`:max_bytes`
+  read) or `{:error, reason}`.
   """
   @spec close(:gen_tcp.socket() | :ssl.sslsocket(), keyword()) ::
           {outcome(), non_neg_integer()}
   def close(socket, opts \\ []) do
     linger_ms = Keyword.get(opts, :linger_ms, @linger_ms)
-    max_bytes = Keyword.get(opts, :max_bytes, @max_bytes)
-    deadline = System.monotonic_time(:millisecond) + linger_ms
+
+    bounds = %{
+      deadline: System.monotonic_time(:millisecond) + linger_ms,
+      quiet_ms: Keyword.get(opts, :quiet_ms, @quiet_ms),
+      max_bytes: Keyword.get(opts, :max_bytes, @max_bytes)
+    }
+
     tls_grace_ms = Keyword.get(opts, :tls_grace_ms, @tls_grace_ms)
     {mod, setopts} = transport(socket)
 
@@ -66,10 +79,10 @@ defmodule ReactiveProxy.Proxy.LingeringClose do
     outcome =
       case start_linger(mod, socket, tls_grace_ms) do
         :ok ->
-          drain(mod, socket, deadline, max_bytes, 0)
+          drain(mod, socket, bounds, 0)
 
         {:pending, data} ->
-          drain(mod, socket, deadline, max_bytes, IO.iodata_length(data))
+          drain(mod, socket, bounds, IO.iodata_length(data))
 
         :idle ->
           {:idle, 0}
@@ -98,21 +111,26 @@ defmodule ReactiveProxy.Proxy.LingeringClose do
     end
   end
 
-  defp drain(_mod, _socket, _deadline, max_bytes, bytes) when bytes >= max_bytes,
+  defp drain(_mod, _socket, %{max_bytes: max_bytes}, bytes) when bytes >= max_bytes,
     do: {:limit, bytes}
 
-  defp drain(mod, socket, deadline, max_bytes, bytes) do
-    case deadline - System.monotonic_time(:millisecond) do
+  defp drain(mod, socket, bounds, bytes) do
+    case bounds.deadline - System.monotonic_time(:millisecond) do
       left when left <= 0 ->
         {:timeout, bytes}
 
       left ->
-        case mod.recv(socket, 0, left) do
+        wait = min(left, bounds.quiet_ms)
+
+        case mod.recv(socket, 0, wait) do
           {:ok, data} ->
-            drain(mod, socket, deadline, max_bytes, bytes + IO.iodata_length(data))
+            drain(mod, socket, bounds, bytes + IO.iodata_length(data))
 
           {:error, :closed} ->
             {:closed, bytes}
+
+          {:error, :timeout} when wait < left ->
+            {:quiet, bytes}
 
           {:error, :timeout} ->
             {:timeout, bytes}

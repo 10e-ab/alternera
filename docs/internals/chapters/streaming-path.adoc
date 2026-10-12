@@ -494,7 +494,11 @@ answer. So `H1PoolForwarder` ends a connection through
 `Proxy.LingeringClose` (RFC 9112 §9.6): over TCP it shuts down the write
 side, which sends the FIN after the answer, then reads and discards what
 the client sends until it closes, for at most 2 seconds and 16 MiB, and
-closes past either bound. A client that has already closed costs one read.
+closes past either bound or once nothing has arrived for 500 ms, so a client
+that stopped sending but keeps its side open is let go after the gap. The
+16 MiB is what lets a real upload finish: the kernel buffers far less than
+a client streaming a large body still has to write, and the bytes are
+discarded as they are read. A client that has already closed costs one read.
 The handler gives up its tenant slot before the drain; the per-IP limit,
 and a reverse site's connection limit, still count the connection until the
 handler exits.

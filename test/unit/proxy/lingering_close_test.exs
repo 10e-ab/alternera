@@ -47,6 +47,20 @@ defmodule ReactiveProxy.Proxy.LingeringCloseTest do
       :gen_tcp.close(c)
     end
 
+    test "lets a client go after quiet_ms when it stops sending but stays open" do
+      {listen, port} = listen_tcp()
+      {:ok, c} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+      {:ok, s} = :gen_tcp.accept(listen, 5_000)
+      :ok = :gen_tcp.send(c, "some body bytes")
+
+      {elapsed_us, outcome} =
+        :timer.tc(fn -> LingeringClose.close(s, linger_ms: 5_000, quiet_ms: 100) end)
+
+      assert outcome == {:quiet, 15}
+      assert elapsed_us < 2_000_000
+      :gen_tcp.close(c)
+    end
+
     test "stops after max_bytes under a client that keeps sending" do
       {listen, port} = listen_tcp()
       {:ok, c} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
