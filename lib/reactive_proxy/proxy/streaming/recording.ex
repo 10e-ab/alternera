@@ -293,6 +293,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # The tenant's recording limit (`body_max_size_bytes`) caps what a tee
   # keeps; past it the body is recorded truncated. A request feeding
   # auto-mock is exempt for the reason above: the mock gets the whole body.
+  # Without a tenant there is no limit to read (the global default included),
+  # as without one the allowlist and redaction do not apply either.
   defp recording_limit(nil, _request_headers), do: nil
 
   defp recording_limit(tenant_id, request_headers) do

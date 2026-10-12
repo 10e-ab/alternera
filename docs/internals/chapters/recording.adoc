@@ -514,7 +514,10 @@ is stored by the rules an original is, in `RewrittenBodies.store/4`:
   character as `inline_text`, anything else base64-encoded as
   `inline_binary`. Of a spool file only the first twice the threshold is
   read (`Body.read_prefix/2`); it is redacted before the cut, so a match
-  the cut would split is redacted whole, and the spool is released;
+  the cut would split is redacted whole unless it runs past the window,
+  in which case its start is kept unredacted (an original, cut before it
+  is redacted, keeps the start of any match the cut splits); the spool is
+  released;
 * any other body within the inline threshold that is text is kept inline,
   and the rest as a file, `<record>-rewritten-<side>`. A small one is a
   binary and goes through `DataRedactor.redact_body/2` before it is
