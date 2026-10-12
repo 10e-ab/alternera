@@ -1001,6 +1001,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert dechunk(body) == "new"
     end
 
+    # The plan is the walk the response takes: a Respond in On send before
+    # the Transform answers, and the Transform never runs, so nothing streams.
+    test "a Respond before the Transform answers", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        on_send: [
+          %{
+            "plugin" => "respond",
+            "settings" => %{"status" => 201, "body" => "local", "content_type" => "text/plain"}
+          },
+          %{
+            "plugin" => "transform",
+            "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+          }
+        ]
+      })
+
+      tenant = allow_transformations(tenant)
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
+      assert head =~ ~r/^HTTP\/1.1 201/
+      refute head =~ ~r/transfer-encoding: chunked/i
+      assert body == "local"
+    end
+
     test "is not held: over the tenant's cap it is still changed", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})

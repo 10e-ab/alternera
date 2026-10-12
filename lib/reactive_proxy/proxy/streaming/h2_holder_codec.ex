@@ -3631,7 +3631,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> Map.merge(%{
         response_filters: filters,
         streamed_plan: Map.put(plan, :recorded_type, recorded_type),
-        streamed_spool: spool
+        streamed_spool: spool,
+        uncredited_input: 0
       })
     end)
     |> do_emit_response_headers(sid, typed, false)
@@ -4087,12 +4088,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             abort_streamed(state, sid, {:upstream_body_unreadable, reason})
 
           {out, filters} ->
-            state = update_stream_entry(state, sid, &Map.put(&1, :response_filters, filters))
+            state =
+              update_stream_entry(state, sid, fn entry ->
+                entry
+                |> Map.put(:response_filters, filters)
+                |> Map.update!(:uncredited_input, &(&1 + byte_size(bytes)))
+              end)
 
             # The upstream is credited as bytes reach the client
-            # (`send_one_data_chunk/5`); what the steps dropped never will, so
+            # (`credit_upstream_sent/3`); what the steps dropped never will, so
             # it is credited now, or a replace would stall the upstream.
-            ack_upstream_recv(state, sid, byte_size(bytes) - byte_size(out))
+            state = credit_upstream_sent(state, sid, byte_size(bytes) - byte_size(out))
 
             if end_stream?,
               do: finish_streamed_response(state, sid, out, true),
@@ -9646,7 +9652,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # pending_send drain (drain_pending_for_stream funnels through here),
         # chaining the upstream's crediting to the inbound peer's own window.
         # No-op for bridge / mock streams (no holder handle).
-        ack_upstream_recv(state, sid, chunk_size)
+        state = credit_upstream_sent(state, sid, chunk_size)
 
         if last? do
           {:sent, state}
@@ -9678,6 +9684,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp ack_upstream_recv(_state, _sid, _nbytes), do: :ok
+
+  # `ack_upstream_recv/3` for `nbytes` written to the client. A streamed
+  # response (`uncredited_input`, 046 3a) credits the upstream for the input
+  # bytes it took, never more: the bytes a step adds came from no upstream
+  # DATA, and crediting them would let the upstream send past its window.
+  # Every output byte still to send covers at least one uncredited input byte
+  # (dropped input is credited when the step drops it), so the input is
+  # credited in full once the body is out.
+  defp credit_upstream_sent(state, sid, nbytes) when is_integer(nbytes) and nbytes > 0 do
+    case Map.get(state.streams, sid) do
+      %{uncredited_input: uncredited} = entry ->
+        credit = min(nbytes, uncredited)
+        ack_upstream_recv(state, sid, credit)
+        entry = %{entry | uncredited_input: uncredited - credit}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _ ->
+        ack_upstream_recv(state, sid, nbytes)
+        state
+    end
+  end
+
+  defp credit_upstream_sent(state, _sid, _nbytes), do: state
 
   # True when `sid` is an H2->H1 bridge stream (served by an H2ToH1Translator).
   defp bridge_stream?(state, sid) do
@@ -9773,8 +9802,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     bytes_queued = already_queued + byte_size(bytes)
     connection_queued = pending_send_total(state) + byte_size(bytes)
 
-    if bytes_queued > state.max_pending_send_per_stream or
-         connection_queued > state.max_pending_send_per_connection do
+    if queued_input(state, sid, bytes_queued) > state.max_pending_send_per_stream or
+         queued_input_total(state, sid, bytes_queued) > state.max_pending_send_per_connection do
       Logger.warning(
         "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued} " <>
           "connection=#{connection_queued}; aborting stream"
@@ -9814,6 +9843,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # up than to keep a second counter in step at every place a queue changes.
   defp pending_send_total(state),
     do: Enum.reduce(state.pending_send_bytes, 0, fn {_sid, n}, acc -> acc + n end)
+
+  # What the caps weigh: the queued bytes, except that a streamed response
+  # counts only the upstream input behind them (`credit_upstream_sent/3`).
+  # The upstream's window bounds that input as it bounds a plain response's
+  # queue; the bytes a step adds on top are the step's, and would otherwise
+  # reset a stream whose peers both kept to their windows.
+  defp queued_input(state, sid, queued) do
+    case Map.get(state.streams, sid) do
+      %{uncredited_input: uncredited} -> min(queued, uncredited)
+      _ -> queued
+    end
+  end
+
+  defp queued_input_total(state, sid, queued) do
+    state.pending_send_bytes
+    |> Map.put(sid, queued)
+    |> Enum.reduce(0, fn {s, n}, acc -> acc + queued_input(state, s, n) end)
+  end
 
   ## ── stalled response queues ────────────────────────────────────────────
   #

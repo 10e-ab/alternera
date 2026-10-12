@@ -2554,8 +2554,18 @@ Each codec also holds when it cannot stream:
   `content-length` and each DATA payload goes through the filters to
   `send_data_with_flow_control/4`; the last piece goes before END_STREAM
   or before the upstream's trailers. The upstream is credited as bytes
-  reach the client (`send_one_data_chunk/5`); what a filter drops never
-  would be, so `handle_response_data/4` credits it at once.
+  reach the client (`credit_upstream_sent/3`), but only for the input
+  the stream has taken and not yet credited (`uncredited_input`): the
+  bytes a filter adds came from no upstream `DATA`, and crediting them
+  would let the upstream run ahead of the client. What a filter drops
+  never reaches the client, so `handle_response_data/4` credits it at
+  once. Every output byte still to send covers at least one uncredited
+  input byte, so the input is credited in full once the body is out. The
+  send-queue caps weigh such a stream by that uncredited input, not by
+  its queued bytes (`queued_input/3`): the upstream's window bounds the
+  input as it bounds a plain response's queue, and a filter that makes
+  the body larger would otherwise reset a stream whose peers both kept
+  to their windows.
 * H2 request (`open_upstream_or_hold/4`): `open_streamed_request/4` opens
   the upstream stream at once without `content-length` and
   `stream_request_data/5` sends each payload through the filters to the

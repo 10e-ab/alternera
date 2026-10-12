@@ -57,6 +57,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     # A large body is asked for as `{:repeat, text, times}`: it is built
     # here rather than carried in the request header.
     defp generated({:repeat, text, times}), do: String.duplicate(text, times)
+
+    defp generated({:array, element, times}),
+      do: "[" <> Enum.map_join(1..times, ",", fn _ -> element end) <> "]"
+
     defp generated(body), do: body
 
     defp send_in_chunks(conn, <<>>, _size), do: conn
@@ -289,6 +293,60 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
       assert body == ~s([{"id":1},{"id":2}])
       assert header(headers, "content-length") == nil
+    end
+
+    # The upstream is credited for the input a record script took, not for
+    # the bytes it wrote, and only that input counts against the client's
+    # send queue: a body the script makes ten times larger arrives whole to a
+    # client that opens its window a frame at a time, under a queue cap far
+    # below the output's size.
+    test "a record script that grows the body stays under the send queue's cap", ctx do
+      tenant_id = ctx.tenant.id
+      test_pid = self()
+      handler = {:streamed_growth, System.unique_integer()}
+
+      :telemetry.attach(
+        handler,
+        [:reactive_proxy, :streaming, :send_queue, :overflow],
+        fn _event, measurements, %{tenant_id: ^tenant_id}, _ ->
+          send(test_pid, {:overflow, measurements})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "response",
+              "language" => "lua",
+              "source" => """
+              local pad = string.rep("y", 60)
+              function each(r) return obj("a", r.a, "pad", pad) end
+              """
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+      records = 40_000
+      answer = {200, [{"x-stream-in-chunks", "16384"}], {:array, ~s({"a":1}), records}}
+      encoded = answer |> :erlang.term_to_binary() |> Base.encode64()
+
+      conn = connect(ctx.tenant.id, max_pending_send_per_stream: 1_048_576)
+
+      conn =
+        send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+
+      {"200", body} = read_crediting(conn, 1)
+      element = ~s({"a":1,"pad":"#{String.duplicate("y", 60)}"})
+      assert byte_size(body) > 3_000_000
+      assert body == "[" <> Enum.map_join(1..records, ",", fn _ -> element end) <> "]"
+      refute_received {:overflow, _}
     end
 
     test "a step that does not stream holds the whole side", ctx do
@@ -662,6 +720,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
       assert {"204", headers, ""} = raw_fetch(ctx, authority)
       assert header(headers, "content-length") == nil
+    end
+  end
+
+  # Reads the response on `sid`, crediting each DATA frame back as it
+  # arrives (the client's window never grows past its 65,535 default).
+  defp read_crediting(conn, sid) do
+    {{:headers, ^sid, end_stream?, true, block}, conn} = recv_content_frame(conn)
+    {:ok, decoded, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+    status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+    conn = %{conn | hpack: hpack}
+    if end_stream?, do: {status, ""}, else: {status, credit_loop(conn, sid, [])}
+  end
+
+  defp credit_loop(conn, sid, acc) do
+    case recv_content_frame(conn) do
+      {{:data, ^sid, end_stream?, payload, _}, conn} ->
+        conn =
+          if byte_size(payload) > 0,
+            do: open_receive_windows(conn, sid, byte_size(payload)),
+            else: conn
+
+        acc = [acc | payload]
+        if end_stream?, do: IO.iodata_to_binary(acc), else: credit_loop(conn, sid, acc)
+
+      {{:rst_stream, ^sid, code}, _conn} ->
+        flunk("stream reset (#{code}) after #{IO.iodata_length(acc)} bytes")
+
+      {_other, conn} ->
+        credit_loop(conn, sid, acc)
     end
   end
 end

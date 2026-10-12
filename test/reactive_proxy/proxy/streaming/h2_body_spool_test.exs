@@ -236,6 +236,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       assert record_id =~ "-held-request"
       assert_no_held_files(ctx.scratch)
     end
+
+    # A streamed body is not held, but the recording's copy of it as sent
+    # spools under the same threshold.
+    test "spools a streamed request body's recorded copy under the tenant's threshold", ctx do
+      update_settings(ctx.tenant, %{body_transformations_enabled: true})
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "spool override #{System.unique_integer([:positive])}",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
+        steps: [
+          %{
+            "plugin" => "transform",
+            "settings" => %{
+              "direction" => "request",
+              "actions" => [%{"action" => "append", "value" => "!"}]
+            }
+          },
+          %{"plugin" => "configuration", "settings" => %{"spool_threshold_bytes" => 65_536}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+      body = :binary.copy("x", 200_000)
+      assert {"200", "upstream"} = post(ctx, body)
+      assert upstream_hit().body == body <> "!"
+      assert_received {:spilled, %{record_id: record_id}}
+      assert record_id =~ "-held-streamed-request"
+      assert_no_held_files(ctx.scratch)
+    end
   end
 
   describe "a response body over the threshold" do
