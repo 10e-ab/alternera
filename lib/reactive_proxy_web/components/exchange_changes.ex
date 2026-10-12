@@ -574,7 +574,8 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         end
 
       {:error, reason} ->
-        {:not_shown, "the body after the pipelines could not be read (#{error_text(reason)})"}
+        {:not_shown,
+         "the body after the pipelines could not be read (#{RewrittenBodies.error_text(reason)})"}
 
       :none ->
         body_outcome_change(body_outcomes(executions, side))
@@ -671,15 +672,6 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
       end
     end
   end
-
-  defp error_text(:capture_failed), do: "it could not be stored when the exchange was recorded"
-  defp error_text(:enoent), do: "its file is gone"
-  defp error_text(:outside_storage), do: "its file is outside the tenant's storage"
-
-  defp error_text(reason) when is_atom(reason),
-    do: reason |> Atom.to_string() |> String.replace("_", " ")
-
-  defp error_text(reason), do: inspect(reason)
 
   # -- execution data -------------------------------------------------------------
 

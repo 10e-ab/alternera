@@ -191,10 +191,13 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
     }
   end
 
-  # A rewritten request body is recorded under `rewritten_bodies`; only an
-  # inline one can be compared.
+  # A rewritten request body is recorded under `rewritten_bodies`; only a
+  # whole inline one can be compared.
   defp recorded_body(exchange, request_body) do
     case Map.get(exchange, :rewritten_bodies) do
+      %{"request" => %{"truncated" => true}} ->
+        nil
+
       %{"request" => %{"storage_type" => "inline_text", "text" => text}} when is_binary(text) ->
         text
 

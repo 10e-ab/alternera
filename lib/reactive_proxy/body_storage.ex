@@ -168,6 +168,8 @@ defmodule ReactiveProxy.BodyStorage do
   Call decompress_response_body/2 first if you need to decompress.
 
   Storage logic:
+  - Bodies larger than the tenant's `body_max_size_bytes` (0 is no limit):
+    cut to that many bytes and marked truncated, then stored as below
   - Bodies below inline threshold: stored inline in DB
   - Bodies above inline threshold from domains in save_large_payload_to_file_domains: stored to file
   - Bodies above inline threshold from other domains: truncated to inline threshold and stored inline
@@ -199,8 +201,11 @@ defmodule ReactiveProxy.BodyStorage do
       )
       when is_binary(body) and is_binary(url) do
     # Body is already decompressed by caller if needed
-    # was_decompressed flag is passed in to track this
-    body_to_store = body
+    # was_decompressed flag is passed in to track this. Past the tenant's
+    # recording limit only its first `limit` bytes are kept, as the
+    # streaming tee keeps them (`BodyTee`'s `:max_size`).
+    {body_to_store, already_truncated} =
+      cap_to_limit(body, max_body_size(tenant_id), already_truncated)
 
     # The inline-vs-file decision uses the DECODED body size (what we're
     # actually going to store), so that a 700-byte gzip wire body that
@@ -218,10 +223,6 @@ defmodule ReactiveProxy.BodyStorage do
     threshold = inline_threshold()
 
     cond do
-      # limit=0 means "no limit" — skip size check, fall through to inline/file storage.
-      (limit = max_body_size(tenant_id)) > 0 and reported_size > limit ->
-        {:error, :body_too_large}
-
       decision_size <= threshold ->
         # Small payloads always stored inline.
         #
@@ -253,7 +254,8 @@ defmodule ReactiveProxy.BodyStorage do
           reported_size,
           url,
           was_decompressed,
-          get_content_encoding(headers)
+          get_content_encoding(headers),
+          already_truncated
         )
 
       true ->
@@ -545,6 +547,18 @@ defmodule ReactiveProxy.BodyStorage do
     {:ok, result}
   end
 
+  # limit 0 is "no limit".
+  defp cap_to_limit(body, limit, _truncated?) when limit > 0 and byte_size(body) > limit do
+    Logger.info(
+      "[BodyStorage] body of #{byte_size(body)} bytes over the #{limit}-byte recording " <>
+        "limit; keeping its first #{limit} bytes"
+    )
+
+    {BinarySlice.truncate(body, limit), true}
+  end
+
+  defp cap_to_limit(body, _limit, truncated?), do: {body, truncated?}
+
   defp store_to_file(
          body,
          content_type,
@@ -553,21 +567,21 @@ defmodule ReactiveProxy.BodyStorage do
          size,
          url,
          was_decompressed,
-         content_encoding
+         content_encoding,
+         truncated?
        ) do
     with :ok <- ensure_storage_dir(),
          file_path <- generate_file_path(record_id, tenant_id, url, content_type),
          :ok <- File.write(file_path, body) do
-      # File storage preserves the complete body - not truncated
-      # File storage preserves the full body; the UI may only show a preview
+      # File storage preserves the full body, unless the recording limit
+      # cut it; the UI may only show a preview
       result = %{
         storage_type: :file,
         content: nil,
         file_path: file_path,
         content_type: content_type,
         size: size,
-        # Full body is preserved in file - not truncated
-        is_truncated: false,
+        is_truncated: truncated?,
         was_decompressed: was_decompressed,
         content_encoding: content_encoding
       }

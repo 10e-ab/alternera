@@ -95,4 +95,71 @@ defmodule ReactiveProxy.BodyStorageTruncationTest do
 
     assert result.is_truncated == false
   end
+
+  describe "the tenant's recording limit (body_max_size_bytes)" do
+    defp limited(limit) do
+      tenant =
+        create_tenant(%{
+          body_max_size_bytes: limit,
+          save_large_payload_to_file_domains: ["api.example.com"]
+        })
+
+      ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+        tenant.id,
+        Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+      )
+
+      tenant
+    end
+
+    defp store_for(tenant, body) do
+      BodyStorage.store_body(
+        body,
+        "text/plain",
+        Ecto.UUID.generate(),
+        tenant.id,
+        %{"content-type" => "text/plain"},
+        "https://api.example.com/big",
+        tenant,
+        false,
+        byte_size(body),
+        false
+      )
+    end
+
+    test "a body over it keeps its first limit bytes in a file, marked truncated" do
+      limit = BodyStorage.inline_threshold() * 2
+      tenant = limited(limit)
+      body = :binary.copy("x", limit * 3)
+
+      assert {:ok, result} = store_for(tenant, body)
+      on_exit(fn -> File.rm(result.file_path) end)
+
+      assert result.storage_type == :file
+      assert result.is_truncated == true
+      assert result.size == byte_size(body)
+      assert File.stat!(result.file_path).size == limit
+    end
+
+    test "a limit below the inline threshold keeps that many bytes inline" do
+      tenant = limited(1_000)
+
+      assert {:ok, result} = store_for(tenant, :binary.copy("x", 5_000))
+
+      assert result.is_truncated == true
+      assert result.size == 5_000
+      assert byte_size(result.content) == 1_000
+    end
+
+    test "a body within it is stored whole" do
+      limit = BodyStorage.inline_threshold() * 2
+      tenant = limited(limit)
+
+      assert {:ok, result} = store_for(tenant, :binary.copy("x", limit))
+      on_exit(fn -> File.rm(result.file_path) end)
+
+      assert result.is_truncated == false
+      assert File.stat!(result.file_path).size == limit
+    end
+  end
 end

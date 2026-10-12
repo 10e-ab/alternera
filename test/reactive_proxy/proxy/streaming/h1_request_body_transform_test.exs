@@ -709,7 +709,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       Pipelines.Engine.clear_cache(tenant.id)
       Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
       Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
-      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+
+      # A large body is kept as a file only for a host on the file-storage
+      # list, the rewritten copy as the original.
+      tenant =
+        allow_transformations(tenant, %{
+          spool_threshold_bytes: 65_536,
+          save_large_payload_to_file_domains: ["127.0.0.1"]
+        })
+
       body = :binary.copy("x", 200_000)
 
       assert post(tenant, "/orders", body) == "upstream"

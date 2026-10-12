@@ -619,6 +619,7 @@ defmodule ReactiveProxy.SettingsCache do
     |> Map.merge(rate_limit_persist_settings(tenant))
     |> Map.merge(monitor_settings(tenant))
     |> Map.merge(pool_tuning_settings(tenant))
+    |> Map.merge(storage_tuning_settings(tenant))
     |> Map.merge(testing_settings(tenant))
     |> Map.put(:auto_pause_on_expand, false)
     |> Map.put(:timezone, "UTC")
@@ -804,6 +805,15 @@ defmodule ReactiveProxy.SettingsCache do
       compiled_versions_to_keep: tenant.compiled_versions_to_keep,
       # Upstream connect (TCP/TLS/H2 handshake) timeout - nil means use global default of 10s
       upstream_connect_timeout_ms: tenant.upstream_connect_timeout_ms
+    }
+  end
+
+  # Recording size limits (`Settings.get_storage_setting/2`) - nil means use
+  # the global default, 0 means no limit
+  defp storage_tuning_settings(tenant) do
+    %{
+      body_max_size_bytes: tenant.body_max_size_bytes,
+      websocket_max_body_size_bytes: tenant.websocket_max_body_size_bytes
     }
   end
 

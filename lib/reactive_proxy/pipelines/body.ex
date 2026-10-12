@@ -191,7 +191,8 @@ defmodule ReactiveProxy.Pipelines.Body do
   @doc """
   The handle for a `Proxy.BodyTee.finalize/1` result. A failed file write
   is `{:error, :spool_failed}`; a capture that kept only part of the body
-  (truncated or discarded) is `{:error, :incomplete}`.
+  (truncated or discarded) is `{:error, :incomplete}`; a capped file is
+  removed with it.
   """
   @spec from_tee(ReactiveProxy.Proxy.BodyTee.result()) ::
           {:ok, t()} | {:error, :spool_failed | :incomplete}
@@ -200,4 +201,9 @@ defmodule ReactiveProxy.Pipelines.Body do
   def from_tee({:capture_failed, _size}), do: {:error, :spool_failed}
   def from_tee({:inline, _body, _size, true}), do: {:error, :incomplete}
   def from_tee({:discarded, _size}), do: {:error, :incomplete}
+
+  def from_tee({:file_truncated, path, _size}) do
+    _ = File.rm(path)
+    {:error, :incomplete}
+  end
 end

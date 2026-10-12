@@ -40,4 +40,36 @@ defmodule ReactiveProxy.Testing.ExchangeSnapshotCutBodyTest do
       assert String.valid?(cut)
     end
   end
+
+  describe "build_for_pipeline/1 and the rewritten bodies" do
+    test "a rewritten body the recording kept in part stays marked truncated" do
+      snapshot =
+        ExchangeSnapshot.build_for_pipeline(%{
+          rewritten_bodies: %{
+            "response" => %{
+              "storage_type" => "inline_text",
+              "text" => "start",
+              "size" => 200_000,
+              "content_type" => "text/plain",
+              "truncated" => true
+            },
+            "request" => %{
+              "storage_type" => "not_kept",
+              "reason" => "too_large_to_redact",
+              "size" => 50_000_000,
+              "content_type" => nil
+            }
+          }
+        })
+
+      assert %{"text" => "start", "truncated" => true} = snapshot["rewritten_bodies"]["response"]
+
+      assert snapshot["rewritten_bodies"]["request"] == %{
+               "storage_type" => "not_kept",
+               "reason" => "too_large_to_redact",
+               "size" => 50_000_000,
+               "content_type" => nil
+             }
+    end
+  end
 end

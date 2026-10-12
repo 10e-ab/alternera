@@ -311,6 +311,20 @@ from the tenant's settings and the target domain:
 * `:discard` captures nothing, for tenants with recording off or a
   per-stream opt-out.
 
+The recording caps what a tee keeps at the tenant's recording limit,
+`body_max_size_bytes` (the tenant's value, else
+`Defaults.body_max_size_bytes/0`, 100 MiB; 0 is no limit), passed as
+`:max_size` by `Streaming.Recording.build_body_storage_config/1`. A file
+that reaches it is closed and the tee moves to `:capped`, counting the
+rest without writing it; `finalize/1` returns `{:file_truncated, path,
+size}`, which `to_recording_result/2` turns into a file storage map with
+`is_truncated: true` and the body's whole size. A cap at or below the
+threshold lowers the threshold and truncates in memory. A request that
+carries an auto-mock header (`reactive-proxy-test-create`, `-update`,
+`-delete`) gets no cap, as it gets `:spill_to_file` whatever the
+allowlist says: the mock is built from the whole body. `Proxy.BodySpool`
+never passes a cap: a held body is forwarded, and must be whole.
+
 `BodyTee` has a second user besides the recording: `Proxy.BodySpool`,
 which holds a body a pipeline's body steps take, in `:memory` mode with
 `on_overflow: :spill_to_file` at the exchange's spool threshold, and reads
@@ -342,10 +356,20 @@ been truncated by the tee already, so its `already_truncated` flag has to be
 carried through rather than recomputed from the length, or the row claims a
 completeness it does not have.
 
-Two outcomes are neither inline nor a file. A body larger than the
-tenant's `body_max_size_bytes` is refused by `BodyStorage` outright: the
-exchange row is still recorded, with a logged error and no body content.
-And the file path degrades rather than crashes. If the overflow file
+`BodyStorage.store_body/10` applies the same limit to the bytes it is
+handed: past `body_max_size_bytes` it keeps the first that many, marked
+truncated, and stores them inline or to a file by the rules above. A tee
+file the tee already cut reaches it through the recorder's pipeline
+(body redaction) as a prefix within the limit, so the recorder carries
+the storage map's `is_truncated` into the pipeline itself
+(`put_truncated/3`, as `body_truncated` on the request and
+`response_body_truncated` on the response): the prefix alone does not
+show it was cut. For the same reason the 32 MiB realization ceiling
+measures a truncated file by the bytes it holds, not the body's size
+(`staged_too_large?/2` in `Streaming.Recording`, the file's own size in
+`HttpExchangeRecorder.realize_staged_body/1`).
+
+The file path degrades rather than crashes. If the overflow file
 cannot be opened the tee falls back to truncating, and if a write fails
 mid-stream the tee closes the descriptor, deletes the partial file and
 marks the capture failed, because the in-memory prefix was flushed when
@@ -479,17 +503,41 @@ When it goes back, what happens depends on the tee's result:
   for a related reason: it cannot be inflated, so it cannot be searched.
 
 A rewritten body (the body after the pipelines, <<body-transformations>>)
-takes the same boundary. A small one is a binary and goes through
-`DataRedactor.redact_body/2` before `RewrittenBodies.store/4` writes it
-inline or to `<record>-rewritten-<side>`. One that is a pipeline's spool
-file arrives as a hard link `Streaming.Recording.linked_bodies/1` made in
-the codec's process, and `store/4` renames the link into place with
-`File.rename/2`, no copy, since both live under the storage root. Under
-body redaction (`DataRedactor.redaction_enabled?/1`) it is read, redacted
-and written instead, when it is no larger than
-`max_decompressed_body_bytes`; a larger one is renamed unredacted, as a
-spilled original that size is stored. A failed rename or read is logged
-and stored as `capture_failed`.
+is stored by the rules an original is, in `RewrittenBodies.store/4`:
+
+* one larger than the tenant's `body_max_size_bytes` is not kept: the
+  entry is `storage_type` `not_kept` with `reason` `over_size_limit`;
+* one larger than the inline threshold for a host off
+  `save_large_payload_to_file_domains` (`BodyStorage.overflow_strategy_for/2`
+  answers `:truncate`) keeps its first `inline_threshold/0` bytes, with
+  `truncated: true` and the whole body's `size`: text cut on a whole UTF-8
+  character as `inline_text`, anything else base64-encoded as
+  `inline_binary`. Of a spool file only the first twice the threshold is
+  read (`Body.read_prefix/2`); it is redacted before the cut, so a match
+  the cut would split is redacted whole unless it runs past the window,
+  in which case its start is kept unredacted (an original, cut before it
+  is redacted, keeps the start of any match the cut splits); the spool is
+  released;
+* any other body within the inline threshold that is text is kept inline,
+  and the rest as a file, `<record>-rewritten-<side>`. A small one is a
+  binary and goes through `DataRedactor.redact_body/2` before it is
+  written. One that is a pipeline's spool file arrives as a hard link
+  `Streaming.Recording.linked_bodies/1` made in the codec's process, and
+  `store/4` renames the link into place with `File.rename/2`, no copy,
+  since both live under the storage root. Under body redaction (the
+  tenant's `redaction_enabled` and a non-empty `redact_body_patterns`, as
+  for the originals) it is read, redacted and written instead when it is
+  no larger than `max_decompressed_body_bytes`. A larger one is not kept
+  (`not_kept`, `reason` `too_large_to_redact`, logged as a warning) and
+  its link released: unlike a spilled original that size, which is stored
+  unredacted, the copy after the pipelines is not worth an unredacted file.
+
+A failed rename or read is logged and stored as `capture_failed`.
+`RewrittenBodies.read/2` reads a body only whole: a `truncated` entry is
+`{:error, :truncated}`, a `not_kept` one its reason, so test generation,
+the Changes diff and the preview's upstream comparison never work on a
+prefix. `read_shown/2` returns the prefix with a flag for the exchange
+row's **After pipelines** view.
 
 The spool files a pipeline holds (`<exchange>-held-<side>`, <<body-hold>>)
 are released by the exchange's process when it is done. One is left

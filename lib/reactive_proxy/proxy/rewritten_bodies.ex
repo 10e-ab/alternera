@@ -14,63 +14,161 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
 
   require Logger
 
+  alias ReactiveProxy.BinarySlice
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
 
   @doc """
   Stores the rewritten bodies of one exchange (`%{side => %{body:,
   content_type:}}`, `BodyRewrite.put_rewritten/4`) for the recorder:
-  `%{"request" | "response" => entry}`. A small text body is kept inline;
-  anything else is a file in the exchange's own date directory
-  (`BodyStorage.generate_file_path/4`, id `"<record_id>-rewritten-<side>"`),
-  which partition retention deletes with the originals. Body redaction
-  applies as to the originals.
+  `%{"request" | "response" => entry}`, under the rules an exchange's own
+  bodies are stored by (`BodyStorage.store_body/10`). Body redaction applies
+  as to the originals.
+
+  * A body larger than the tenant's `body_max_size_bytes` (0 is no limit) is
+    not kept: `"storage_type" => "not_kept"`, `"reason" => "over_size_limit"`.
+  * A body within the inline threshold is kept whole: inline when it is
+    text, otherwise as a file.
+  * A larger body for a host on the tenant's
+    `save_large_payload_to_file_domains` is a file in the exchange's own
+    date directory (`BodyStorage.generate_file_path/4`, id
+    `"<record_id>-rewritten-<side>"`), which partition retention deletes
+    with the originals.
+  * A larger body for any other host keeps its first `inline_threshold/0`
+    bytes, redacted, with `"truncated" => true` and the whole body's
+    `"size"`: text cut on a whole UTF-8 character (`inline_text`), anything
+    else base64-encoded (`inline_binary`, `"base64"`).
 
   A body held in a file (`Pipelines.Body`, a spool the codec handed over)
-  is renamed into place: same storage directory, no copy. Under body
-  redaction it is read, redacted and written instead, unless it is larger
-  than `Defaults.max_decompressed_body_bytes/0`, which is renamed
-  unredacted as an original body that size is stored. One that cannot be
-  renamed is logged and stored as `capture_failed`.
+  that is kept as a file is renamed into place: same storage directory, no
+  copy. Under body redaction it is read, redacted and written instead; one
+  larger than `Defaults.max_decompressed_body_bytes/0` is never read whole,
+  so it is not kept (`"reason" => "too_large_to_redact"`). Only the prefix
+  of a held file that is truncated is read. A held file that is not renamed
+  is released. One that cannot be renamed or read is logged and stored as
+  `capture_failed`.
   """
   @spec store(map(), String.t(), String.t() | nil, String.t() | nil) :: map()
   def store(bodies, record_id, tenant_id, url) do
+    url = url || ""
+    to_file? = BodyStorage.overflow_strategy_for(url, tenant_id) == :spill_to_file
+
     Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
       file_id = "#{record_id}-rewritten-#{side}"
-      {to_string(side), store_body(body, content_type, file_id, tenant_id, url || "")}
+      where = %{file_id: file_id, tenant_id: tenant_id, url: url, to_file?: to_file?}
+      {to_string(side), store_body(Body.wrap(body), content_type, where)}
     end)
   end
 
-  defp store_body({:inline, body}, content_type, file_id, tenant_id, url),
-    do: store_body(body, content_type, file_id, tenant_id, url)
+  defp store_body(held, content_type, where) do
+    size = Body.size(held)
+    limit = max_body_size(where.tenant_id)
 
-  defp store_body({:file, path, size} = held, content_type, file_id, tenant_id, url) do
-    if DataRedactor.redaction_enabled?(tenant_id) and
-         size <= Defaults.max_decompressed_body_bytes() do
-      case File.read(path) do
-        {:ok, body} ->
-          Body.release(held)
-          store_body(body, content_type, file_id, tenant_id, url)
+    cond do
+      limit > 0 and size > limit ->
+        Logger.warning(
+          "A rewritten body of #{size} bytes is over the #{limit}-byte recording limit; not kept"
+        )
 
-        {:error, reason} ->
-          Logger.error("Failed to read a rewritten body at #{path}: #{inspect(reason)}")
-          %{"size" => size, "content_type" => content_type, "storage_type" => "capture_failed"}
-      end
-    else
-      rename(held, content_type, file_id, tenant_id, url)
+        not_kept(held, size, content_type, "over_size_limit")
+
+      size > BodyStorage.inline_threshold() and not where.to_file? ->
+        store_prefix(held, size, content_type, where.tenant_id)
+
+      Body.file?(held) ->
+        store_file(held, size, content_type, where)
+
+      true ->
+        store_whole(Body.read(held), content_type, where)
     end
   end
 
-  defp store_body(body, content_type, file_id, tenant_id, url) when is_binary(body) do
-    body = DataRedactor.redact_body(body, tenant_id)
+  # A held file kept whole: renamed into place, or read and redacted under
+  # body redaction when it fits in memory.
+  defp store_file(held, size, content_type, where) do
+    cond do
+      not body_redaction_active?(where.tenant_id) ->
+        rename(held, content_type, where)
+
+      size > Defaults.max_decompressed_body_bytes() ->
+        Logger.warning(
+          "A rewritten body of #{size} bytes is too large to redact in memory; not kept"
+        )
+
+        not_kept(held, size, content_type, "too_large_to_redact")
+
+      true ->
+        case read_held(held) do
+          {:ok, body} -> store_whole(body, content_type, where)
+          :error -> capture_failed(size, content_type)
+        end
+    end
+  end
+
+  # The body cut to the inline threshold, as an original from a host off the
+  # file-storage list is. Redaction runs over a window past the cut so that
+  # a match the cut would split is redacted whole before it is cut. A match
+  # longer than the window's tail (another `threshold` bytes) that starts
+  # before the cut is not matched in the window and its start is kept as
+  # read; an original is cut before it is redacted, so it shares the edge
+  # with any match the cut splits.
+  defp store_prefix(held, size, content_type, tenant_id) do
+    threshold = BodyStorage.inline_threshold()
+
+    case read_prefix(held, threshold * 2) do
+      {:ok, window} ->
+        Body.release(held)
+
+        window
+        |> DataRedactor.redact_body(tenant_id)
+        |> prefix_entry(threshold, size, content_type)
+
+      :error ->
+        capture_failed(size, content_type)
+    end
+  end
+
+  defp prefix_entry(window, threshold, size, content_type) do
+    base = %{"size" => size, "content_type" => content_type, "truncated" => true}
+    text = cut_text(window, threshold)
+
+    if String.valid?(text) and not BodyStorage.is_binary_content?(text, content_type) do
+      Map.merge(base, %{"storage_type" => "inline_text", "text" => text})
+    else
+      bytes = BinarySlice.truncate(window, threshold)
+      Map.merge(base, %{"storage_type" => "inline_binary", "base64" => Base.encode64(bytes)})
+    end
+  end
+
+  # `window` cut at `max` bytes on a whole UTF-8 character.
+  defp cut_text(window, max) when byte_size(window) <= max, do: window
+
+  defp cut_text(window, max) do
+    length =
+      Enum.find([max, max - 1, max - 2], max - 3, fn at ->
+        Bitwise.band(:binary.at(window, at), 0xC0) != 0x80
+      end)
+
+    :binary.copy(binary_part(window, 0, length))
+  end
+
+  defp store_whole(body, content_type, where) do
+    body = DataRedactor.redact_body(body, where.tenant_id)
     base = %{"size" => byte_size(body), "content_type" => content_type}
 
     if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
       Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
     else
-      path = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
+      path =
+        BodyStorage.generate_file_path(
+          where.file_id,
+          where.tenant_id,
+          where.url,
+          content_type || ""
+        )
 
       case File.write(path, body) do
         :ok ->
@@ -83,9 +181,16 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
     end
   end
 
-  defp rename({:file, source, size} = held, content_type, file_id, tenant_id, url) do
+  defp rename({:file, source, size} = held, content_type, where) do
     base = %{"size" => size, "content_type" => content_type}
-    target = BodyStorage.generate_file_path(file_id, tenant_id, url, content_type || "")
+
+    target =
+      BodyStorage.generate_file_path(
+        where.file_id,
+        where.tenant_id,
+        where.url,
+        content_type || ""
+      )
 
     case File.rename(source, target) do
       :ok ->
@@ -101,6 +206,55 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
     end
   end
 
+  defp read_held({:file, path, _size} = held) do
+    case File.read(path) do
+      {:ok, body} ->
+        Body.release(held)
+        {:ok, body}
+
+      {:error, reason} ->
+        Logger.error("Failed to read a rewritten body at #{path}: #{inspect(reason)}")
+        Body.release(held)
+        :error
+    end
+  end
+
+  defp read_prefix({:inline, body}, max),
+    do: {:ok, binary_part(body, 0, min(byte_size(body), max))}
+
+  defp read_prefix({:file, path, _size} = held, max) do
+    {:ok, Body.read_prefix(held, max)}
+  rescue
+    error in File.Error ->
+      Logger.error("Failed to read a rewritten body at #{path}: #{Exception.message(error)}")
+      Body.release(held)
+      :error
+  end
+
+  defp not_kept(held, size, content_type, reason) do
+    Body.release(held)
+
+    %{
+      "storage_type" => "not_kept",
+      "reason" => reason,
+      "size" => size,
+      "content_type" => content_type
+    }
+  end
+
+  defp capture_failed(size, content_type),
+    do: %{"storage_type" => "capture_failed", "size" => size, "content_type" => content_type}
+
+  defp max_body_size(tenant_id),
+    do: Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
+
+  # Redaction on with no body patterns leaves body bytes alone (as
+  # `Streaming.Recording` decides for the originals).
+  defp body_redaction_active?(tenant_id) do
+    DataRedactor.redaction_enabled?(tenant_id) and
+      Settings.get_redact_body_patterns(tenant_id) not in [nil, []]
+  end
+
   @type side :: :request | :response
 
   @doc "Whether the exchange has a rewritten body on `side`."
@@ -108,17 +262,61 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   def rewritten?(exchange, side), do: entry(exchange, side) != nil
 
   @doc """
-  The rewritten body on `side`: `{:ok, body, content_type}`, `:none` when the
-  rules left that side alone, or `{:error, reason}` when it was rewritten but
-  cannot be read (it could not be stored, or its file is gone).
+  The rewritten body on `side`, whole: `{:ok, body, content_type}`, `:none`
+  when the rules left that side alone, or `{:error, reason}` when it was
+  rewritten but cannot be read whole: it was kept only in part
+  (`:truncated`), not kept (`:too_large_to_redact`, `:over_size_limit`),
+  could not be stored, or its file is gone. Working on a prefix would give
+  a result the whole body would not.
   """
   @spec read(map(), side()) :: {:ok, binary(), String.t() | nil} | :none | {:error, term()}
   def read(exchange, side) do
-    case entry(exchange, side) do
-      nil -> :none
-      entry -> read_entry(entry, exchange)
+    case read_shown(exchange, side) do
+      {:ok, _body, _content_type, true} -> {:error, :truncated}
+      {:ok, body, content_type, false} -> {:ok, body, content_type}
+      other -> other
     end
   end
+
+  @doc """
+  The rewritten body on `side` for display: as `read/2`, but a body kept
+  only in part is `{:ok, prefix, content_type, true}` (its whole size is
+  `size/2`), and a whole one `{:ok, body, content_type, false}`.
+  """
+  @spec read_shown(map(), side()) ::
+          {:ok, binary(), String.t() | nil, boolean()} | :none | {:error, term()}
+  def read_shown(exchange, side) do
+    case entry(exchange, side) do
+      nil ->
+        :none
+
+      entry ->
+        case read_entry(entry, exchange) do
+          {:ok, body} -> {:ok, body, entry["content_type"], entry["truncated"] == true}
+          {:error, reason} -> {:error, reason}
+        end
+    end
+  end
+
+  @doc "Why the rewritten body cannot be read, as a clause about it (`read/2`'s reasons)."
+  @spec error_text(term()) :: String.t()
+  def error_text(:capture_failed), do: "it could not be stored when the exchange was recorded"
+  def error_text(:enoent), do: "its file is gone"
+  def error_text(:outside_storage), do: "its file is outside the tenant's storage"
+
+  def error_text(:truncated),
+    do:
+      "only its start was kept, as the host is not on the tenant's large-payload file storage list"
+
+  def error_text(:too_large_to_redact),
+    do: "it was not kept: it is too large for body redaction"
+
+  def error_text(:over_size_limit), do: "it was not kept: it is over the recording size limit"
+
+  def error_text(reason) when is_atom(reason),
+    do: reason |> Atom.to_string() |> String.replace("_", " ")
+
+  def error_text(reason), do: inspect(reason)
 
   @doc "The stored size of the rewritten body on `side`, or nil."
   @spec size(map(), side()) :: non_neg_integer() | nil
@@ -136,16 +334,28 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
     end
   end
 
-  defp read_entry(%{"storage_type" => "inline_text", "text" => text} = entry, _exchange),
-    do: {:ok, text, entry["content_type"]}
+  defp read_entry(%{"storage_type" => "inline_text", "text" => text}, _exchange)
+       when is_binary(text),
+       do: {:ok, text}
 
-  defp read_entry(%{"storage_type" => "file", "file_path" => path} = entry, exchange) do
+  defp read_entry(%{"storage_type" => "inline_binary", "base64" => data}, _exchange) do
+    case Base.decode64(data) do
+      {:ok, body} ->
+        {:ok, body}
+
+      :error ->
+        Logger.warning("A rewritten body's inline bytes are not valid base64")
+        {:error, :unreadable}
+    end
+  end
+
+  defp read_entry(%{"storage_type" => "file", "file_path" => path}, exchange) do
     # SECURITY: the path comes from a database row; read only inside this
     # exchange's tenant storage.
     if BodyStorage.within_tenant_storage?(path, tenant_id(exchange)) do
       case File.read(path) do
         {:ok, body} ->
-          {:ok, body, entry["content_type"]}
+          {:ok, body}
 
         {:error, reason} ->
           Logger.warning("Rewritten body file #{path} cannot be read: #{inspect(reason)}")
@@ -158,6 +368,13 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   end
 
   defp read_entry(%{"storage_type" => "capture_failed"}, _exchange), do: {:error, :capture_failed}
+
+  defp read_entry(%{"storage_type" => "not_kept", "reason" => "too_large_to_redact"}, _exchange),
+    do: {:error, :too_large_to_redact}
+
+  defp read_entry(%{"storage_type" => "not_kept", "reason" => "over_size_limit"}, _exchange),
+    do: {:error, :over_size_limit}
+
   defp read_entry(_entry, _exchange), do: {:error, :unreadable}
 
   defp tenant_id(exchange), do: Map.get(exchange, :tenant_id) || Map.get(exchange, "tenant_id")

@@ -844,7 +844,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     attribute :rewritten_bodies, :map do
       allow_nil? true
 
-      description ~s{The bodies a pipeline's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, file or capture_failed) and text or file_path. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
+      description ~s{The bodies a pipeline's body transformation rewrote, decoded, keyed "request" / "response": size, content_type, storage_type (inline_text, inline_binary, file, not_kept or capture_failed) and text, base64 or file_path; truncated when only the start was kept (a large body for a host off save_large_payload_to_file_domains, size is the whole body's); reason (too_large_to_redact, over_size_limit) when not_kept. Nil when no body was rewritten. The request_* / response_* body columns keep the bodies as the client and the upstream sent them.}
     end
 
     attribute :original_request, :map do
