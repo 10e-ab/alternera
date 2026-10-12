@@ -1,6 +1,7 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
+Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
@@ -37,15 +38,23 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   The tenant settings this file changes (`read_timeout_ms`, `retry_policy`,
   the outbound protocol trio) are captured in `setup_all` and restored on
   exit; pipelines are named `pipeline-override-*` and swept on entry and exit.
+
+  Runs in both evaluation modes (spec 047, T047). It stays on the forward
+  door: each case dials an upstream of its own (a fresh port, a socket that
+  closes its first connection); the reverse door's Configuration cases are
+  `pipeline_configuration_more_test.exs`.
   """
 
-  use ExUnit.Case, async: false
+  alias ReactiveProxy.SystemTest.PipelineMatrix
+
+  use ExUnit.Case,
+    async: false,
+    parameterize: PipelineMatrix.rows(doors: [:forward], protocols: [:http1])
 
   require Ash.Query
   require Logger
 
   alias ReactiveProxy.Pipelines
-  alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
@@ -53,7 +62,8 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   @moduletag :configuration_plugin
 
   @pipeline_prefix "pipeline-override-"
-  @base_url "http://localhost:#{String.to_integer(System.get_env("PHOENIX_PORT", "4000"))}"
+  @base_url System.get_env("API_BASE_URL") ||
+              "http://localhost:#{String.to_integer(System.get_env("PHOENIX_PORT", "4000"))}"
   @tenant_timeout_ms 10_000
   @restored_settings [
     :read_timeout_ms,
@@ -63,20 +73,12 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
     :http2_fallback_to_http1
   ]
 
-  setup_all do
-    case SystemTestHelper.ResourceTracker.start_link() do
-      {:ok, _pid} -> :ok
-      {:error, {:already_started, _pid}} -> :ok
-    end
-
-    {proxy_running, _} = SystemTestHelper.verify_services_running()
-    unless proxy_running, do: raise("Proxy server must be running on PROXY_PORT")
-
-    Authenticator.init_cache()
+  setup_all ctx do
+    # The row's evaluation mode, put back on exit.
+    %{compiled?: compiled?} = PipelineMatrix.setup!(ctx, "ST047 Configuration")
 
     tenant = SystemTestHelper.get_system_test_tenant()
     original = Map.take(tenant, @restored_settings)
-    compiled? = compiled_mode?(tenant.id)
 
     sweep_pipelines(tenant.id, compiled?)
 
@@ -378,21 +380,6 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
 
       {:error, reason} ->
         flunk("failed to list pipeline executions: #{inspect(reason)}")
-    end
-  end
-
-  # Interpreted evaluation reads the pipelines table through the cache; compiled
-  # evaluation reads the active module, which only knows the pipelines it was
-  # built from, so a tenant in compiled mode is recompiled after every
-  # change to keep its mode and see the pipeline.
-  defp compiled_mode?(tenant_id) do
-    case Pipelines.get_compilation_status_by_tenant(tenant_id,
-           actor: ReactiveProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, [%{active_version: version} | _]} when is_integer(version) -> true
-      {:ok, _} -> false
-      {:error, error} -> raise "failed to read compilation status: #{inspect(error)}"
     end
   end
 
