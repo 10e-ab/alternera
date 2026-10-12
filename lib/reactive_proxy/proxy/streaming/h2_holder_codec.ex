@@ -9802,11 +9802,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     bytes_queued = already_queued + byte_size(bytes)
     connection_queued = pending_send_total(state) + byte_size(bytes)
 
-    if queued_input(state, sid, bytes_queued) > state.max_pending_send_per_stream or
-         queued_input_total(state, sid, bytes_queued) > state.max_pending_send_per_connection do
+    weighed = queued_input(state, sid, bytes_queued)
+    connection_weighed = queued_input_total(state, sid, bytes_queued)
+
+    if weighed > state.max_pending_send_per_stream or
+         connection_weighed > state.max_pending_send_per_connection do
+      # `weighed` is what the caps compare: below the queued bytes for a
+      # streamed response, whose added bytes do not count.
       Logger.warning(
         "[H2HolderCodec] pending_send overflow sid=#{sid} queued=#{bytes_queued} " <>
-          "connection=#{connection_queued}; aborting stream"
+          "connection=#{connection_queued} weighed=#{weighed} " <>
+          "connection_weighed=#{connection_weighed}; aborting stream"
       )
 
       :telemetry.execute(
