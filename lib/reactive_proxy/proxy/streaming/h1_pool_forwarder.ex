@@ -2727,7 +2727,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Header NAMES are normalized to lowercase here so the recording is identical
   # regardless of whether a pipeline fired. On the non-mutated path
   # `parsed.headers` is already lowercased by `parse_headers/1`, but the
-  # rule-mutation rebuild (`pipeline_request_to_h1_parsed/2`) restores the original
+  # rule-mutation rebuild (`pipeline_request_to_h1_parsed/3`) restores the original
   # wire case for the bytes sent UPSTREAM. Without this normalization the same
   # client request would be recorded with different header-key casing depending
   # on whether a rule matched, breaking case-sensitive JSONB lookups against the
@@ -2940,7 +2940,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         parsed =
           mutated_req
-          |> pipeline_request_to_h1_parsed(parsed)
+          |> pipeline_request_to_h1_parsed(parsed, input)
           |> stash_pipeline_meta(mutated_req, applied)
           |> put_in([:pipeline_meta, :original_request], original)
           |> put_in(
@@ -2970,7 +2970,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # so the upstream sees the rewrite (H2 does the equivalent via
   # `pipeline_request_to_h2_headers/2`). Only rebuilds when something actually
   # changed, keeping the line byte-faithful for header-only mutations.
-  defp pipeline_request_to_h1_parsed(mutated_req, parsed) do
+  defp pipeline_request_to_h1_parsed(mutated_req, parsed, input) do
     mutated_headers_map =
       refuse_framing_header_mutations(mutated_req.headers || %{}, parsed)
 
@@ -3024,9 +3024,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # rewritten upstream. Without this the proxy rewrites the Host header but
     # still connects to the ORIGINAL host — e.g. a `erp.local:443 →
     # localhost:8110` rule fails with `:econnrefused` against erp.local:443.
-    # For header-only mutations `mutated_req` still carries the originals
-    # (seeded by `build_pipeline_request/2`), so this is a no-op there.
-    base = apply_upstream_target_rewrite(base, mutated_req, parsed)
+    # Only what a step changed counts: `input` is the request
+    # `build_pipeline_request/2` seeded the engine with, and a header-only
+    # mutation leaves the target as it was there.
+    base = apply_upstream_target_rewrite(base, mutated_req, input)
 
     new_method = sendable_method(mutated_req.method, parsed.method)
     new_target = sendable_target(build_request_target(mutated_req, parsed.target), parsed.target)
@@ -3197,18 +3198,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # rewritten scheme is stashed under `:rewritten_scheme` for
   # `upstream_scheme_for/2` to honor (it otherwise can't tell that a localhost
   # rewrite should downgrade an inbound-TLS request to plaintext upstream).
-  defp apply_upstream_target_rewrite(base, mutated_req, parsed) do
+  #
+  # The scheme counts as rewritten only when a step changed it, or moved the
+  # host or port (a `rewrite_url`/`rewrite_host` target is dialed with the
+  # scheme it carries), compared with `input`, the request the engine was
+  # seeded with. On the reverse path that seed is the CLIENT-FACING scheme
+  # (`pipeline_request_scheme/2`), not the dial scheme: stashing it for a
+  # header-only mutation made a TLS listener dial a plain `http` site's
+  # upstream with TLS.
+  defp apply_upstream_target_rewrite(base, mutated_req, input) do
     {host, port} =
-      case HttpUtils.parse_host_port(to_string(Map.get(mutated_req, :host) || parsed.host)) do
-        {nil, _} -> {parsed.host, parsed.port}
-        {h, nil} -> {h, Map.get(mutated_req, :port) || parsed.port}
+      case HttpUtils.parse_host_port(to_string(Map.get(mutated_req, :host) || base.host)) do
+        {nil, _} -> {base.host, base.port}
+        {h, nil} -> {h, Map.get(mutated_req, :port) || base.port}
         {h, p} -> {h, p}
       end
+
+    scheme = rewritten_scheme(Map.get(mutated_req, :scheme))
+
+    rewritten? =
+      host != input.host or port != input.port or scheme != rewritten_scheme(input.scheme)
 
     base
     |> Map.put(:host, host)
     |> Map.put(:port, port)
-    |> maybe_put_rewritten_scheme(rewritten_scheme(Map.get(mutated_req, :scheme)))
+    |> maybe_put_rewritten_scheme(if(rewritten?, do: scheme))
   end
 
   defp rewritten_scheme("https"), do: :https
