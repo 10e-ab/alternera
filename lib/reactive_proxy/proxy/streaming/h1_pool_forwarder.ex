@@ -8459,6 +8459,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         spy_view(parsed, elem(sent_body, 1))
       )
 
+    # A body as it was goes to an HTTP/1.0 client with its length, framed
+    # as a rewritten one is (`http10_client?/1`).
+    sent_body =
+      case sent_body do
+        {:as_is, body} -> if http10_client?(parsed), do: {:rewritten, body}, else: sent_body
+        _ -> sent_body
+      end
+
     # The head goes out with the framing `buffered_payload/4` writes and the
     # `Connection` decided here, not the upstream's; the recording carries
     # the ones sent.
@@ -8517,11 +8525,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Its length is known, so an HTTP/1.0 client gets it with one, as a
-  # rewritten body (`http10_client?/1`).
-  defp buffered_payload(%{version: "HTTP/1.0"} = parsed, status, head_headers, {:as_is, body}),
-    do: buffered_payload(parsed, status, head_headers, {:rewritten, body})
-
   defp buffered_payload(parsed, status, head_headers, {:as_is, {:file, _path, _size} = body}) do
     head = build_buffered_response_head(parsed, status, head_headers)
     chunks = body |> Body.stream() |> Stream.map(&chunk_frame/1)
@@ -8554,9 +8557,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp buffered_sent_headers(parsed, headers, status, sent_body) do
     framing =
       case sent_body do
-        {_, body} when parsed.version == "HTTP/1.0" ->
-          {"Content-Length", Integer.to_string(body_bytes(body))}
-
         {:rewritten, new_body} ->
           {"Content-Length", Integer.to_string(body_bytes(new_body))}
 
