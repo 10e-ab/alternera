@@ -64,6 +64,25 @@ defmodule ReactiveProxy.Testing.PipelineProbeTest do
       assert %{files: 2, bytes: 17} = PipelineProbe.spool_summary(:all)
     end
 
+    test "a file it cannot stat still counts, with size 0" do
+      held = held_file(@tenant_id, "ex1-held-request_x.bin", 10)
+      dir = Path.dirname(held)
+      # Searchable for the wildcard listing, but no stat of its entries.
+      File.chmod!(dir, 0o444)
+      on_exit(fn -> File.chmod(dir, 0o755) end)
+
+      # config/test.exs silences the logger; this line is the contract.
+      Logger.put_module_level(PipelineProbe, :error)
+      on_exit(fn -> Logger.delete_module_level(PipelineProbe) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert [%{bytes: 0}] = PipelineProbe.spool_files(@tenant_id)
+        end)
+
+      assert log =~ "cannot stat spool file"
+    end
+
     test "is empty when nothing is held" do
       assert PipelineProbe.spool_files(@tenant_id) == []
       assert %{files: 0, bytes: 0} = PipelineProbe.spool_summary(:all)

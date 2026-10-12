@@ -132,11 +132,20 @@ defmodule ReactiveProxy.Testing.PipelineProbe do
   defp spool_dir(tenant_id, date), do: Path.expand(BodyStorage.date_dir(tenant_id, date))
 
   # A spool file can go between the wildcard and the stat; that is a file
-  # no longer there, not an error.
+  # no longer there, not an error. Any other failure is logged and the file
+  # still counts (size unknown, 0): this listing is a leak check, and a file
+  # it cannot read is still a file left behind.
   defp stat(path) do
     case File.stat(path) do
-      {:ok, stat} -> stat
-      {:error, _gone} -> nil
+      {:ok, stat} ->
+        stat
+
+      {:error, :enoent} ->
+        nil
+
+      {:error, reason} ->
+        Logger.error("PipelineProbe: cannot stat spool file #{path}: #{inspect(reason)}")
+        %File.Stat{size: 0}
     end
   end
 end
