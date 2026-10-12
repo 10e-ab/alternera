@@ -722,12 +722,16 @@ documents one.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to three keys parsed by `Plugins.Configuration.Overrides`:
+  up to five keys parsed by `Plugins.Configuration.Overrides`:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
-  `timeout_ms` (1000 to 600000) and `protocol_preference` (`http1` or
-  `http2`), each standing in for the tenant's `retry_policy`,
-  `read_timeout_ms` and `outbound_protocol_preference` on the requests the
-  pipeline matches. The 2025-10 vocabulary (`none`, `safe_methods`,
+  `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
+  `http2`), `spool_threshold_bytes` (65536 to 1073741824) and
+  `large_body_recording` (`file` or `truncate`, parsed to the
+  `BodyStorage` overflow strategies `:spill_to_file` and `:truncate`),
+  each standing in for the tenant's `retry_policy`, `read_timeout_ms`,
+  `outbound_protocol_preference`, `spool_threshold_bytes` and
+  `save_large_payload_to_file_domains` on the requests the pipeline
+  matches. The 2025-10 vocabulary (`none`, `safe_methods`,
   `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
   mapped onto today's values; an unknown key or a value the parser cannot
   read makes `init/1` refuse the settings rather than guess, and `load/1`
@@ -1369,6 +1373,57 @@ same way; `StepOutputs.prune/2` always keeps the key, and no step id can
 take it, since a step id starts with a letter or digit. A failed call
 leaves the response side on what it ran on before and sets
 `play_error`. `mask/2` masks the node's URLs and its copy as a step's.
+
+The kept copy holds the request body cut at 64 KB like a step's, and the
+response body whole up to `Defaults.in_memory_hold_max_bytes/0` (16 MiB,
+the most the preview holds), so a later preview runs the response side
+on the body the call answered. A body over 64 KB does not stay in the
+row: after `StepOutputs.entry/2` has redacted it, `ApiActions.run_step/2`
+hands the entry to `PreviewUpstream.keep_body/3`, which writes the bytes
+to `PreviewUpstream.body_file/2`,
+`{root}/{tenant_id}/pipelines/{pipeline_id}/upstream_response.bin` beside
+the tenant's mock bodies (configuration, which the recorded-traffic
+sweeps leave alone), through a temporary file (`chmod 0o600`, as `BodySpool` keeps a held
+body) renamed over the last call's, and keeps
+`%{"file" => true, "format", "size"}` in its place. A
+later call with a body under 64 KB removes the file, as do
+`forget_step_output` and the pipeline's destroy action
+(`Changes.RemoveKeptBody`, after the transaction). `saved_response/2`
+reads the file from the path built from the tenant and pipeline ids,
+never from a path the entry names, and refuses one whose size differs
+from the entry's. A body over 16 MiB, or one whose file cannot be
+written (logged), is cut to 64 KB and reported as cut. The preview
+panel's copy of the call (`PreviewPanel.saved_call/1`) renders at most
+the first 64 KB of a kept text body (`ExchangeSnapshot.cut_body/1`) and
+only the size of one kept in a file: the copy is part of every preview's
+render, collapsed or not, and a whole 760 KB body made the panel's HTML
+1.3 MB, re-sent on each change.
+
+The direct call sends the client's `Accept-Encoding` as the steps leave
+it, and `ReplayExecutor` hands back the bytes as they came, so a called
+response can be coded. `PreviewUpstream.decoded_body/2` decodes it before
+the response side runs on it and before it is kept, as the codecs decode
+a held body (`BodyRewrite`): `gzip`, `x-gzip`, `deflate`, `br` or `zstd`,
+a single coding, through `Compression.decompress_capped/3` within
+`Defaults.in_memory_hold_max_bytes/0`. The response's body in the
+`{:played, response}` source is then `{:ok, decoded}`. The kept headers
+stay as the upstream sent them, `Content-Encoding` included, since the
+preview shows the head as received; the kept body is the decoded one and
+names its coding (`"decoded_from"`, carried over when `keep_body/3`
+moves it to the file). An unknown or stacked coding, a stream that does
+not decode or is cut short, and one that inflates past the bound are
+logged and kept as `%{"undecoded" => reason}`, which `saved_response/2`
+answers as `{:error, reason}`: the response side runs without a body,
+as live traffic forwards such a body unrewritten.
+
+`Preview.run/3` also answers `cut_bodies`: the sides whose body the
+recording kept only in part (`RecordedBody`'s `:truncated`), each with
+the exchange's host, the response side only while it runs on the
+recording. The editor's preview panel shows a hint under such a body:
+Call upstream now for a callable response, and how to have the body
+recorded whole, a Configuration step's `large_body_recording` where the
+`configuration_plugin` feature is enabled and the tenant's
+`save_large_payload_to_file_domains` in every case.
 
 [[the-exchange]]
 ==== The exchange
@@ -3234,7 +3289,12 @@ exchange, with the preview's own code (`Runner.run_body/4` under the
 body transformations gate and the `body_inspect_max_bytes` cap), and
 answers the body as they leave it; disabled steps do not run, a step that
 fails or skips leaves the body as it stood, and a gate that is off or a
-body over the cap is a reason, not a body. `PipelinesLive.Editor`
+body over the cap is a reason, not a body. The response side starts where
+`run/3`'s does: from the response of a call from the preview when the
+pipeline map's `step_outputs` keeps one under `"__upstream__"` (read with
+`PreviewUpstream.saved_response/2`, its file included), else from the
+recording, so a recording cut short still has an input once the upstream
+was called. `PipelinesLive.Editor`
 computes it on demand only: for a Script step added from the picker
 (after all current steps), when `PipelinesLive.Plugins.ScriptEditor`
 asks with `request_step_input/1` ("Generate from step input"; a reason

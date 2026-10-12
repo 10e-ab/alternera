@@ -2804,7 +2804,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # the mock's test_executions row links to this exchange.
       record_id: Map.get(parsed, :mock_exchange_record_id) || exchange_record_id(parsed),
       url: url,
-      on_overflow: overflow_strategy_for(state.tenant_id, url),
+      on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
@@ -9354,7 +9354,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       url: url,
       forwarded_url: get_in(parsed, [:forwarded_target, :url]),
       forwarded_host: get_in(parsed, [:forwarded_target, :host]),
-      on_overflow: overflow_strategy_for(state.tenant_id, url),
+      on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
@@ -9421,10 +9421,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     )
   end
 
-  defp overflow_strategy_for(nil, _url), do: :truncate
+  # A Configuration step's `large_body_recording` decides ahead of the
+  # tenant's domain list (`BodyStorage.overflow_strategy_for/3`).
+  defp overflow_strategy_for(nil, _url, _parsed), do: :truncate
 
-  defp overflow_strategy_for(tenant_id, url) when is_binary(tenant_id) do
-    BodyStorage.overflow_strategy_for(url, tenant_id)
+  defp overflow_strategy_for(tenant_id, url, parsed) when is_binary(tenant_id) do
+    BodyStorage.overflow_strategy_for(url, tenant_id, Map.get(parsed, :pipeline_meta))
   end
 
   defp header_value(headers, name) do

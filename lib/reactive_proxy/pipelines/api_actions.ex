@@ -180,12 +180,14 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
       case result.played do
         %{played: played} ->
           entry =
-            StepOutputs.entry(played, %{
+            played
+            |> StepOutputs.entry(%{
               tenant_id: tenant_id,
               source: "run",
               ran_by_user_id: actor_id(actor),
               preview_exchange_id: source.id
             })
+            |> kept_upstream_body(step_id, tenant_id, stored.id)
 
           with {:ok, saved} <- save_output(stored, step_id, entry, actor, tenant_id) do
             pipeline = Map.put(pipeline, :step_outputs, saved.step_outputs)
@@ -204,6 +206,114 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           Logger.info("Pipeline #{stored.id}: playing step #{step_id} saved nothing")
           {:ok, result |> shown(source, actor, tenant_id) |> Map.put(:run, nil)}
       end
+    end
+  end
+
+  @doc """
+  Calls the upstream (`PreviewUpstream.key/0`) for a pipeline that is not
+  stored yet: `pipeline` is the editor's (atom keys, as `Preview.run/3`
+  takes it), `exchange_id` the exchange the preview runs on. Nothing is
+  saved; the answer is `%{entry: entry | nil, play_error: message | nil}`,
+  `entry` the kept copy as `StepOutputs.entry/2` makes it (redacted), for
+  the editor to hold and preview on until the pipeline is created
+  (`keep_upstream_output/3`); the editor runs its own preview on it, so
+  none is run here. Refused before anything is sent unless the actor may
+  create pipelines in the tenant. A call that failed has a nil `entry`
+  and the sender's error in `play_error`.
+  """
+  @spec call_upstream(map(), map()) :: {:ok, map()} | {:error, term()}
+  def call_upstream(arguments, context) do
+    actor = Map.get(context, :actor)
+    key = PreviewUpstream.key()
+
+    with {:ok, tenant_id} <- tenant(context),
+         :ok <- may_create(actor, tenant_id),
+         {:ok, pipeline} <- unsaved_pipeline(arguments),
+         {:ok, exchange, source} <-
+           preview_exchange(Map.get(arguments, :exchange_id), %{}, actor, tenant_id),
+         {:ok, result} <- run_play(pipeline, exchange, source, key, tenant_id) do
+      case result.played do
+        %{played: played} ->
+          entry =
+            StepOutputs.entry(played, %{
+              tenant_id: tenant_id,
+              source: "run",
+              ran_by_user_id: actor_id(actor),
+              preview_exchange_id: source.id
+            })
+
+          {:ok, %{entry: entry, play_error: nil}}
+
+        nil ->
+          Logger.info("Calling the upstream for an unsaved pipeline kept nothing")
+          {:ok, %{entry: nil, play_error: get_in(result, [:upstream, :play_error])}}
+      end
+    end
+  end
+
+  @doc """
+  Saves `entry`, an upstream call made before pipeline `pipeline_id` was
+  stored (`call_upstream/2`), as its output, its body moved to the
+  pipeline's file when it is over 64 KB (`PreviewUpstream.keep_body/3`).
+  """
+  @spec keep_upstream_output(String.t(), map(), map()) :: {:ok, Pipeline.t()} | {:error, term()}
+  def keep_upstream_output(pipeline_id, entry, context) do
+    actor = Map.get(context, :actor)
+    key = PreviewUpstream.key()
+
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, stored} <- stored_with_copies(pipeline_id, tenant_id, context),
+         :ok <- may_save(stored, key, actor, tenant_id) do
+      entry = PreviewUpstream.keep_body(entry, tenant_id, stored.id)
+      save_output(stored, key, entry, actor, tenant_id)
+    end
+  end
+
+  defp unsaved_pipeline(arguments) do
+    case Map.get(arguments, :pipeline) do
+      %{} = pipeline ->
+        {:ok, pipeline}
+
+      _none ->
+        Logger.info("An upstream call was asked for without the pipeline")
+        {:error, invalid(:pipeline, "the pipeline as the editor holds it is needed")}
+    end
+  end
+
+  # Whether the actor may create pipelines in the tenant: an unsaved
+  # pipeline's call is asked before it is sent.
+  defp may_create(actor, tenant_id) do
+    case Ash.can({Pipeline, :create, %{tenant_id: tenant_id}}, actor,
+           tenant: tenant_id,
+           return_forbidden_error?: true,
+           maybe_is: false
+         ) do
+      {:ok, true} ->
+        :ok
+
+      {:ok, false, error} ->
+        Logger.warning(
+          "#{inspect(actor_id(actor))} may not call the upstream for a new pipeline " <>
+            "in tenant #{tenant_id} (the right to create pipelines is needed)"
+        )
+
+        {:error, error}
+
+      {:ok, false} ->
+        Logger.warning(
+          "#{inspect(actor_id(actor))} may not call the upstream for a new pipeline " <>
+            "in tenant #{tenant_id} (the right to create pipelines is needed)"
+        )
+
+        {:error, Forbidden.exception([])}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not check whether #{inspect(actor_id(actor))} may create pipelines " <>
+            "in tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
     end
   end
 
@@ -228,6 +338,9 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
            )
            |> Ash.update() do
         {:ok, _pipeline} ->
+          if step_id == PreviewUpstream.key(),
+            do: PreviewUpstream.forget_body(tenant_id, stored.id)
+
           {:ok, %{step_id: step_id, forgotten: had?}}
 
         {:error, error} ->
@@ -478,6 +591,15 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
         {:error, error}
     end
+  end
+
+  # The upstream call's response body over 64 KB goes to the pipeline's
+  # file rather than its row (`PreviewUpstream.keep_body/3`), after the
+  # entry's redaction, so the file holds what the entry would.
+  defp kept_upstream_body(entry, step_id, tenant_id, pipeline_id) do
+    if step_id == PreviewUpstream.key(),
+      do: PreviewUpstream.keep_body(entry, tenant_id, pipeline_id),
+      else: entry
   end
 
   # A step that can be played: the upstream call (`PreviewUpstream.key/0`),

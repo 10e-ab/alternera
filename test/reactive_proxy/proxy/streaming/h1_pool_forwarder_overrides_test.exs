@@ -230,6 +230,99 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOverridesTest do
     end
   end
 
+  # ── large_body_recording ─────────────────────────────────────────────────
+
+  describe "large_body_recording" do
+    # A response over the inline threshold from a host the tenant does not
+    # list is recorded cut; a Configuration step's `file` records it whole,
+    # and only where the feature is licensed.
+    defp record_large_response(tenant, licensed?) do
+      big = String.duplicate("y", 200_000)
+
+      port =
+        start_upstream(fn sock, _i ->
+          {:ok, _} = read_head(sock)
+
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n" <> big
+          )
+
+          :gen_tcp.close(sock)
+        end)
+
+      with_feature(licensed?, fn ->
+        {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+        :ok = :gen_tcp.send(client, get_request(port))
+        assert String.ends_with?(recv_all(client), big)
+        assert Task.await(task, 3_000) == :ok
+      end)
+
+      wait_for_recorded(tenant.id)
+    end
+
+    defp wait_for_recorded(tenant_id, attempts \\ 100) do
+      case ReactiveProxy.TrafficRepo.query(
+             """
+             SELECT response_body_size, response_is_truncated, response_storage_type
+             FROM http_exchanges WHERE tenant_id = $1
+             """,
+             [Ecto.UUID.dump!(tenant_id)]
+           ) do
+        {:ok, %{rows: [row]}} ->
+          row
+
+        _ when attempts > 0 ->
+          Process.sleep(20)
+          wait_for_recorded(tenant_id, attempts - 1)
+
+        other ->
+          flunk("no recorded exchange: #{inspect(other)}")
+      end
+    end
+
+    test "file records a large body whole for a host the tenant does not list" do
+      tenant = create_tenant()
+
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "large bodies",
+        host_pattern: "*",
+        enabled: true,
+        priority: 10,
+        steps: [%{"plugin" => "configuration", "settings" => %{"large_body_recording" => "file"}}]
+      })
+
+      Pipelines.Engine.clear_cache(tenant.id)
+
+      assert [200_000, false, "file"] = record_large_response(tenant, true)
+    end
+
+    test "without the step the tenant's list cuts it" do
+      tenant = create_tenant()
+      catch_all_pipeline(tenant.id, %{"timeout_ms" => 30_000})
+
+      assert [200_000, true, _inline] = record_large_response(tenant, true)
+    end
+
+    test "unlicensed, the step does nothing" do
+      tenant = create_tenant()
+
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "large bodies",
+        host_pattern: "*",
+        enabled: true,
+        priority: 10,
+        steps: [%{"plugin" => "configuration", "settings" => %{"large_body_recording" => "file"}}]
+      })
+
+      Pipelines.Engine.clear_cache(tenant.id)
+
+      assert [200_000, true, _inline] = record_large_response(tenant, false)
+    end
+  end
+
   defp recv_all(sock, acc \\ <<>>) do
     case :gen_tcp.recv(sock, 0, 2_000) do
       {:ok, bytes} -> recv_all(sock, acc <> bytes)

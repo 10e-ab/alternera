@@ -269,7 +269,9 @@ The **Large Payload File Storage** card lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
-instead of being truncated at that size.
+instead of being truncated at that size. A pipeline's
+[Configuration step](pipelines.md#the-configuration-plugin) can replace
+the list for the exchanges it matches (**Large bodies**).
 
 **Close a WebSocket session when its recording stops**, the checkbox
 below the host list on the **Proxy Settings** card (off by default),

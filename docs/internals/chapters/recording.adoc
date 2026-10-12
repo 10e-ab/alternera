@@ -305,7 +305,8 @@ from the tenant's settings and the target domain:
   transitions according to `on_overflow`;
 * `:file` flushes the buffer to a file at `BodyStorage`'s canonical path
   and streams the rest there, used when the domain is in the tenant's
-  `save_large_payload_to_file_domains`;
+  `save_large_payload_to_file_domains`, or when a matched pipeline's
+  Configuration step sets `large_body_recording` to `file`;
 * `:truncate` keeps the first threshold bytes and counts the rest, marking
   the recording truncated with the true total size;
 * `:discard` captures nothing, for tenants with recording off or a
@@ -338,6 +339,18 @@ permissive umask the empty file is briefly readable by others; the body
 storage directory's own permissions are what close that window. A failed
 `chmod` fails the spill like a failed open. The recording's own files
 keep the umask's mode.
+
+The codecs pick the overflow strategy when the recording starts, after
+the request phase has run, with `BodyStorage.overflow_strategy_for/3`: a
+Configuration step's `large_body_recording` from the matched pipelines'
+directives (`pipeline_meta.overrides`, `:spill_to_file` for `file`,
+`:truncate` for `truncate`) decides first, so one pipeline can record a
+host's large bodies whole, or cut a listed host's; otherwise the URL's
+host against the tenant's list. An exchange no pipeline matched, or one
+on an installation without the Configuration licence feature, uses the
+list alone. The H1 forwarder (`start_recording/2`, `start_mock_recording/2`)
+and the H2 holder codec (its four `Recording.start_stream/1` sites) both
+decide it there.
 
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the

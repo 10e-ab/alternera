@@ -401,7 +401,9 @@ exchange: `data-fields` is the `json_paths` the pipeline editor already
 computes (`Pipelines.JsonPaths`, key names and array positions, never
 values), every array position folded into one `[n]` child. It is the
 exchange's body as recorded, not the step input after the earlier
-steps. Nothing is offered inside a string or a comment (the Lua stream
+steps, except that the response's paths come from the body of a call
+from the preview when the pipeline keeps one (`assign_json_paths/1`,
+run when the exchange loads and whenever `step_outputs` is read again). Nothing is offered inside a string or a comment (the Lua stream
 mode names those tokens `string` and `comment`). The error marker is the
 first message of the save's refusal, or else of the check as typed, that
 names a line (`line 3: ...`); Luerl counts lines from the chunk's first
@@ -500,7 +502,88 @@ button is hidden when a step answered, disabled with the reason on a
 reverse-proxy exchange, and carries a `data-confirm` for a method that
 writes. A failed call comes back as a preview with `run` nil and
 `upstream.play_error`; `handle_async` keeps that error in `run_error`,
-since the refreshed preview that follows would drop it. The editor reads the pipeline's `step_outputs`
+since the refreshed preview that follows would drop it. On a pipeline
+not stored yet, Call upstream now goes to `ApiActions.call_upstream/2`
+under `start_async(:call_upstream, …)` instead: refused unless the actor
+may create pipelines in the tenant, it plays and answers the kept copy
+without saving it. The editor holds it in `unsaved_outputs`, which
+`read_step_outputs/3` answers for a pipeline without an id, so every
+later preview runs on it; Use the recording again drops it there, and a
+successful create saves it onto the new pipeline with
+`ApiActions.keep_upstream_output/3` (`keep_body/3`, then
+`:save_step_output`), logging a failure without undoing the create. A
+step's Run still needs a stored pipeline.
+
+The editor re-runs the preview after every change (`refresh_preview/1`).
+Against a body over 256 KB (`@background_preview_bytes`: the exchange's
+`request_body_size` or `response_body_size`, or the size of a call kept
+from the preview) it runs it in the background, `start_async(:preview,
+…)` with the pipeline map and the exchange it holds then, so the event
+that made the change returns at once and typing in a step editor never
+waits for it. A change while one runs, whatever its size, only sets
+`preview_stale`; when it ends (`handle_async(:preview, …)`) one more run
+starts with the editor as it then is, so the last change always wins and
+no more than one runs at a time. Each run carries `preview_generation`,
+and a result from an earlier generation is dropped, so a run that was in
+flight when the exchange or the outputs changed never lands over a newer
+result. While one runs `preview_running` shows the panel's
+`#pipeline-preview-updating` indicator and dims the last result; one that
+exits is logged and leaves that result, with `preview_failed`'s note. A
+smaller body is previewed within the event, as before. The Add step
+picker's `#pipeline-add-step-<list>-adding` indicator is CSS only: it
+fades in 200 ms after LiveView marks the `<select>` `phx-change-loading`
+(`peer-[.phx-change-loading]`), so a quick add never flickers. On 760 KB
+of JSON this took a Script-editor change from about 220 ms in the event
+to about 12–56 ms, the preview following in about 120 ms.
+
+While editing, a JSON response body over `BodySample.threshold_bytes/0`
+(64 KB, fixed) is previewed on a sample (`Pipelines.BodySample`,
+`Preview.run/3`'s `:sample`): the editor session's `preview_sampling`
+(`enabled`, `max_items`, starting on with `default_max_items/0` = 10, and
+never stored) is set by `PreviewPanel.sampling_controls/1`
+(`preview_sampling`), which shows only while `preview_large` holds (the
+recorded response's `response_body_size`, or a kept call's size, over
+64 KB; `large_response?/1`, set on every refresh), and passed to every
+run. `Preview` samples only the response, and only a body it
+holds: the hold cap is judged on the whole body first, and the request
+body stays whole, since it is what a call to the upstream sends and what
+the upstream node's staleness compares. A sampled body's result carries
+`sampled` (`size`, `sample_size`, `max_items`); the panel shows
+`sampled_note/1`, an amber callout with "Run on the full body"
+(`preview_full_body`, `refresh_preview(socket, true)`: one run with
+`sample: nil`, `preview_full` showing `#pipeline-preview-full-body`), and
+the collapsed body section's status adds "on a sample". The next change
+runs `refresh_preview/1` again, which clears `preview_full`; a full run
+asked for while a background one runs replaces the run that follows
+(`preview_stale_full`). Both events are in `@read_only_events`: they
+write nothing. A response body no step runs on is shown as its sample
+(`Preview`'s `passed.response.sampled`), and the panes show a sampled
+body whole up to 64 KB (`BeforeAfterComponents.display_max/1`) with
+"(sample)" in their caption, rather than cut at 16 KB. The step editors
+take the sample too: `step_input_starter/3` passes `sample:` to
+`Preview.step_input/4`, which samples the response input when no
+earlier body step ran, and `assign_json_paths/1` lists the response's
+paths from the sample (`sampled_for_steps/2`), kept under the key they
+were computed for (`response_paths_cache`: the exchange, the kept call's
+`ran_at` and the sampling in force) so a kept body's file is read and
+decoded once per call, not once per change.
+
+`BeforeAfterComponents.body_change/1` keeps a large JSON body cheap to
+render: over 256 KB on either side it diffs only the first
+`ResponseDiffer.max_diff_lines/0` − 1 lines of each, pretty-printed from
+the body's start by `Jason.Formatter` without decoding it (the differ
+summarises a longer body anyway), with a note saying so, and when those
+lines are the same on both sides it shows a note that the change lies
+past them instead of 4999 unchanged lines; and
+`body_pane/1` pretty-prints only the start it shows. Decoding and
+re-encoding both bodies for the diff and the two panes took about
+400 ms per render. Under a body
+`Preview`'s `cut_bodies` names, `PreviewPanel.cut_body_hint/1` renders an
+info callout (`pipeline-preview-body-<side>-cut`): Call upstream now on
+a callable response side, and the way to record the body whole, the
+Configuration step's Large bodies only while
+`Licensing.feature_enabled?(:configuration_plugin)` holds, and a link to
+the tenant's settings for the large-payload domains in every case. The editor reads the pipeline's `step_outputs`
 itself (one select by id on each full update; the list page's stream
 rows never carry it), puts them in the map it previews, and reads
 `recorded_calls` (`ApiActions.recorded_calls/4`) whenever the preview's

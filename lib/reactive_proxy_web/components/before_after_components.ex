@@ -38,6 +38,19 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   # How much of a body is shown; the rest is cut with a note.
   @body_display_max 16_384
 
+  # Above this, a JSON body is diffed and shown from its start only,
+  # pretty-printed without being decoded (`Jason.Formatter`): decoding and
+  # re-encoding a 760 KB body for a diff and two panes took ~400 ms, and
+  # the pipeline editor's preview renders them on every change. The diff
+  # takes the first lines `ResponseDiffer` still diffs line by line (it
+  # summarises a longer body), less one for the line the cut leaves open.
+  @large_body_bytes 262_144
+
+  # A sampled body (the pipeline editor's preview, `body.sampled`) is shown
+  # whole up to this, rather than cut at `@body_display_max`: it is the
+  # part of the body the steps ran on, and small by construction.
+  @sampled_display_max 65_536
+
   @doc "The class of a section heading (Request, Response, a body)."
   def heading_class, do: "text-xs font-semibold text-gray-700 dark:text-gray-300"
 
@@ -326,10 +339,12 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     shown_changed? = assigns.body.before != assigns.body.after
     changed? = Map.get(assigns.body, :changed?, shown_changed?)
 
-    {diff, cut?} =
+    {diff, cut?, past_prefix?} =
       if shown_changed?,
         do: body_diff(assigns.body),
-        else: {nil, false}
+        else: {nil, false, false}
+
+    large? = large_json?(assigns.body)
 
     assigns =
       assigns
@@ -338,6 +353,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       |> assign(:masked_change?, changed? and not shown_changed?)
       |> assign(:diff, diff)
       |> assign(:diff_cut?, cut?)
+      |> assign(:diff_prefix?, shown_changed? and large? and not past_prefix?)
+      |> assign(:diff_past_prefix?, past_prefix?)
+      |> assign(:sampled?, is_map(Map.get(assigns.body, :sampled)))
+      |> assign(:display_max, display_max(assigns.body))
       # A diff with no removed or added line (a binary summary, JSON that
       # differs only in formatting) is shown whole: the context filter would
       # leave nothing of it.
@@ -378,8 +397,15 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       >
         Changed in masked or redacted text only.
       </p>
+      <p
+        :if={@diff_past_prefix?}
+        id={"#{@id}-diff-past-prefix"}
+        class="text-gray-500 dark:text-gray-300"
+      >
+        The change lies past the first {diff_prefix_lines()} lines, which are the same on both sides; Show full bodies shows the start of each.
+      </p>
       <div
-        :if={@changed? and not @masked_change?}
+        :if={@changed? and not @masked_change? and not @diff_past_prefix?}
         class="max-h-80 overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
       >
         <DiffComponents.colorized_diff
@@ -391,21 +417,26 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       <p :if={@diff_cut?} class="text-gray-500 dark:text-gray-300">
         Lines longer than {body_display_max()} characters are cut.
       </p>
+      <p :if={@diff_prefix?} id={"#{@id}-diff-prefix"} class="text-gray-500 dark:text-gray-300">
+        The diff compares the first {diff_prefix_lines()} lines of each body, pretty-printed.
+      </p>
       <div :if={@full_bodies} id={"#{@id}-full"} class="hidden">
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-2">
           <.body_pane
             id={"#{@id}-before"}
             side={@side}
-            caption="Before"
+            caption={if(@sampled?, do: "Before (sample)", else: "Before")}
             body={@body.before}
             content_type={@content_type}
+            display_max={@display_max}
           />
           <.body_pane
             id={"#{@id}-after"}
             side={@side}
-            caption="After"
+            caption={if(@sampled?, do: "After (sample)", else: "After")}
             body={@body.after}
             content_type={@content_type}
+            display_max={@display_max}
           />
         </div>
       </div>
@@ -424,6 +455,10 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   attr :caption, :string, required: true
   attr :body, :any, required: true
   attr :content_type, :string, default: nil
+
+  attr :display_max, :integer,
+    default: @body_display_max,
+    doc: "how much of the body is shown before it is cut with a note"
 
   def body_pane(assigns) do
     assigns = assign(assigns, :view, body_view(assigns))
@@ -450,6 +485,9 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
   # cut. A body that is not UTF-8 is diffed with no content type, which
   # `diff_bodies/3` answers with its hash-and-size summary rather than a line
   # diff of the raw bytes a text content type would get.
+  # Answers `{diff, cut?, past_prefix?}`: a large JSON body whose first
+  # lines are the same on both sides has its change past them, and no diff
+  # (one of 4999 unchanged lines would say nothing, at a cost).
   defp body_diff(body) do
     max = body_display_max()
 
@@ -457,17 +495,24 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       if text_body?(body.before) and text_body?(body.after),
         do: Map.get(body, :content_type)
 
-    {before, after_body, content_type} = comparable(body.before, body.after, content_type)
+    {before, after_body, content_type} =
+      if large_json?(body),
+        do: {diff_prefix(body.before), diff_prefix(body.after), "text/plain"},
+        else: comparable(body.before, body.after, content_type)
 
-    before
-    |> ResponseDiffer.diff_bodies(after_body, content_type)
-    |> String.split("\n")
-    |> Enum.map_reduce(false, fn line, cut? ->
-      if String.length(line) > max,
-        do: {String.slice(line, 0, max) <> "…", true},
-        else: {line, cut?}
-    end)
-    |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
+    if large_json?(body) and before == after_body do
+      {nil, false, true}
+    else
+      before
+      |> ResponseDiffer.diff_bodies(after_body, content_type)
+      |> String.split("\n")
+      |> Enum.map_reduce(false, fn line, cut? ->
+        if String.length(line) > max,
+          do: {String.slice(line, 0, max) <> "…", true},
+          else: {line, cut?}
+      end)
+      |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?, false} end)
+    end
   end
 
   # XML on both sides is diffed as the panes show it, pretty-printed one
@@ -492,6 +537,41 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
   defp body_display_max, do: @body_display_max
 
+  defp diff_prefix_lines, do: ResponseDiffer.max_diff_lines() - 1
+
+  # The first `diff_prefix_lines/0` lines of a large JSON body,
+  # pretty-printed from enough of its start to fill them.
+  defp diff_prefix(text) do
+    text
+    |> pretty_prefix()
+    |> String.split("\n", parts: diff_prefix_lines() + 1)
+    |> Enum.take(diff_prefix_lines())
+    |> Enum.join("\n")
+  end
+
+  # Both sides JSON text, and one of them over `@large_body_bytes`.
+  defp large_json?(%{before: before, after: after_body} = body)
+       when is_binary(before) and is_binary(after_body) do
+    (byte_size(before) > @large_body_bytes or byte_size(after_body) > @large_body_bytes) and
+      json_text?(Map.get(body, :content_type), before) and
+      json_text?(Map.get(body, :content_type), after_body)
+  end
+
+  defp large_json?(_body), do: false
+
+  defp json_text?(content_type, body),
+    do: String.valid?(body) and JsonFormatter.json_content?(content_type || "", body)
+
+  # The first `bytes` of a JSON text, pretty-printed as it is: the
+  # formatter indents by token, so a cut document formats up to its cut.
+  # A cut inside a character is dropped.
+  defp pretty_prefix(text, bytes \\ @large_body_bytes) do
+    text
+    |> binary_part(0, min(byte_size(text), bytes))
+    |> String.replace_invalid("")
+    |> Jason.Formatter.pretty_print()
+  end
+
   defp text_body?(body), do: is_nil(body) or (is_binary(body) and String.valid?(body))
 
   # A body as a record-like map for `ReactiveDetailsView.body_display/1` and a
@@ -514,9 +594,11 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
         not String.valid?(body) ->
           {:inline_binary, nil, body, nil}
 
-        byte_size(body) > @body_display_max ->
-          {:inline_text, body |> pretty_json() |> String.slice(0, @body_display_max), nil,
-           "Showing the first #{@body_display_max} characters of #{byte_size(body)} bytes."}
+        byte_size(body) > assigns.display_max ->
+          max = assigns.display_max
+
+          {:inline_text, body |> shown_pretty(assigns.content_type, max) |> String.slice(0, max),
+           nil, "Showing the first #{max} characters of #{byte_size(body)} bytes."}
 
         true ->
           {:inline_text, body, nil, nil}
@@ -537,12 +619,19 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     }
   end
 
-  defp pretty_json(text) do
-    case JsonFormatter.prettify_json(text) do
-      {:ok, pretty} -> pretty
-      :error -> text
-    end
+  # Only the start of a body is shown: a JSON one is pretty-printed from
+  # a prefix enough to fill the cap (`pretty_prefix/2`, never decoding the
+  # whole body); other text as it is.
+  defp shown_pretty(text, content_type, max) do
+    if JsonFormatter.json_content?(content_type || "", text),
+      do: pretty_prefix(text, max * 2),
+      else: text
   end
+
+  @doc "How much of `body` the panes show: more of a sampled one."
+  @spec display_max(map()) :: pos_integer()
+  def display_max(%{sampled: %{}}), do: @sampled_display_max
+  def display_max(_body), do: @body_display_max
 
   defp viewer_record(:request, id, storage_type, text, binary, content_type, body) do
     %{

@@ -3,7 +3,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   Editor for a Configuration step's settings
   (`ReactiveProxy.Plugins.Configuration`), mounted by the pipeline editor
   once per step: the retry policy, the read timeout, the upstream
-  protocol preference and the spool threshold, each optional ("Use Tenant Default" leaves the key
+  protocol preference, the spool threshold and the large-body recording,
+  each optional ("Use Tenant Default" leaves the key
   out). Values and ranges are `Plugins.Configuration.Overrides`'.
 
   The pipeline editor mounts it only while the plugin's licence feature is
@@ -31,7 +32,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     {"retry_policy", "retry-policy"},
     {"timeout_ms", "timeout-ms"},
     {"protocol_preference", "protocol-preference"},
-    {"spool_threshold_bytes", "spool-threshold-bytes"}
+    {"spool_threshold_bytes", "spool-threshold-bytes"},
+    {"large_body_recording", "large-body-recording"}
   ]
 
   # The fields typed as whole numbers. A value that is not one is kept as
@@ -121,7 +123,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Replace the tenant's retry policy, read timeout, upstream protocol preference and spool threshold for requests matching this pipeline.
+            Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold and large-body recording for requests matching this pipeline.
           </p>
           <p
             :if={@invalid != []}
@@ -240,6 +242,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 class="text-xs text-gray-500 dark:text-gray-300 mt-1"
               >
                 Above this size, a body this pipeline holds for its body steps is written to the body storage directory instead of kept in memory. At least 65,536 (64&nbsp;KiB); empty uses the tenant's spool threshold.
+              </p>
+            </div>
+
+            <div>
+              <label
+                for={"#{@prefix}-large-body-recording"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Large bodies
+              </label>
+              <select
+                id={"#{@prefix}-large-body-recording"}
+                name={"#{@prefix}-large-body-recording"}
+                phx-change="change"
+                phx-target={@myself}
+                aria-describedby={"#{@prefix}-large-body-recording-help"}
+                class="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option value="">Use Tenant Default</option>
+                <option
+                  value="file"
+                  selected={@overrides[:large_body_recording] == :spill_to_file}
+                >
+                  Record in full to a file
+                </option>
+                <option value="truncate" selected={@overrides[:large_body_recording] == :truncate}>
+                  Record the first part only
+                </option>
+              </select>
+              <p
+                id={"#{@prefix}-large-body-recording-help"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+              >
+                How the exchanges this pipeline matches record a body over the inline threshold. Empty uses the tenant's large-payload file domains. A body recorded in full can be previewed in this editor.
               </p>
             </div>
           </div>

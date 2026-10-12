@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
 
@@ -278,6 +279,359 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
 
     refute has_element?(view, "#pipeline-upstream-forget")
     assert stored_outputs(pipeline) == %{}
+  end
+
+  describe "a pipeline not saved yet" do
+    setup %{conn: conn, tenant: tenant} do
+      exchange = exchange(tenant)
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+      {:ok, view, _html} =
+        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+
+      {:ok, view: view, exchange: exchange}
+    end
+
+    test "can call the upstream, and the preview runs on the answer", %{view: view} do
+      assert has_element?(view, "#pipeline-upstream-call:not([disabled])", "Call upstream now")
+
+      call(view)
+
+      assert_received {:sent, attrs}
+      assert attrs.url == "https://shop.example.test/orders/7"
+      assert has_element?(view, "#pipeline-upstream-summary[data-state='called']")
+      assert has_element?(view, "#pipeline-preview-response-status", "201")
+
+      # Editing the form keeps the held call.
+      view
+      |> form("form[phx-submit='save']", %{"pipeline" => %{"name" => "Held call"}})
+      |> render_change()
+
+      assert has_element?(view, "#pipeline-preview-response-status", "201")
+
+      view |> element("#pipeline-upstream-forget") |> render_click()
+      assert has_element?(view, "#pipeline-upstream-summary[data-state='recorded']")
+      refute has_element?(view, "#pipeline-upstream-forget")
+    end
+
+    test "Create keeps the call on the new pipeline", %{view: view, tenant: tenant} do
+      call(view)
+      assert_received {:sent, _attrs}
+
+      view
+      |> form("form[phx-submit='save']", %{
+        "pipeline" => %{"name" => "Created with a call", "host_pattern" => "shop.example.test"}
+      })
+      |> render_submit()
+
+      created =
+        Pipeline
+        |> Ash.Query.filter(name == "Created with a call")
+        |> Ash.read_one!(tenant: tenant.id, authorize?: false)
+
+      assert %{"__upstream__" => %{"record" => %{"response" => %{"status" => 201}}}} =
+               stored_outputs(created)
+    end
+
+    test "a member who may not create pipelines is refused before anything is sent", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      viewer = MaskingFixtures.member(tenant, "test_admin")
+
+      assert {:error, %Ash.Error.Forbidden.Policy{}} =
+               ApiActions.call_upstream(
+                 %{exchange_id: exchange.id, pipeline: %{id: nil, tenant_id: tenant.id}},
+                 %{actor: viewer, tenant: tenant.id}
+               )
+
+      refute_received {:sent, _attrs}
+    end
+  end
+
+  test "a Script step's starter builds from the called response when the recording is cut", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+
+    exchange =
+      exchange(tenant, %{response_text_body: ~s({"ok":tr), response_is_truncated: true})
+
+    Application.put_env(
+      :reactive_proxy,
+      :editor_upstream_test_answer,
+      {:ok,
+       %{
+         status: 200,
+         headers: [{"content-type", "application/json"}],
+         body: ~s({"customers":[{"id":1}],"total":1})
+       }}
+    )
+
+    conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+    {:ok, view, _html} =
+      live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+
+    call(view)
+    assert_received {:sent, _attrs}
+
+    view
+    |> element("#pipeline-add-step-on_send")
+    |> render_change(%{
+      "_target" => ["add_step", "on_send"],
+      "add_step" => %{"on_send" => "script"}
+    })
+
+    source =
+      view
+      |> element("#pipeline-step-on_send-0-source")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+
+    assert source =~ "json.decode(res.body)"
+    assert source =~ ~s("total", input.total)
+  end
+
+  describe "a large called response" do
+    @large ~s({"items":") <> String.duplicate("x", 300_000) <> ~s("})
+
+    setup do
+      ReactiveProxy.BodySpoolHelpers.spool_storage()
+
+      Application.put_env(
+        :reactive_proxy,
+        :editor_upstream_test_answer,
+        {:ok, %{status: 200, headers: [{"content-type", "application/json"}], body: @large}}
+      )
+
+      :ok
+    end
+
+    defp copy_bytes(view) do
+      view
+      |> element("#pipeline-preview-upstream-copy")
+      |> render()
+      |> byte_size()
+    end
+
+    test "shows only its first 64 KB in the call as saved, before the pipeline is saved", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      exchange = exchange(tenant)
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+      {:ok, view, _html} =
+        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+
+      call(view)
+      assert_received {:sent, _attrs}
+      # Over 256 KB the preview runs in the background after the call.
+      render_async(view)
+
+      assert copy_bytes(view) < 100_000
+      assert has_element?(view, "#pipeline-preview-upstream-copy", "The first 64 KB of")
+    end
+
+    test "names the file it is kept in once saved", %{conn: conn, tenant: tenant} do
+      exchange = exchange(tenant)
+      pipeline = create_pipeline(tenant, exchange)
+      view = edit(conn, tenant, "tenant_admin", pipeline)
+
+      call(view)
+      assert_received {:sent, _attrs}
+      render_async(view)
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-upstream-copy",
+               "Kept in a file, #{byte_size(@large)} bytes"
+             )
+
+      assert copy_bytes(view) < 100_000
+    end
+  end
+
+  describe "a preview against a body over 256 KB" do
+    setup %{conn: conn, tenant: tenant} do
+      big = ~s({"items":") <> String.duplicate("x", 300_000) <> ~s("})
+      exchange = exchange(tenant, %{response_text_body: big})
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+      {:ok, conn: conn, exchange: exchange}
+    end
+
+    test "runs in the background with an indicator, and the last change wins", %{
+      conn: conn,
+      exchange: exchange
+    } do
+      {:ok, view, _html} =
+        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+
+      render_async(view)
+      refute has_element?(view, "#pipeline-preview-updating")
+      assert has_element?(view, "#pipeline-preview-response-status", "200")
+
+      # Two changes in a row: the second comes while the first preview runs
+      # (or right after); either way the preview ends on the second.
+      view
+      |> form("form[phx-submit='save']", %{"pipeline" => %{"host_pattern" => "nope.example.test"}})
+      |> render_change()
+
+      view
+      |> form("form[phx-submit='save']", %{"pipeline" => %{"host_pattern" => "shop.example.test"}})
+      |> render_change()
+
+      render_async(view)
+      render_async(view)
+
+      refute has_element?(view, "#pipeline-preview-updating")
+      assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
+    end
+  end
+
+  describe "sampling a large JSON response" do
+    setup %{conn: conn, tenant: tenant} do
+      update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
+      items = for i <- 1..4000, do: %{"id" => i, "notes" => String.duplicate("n", 150)}
+      body = Jason.encode!(%{"items" => items})
+
+      exchange = exchange(tenant, %{response_text_body: body})
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+
+      {:ok, view, _html} =
+        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+
+      render_async(view)
+      {:ok, view: view}
+    end
+
+    @sampled "#pipeline-preview-body-response-sampled"
+
+    defp add_script(view) do
+      view
+      |> element("#pipeline-add-step-on_send")
+      |> render_change(%{
+        "_target" => ["add_step", "on_send"],
+        "add_step" => %{"on_send" => "script"}
+      })
+
+      render_async(view)
+      view
+    end
+
+    test "a body no step runs on is shown as its sample, said so", %{view: view} do
+      assert has_element?(view, "#pipeline-preview-sampling", "over 64 KB")
+      assert has_element?(view, @sampled, "first 10 items of each array")
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-passed-body-container",
+               "Body (sample)"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-response-section-status",
+               "no body step · on a sample"
+             )
+    end
+
+    test "the step editors' field suggestions come from the sample", %{view: view} do
+      add_script(view)
+
+      [fields] =
+        view
+        |> element("[data-step-editor='script'] [data-fields]")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-fields")
+
+      paths = Jason.decode!(fields)
+      assert "$.items.9.notes" in paths
+      refute "$.items.10" in paths
+    end
+
+    test "says so, and runs once on the full body on request", %{view: view} do
+      add_script(view)
+      assert has_element?(view, @sampled, "first 10 items of each array")
+      assert has_element?(view, "#pipeline-preview-body-response-section-status", "on a sample")
+
+      view |> element("#{@sampled}-full") |> render_click()
+      render_async(view)
+
+      refute has_element?(view, @sampled)
+      assert has_element?(view, "#pipeline-preview-full-body")
+    end
+
+    test "the controls turn it off and change what is kept", %{view: view} do
+      add_script(view)
+
+      view
+      |> form("#pipeline-preview-sampling", %{
+        "sampling" => %{"enabled" => "true", "max_items" => "3"}
+      })
+      |> render_change()
+
+      render_async(view)
+      assert has_element?(view, @sampled, "first 3 items of each array")
+
+      view
+      |> form("#pipeline-preview-sampling", %{"sampling" => %{"enabled" => "false"}})
+      |> render_change()
+
+      render_async(view)
+      refute has_element?(view, @sampled)
+      refute has_element?(view, "#pipeline-preview-full-body")
+    end
+  end
+
+  test "the sampling control is shown only for a response over 64 KB", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    view = edit(conn, tenant, "tenant_admin", create_pipeline(tenant, exchange(tenant)))
+    refute has_element?(view, "#pipeline-preview-sampling")
+  end
+
+  test "a background preview in flight never overwrites a later one", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    ReactiveProxy.BodySpoolHelpers.spool_storage()
+    big = ~s({"items":") <> String.duplicate("x", 300_000) <> ~s("})
+
+    Application.put_env(
+      :reactive_proxy,
+      :editor_upstream_test_answer,
+      {:ok, %{status: 201, headers: [{"content-type", "application/json"}], body: big}}
+    )
+
+    exchange = exchange(tenant)
+    pipeline = create_pipeline(tenant, exchange)
+    view = edit(conn, tenant, "tenant_admin", pipeline)
+
+    # The call's 300 KB answer makes the preview run in the background...
+    view |> element("#pipeline-upstream-call") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#pipeline-preview-response-status", "201")
+
+    # ...and forgetting it, while a run may be in flight, previews the
+    # small recorded response synchronously: that result must stand.
+    view |> element("#pipeline-upstream-forget") |> render_click()
+    render_async(view)
+    render_async(view)
+
+    assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='recorded']")
+    assert has_element?(view, "#pipeline-preview-response-status", "200")
+    refute has_element?(view, "#pipeline-preview-updating")
+  end
+
+  test "Add step carries its progress indicator", %{conn: conn, tenant: tenant} do
+    view = edit(conn, tenant, "tenant_admin", create_pipeline(tenant, exchange(tenant)))
+    assert has_element?(view, "#pipeline-add-step-on_send-adding", "Adding step")
   end
 
   test "Calling asks for a confirmation for a method that is not safe", %{

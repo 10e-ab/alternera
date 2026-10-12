@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the four keys that replace
+  Reads the settings of a Configuration step: the five keys that replace
   a tenant setting for the requests the step's pipeline matches.
 
   | key                   | values                                         | replaces                                  |
@@ -9,6 +9,13 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   | `timeout_ms`          | integer, 1000..600000                          | the tenant's `read_timeout_ms`            |
   | `protocol_preference` | `http1`, `http2`                               | the tenant's `outbound_protocol_preference` |
   | `spool_threshold_bytes` | integer, 65536..1073741824                   | the tenant's `spool_threshold_bytes`      |
+  | `large_body_recording` | `file`, `truncate`                            | the tenant's `save_large_payload_to_file_domains` |
+
+  `large_body_recording` decides how the exchange records a body over the
+  inline threshold: `file` keeps it in full in the body storage directory
+  (as a host on the tenant's list would), `truncate` keeps only its first
+  inline-threshold bytes (as any other host would). It parses to the
+  overflow strategy `BodyStorage.overflow_strategy_for/3` returns.
 
   This module is the single parser: `Plugins.Configuration.init/1` (every
   write, the interpreted cache and the compiler) and the step editor read
@@ -36,10 +43,12 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
     "retry_policy" => :retry_policy,
     "timeout_ms" => :timeout_ms,
     "protocol_preference" => :protocol_preference,
-    "spool_threshold_bytes" => :spool_threshold_bytes
+    "spool_threshold_bytes" => :spool_threshold_bytes,
+    "large_body_recording" => :large_body_recording
   }
   # Editor order; also the order invalid entries are reported in.
-  @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes)
+  @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
+    large_body_recording)
 
   # The integer keys and their inclusive bounds. The spool threshold's
   # are the tenant setting's (`Settings.Defaults`).
@@ -66,6 +75,9 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   }
   @protocols Map.merge(@protocol_values, @protocol_legacy)
 
+  # Stored value -> `BodyStorage` overflow strategy.
+  @recording_values %{"file" => :spill_to_file, "truncate" => :truncate}
+
   # "Use tenant default" spellings that mean "no override" rather than a value.
   @no_override ["", "auto", "default", "tenant_default"]
 
@@ -74,7 +86,8 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
           optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
           optional(:timeout_ms) => pos_integer(),
           optional(:protocol_preference) => :http1 | :http2,
-          optional(:spool_threshold_bytes) => pos_integer()
+          optional(:spool_threshold_bytes) => pos_integer(),
+          optional(:large_body_recording) => :spill_to_file | :truncate
         }
 
   @typedoc "An override key whose value could not be read: `{key, raw_value}`."
@@ -90,12 +103,13 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   @doc """
   Today's values of an enumerated key (`retry_policy`,
-  `protocol_preference`), in the order `RetryPolicy` and the editor list
-  them.
+  `protocol_preference`, `large_body_recording`), in the order
+  `RetryPolicy` and the editor list them.
   """
   @spec values(String.t()) :: [String.t()]
   def values("retry_policy"), do: Enum.map(RetryPolicy.policies(), &Atom.to_string/1)
   def values("protocol_preference"), do: @protocol_values |> Map.keys() |> Enum.sort()
+  def values("large_body_recording"), do: ["file", "truncate"]
 
   @doc """
   The older spellings an enumerated key still reads, each to today's value
@@ -106,6 +120,20 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   def aliases("protocol_preference"),
     do: Map.new(@protocol_legacy, fn {k, v} -> {k, Atom.to_string(v)} end)
+
+  def aliases("large_body_recording"), do: %{}
+
+  @doc """
+  A parsed value as the step stores it: the inverse of `parse/1` for
+  `large_body_recording`, whose parsed value is a `BodyStorage` strategy;
+  every other value is its own spelling.
+  """
+  @spec stored(atom(), term()) :: String.t()
+  def stored(:large_body_recording, value) do
+    Enum.find_value(@recording_values, fn {stored, strategy} -> strategy == value && stored end)
+  end
+
+  def stored(_key, value), do: to_string(value)
 
   @doc "The spellings that mean \"use the tenant setting\" rather than a value."
   @spec no_override() :: [String.t()]
@@ -171,6 +199,9 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   defp parse_value("retry_policy", raw) when is_binary(raw), do: lookup(@retry_policies, raw)
   defp parse_value("protocol_preference", raw) when is_binary(raw), do: lookup(@protocols, raw)
+
+  defp parse_value("large_body_recording", raw) when is_binary(raw),
+    do: lookup(@recording_values, raw)
 
   defp parse_value(key, raw) when is_map_key(@integer_bounds, key) and is_integer(raw) do
     {min, max} = Map.fetch!(@integer_bounds, key)

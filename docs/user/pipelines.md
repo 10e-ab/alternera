@@ -1632,7 +1632,11 @@ no input body at all.
 again from the step's input as the steps before it are now; it asks
 first when the source holds something else, and says why under the
 button when there is no input body (none recorded, empty, over the cap,
-or body transformations off). Switching **Request** and
+or body transformations off). After **Call upstream now**, a response
+step's input is the response from your call, so a response recorded
+only in part still gives a full script once you have called the
+upstream; the JSON field suggestions for the response follow the same
+body. Switching **Request** and
 **Response** swaps the generated script for the other side's (or
 `return res.body`, when that side has no body) as long as you have not
 edited it; an edited source stays.
@@ -1658,6 +1662,7 @@ It never changes the request; it hands its values to the forwarder.
 | **Timeout (milliseconds)** | `timeout_ms`         | 1000 to 600000 |
 | **Protocol Preference**   | `protocol_preference` | `http1`, `http2` |
 | **Spool threshold (bytes)** | `spool_threshold_bytes` | 65536 to 1073741824 |
+| **Large bodies**          | `large_body_recording` | `file`, `truncate` |
 
 **Use Tenant Default**, or an empty timeout or spool threshold, leaves
 the tenant setting in force.
@@ -1684,6 +1689,16 @@ the tenant setting in force.
   disk past it ([body size](#body-size)). A string of digits is read as
   the number. It does not apply to the response of a
   [Request](#the-request-plugin) step's call, which uses the tenant's.
+- **Large bodies** replaces the tenant's
+  [**Large Payload File Storage**](tenant-settings.md#recording) domains
+  for the exchanges the pipeline matches: how a request or response body
+  over the inline threshold (64 KB unless the installation sets another)
+  is recorded. **Record in full to a file** (`file`) keeps the whole body
+  in the body storage directory, as for a listed domain, so the
+  [preview](#previewing-against-the-recorded-exchange) can run on it;
+  **Record the first part only** (`truncate`) keeps its first 64 KB,
+  even for a listed domain. It changes only what is recorded, never what
+  is forwarded.
 
 A value the plugin cannot read is refused on save. A stored value it
 cannot read (written by hand, or from an older release) is listed in red
@@ -2357,6 +2372,36 @@ read once; **Refresh** reads it again. The exchange it runs on also gives the st
 their suggestions (JSON paths, header and query parameter names) and a
 new Rewrite or Transform step its starting side.
 
+Against a body over 256 KB the preview runs in the background, so the
+editor stays responsive while you type: **Updating…** shows beside
+**Refresh** and the last result is dimmed until the new one is ready,
+and only your latest change is previewed. A step added with **Add
+step…** shows **Adding step…** while it is added. For a JSON body that
+large, **Response body**'s diff compares the start of each body (its
+first 4999 lines, pretty-printed) and says so, and **Show full bodies**
+shows the start of each.
+
+When the response is over 64 KB, a checkbox under the preview's
+description, **The response is over 64 KB: preview it on a sample**,
+keeps editing fast: while it is on (it is, until you turn it off), a
+JSON response body is previewed with every array cut to its first 10
+items, at every depth. The number of items can be changed there; the
+setting lasts until you close the editor. A response of 64 KB or less is
+always previewed whole, and the checkbox is not shown for it. A
+sampled body says so in an amber box in **Response body**, and its
+section's summary reads **on a sample** while it is closed: counts,
+totals and anything past the items kept differ from what live traffic
+does, which always runs on the whole body. **Run on the full body** in
+that box previews once on all of it (**Ran on the full body** shows
+above); your next change previews on the sample again. The bodies shown
+are the sample, whole (up to 64 KB), marked **(sample)**, and a body no
+step runs on is shown as its sample too. The step editors follow it:
+**Generate from step input** builds from the sample, and the JSON field
+suggestions list the sample's fields. Only the response
+is sampled: the request body is what **Call upstream now** sends. A body
+over the tenant's cap or the pipeline's **Body limit** is judged on its
+whole size, as on traffic, and is not sampled into the steps.
+
 The preview starts from the request as the client sent it. The monitor
 records a request's method and headers as they were forwarded, after the
 pipelines, and its URL and `Host` as the client sent them, with where a
@@ -2431,6 +2476,16 @@ copies the headers after the steps, as shown.
   step**: **Show body** opens it, the recorded one or that of a call made
   from the editor, and a body that cannot be shown whole (recorded only in
   part, stored compressed) says why.
+
+  Under a body the recording kept only in part, a note says how to get
+  all of it. For the response, **Call upstream now** gets the whole
+  answer for the preview straight away. For the next recording, add the
+  host to the tenant's
+  [**Large Payload File Storage**](app:/tenants/{tenant}?tenants_tab=settings)
+  domains, or, where [the Configuration plugin](#the-configuration-plugin)
+  is available, add a Configuration step to **On receive** with **Large
+  bodies** set to **Record in full to a file**, so only this pipeline's
+  exchanges are recorded whole. Then send the request again.
 
 Values are redacted and masked by the tenant's settings, before and
 after, in the URL's query, the headers, the bodies and the steps'
@@ -2539,12 +2594,27 @@ response side of the preview runs on:
 
 **Call upstream now** sends the request as On receive leaves it to the
 upstream once, and the response side of every later preview runs on the
-answer: its status, headers and body (a body cut at 64 KB is reported as
-not previewed). The call goes straight to the upstream, as **Direct to
+answer: its status, headers and body. The body is kept whole up to
+16 MiB, the most the preview holds; over 64 KB it is kept in a file in
+the body storage directory, beside the tenant's mock bodies, rather than
+with the pipeline, and removed when you call again with a smaller
+answer, use the recording again or delete the pipeline. A body over
+16 MiB is kept cut at 64 KB and reported as not previewed. A compressed
+answer (`gzip`, `deflate`, `br` or `zstd`) is decoded first, as live
+traffic decodes a body for the body steps: the steps and **Show body**
+see the decoded body, and the headers show the `Content-Encoding` the
+upstream sent. An answer in another coding, in several, or one that does
+not decode is reported as not previewed, with the reason. Call upstream
+now works on a pipeline you have not saved yet, such as one you are
+creating from an exchange: the editor holds the answer while you edit,
+and **Create Pipeline** keeps it with the new pipeline. Closing the
+editor without creating it discards the answer. The call goes straight to the upstream, as **Direct to
 upstream** in [Replay](replay.md) does: the checks against internal
 addresses and the tenant's TLS verification apply, but no pipeline runs
 on it and it is not recorded, so the node has no **View exchange**; **The
-call as saved** in the preview is its only copy. It waits as long as a
+call as saved** in the preview is its only copy; it shows the first 64 KB
+of a larger body, and for one kept in a file only its size, while the
+preview runs on all of it. It waits as long as a
 [Configuration](#the-configuration-plugin) step's timeout allows, else 10
 seconds. A `POST`, `PUT`, `PATCH` or `DELETE` asks before it is sent, since
 it repeats a write on the upstream. **Call again** sends it anew, **Use

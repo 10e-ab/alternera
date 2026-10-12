@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{Matcher, PreviewUpstream, Runner, Sections}
+  alias ReactiveProxy.Pipelines.{BodySample, Matcher, PreviewUpstream, Runner, Sections}
   alias ReactiveProxy.Pipelines.{StepOutputs, StepVars, WireSecrets}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
@@ -99,12 +99,20 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   @no_recorded_body "the exchange has no recorded body"
 
+  # `stored_body/2`'s reason for a body the recording kept only part of.
+  @cut_body "the body " <> RecordedBody.describe(:truncated)
+
   @type body_result ::
           nil
           | {:skipped, String.t()}
           | %{unheld: String.t(), outcomes: [Runner.outcome()], stop: map() | nil}
           | %{
               optional(:answer?) => true,
+              optional(:sampled) => %{
+                size: non_neg_integer(),
+                sample_size: non_neg_integer(),
+                max_items: pos_integer()
+              },
               before: binary(),
               after: binary(),
               outcomes: [Runner.outcome()],
@@ -133,18 +141,25 @@ defmodule ReactiveProxy.Pipelines.Preview do
                 changed: %{status: boolean(), headers: [String.t()]}
               },
           bodies: %{request: body_result(), response: body_result()},
-          passed: %{request: passed_body(), response: passed_body()}
+          passed: %{request: passed_body(), response: passed_body()},
+          cut_bodies: %{optional(:request | :response) => %{host: String.t() | nil}}
         }
 
   @typedoc """
   A body no body step runs on, as it goes through: what the steps would
   have seen, for a side whose `bodies` entry is nil. `%{unavailable:
   reason}` when there is one but it cannot be shown whole (recorded only in
-  part, unreadable); nil when there is none.
+  part, unreadable); nil when there is none. A response body shown while
+  sampling (`:sample`) is the sample, with `sampled` as a body result
+  carries it.
   """
   @type passed_body ::
           nil
-          | %{body: binary(), content_type: String.t() | nil}
+          | %{
+              optional(:sampled) => map(),
+              body: binary(),
+              content_type: String.t() | nil
+            }
           | %{unavailable: String.t()}
 
   @doc """
@@ -157,8 +172,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
   or the failure that ended the phase's steps.
   Options: `:play`, the id of the step to run for real (see the module
   doc); `:body_transformations_enabled` and `:body_cap` replace the
-  tenant's settings (tests use them). The pipeline's `:step_outputs`, when
-  given, are the outputs saved of its played steps.
+  tenant's settings (tests use them); `:sample`, `%{max_items: m}`, runs
+  the response body steps on a sample of a JSON response body over
+  `BodySample.threshold_bytes/0` (`Pipelines.BodySample`, every array cut
+  to its first `m` items) and marks the body's result `sampled`. Only the pipeline editor asks for it, and only for the
+  response: the request body is what a call to the upstream sends and
+  what its staleness compares. The cap and the limit still judge the
+  whole body, so a body live traffic would not hold is not held here
+  either. The pipeline's `:step_outputs`, when given, are the outputs
+  saved of its played steps.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -297,11 +319,31 @@ defmodule ReactiveProxy.Pipelines.Preview do
         request: passed_body(bodies.request, request_body, request_type),
         response:
           if(response && is_nil(response_answer(response)),
-            do: passed_body(bodies.response, response_input, response_type)
+            do:
+              bodies.response
+              |> passed_body(response_input, response_type)
+              |> sampled_passed(body_opts)
           )
-      }
+      },
+      cut_bodies: cut_bodies(exchange, request_body, response_input, source)
     }
   end
+
+  # The sides the preview has no body for because the recording kept only
+  # part of it (`RecordedBody`'s `:truncated`), with the host the exchange
+  # went to, so the editor can say how to have it recorded whole. The
+  # response side counts only while it runs on the recording: a call made
+  # from the preview has a body of its own.
+  defp cut_bodies(exchange, request_body, response_input, source) do
+    host = exchange |> Map.get(:url) |> url_host()
+
+    [request: request_body, response: if(source == :recorded, do: response_input)]
+    |> Enum.filter(fn {_side, input} -> input == {:error, @cut_body} end)
+    |> Map.new(fn {side, _input} -> {side, %{host: host}} end)
+  end
+
+  defp url_host(url) when is_binary(url), do: URI.parse(url).host
+  defp url_host(_url), do: nil
 
   # The body a side carries when no body step ran on it (its result is
   # nil), so the editor can show it although nothing changed it.
@@ -313,12 +355,28 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp passed_body(_result, _input, _content_type), do: nil
 
+  # A response body no step runs on is shown as the steps would see it:
+  # its sample while sampling.
+  defp sampled_passed(%{body: body} = passed, opts) do
+    case sampled_body(:response_body, body, opts) do
+      {_body, nil} -> passed
+      {sample, sampled} -> %{passed | body: sample} |> Map.put(:sampled, sampled)
+    end
+  end
+
+  defp sampled_passed(passed, _opts), do: passed
+
   @doc """
   The body of `side` (`:request` or `:response`) of `exchange` as the
   body phase of `pipeline`'s steps leaves it, run as `run/3` runs it:
   the recorded body, decoded, through the enabled steps that ask for that
   phase, in order; a step that fails or skips leaves the body as it
-  stood. Without such a step, the recorded body. `{:ok, body,
+  stood. Without such a step, the recorded body. With `:sample` the
+  response side's input is its sample (`run/3`'s option), as the step
+  editors' starters and suggestions follow the preview. The response side starts,
+  as in `run/3`, from the response of a call from the preview when the
+  pipeline keeps one (`step_outputs` under `PreviewUpstream.key/0`), and
+  from the recorded response otherwise. `{:ok, body,
   content_type}`, the content type being the one the next step's context
   would carry: the side's head after the head phase, or the one a body
   step set. `{:error, reason}` when there is no body to run on, it is over
@@ -333,7 +391,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     case result do
       nil ->
-        with {:ok, body} <- stored, do: {:ok, body, content_type}
+        with {:ok, body} <- stored,
+             do: {:ok, sampled_input(side, body, opts), content_type}
 
       {:skipped, reason} ->
         {:error, reason}
@@ -345,6 +404,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {:ok, body, new_content_type(result) || content_type}
     end
   end
+
+  # Without an earlier body step, the response side's input is the stored
+  # body: sampled here as the phase samples it.
+  defp sampled_input(:response, body, opts) do
+    {body, _sampled} = sampled_body(:response_body, body, %{sample: Keyword.get(opts, :sample)})
+    body
+  end
+
+  defp sampled_input(:request, body, _opts), do: body
 
   @doc """
   The content type a step on `side` would carry in its context, run as
@@ -366,21 +434,27 @@ defmodule ReactiveProxy.Pipelines.Preview do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
     prepared = prepare(pipeline, tenant_id)
     phase = if side == :request, do: :request_body, else: :response_body
-    stored = stored_body(exchange, side)
-    content_type = side_content_type(prepared, exchange, tenant_id, side)
+    source = if side == :response, do: called_source(pipeline, exchange), else: :recorded
+
+    stored =
+      if source == :recorded,
+        do: stored_body(exchange, side),
+        else: response_input(exchange, source)
+
+    content_type = side_content_type(prepared, exchange, tenant_id, side, source)
     result = body(prepared, phase, stored, content_type, body_options(tenant_id, opts))
     {stored, content_type, result}
   end
 
   # The content type a side's body phase starts from: the head after the
   # head phase, as on traffic.
-  defp side_content_type(prepared, exchange, tenant_id, :request) do
+  defp side_content_type(prepared, exchange, tenant_id, :request, _source) do
     request = request_from_exchange(exchange, tenant_id, stored_body(exchange, :request))
     header(Runner.run_request(prepared, request).message.headers, "content-type")
   end
 
-  defp side_content_type(prepared, exchange, _tenant_id, :response) do
-    case response(prepared, exchange, Runner.exchange(nil), :recorded) do
+  defp side_content_type(prepared, exchange, _tenant_id, :response, source) do
+    case response(prepared, exchange, Runner.exchange(nil), source) do
       {nil, _shared} -> nil
       {response, _shared} -> header(response.after.headers, "content-type")
     end
@@ -653,10 +727,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     cond do
       Keyword.get(opts, :play) == PreviewUpstream.key() ->
-        play_upstream(node, forwarded, exchange, request_result, saved)
+        play_upstream(node, forwarded, exchange, request_result, saved, pipeline)
 
       saved != nil ->
-        played_upstream(node, saved, forwarded, Map.get(exchange, :tenant_id))
+        played_upstream(node, saved, forwarded, exchange, pipeline)
 
       true ->
         recorded_upstream(node, exchange, forwarded, request_body)
@@ -671,6 +745,19 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp saved_upstream(_outputs), do: nil
+
+  # What the response side starts from for `step_input/4`: a kept call's
+  # response, read as `played_upstream/5` reads it, else the recording.
+  defp called_source(pipeline, exchange) do
+    case pipeline |> Map.get(:step_outputs) |> saved_upstream() do
+      nil ->
+        :recorded
+
+      saved ->
+        file = PreviewUpstream.body_file(Map.get(exchange, :tenant_id), Map.get(pipeline, :id))
+        {:played, PreviewUpstream.saved_response(saved, file)}
+    end
+  end
 
   defp upstream_node(state, forwarded, exchange) do
     {playable?, reason} =
@@ -694,7 +781,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     }
   end
 
-  defp play_upstream(node, forwarded, exchange, request_result, saved) do
+  defp play_upstream(node, forwarded, exchange, request_result, saved, pipeline) do
     with true <- node.playable?,
          {:ok, played, response} <-
            PreviewUpstream.play(
@@ -703,7 +790,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
              Map.get(exchange, :tenant_id),
              request_result.directives
            ) do
-      source = {:played, %{response | body: {:ok, response.body}}}
+      # The body is already `{:ok, decoded}` or why it is not
+      # (`PreviewUpstream.decoded_body/2`).
+      source = {:played, response}
 
       {source, %{node | state: "called"}, %{step_id: PreviewUpstream.key(), played: played}}
     else
@@ -711,19 +800,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {:recorded, %{node | state: "recorded", play_error: node.unplayable_reason}, nil}
 
       {:error, message} ->
-        {source, node, nil} = fallback(node, saved, forwarded, exchange)
+        {source, node, nil} = fallback(node, saved, forwarded, exchange, pipeline)
         {source, %{node | play_error: message}, nil}
     end
   end
 
   # A failed play leaves the response side on what it ran on before.
-  defp fallback(node, nil, _forwarded, _exchange),
+  defp fallback(node, nil, _forwarded, _exchange, _pipeline),
     do: {:recorded, %{node | state: "recorded"}, nil}
 
-  defp fallback(node, saved, forwarded, exchange),
-    do: played_upstream(node, saved, forwarded, Map.get(exchange, :tenant_id))
+  defp fallback(node, saved, forwarded, exchange, pipeline),
+    do: played_upstream(node, saved, forwarded, exchange, pipeline)
 
-  defp played_upstream(node, saved, forwarded, tenant_id) do
+  defp played_upstream(node, saved, forwarded, exchange, pipeline) do
+    tenant_id = Map.get(exchange, :tenant_id)
+
     now = %{method: forwarded.method, url: forwarded.url}
 
     shown =
@@ -756,7 +847,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
         saved_output: shown
     }
 
-    {{:played, PreviewUpstream.saved_response(saved)}, node, nil}
+    file = PreviewUpstream.body_file(tenant_id, Map.get(pipeline, :id))
+    {{:played, PreviewUpstream.saved_response(saved, file)}, node, nil}
   end
 
   # The forwarded request a saved entry was played with, from its record.
@@ -1160,7 +1252,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
             n when is_integer(n) and n > 0 -> n
             _ -> BodyStorage.inline_threshold()
           end
-        end)
+        end),
+      sample: Keyword.get(opts, :sample)
     }
   end
 
@@ -1242,7 +1335,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     cond do
       byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
-        held_body(prepared, phase, body, content_type, hold, shared)
+        {body, sampled} = sampled_body(phase, body, opts)
+
+        {result, shared} = held_body(prepared, phase, body, content_type, hold, shared)
+        {with_sampled(result, sampled), shared}
 
       hold.cap == :infinity ->
         reason = over_hold(hold, "recorded body is")
@@ -1262,6 +1358,29 @@ defmodule ReactiveProxy.Pipelines.Preview do
         without_body(prepared, phase, reason, content_type, opts, shared)
     end
   end
+
+  # The response body the steps run on in the editor while sampling is on
+  # (`:sample`): its sample when it is JSON over the threshold with an
+  # array to cut, with what was cut for the result; the body as it is
+  # otherwise.
+  defp sampled_body(:response_body, body, %{sample: %{max_items: max_items}}) do
+    case BodySample.sample(body, max_items) do
+      {:sampled, sample} ->
+        {sample, %{size: byte_size(body), sample_size: byte_size(sample), max_items: max_items}}
+
+      :as_is ->
+        {body, nil}
+    end
+  end
+
+  defp sampled_body(_phase, body, _opts), do: {body, nil}
+
+  defp with_sampled(result, nil), do: result
+  defp with_sampled(%{} = result, sampled), do: Map.put(result, :sampled, sampled)
+  defp with_sampled({:skipped, reason}, sampled), do: {:skipped, reason <> sampled_note(sampled)}
+
+  defp sampled_note(%{max_items: max_items}),
+    do: " (on a sample: the first #{max_items} items of each array)"
 
   defp held_body(prepared, phase, body, content_type, hold, shared) do
     cap = BodyRewrite.cap_bytes(hold)

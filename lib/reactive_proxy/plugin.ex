@@ -303,7 +303,9 @@ defmodule ReactiveProxy.Plugin do
   @type directives :: %{
           optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
           optional(:timeout_ms) => pos_integer(),
-          optional(:protocol_preference) => :http1 | :http2
+          optional(:protocol_preference) => :http1 | :http2,
+          optional(:spool_threshold_bytes) => pos_integer(),
+          optional(:large_body_recording) => :spill_to_file | :truncate
         }
 
   @typedoc "Locations a step writes besides its phase's message (see \"The exchange\")."

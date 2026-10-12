@@ -98,7 +98,12 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """,
     "configuration" => """
     settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
-               "timeout_ms": 1000..600000, "protocol_preference": "http1|http2"}
+               "timeout_ms": 1000..600000, "protocol_preference": "http1|http2",
+               "spool_threshold_bytes": 65536..1073741824,
+               "large_body_recording": "file|truncate"}
+    large_body_recording replaces the tenant's large-payload file domains:
+    file records a body over the inline threshold in full, truncate keeps
+    its first part only.
     On an installation without its licence feature a new or changed
     configuration step is refused, and stored ones are not applied.
     """,

@@ -1,12 +1,13 @@
 defmodule ReactiveProxy.Plugins.Configuration do
   @moduledoc """
   Replaces a tenant setting for the requests its pipeline matches: the retry
-  policy, the read timeout, the outbound protocol and the spool threshold.
+  policy, the read timeout, the outbound protocol, the spool threshold and
+  how a large body is recorded.
 
-  Settings hold up to four keys,
+  Settings hold up to five keys,
 
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
-        "spool_threshold_bytes" => 262144}
+        "spool_threshold_bytes" => 262144, "large_body_recording" => "file"}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -24,7 +25,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol or spool threshold for the requests the pipeline matches.",
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold or large-body recording for the requests the pipeline matches.",
     feature: :configuration_plugin
 
   alias ReactiveProxy.Plugins.Configuration.Overrides
@@ -116,7 +117,11 @@ defmodule ReactiveProxy.Plugins.Configuration do
         description:
           "Replaces the tenant's `spool_threshold_bytes`: above it, a body a pipeline holds for its body steps is written to the body storage directory while they run, instead of kept in memory. In bytes; a string of digits is read as the number. " <>
             keeps_tenant_setting()
-      }
+      },
+      enum_field(
+        "large_body_recording",
+        "Replaces the tenant's `save_large_payload_to_file_domains` for the requests the pipeline matches: how the exchange records a request or response body over the inline threshold. `file` keeps it in full in the body storage directory, `truncate` keeps only its first inline-threshold bytes."
+      )
     ]
   end
 
@@ -146,7 +151,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
         Overrides.keys()
         |> Enum.flat_map(fn key ->
           case Map.fetch(overrides, String.to_existing_atom(key)) do
-            {:ok, value} -> ["#{key} #{value}"]
+            {:ok, value} -> ["#{key} #{Overrides.stored(String.to_existing_atom(key), value)}"]
             :error -> []
           end
         end)

@@ -121,7 +121,8 @@ defmodule ReactiveProxy.Plugins.Configuration.OverridesTest do
 
     test "is one of the keys, after the other three" do
       assert Overrides.keys() ==
-               ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes)
+               ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
+                  large_body_recording)
     end
 
     test "an invalid value is described like the others" do
@@ -144,6 +145,31 @@ defmodule ReactiveProxy.Plugins.Configuration.OverridesTest do
 
       assert RetryPolicy.permits?(:all_methods, "POST")
       assert RetryPolicy.permits?(:all_methods, "PATCH")
+    end
+  end
+
+  describe "large_body_recording" do
+    test "file and truncate parse to the overflow strategies" do
+      assert {%{large_body_recording: :spill_to_file}, []} =
+               Overrides.parse(%{"large_body_recording" => "file"})
+
+      assert {%{large_body_recording: :truncate}, []} =
+               Overrides.parse(%{large_body_recording: :truncate})
+    end
+
+    test "stored/2 gives the spelling back" do
+      assert Overrides.stored(:large_body_recording, :spill_to_file) == "file"
+      assert Overrides.stored(:large_body_recording, :truncate) == "truncate"
+      assert Overrides.stored(:timeout_ms, 5000) == "5000"
+    end
+
+    test "the no-override spellings keep the tenant's, anything else is invalid" do
+      for spelling <- ["", "auto", "Default", "tenant_default"] do
+        assert {%{}, []} = Overrides.parse(%{"large_body_recording" => spelling}), spelling
+      end
+
+      assert {%{}, [{"large_body_recording", "spill_to_file"}]} =
+               Overrides.parse(%{"large_body_recording" => "spill_to_file"})
     end
   end
 end

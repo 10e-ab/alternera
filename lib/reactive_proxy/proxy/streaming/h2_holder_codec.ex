@@ -5135,7 +5135,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             started_mono: arrived_mono,
             record_id: record_id,
             url: url,
-            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            on_overflow:
+              holder_overflow_strategy_for(
+                state.tenant_id,
+                url,
+                Map.get(pending_meta_for(state, sid), :pipeline_meta)
+              ),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type
@@ -7373,7 +7378,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
             url: url,
-            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url, pipeline_meta),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
@@ -8013,7 +8018,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
             url: url,
-            on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+            on_overflow: holder_overflow_strategy_for(state.tenant_id, url, pipeline_meta),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
@@ -8183,7 +8188,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         request_headers: refusal.decoded_headers,
         record_id: recording_id(pending_meta_for(state, inbound_sid)),
         url: url,
-        on_overflow: holder_overflow_strategy_for(state.tenant_id, url),
+        on_overflow:
+          holder_overflow_strategy_for(
+            state.tenant_id,
+            url,
+            Map.get(pending_meta_for(state, inbound_sid), :pipeline_meta)
+          ),
         threshold: BodyStorage.inline_threshold(),
         tenant_id: state.tenant_id,
         request_content_type: h2_header_value(refusal.decoded_headers, "content-type"),
@@ -8781,10 +8791,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
-  defp holder_overflow_strategy_for(nil, _url), do: :truncate
+  # A Configuration step's `large_body_recording` decides ahead of the
+  # tenant's domain list (`BodyStorage.overflow_strategy_for/3`).
+  defp holder_overflow_strategy_for(nil, _url, _pipeline_meta), do: :truncate
 
-  defp holder_overflow_strategy_for(tenant_id, url) when is_binary(tenant_id) do
-    BodyStorage.overflow_strategy_for(url, tenant_id)
+  defp holder_overflow_strategy_for(tenant_id, url, pipeline_meta) when is_binary(tenant_id) do
+    BodyStorage.overflow_strategy_for(url, tenant_id, pipeline_meta)
   end
 
   # A port outside 1..65535 is no port: `Integer.parse/1` takes "-1", "0" and

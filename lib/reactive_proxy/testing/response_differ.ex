@@ -24,6 +24,10 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   # rather than diffed - see `too_large_to_diff?/2`.
   @max_diff_lines 5_000
 
+  @doc "The most lines a body may have to be diffed line by line; above it, a summary."
+  @spec max_diff_lines() :: pos_integer()
+  def max_diff_lines, do: @max_diff_lines
+
   # Headers to exclude from diff (volatile/unstable values)
   @volatile_headers [
     "date",

@@ -332,6 +332,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       # Clear pipeline cache after deletion
       change {ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+
+      # The body file a "Call upstream now" kept (`PreviewUpstream.body_file/2`).
+      change ReactiveProxy.Pipelines.Changes.RemoveKeptBody
     end
 
     # ── Capabilities a program needs besides CRUD (FR-083 to FR-088) ────

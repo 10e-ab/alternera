@@ -241,6 +241,239 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
     end
   end
 
+  describe "a called response over 64 KB" do
+    setup do
+      ReactiveProxy.BodySpoolHelpers.spool_storage()
+    end
+
+    @pipeline_id "019a0000-0000-7000-8000-0000000000aa"
+
+    defp large_json(bytes),
+      do: ~s({"items":") <> String.duplicate("x", bytes) <> ~s("})
+
+    defp answer_with(body) do
+      Agent.update(StubSender, fn _ ->
+        [{:ok, %{status: 200, headers: [{"content-type", "application/json"}], body: body}}]
+      end)
+    end
+
+    defp kept_entry(body) do
+      answer_with(body)
+      result = run(pipeline([], %{id: @pipeline_id}), exchange(), play: PreviewUpstream.key())
+
+      result.played.played
+      |> StepOutputs.entry(%{tenant_id: nil, source: "run"})
+      |> PreviewUpstream.keep_body(@tenant, @pipeline_id)
+    end
+
+    test "is kept whole in the pipeline's file, and later previews run on all of it" do
+      body = large_json(200_000)
+      entry = kept_entry(body)
+      file = PreviewUpstream.body_file(@tenant, @pipeline_id)
+
+      assert %{"file" => true, "format" => "text", "size" => size, "truncated" => false} =
+               entry["record"]["response"]["body"]
+
+      assert size == byte_size(body)
+      refute Map.has_key?(entry["record"]["response"]["body"], "text")
+      assert File.read!(file) == body
+
+      later =
+        run(
+          pipeline([], %{id: @pipeline_id, step_outputs: %{PreviewUpstream.key() => entry}}),
+          exchange()
+        )
+
+      assert later.upstream.state == "called"
+      assert later.passed.response == %{body: body, content_type: "application/json"}
+      assert later.cut_bodies == %{}
+    end
+
+    test "the file is readable by the proxy's user only" do
+      _entry = kept_entry(large_json(100_000))
+      %File.Stat{mode: mode} = File.stat!(PreviewUpstream.body_file(@tenant, @pipeline_id))
+      assert Bitwise.band(mode, 0o777) == 0o600
+    end
+
+    test "a later small one stays in the entry and removes the file" do
+      _large = kept_entry(large_json(100_000))
+      file = PreviewUpstream.body_file(@tenant, @pipeline_id)
+      assert File.exists?(file)
+
+      small = kept_entry(~s({"small":true}))
+      assert small["record"]["response"]["body"]["text"] == ~s({"small":true})
+      refute File.exists?(file)
+    end
+
+    test "forgetting it removes the file" do
+      _entry = kept_entry(large_json(100_000))
+      file = PreviewUpstream.body_file(@tenant, @pipeline_id)
+      assert File.exists?(file)
+
+      assert :ok = PreviewUpstream.forget_body(@tenant, @pipeline_id)
+      refute File.exists?(file)
+    end
+
+    test "a file that no longer matches the entry is reported, not shown" do
+      entry = kept_entry(large_json(100_000))
+      File.write!(PreviewUpstream.body_file(@tenant, @pipeline_id), "other")
+
+      assert %{body: {:error, message}} =
+               PreviewUpstream.saved_response(
+                 entry,
+                 PreviewUpstream.body_file(@tenant, @pipeline_id)
+               )
+
+      assert message =~ "no longer matches"
+    end
+
+    test "without the pipeline's file it is reported as unreadable" do
+      entry = kept_entry(large_json(100_000))
+      assert %{body: {:error, message}} = PreviewUpstream.saved_response(entry)
+      assert message =~ "cannot read"
+    end
+
+    test "the file is only named for UUID ids" do
+      assert PreviewUpstream.body_file(@tenant, "../../etc") == nil
+      assert PreviewUpstream.body_file(nil, @pipeline_id) == nil
+    end
+  end
+
+  describe "a compressed called response" do
+    defp answer_coded(coding, body) do
+      Agent.update(StubSender, fn _ ->
+        [
+          {:ok,
+           %{
+             status: 200,
+             headers: [{"content-type", "application/json"}, {"Content-Encoding", coding}],
+             body: body
+           }}
+        ]
+      end)
+    end
+
+    defp call_and_keep(attrs \\ %{}) do
+      result = run(pipeline([], attrs), exchange(), play: PreviewUpstream.key())
+      entry = StepOutputs.entry(result.played.played, %{tenant_id: nil, source: "run"})
+      {result, entry}
+    end
+
+    test "runs the response side on the decoded body and keeps it decoded" do
+      json = ~s({"gz":true})
+      answer_coded("gzip", :zlib.gzip(json))
+
+      {result, entry} = call_and_keep()
+      assert result.passed.response == %{body: json, content_type: "application/json"}
+      # The head as the upstream sent it.
+      assert result.response.before.headers["Content-Encoding"] == "gzip"
+
+      assert %{"text" => ^json, "decoded_from" => "gzip"} = entry["record"]["response"]["body"]
+
+      later = run(pipeline([], %{step_outputs: %{PreviewUpstream.key() => entry}}), exchange())
+      assert later.passed.response == %{body: json, content_type: "application/json"}
+    end
+
+    test "a large decoded body goes to the file still naming its coding" do
+      ReactiveProxy.BodySpoolHelpers.spool_storage()
+      json = ~s({"items":") <> String.duplicate("z", 150_000) <> ~s("})
+      answer_coded("gzip", :zlib.gzip(json))
+      id = "019a0000-0000-7000-8000-0000000000bb"
+
+      {_result, entry} = call_and_keep(%{id: id})
+      kept = PreviewUpstream.keep_body(entry, @tenant, id)
+
+      assert %{"file" => true, "decoded_from" => "gzip", "size" => size} =
+               kept["record"]["response"]["body"]
+
+      assert size == byte_size(json)
+      assert File.read!(PreviewUpstream.body_file(@tenant, id)) == json
+    end
+
+    test "a coding the proxy does not decode is reported and nothing is kept of it" do
+      answer_coded("gzip, br", "whatever")
+
+      {result, entry} = call_and_keep()
+      assert %{unavailable: reason} = result.passed.response
+      assert reason =~ ~s(content-encoding "gzip, br")
+
+      assert %{"undecoded" => ^reason} = entry["record"]["response"]["body"]
+      refute Map.has_key?(entry["record"]["response"]["body"], "text")
+
+      later = run(pipeline([], %{step_outputs: %{PreviewUpstream.key() => entry}}), exchange())
+      assert later.passed.response == %{unavailable: reason}
+    end
+
+    test "a stream that does not decode is reported" do
+      answer_coded("gzip", "not gzip at all")
+
+      {result, _entry} = call_and_keep()
+      assert %{unavailable: reason} = result.passed.response
+      assert reason =~ "does not decode as gzip"
+    end
+
+    test "decoded_body/2 leaves an uncoded body as it is" do
+      assert PreviewUpstream.decoded_body([{"content-type", "text/plain"}], "plain") ==
+               {:ok, "plain"}
+
+      assert PreviewUpstream.decoded_body([{"content-encoding", "identity"}], "plain") ==
+               {:ok, "plain"}
+    end
+  end
+
+  describe "a body the recording kept only in part" do
+    test "is named in cut_bodies with its host, until the upstream is called" do
+      cut =
+        exchange(%{
+          response_is_truncated: true,
+          response_text_body: ~s({"items":[1,2)
+        })
+
+      result = run(pipeline([]), cut)
+      assert result.cut_bodies == %{response: %{host: "api.example.com"}}
+
+      called = run(pipeline([]), cut, play: PreviewUpstream.key())
+      assert called.cut_bodies == %{}
+    end
+
+    test "a step's input is the called response once there is one" do
+      cut = exchange(%{response_is_truncated: true, response_text_body: ~s({"items":[1,2)})
+      opts = [body_transformations_enabled: true, body_cap: 100_000]
+
+      assert {:error, reason} = Preview.step_input(pipeline([]), cut, :response, opts)
+      assert reason =~ "recorded only in part"
+
+      Agent.update(StubSender, fn _ ->
+        [
+          {:ok,
+           %{
+             status: 200,
+             headers: [{"content-type", "application/json"}],
+             body: ~s({"items":[1,2,3]})
+           }}
+        ]
+      end)
+
+      called = run(pipeline([]), cut, play: PreviewUpstream.key())
+      entry = StepOutputs.entry(called.played.played, %{tenant_id: nil, source: "run"})
+      kept = pipeline([], %{step_outputs: %{PreviewUpstream.key() => entry}})
+
+      assert Preview.step_input(kept, cut, :response, opts) ==
+               {:ok, ~s({"items":[1,2,3]}), "application/json"}
+    end
+
+    test "names the request side too" do
+      cut =
+        exchange(%{
+          method: "POST",
+          request_is_truncated: true,
+          request_text_body: ~s({"a":)
+        })
+
+      assert %{request: %{host: "api.example.com"}} = run(pipeline([]), cut).cut_bodies
+    end
+  end
+
   test "reading methods are called without a confirmation" do
     assert PreviewUpstream.safe_method?("get")
     refute PreviewUpstream.safe_method?("POST")

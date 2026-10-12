@@ -171,7 +171,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   offered when a step answers; disabled for an exchange that cannot be called)
   and, once called, Use the recording again (`forget_step_output`). A
   failed call saves nothing; the sender's error from the run that tried is
-  kept in `run_error`.
+  kept in `run_error`. Unlike a step, the upstream can be called before
+  the pipeline is stored: `ApiActions.call_upstream/2` (refused unless the
+  user may create pipelines) answers the kept copy without saving it, the
+  editor holds it in `unsaved_outputs` and previews on it, Use the
+  recording again drops it, and Create saves it onto the new pipeline
+  (`ApiActions.keep_upstream_output/3`, a failure logged without undoing
+  the create).
 
   Save writes `on_receive`, `on_send`, `on_error` and `deadline_ms`,
   building the update from the pipeline as the page handed it in
@@ -188,6 +194,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.ApiActions
+  alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
@@ -215,9 +222,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing).
-  @read_only_events ~w(toggle_history run_preview set_preview_source)
+  @read_only_events ~w(toggle_history run_preview set_preview_source preview_sampling
+    preview_full_body)
 
   @no_json_paths %{request: [], response: []}
+
+  # Above this body size the preview runs in the background
+  # (`background_preview?/2`).
+  @background_preview_bytes 262_144
 
   @section_titles %{
     "on_receive" => "On receive",
@@ -413,7 +425,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:exchange_id_input, "")
       |> assign_new(:preview_choice, fn -> nil end)
       |> assign_new(:running, fn -> nil end)
+      |> assign_new(:preview_running, fn -> false end)
+      |> assign_new(:preview_stale, fn -> false end)
+      |> assign_new(:preview_failed, fn -> false end)
+      |> assign_new(:preview_stale_full, fn -> false end)
+      |> assign_new(:preview_generation, fn -> 0 end)
+      |> assign_new(:response_paths_cache, fn -> nil end)
+      # Sampling a large response body while editing, for this editor
+      # session only (`Pipelines.BodySample`); `preview_full` while the
+      # result shown is a run on the full body.
+      |> assign_new(:preview_sampling, fn -> default_sampling() end)
+      |> assign_new(:preview_full, fn -> false end)
+      |> assign_new(:preview_large, fn -> false end)
       |> assign_new(:run_error, fn -> nil end)
+      # An upstream call made before the pipeline is stored, held here
+      # until Create saves it (`ApiActions.call_upstream/2`).
+      |> assign_new(:unsaved_outputs, fn -> %{} end)
       |> assign(:step_outputs, read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
       |> assign_last_match()
@@ -657,6 +684,106 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp json_paths(_state), do: @no_json_paths
 
+  # The step editors' JSON paths: the preview exchange's, the response's
+  # taken from a call from the preview when the pipeline keeps one, since
+  # the response side runs on that body (a recording cut short has none).
+  # While sampling, the response's paths come from the sample, as the
+  # steps see it in the preview.
+  # The response's paths are kept with the key they were computed under
+  # (`response_paths_key/1`): reading a kept body's file and decoding a
+  # large body twice is work worth doing once per call, not per change.
+  defp assign_json_paths(socket) do
+    exchange_state = Map.get(socket.assigns, :preview_exchange)
+    key = response_paths_key(socket)
+
+    {response_paths, cache} =
+      case Map.get(socket.assigns, :response_paths_cache) do
+        {^key, paths} -> {paths, {key, paths}}
+        _other -> response_paths(socket, exchange_state, key)
+      end
+
+    paths =
+      case response_paths do
+        nil -> json_paths(exchange_state)
+        paths -> Map.put(json_paths(exchange_state), :response, paths)
+      end
+
+    socket
+    |> assign(:response_paths_cache, cache)
+    |> assign(:json_paths, paths)
+  end
+
+  # What the response's paths depend on: the exchange, the kept call (its
+  # `ran_at` changes with every call) and the sampling in force.
+  defp response_paths_key(socket) do
+    kept = Map.get(socket.assigns[:step_outputs] || %{}, PreviewUpstream.key())
+
+    {Map.get(socket.assigns, :preview_exchange_id), kept && Map.get(kept, "ran_at"),
+     sample_opts(socket)}
+  end
+
+  defp response_paths(socket, exchange_state, key) do
+    response =
+      case called_body(socket) do
+        {:ok, body} -> body
+        _none -> recorded_response_text(exchange_state)
+      end
+
+    paths =
+      case response && sampled_for_steps(socket, response) do
+        body when is_binary(body) -> JsonPaths.paths(body)
+        _none -> nil
+      end
+
+    {paths, {key, paths}}
+  end
+
+  # The larger of the recorded size and the text the exchange holds: a
+  # row written without a size (an import, a copy) has only the text.
+  defp recorded_response_size(exchange) do
+    text =
+      case Map.get(exchange, :response_text_body) do
+        text when is_binary(text) -> byte_size(text)
+        _none -> 0
+      end
+
+    case Map.get(exchange, :response_body_size) do
+      n when is_integer(n) -> max(n, text)
+      _none -> text
+    end
+  end
+
+  defp recorded_response_text({:ok, exchange}), do: Map.get(exchange, :response_text_body)
+  defp recorded_response_text(_state), do: nil
+
+  # The body as the step editors take it: its sample while sampling is on
+  # and it is large enough, the body otherwise.
+  defp sampled_for_steps(socket, body) when is_binary(body) do
+    case Map.get(socket.assigns, :preview_sampling) && sample_opts(socket) do
+      %{max_items: max_items} ->
+        case BodySample.sample(body, max_items) do
+          {:sampled, sample} -> sample
+          :as_is -> body
+        end
+
+      _off ->
+        body
+    end
+  end
+
+  defp called_body(socket) do
+    %{pipeline: pipeline, tenant_id: tenant_id} = socket.assigns
+
+    with %{} = entry <- Map.get(socket.assigns[:step_outputs] || %{}, PreviewUpstream.key()),
+         %{body: body} <-
+           PreviewUpstream.saved_response(
+             entry,
+             PreviewUpstream.body_file(tenant_id, pipeline.id)
+           ) do
+      body
+    end
+  end
+
   # The Script starter for the step `key`: the shape of its side's body as
   # the enabled steps the walk visits before it leave it, run on the
   # preview exchange with the preview's own body phase
@@ -669,7 +796,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     case step_input_pipeline(socket, sections, key) do
       {:ok, pipeline, exchange} ->
-        with {:ok, body, _content_type} <- Pipelines.Preview.step_input(pipeline, exchange, side),
+        with {:ok, body, _content_type} <-
+               Pipelines.Preview.step_input(pipeline, exchange, side, sample: sample_opts(socket)),
              {:ok, source} <- Starter.from_body(body, side) do
           {:ok, source}
         else
@@ -1447,6 +1575,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         {:noreply, socket}
 
+      unsaved_call?(socket.assigns, step_id) ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+        arguments = %{
+          exchange_id: socket.assigns.preview_exchange_id,
+          pipeline: preview_pipeline(socket)
+        }
+
+        {:noreply,
+         socket
+         |> assign(:running, step_id)
+         |> assign(:run_error, nil)
+         |> start_async(:call_upstream, fn ->
+           ApiActions.call_upstream(arguments, %{actor: user, tenant: tenant_id})
+         end)}
+
       not can_run?(socket.assigns) ->
         Logger.warning(
           "PipelinesLive.Editor refused run_step #{step_id} of #{pipeline_label(socket)}: " <>
@@ -1467,6 +1611,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
            ApiActions.run_step(arguments, %{actor: user, tenant: tenant_id})
          end)}
     end
+  end
+
+  # An unsaved pipeline's call is only held here: forgetting drops it.
+  def handle_event("forget_step_output", %{"step-id" => step_id}, socket)
+      when is_binary(step_id) and is_nil(socket.assigns.pipeline.id) do
+    {:noreply,
+     socket
+     |> assign(:run_error, nil)
+     |> assign(:unsaved_outputs, Map.delete(socket.assigns.unsaved_outputs, step_id))
+     |> reload_step_outputs()}
   end
 
   def handle_event("forget_step_output", %{"step-id" => step_id}, socket)
@@ -1515,6 +1669,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # editor opened) and re-runs the preview. With "Last match" selected it
   # first looks for the last match again, so the preview moves to a newer
   # one.
+  # The preview's sampling controls (`PreviewPanel.sampling_controls/1`):
+  # this editor session's, read-only editors included, since nothing is
+  # written.
+  def handle_event("preview_sampling", %{"sampling" => params}, socket) when is_map(params) do
+    sampling = put_sampling(socket.assigns.preview_sampling, params)
+
+    {:noreply,
+     socket
+     |> assign(:preview_sampling, sampling)
+     |> assign_json_paths()
+     |> refresh_preview()}
+  end
+
+  # One run on the whole response body; the next change samples again.
+  def handle_event("preview_full_body", _params, socket) do
+    {:noreply, refresh_preview(socket, true)}
+  end
+
   def handle_event("run_preview", _params, socket) do
     case socket.assigns.preview_kind do
       nil ->
@@ -1642,7 +1814,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # steps. The exchange is read on the first run only (`:preview_exchange`)
   # and kept until another is chosen or Refresh; the result is masked on
   # every run. Without an exchange to run against there is no preview.
-  defp refresh_preview(socket) do
+  defp refresh_preview(socket, full? \\ false) do
     case socket.assigns.preview_exchange_id do
       nil ->
         socket
@@ -1658,7 +1830,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               socket
               |> assign(:preview_exchange, exchange)
               |> assign(:preview_copy_at, copy_at)
-              |> assign(:json_paths, json_paths(exchange))
+              |> assign_json_paths()
               |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
 
             _loaded ->
@@ -1666,12 +1838,149 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           end
 
         exchange = socket.assigns.preview_exchange
-        preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id)
-        assign(socket, :preview, preview)
+        socket = assign(socket, :preview_large, large_response?(socket))
+
+        cond do
+          # A run is in flight: this change only marks it stale, whatever
+          # the size, and the re-run that follows is the one that lands.
+          socket.assigns.preview_running ->
+            assign(socket, preview_stale: true, preview_stale_full: full?)
+
+          background_preview?(socket, exchange) ->
+            start_background_preview(socket, exchange, full?)
+
+          true ->
+            # A change previews on a sample again after a full run.
+            socket = assign(socket, :preview_full, full?)
+            opts = [sample: sample_opts(socket)]
+            preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id, opts)
+            assign(socket, :preview, preview)
+        end
     end
   end
 
+  # What the preview samples (`Preview`'s `:sample`): the editor session's
+  # sampling settings, none while they are off or for a full run.
+  defp sample_opts(%{assigns: %{preview_full: true}}), do: nil
+  defp sample_opts(%{assigns: %{preview_sampling: %{enabled: false}}}), do: nil
+
+  defp sample_opts(%{assigns: %{preview_sampling: sampling}}),
+    do: %{max_items: sampling.max_items}
+
+  defp sample_opts(_socket), do: nil
+
+  defp default_sampling, do: %{enabled: true, max_items: BodySample.default_max_items()}
+
+  # The sampling control as typed: a count that is not a whole one in
+  # range keeps the value before it.
+  defp put_sampling(sampling, params) do
+    %{
+      enabled: Map.get(params, "enabled") == "true",
+      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items)
+    }
+  end
+
+  # Whether the response the preview runs on is over the sampling size
+  # (`BodySample.threshold_bytes/0`). The sampling control is shown only then.
+  defp large_response?(socket),
+    do: response_size(socket) > BodySample.threshold_bytes()
+
+  # The size of the response the preview runs on: a call kept from the
+  # preview when there is one, else the recorded one (`recorded_response_size/1`).
+  defp response_size(socket) do
+    case kept_response_size(socket) do
+      n when is_integer(n) ->
+        n
+
+      _none ->
+        case socket.assigns[:preview_exchange] do
+          {:ok, exchange} -> recorded_response_size(exchange)
+          _state -> 0
+        end
+    end
+  end
+
+  # The size of a called response's kept body, nil without one.
+  defp kept_response_size(socket) do
+    get_in(socket.assigns, [
+      Access.key(:step_outputs, %{}),
+      PreviewUpstream.key(),
+      "record",
+      "response",
+      "body",
+      "size"
+    ])
+  end
+
+  defp whole(value, min, max, fallback) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {n, ""} when n >= min and n <= max -> n
+      _other -> fallback
+    end
+  end
+
+  defp whole(_value, _min, _max, fallback), do: fallback
+
+  # A preview against a body over `@background_preview_bytes` (the
+  # exchange's request or response, or a call kept from the preview) runs
+  # in the background (`start_async(:preview, …)`), so typing and the other
+  # events never wait for it; `preview_running` shows the panel's
+  # indicator. A change while one runs only marks the result stale
+  # (`preview_stale`), and one more run with the editor as it then is
+  # follows when it ends. A smaller one runs in the event, as before.
+  defp background_preview?(socket, {:ok, exchange}) do
+    [Map.get(exchange, :request_body_size), response_size(socket)]
+    |> Enum.any?(&(is_integer(&1) and &1 > @background_preview_bytes))
+  end
+
+  defp background_preview?(_socket, _exchange), do: false
+
+  # Each run carries the generation it started under; a result from an
+  # older generation (a run that was in flight when the exchange or the
+  # outputs changed) is dropped in `handle_async`.
+  defp start_background_preview(socket, exchange, full?) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    socket = assign(socket, :preview_full, full?)
+    opts = [sample: sample_opts(socket)]
+    pipeline = preview_pipeline(socket)
+    generation = socket.assigns.preview_generation + 1
+
+    socket
+    |> assign(preview_running: true, preview_stale: false, preview_generation: generation)
+    |> start_async(:preview, fn ->
+      {generation, PreviewPanel.run(pipeline, exchange, user, tenant_id, opts)}
+    end)
+  end
+
+  defp background_preview_done(socket) do
+    socket = assign(socket, :preview_running, false)
+
+    if socket.assigns.preview_stale,
+      do: refresh_preview(socket, socket.assigns.preview_stale_full),
+      else: socket
+  end
+
   @impl true
+  def handle_async(:preview, {:ok, {generation, preview}}, socket) do
+    if generation == socket.assigns.preview_generation do
+      {:noreply,
+       socket |> assign(preview: preview, preview_failed: false) |> background_preview_done()}
+    else
+      Logger.info("PipelinesLive.Editor dropped a preview result from an earlier run")
+      {:noreply, background_preview_done(socket)}
+    end
+  end
+
+  def handle_async(:preview, {:exit, reason}, socket) do
+    Logger.error(
+      "PipelinesLive.Editor: the background preview of #{pipeline_label(socket)} exited: " <>
+        inspect(reason)
+    )
+
+    # The last result stays, marked as from before the change.
+    {:noreply, socket |> assign(:preview_failed, true) |> background_preview_done()}
+  end
+
   def handle_async(:run_step, {:ok, {:ok, shown}}, socket) do
     step_id = socket.assigns.running
 
@@ -1697,6 +2006,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      |> assign(:running, nil)
      |> assign(:run_error, run_error)
      |> reload_step_outputs()}
+  end
+
+  def handle_async(:call_upstream, {:ok, {:ok, %{entry: entry, play_error: play_error}}}, socket) do
+    key = PreviewUpstream.key()
+
+    run_error =
+      if is_binary(play_error) do
+        Logger.error(
+          "PipelinesLive.Editor: calling the upstream of #{pipeline_label(socket)} " <>
+            "failed: #{play_error}"
+        )
+
+        %{step_id: key, message: play_error}
+      end
+
+    unsaved =
+      if entry,
+        do: Map.put(socket.assigns.unsaved_outputs, key, entry),
+        else: socket.assigns.unsaved_outputs
+
+    {:noreply,
+     socket
+     |> assign(:running, nil)
+     |> assign(:run_error, run_error)
+     |> assign(:unsaved_outputs, unsaved)
+     |> reload_step_outputs()}
+  end
+
+  def handle_async(:call_upstream, {:ok, {:error, error}}, socket) do
+    {:noreply,
+     socket
+     |> assign(:running, nil)
+     |> run_step_failed(PreviewUpstream.key(), "call the upstream of", error)}
+  end
+
+  def handle_async(:call_upstream, {:exit, reason}, socket) do
+    Logger.error(
+      "PipelinesLive.Editor: calling the upstream of #{pipeline_label(socket)} exited: " <>
+        inspect(reason)
+    )
+
+    {:noreply,
+     socket
+     |> assign(:running, nil)
+     |> assign(:run_error, %{
+       step_id: PreviewUpstream.key(),
+       message: "Calling the upstream failed."
+     })}
   end
 
   def handle_async(:run_step, {:ok, {:error, error}}, socket) do
@@ -1740,6 +2097,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp can_run?(assigns),
     do: is_binary(assigns.pipeline.id) and is_binary(assigns.preview_exchange_id)
 
+  # The upstream of a pipeline not stored yet: called and held in the
+  # editor until Create saves it. Other steps still need a saved pipeline.
+  defp unsaved_call?(assigns, step_id),
+    do:
+      step_id == PreviewUpstream.key() and is_nil(assigns.pipeline.id) and
+        is_binary(assigns.preview_exchange_id)
+
   defp run_needs,
     do:
       "Save the pipeline first: a step's run output is kept on the saved pipeline, " <>
@@ -1762,6 +2126,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp reload_step_outputs(socket) do
     socket
     |> assign(:step_outputs, read_step_outputs(socket.assigns.pipeline, %{}, socket))
+    |> assign_json_paths()
     |> refresh_preview()
   end
 
@@ -1793,7 +2158,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp read_step_outputs(_pipeline, _assigns, _socket), do: %{}
+  # A new pipeline has only what the editor holds of an upstream call.
+  defp read_step_outputs(_pipeline, _assigns, socket),
+    do: Map.get(socket.assigns, :unsaved_outputs) || %{}
 
   # The calls the pipeline's steps made when the preview's exchange went
   # through it on live traffic, for "Use the recorded call".
@@ -1989,7 +2356,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Ash.create()
 
     case result do
-      {:ok, _pipeline} ->
+      {:ok, pipeline} ->
+        keep_unsaved_outputs(socket, pipeline)
         # Clear the pipelines cache for this tenant so changes are reflected immediately
         Pipelines.clear_cache(params["tenant_id"])
         send(self(), {:pipeline_saved, :created})
@@ -2046,6 +2414,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:error, error} ->
         Logger.error("Failed to update pipeline: #{inspect(error)}")
         {:noreply, assign_save_error(socket, error)}
+    end
+  end
+
+  # An upstream call made before the pipeline existed goes onto it now. A
+  # failure is logged and does not undo the create: the call can be made
+  # again on the saved pipeline.
+  defp keep_unsaved_outputs(socket, pipeline) do
+    %{current_user: user, tenant_id: tenant_id, unsaved_outputs: outputs} = socket.assigns
+
+    case Map.get(outputs, PreviewUpstream.key()) do
+      nil ->
+        :ok
+
+      entry ->
+        case ApiActions.keep_upstream_output(pipeline.id, entry, %{actor: user, tenant: tenant_id}) do
+          {:ok, _pipeline} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "PipelinesLive.Editor: failed to keep the upstream call on new pipeline " <>
+                "#{pipeline.id}: #{inspect(error)}"
+            )
+
+            :ok
+        end
     end
   end
 
@@ -3014,7 +3408,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-change="add_step"
         phx-target={@ctx.myself}
         aria-label="Add step"
-        class="px-2 py-1 text-xs border border-gray-300 rounded hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:border-gray-500"
+        class="peer px-2 py-1 text-xs border border-gray-300 rounded hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:border-gray-500"
       >
         <option value="" selected>Add step...</option>
         <%!-- An option holds text only: a plugin that reaches outside the
@@ -3046,6 +3440,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           </option>
         </optgroup>
       </select>
+      <%!-- While the add is in flight LiveView marks the select
+           `phx-change-loading`; the indicator fades in after 200 ms, so a
+           quick add never flickers. --%>
+      <span
+        id={"pipeline-add-step-#{@dom}-adding"}
+        aria-hidden="true"
+        class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300 opacity-0 transition-opacity duration-0 peer-[.phx-change-loading]:opacity-100 peer-[.phx-change-loading]:delay-200"
+      >
+        <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Adding step…
+      </span>
     </div>
     """
   end
@@ -3328,7 +3732,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-click="run_step"
           phx-value-step-id={PreviewUpstream.key()}
           phx-target={@myself}
-          disabled={not @run.can_run or not @callable? or not is_nil(@run.running)}
+          disabled={not @run.can_call or not @callable? or not is_nil(@run.running)}
           data-running={@running? && "true"}
           data-confirm={
             @upstream && not @upstream.safe_method? &&
@@ -3336,8 +3740,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           }
           title={
             cond do
-              not @run.can_run ->
-                "Save the pipeline first: the response of a call is kept on the saved pipeline"
+              not @run.can_call ->
+                "Link an exchange first: the call sends its request as On receive leaves it"
 
               not @callable? ->
                 upstream_uncallable(@upstream)
@@ -5400,6 +5804,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       %{
                         read_only: @read_only,
                         can_run: is_binary(@pipeline.id) and is_binary(@preview_exchange_id),
+                        can_call: is_binary(@preview_exchange_id),
                         running: @running,
                         run_error: @run_error,
                         recorded_calls: @recorded_calls,
@@ -5466,6 +5871,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
               recorded_at={recorded_at(@preview_exchange)}
+              updating={@preview_running}
+              failed={@preview_failed}
+              sampling={if @preview_large, do: @preview_sampling}
+              full_body={@preview_full}
             />
           </div>
         </aside>

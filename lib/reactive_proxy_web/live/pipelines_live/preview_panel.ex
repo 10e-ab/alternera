@@ -70,11 +70,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Callout, only: [callout: 1]
+  import ReactiveProxyWeb.CoreComponents, only: [input: 1]
   alias ReactiveProxyWeb.Components.Callout
+  alias ReactiveProxyWeb.CoreComponents
 
   alias Phoenix.LiveView.JS
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Plugins.Configuration.Overrides
+  alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.BeforeAfterComponents
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
@@ -101,20 +108,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   `load_exchange/3` answered, masked for `user` in `tenant_id`. Answers
   `{:ok, result}` with the masked result plus the `:host_pattern` it ran
   with, `:error` when the preview failed, and passes `:gone` and `:error`
-  from the load through.
+  from the load through. `opts` go to `Preview.run/3` (the editor's
+  `:sample`).
   """
-  @spec run(map(), exchange_state(), term(), String.t()) :: state()
-  def run(pipeline, {:ok, exchange}, user, tenant_id),
-    do: preview(pipeline, exchange, user, tenant_id)
+  @spec run(map(), exchange_state(), term(), String.t(), keyword()) :: state()
+  def run(pipeline, exchange_state, user, tenant_id, opts \\ [])
 
-  def run(_pipeline, state, _user, _tenant_id) when state in [:gone, :error], do: state
+  def run(pipeline, {:ok, exchange}, user, tenant_id, opts),
+    do: preview(pipeline, exchange, user, tenant_id, opts)
+
+  def run(_pipeline, state, _user, _tenant_id, _opts) when state in [:gone, :error], do: state
 
   # A preview that raises must not take the editor, and its unsaved work,
   # down with it.
-  defp preview(pipeline, exchange, user, tenant_id) do
+  defp preview(pipeline, exchange, user, tenant_id, opts) do
     result =
       pipeline
-      |> Preview.run(exchange)
+      |> Preview.run(exchange, opts)
       |> Preview.mask(MaskingAccess.scope(user, tenant_id))
 
     {:ok, Map.put(result, :host_pattern, Map.get(pipeline, :host_pattern))}
@@ -224,6 +234,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: nil,
     doc: "when the previewed exchange was recorded, for the upstream node's recorded response"
 
+  attr :updating, :boolean,
+    default: false,
+    doc: "a preview runs in the background: the indicator shows and the last result dims"
+
+  attr :failed, :boolean,
+    default: false,
+    doc: "the last background preview failed: the result shown is the one before it"
+
+  attr :sampling, :map,
+    default: nil,
+    doc:
+      "the editor session's sampling settings (`%{enabled, max_items}`), for a response over the sampling size; nil hides the control"
+
+  attr :full_body, :boolean,
+    default: false,
+    doc: "the result shown ran on the full body although sampling is on"
+
   def panel(assigns) do
     assigns =
       assign(assigns, :viewer, %{
@@ -231,7 +258,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         # The recorded response's exchange, for the upstream node's link:
         # none when the preview runs on the copy of a deleted exchange.
         exchange_id: if(is_nil(assigns.copy_at), do: assigns.exchange_id),
-        recorded_at: assigns.recorded_at
+        recorded_at: assigns.recorded_at,
+        # The editor that renders the panel: the sampled body's "Run on
+        # the full body" goes to it.
+        target: assigns.target
       })
 
     ~H"""
@@ -253,6 +283,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </p>
         </div>
         <div class="flex items-center gap-2">
+          <span
+            :if={@updating}
+            id="pipeline-preview-updating"
+            role="status"
+            class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300"
+          >
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Updating…
+          </span>
           <.link
             :if={is_nil(@copy_at)}
             id="pipeline-preview-view-exchange"
@@ -269,7 +307,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             title="Read the exchange again and re-run the preview"
             class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
           >
-            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 phx-click-loading:animate-spin" />
+            Refresh
           </button>
         </div>
       </div>
@@ -306,14 +345,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         Could not read the exchange.
       </p>
 
-      <.result
-        :if={match?({:ok, _}, @preview)}
-        result={elem(@preview, 1)}
-        descriptions={@descriptions}
-        proxy_user_names={@proxy_user_names}
-        streaming={@streaming}
-        viewer={@viewer}
-      />
+      <.sampling_controls :if={@sampling} sampling={@sampling} target={@target} />
+
+      <p
+        :if={@full_body}
+        id="pipeline-preview-full-body"
+        role="status"
+        class="mt-2 text-xs text-gray-600 dark:text-gray-300"
+      >
+        Ran on the full body. Your next change previews on a sample again.
+      </p>
+
+      <p
+        :if={@failed}
+        id="pipeline-preview-update-failed"
+        role="alert"
+        class="mt-3 text-sm text-red-600 dark:text-red-400"
+      >
+        The preview could not be updated; the one shown is from before your last change.
+      </p>
+
+      <div class={[@updating && "opacity-60 transition-opacity"]}>
+        <.result
+          :if={match?({:ok, _}, @preview)}
+          result={elem(@preview, 1)}
+          descriptions={@descriptions}
+          proxy_user_names={@proxy_user_names}
+          streaming={@streaming}
+          viewer={@viewer}
+        />
+      </div>
     </section>
     """
   end
@@ -389,6 +450,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.request_body}
+        />
+        <.cut_body_hint
+          id="pipeline-preview-body-request-cut"
+          side={:request}
+          cut={cut_body(@result, :request)}
+          upstream={@result.upstream}
+          tenant_id={@result.tenant_id}
         />
       </.section>
 
@@ -516,6 +584,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.response_body}
+        />
+        <.cut_body_hint
+          id="pipeline-preview-body-response-cut"
+          side={:response}
+          cut={cut_body(@result, :response)}
+          upstream={@result.upstream}
+          tenant_id={@result.tenant_id}
         />
       </.section>
     </div>
@@ -709,6 +784,137 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # A body the recording kept only part of (`Preview`'s `cut_bodies`): what
+  # gets the whole of it. On the response side, Call upstream now keeps
+  # the answer whole for the preview. For the next recording, a
+  # Configuration step's Large bodies where its licence feature is
+  # enabled, and the tenant's large-payload file domains in any case.
+  attr :id, :string, required: true
+  attr :side, :atom, required: true, values: [:request, :response]
+  attr :cut, :map, default: nil
+  attr :upstream, :map, default: nil
+  attr :tenant_id, :string, default: nil
+
+  defp cut_body_hint(%{cut: nil} = assigns), do: ~H""
+
+  defp cut_body_hint(assigns) do
+    assigns =
+      assign(assigns,
+        callable?: assigns.side == :response and callable?(assigns.upstream),
+        configurable?: Licensing.feature_enabled?(Overrides.feature()),
+        host: assigns.cut.host || "the host",
+        hold_max: Defaults.in_memory_hold_max_bytes()
+      )
+
+    ~H"""
+    <.callout id={@id} kind={:info} size={:sm} class="mt-2">
+      <:title>The recording kept only the first part of this body.</:title>
+      <p :if={@callable?} id={"#{@id}-call"}>
+        Call upstream now (above) keeps the whole response, up to {CoreComponents.format_bytes(
+          @hold_max
+        )},
+        and the preview runs on it.
+      </p>
+      <p id={"#{@id}-record"}>
+        <%= if @configurable? do %>
+          To record it whole next time, add a Configuration step to On receive with
+          <span class="font-medium">Large bodies</span>
+          set to <span class="font-medium">Record in full to a file</span>, or add
+          <code class="font-mono">{@host}</code>
+          to the tenant's
+        <% else %>
+          To record it whole next time, add <code class="font-mono">{@host}</code> to the tenant's
+        <% end %>
+        <.link
+          :if={@tenant_id}
+          id={"#{@id}-settings-link"}
+          navigate={"/tenants/#{@tenant_id}?tenants_tab=settings"}
+          class="font-medium underline"
+        >
+          Large Payload File Storage
+        </.link>
+        <span :if={!@tenant_id}>Large Payload File Storage</span>
+        domains, then send the request again.
+      </p>
+    </.callout>
+    """
+  end
+
+  defp cut_body(result, side), do: result |> Map.get(:cut_bodies, %{}) |> Map.get(side)
+
+  defp callable?(%{playable?: true}), do: true
+  defp callable?(_upstream), do: false
+
+  # The editor session's sampling control, shown only for a response over
+  # `BodySample.threshold_bytes/0`: on or off, and the items kept of each
+  # array (`Pipelines.BodySample`). Each change re-runs the preview.
+  attr :sampling, :map, required: true
+  attr :target, :any, required: true
+
+  defp sampling_controls(assigns) do
+    assigns = assign(assigns, :threshold_kb, div(BodySample.threshold_bytes(), 1024))
+
+    ~H"""
+    <form
+      id="pipeline-preview-sampling"
+      phx-change="preview_sampling"
+      phx-target={@target}
+      class="mt-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-600 dark:text-gray-300"
+    >
+      <.input
+        type="checkbox"
+        id="pipeline-preview-sampling-enabled"
+        name="sampling[enabled]"
+        checked={@sampling.enabled}
+        label={" The response is over #{@threshold_kb} KB: preview it on a sample"}
+        class="rounded border-gray-300 dark:border-gray-600"
+      />
+      <.input
+        type="number"
+        id="pipeline-preview-sampling-items"
+        name="sampling[max_items]"
+        value={@sampling.max_items}
+        label="Items kept of each array"
+        min="1"
+        max="10000"
+        phx-debounce="500"
+        disabled={not @sampling.enabled}
+        class="w-20 px-1 py-0.5 text-xs border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
+      />
+    </form>
+    """
+  end
+
+  # Over a sampled response body: that the steps ran on a sample, what it
+  # leaves out, and a run on the full body.
+  attr :id, :string, required: true
+  attr :sampled, :map, required: true
+  attr :viewer, :map, required: true
+
+  defp sampled_note(assigns) do
+    ~H"""
+    <.callout id={@id} kind={:warning} size={:sm} class="mb-2">
+      <:title>
+        Previewed on a sample: the first {@sampled.max_items} items of each array
+        ({CoreComponents.format_bytes(@sampled.sample_size)} of {CoreComponents.format_bytes(
+          @sampled.size
+        )}).
+      </:title>
+      What you see, and what the steps ran on, is that sample: counts, totals, and anything past the first {@sampled.max_items} items differ from live traffic, which runs on the whole body.
+      <button
+        :if={@viewer[:target]}
+        type="button"
+        id={"#{@id}-full"}
+        phx-click="preview_full_body"
+        phx-target={@viewer.target}
+        class="ml-1 font-medium text-blue-600 hover:text-blue-800 underline dark:text-blue-400 dark:hover:text-blue-300"
+      >
+        Run on the full body
+      </button>
+    </.callout>
+    """
+  end
+
   # One side's body as a collapsible section of its own, inside that
   # side's section: the line diff, the full bodies and the outcomes of the
   # body steps, or why the body was not previewed.
@@ -796,13 +1002,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <span id={"#{@id}-toggle-hide"} class="hidden">Hide body</span>
         </button>
       </div>
+      <.sampled_note
+        :if={Map.get(@body.passed, :sampled)}
+        id={"#{@id}-sampled"}
+        sampled={@body.passed.sampled}
+        viewer={@viewer}
+      />
       <div id={"#{@id}-passed"} class="hidden">
         <BeforeAfterComponents.body_pane
           id={"#{@id}-passed-body"}
           side={@side}
-          caption="Body"
+          caption={if(Map.get(@body.passed, :sampled), do: "Body (sample)", else: "Body")}
           body={@body.passed.body}
           content_type={@body.passed.content_type}
+          display_max={BeforeAfterComponents.display_max(@body.passed)}
         />
       </div>
     </div>
@@ -878,6 +1091,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp body_preview(assigns) do
     ~H"""
+    <.sampled_note
+      :if={Map.get(@body, :sampled)}
+      id={"#{@id}-sampled"}
+      sampled={@body.sampled}
+      viewer={@viewer}
+    />
     <BeforeAfterComponents.body_change
       id={@id}
       side={@side}
@@ -1365,17 +1584,50 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :id, :string, required: true
   attr :body, :any, default: nil
 
+  # A kept body is shown at most its first 64 KB (`ExchangeSnapshot.cut_body/1`):
+  # a call's response is kept whole up to 16 MiB, and the copy is rendered
+  # with every preview, collapsed or not, so a whole large body would be
+  # re-sent on every change. The preview runs on all of it.
+  defp saved_body(%{body: %{"text" => text}} = assigns) when is_binary(text) and text != "" do
+    assigns =
+      assign(assigns,
+        shown: ExchangeSnapshot.cut_body(text),
+        size: assigns.body["size"] || byte_size(text),
+        shown_cut?: byte_size(text) > ExchangeSnapshot.max_body_size(),
+        decoded_from: assigns.body["decoded_from"]
+      )
+
+    ~H"""
+    <pre
+      id={@id}
+      class="max-h-64 overflow-auto p-2 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all"
+    >{@shown}</pre>
+    <p :if={@body["truncated"] == true} id={"#{@id}-cut"} class="text-gray-500 dark:text-gray-400">
+      Cut at 64 KB of {@size} bytes.
+    </p>
+    <p
+      :if={@body["truncated"] != true and @shown_cut?}
+      id={"#{@id}-cut"}
+      class="text-gray-500 dark:text-gray-400"
+    >
+      The first 64 KB of {@size} bytes shown; the preview runs on all of it.
+    </p>
+    <p :if={@decoded_from} id={"#{@id}-decoded"} class="text-gray-500 dark:text-gray-400">
+      Decoded from {@decoded_from}.
+    </p>
+    """
+  end
+
   defp saved_body(assigns) do
     ~H"""
     <%= case @body do %>
-      <% %{"text" => text} when is_binary(text) and text != "" -> %>
-        <pre
-          id={@id}
-          class="max-h-64 overflow-auto p-2 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all"
-        >{text}</pre>
-        <p :if={@body["truncated"] == true} class="text-gray-500 dark:text-gray-400">
-          Cut at 64 KB of {@body["size"]} bytes.
+      <% %{"file" => true} -> %>
+        <p id={@id} class="text-gray-500 dark:text-gray-400">
+          Kept in a file, {@body["size"] || 0} bytes{if @body["decoded_from"],
+            do: ", decoded from #{@body["decoded_from"]}"}; the preview runs on all of it.
         </p>
+      <% %{"undecoded" => reason} when is_binary(reason) -> %>
+        <p id={@id} class="text-gray-500 dark:text-gray-400">Not kept: {reason}.</p>
       <% %{"base64" => _} -> %>
         <p id={@id} class="text-gray-500 dark:text-gray-400">
           Binary, {@body["size"] || 0} bytes{if @body["truncated"] == true, do: ", cut at 64 KB"}.
@@ -1427,10 +1679,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp body_shown?(%{before: _, after: _}), do: true
   defp body_shown?(_body), do: false
 
+  defp body_status(%{passed: %{sampled: _}}), do: "no body step · on a sample"
   defp body_status(%{passed: _passed}), do: "no body step"
   defp body_status({:skipped, _reason}), do: "not previewed"
   defp body_status(%{unheld: _reason}), do: "no body"
   defp body_status(%{answer?: true}), do: "answer"
+
+  defp body_status(%{sampled: _sampled} = body),
+    do: body |> Map.delete(:sampled) |> body_status() |> Kernel.<>(" · on a sample")
+
   defp body_status(body), do: if(body_changed?(body), do: "changed", else: "unchanged")
 
   defp body_changed?(%{before: before, after: after_body} = body),

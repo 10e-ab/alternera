@@ -836,6 +836,23 @@ defmodule ReactiveProxy.BodyStorage do
 
   def overflow_strategy_for(_, _), do: :truncate
 
+  @doc """
+  The overflow strategy for one exchange: a Configuration step's
+  `large_body_recording` (`pipeline_meta.overrides`, the directives of the
+  matched pipelines) when one set it, else the tenant's domain list
+  (`overflow_strategy_for/2`). Every codec decides it here.
+  """
+  @spec overflow_strategy_for(String.t(), String.t() | nil, map() | nil) ::
+          :spill_to_file | :truncate
+  def overflow_strategy_for(_url, nil, _pipeline_meta), do: :truncate
+
+  def overflow_strategy_for(_url, _tenant_id, %{overrides: %{large_body_recording: strategy}})
+      when strategy in [:spill_to_file, :truncate],
+      do: strategy
+
+  def overflow_strategy_for(url, tenant_id, _pipeline_meta),
+    do: overflow_strategy_for(url, tenant_id)
+
   defp matches_any_pattern?(_url, []), do: false
   defp matches_any_pattern?(_url, nil), do: false
 

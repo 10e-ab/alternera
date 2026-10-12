@@ -93,14 +93,16 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
         assert values != []
 
         for value <- values do
+          atom = String.to_existing_atom(key)
           assert {:ok, %{} = opts} = Configuration.init(%{key => value}), "#{key} #{value}"
-          assert Atom.to_string(Map.fetch!(opts, String.to_existing_atom(key))) == value
+          assert Configuration.Overrides.stored(atom, Map.fetch!(opts, atom)) == value
         end
 
         for {alias, value} <- aliases do
+          atom = String.to_existing_atom(key)
           assert value in values
           assert {:ok, opts} = Configuration.init(%{key => alias}), "#{key} #{alias}"
-          assert Atom.to_string(Map.fetch!(opts, String.to_existing_atom(key))) == value
+          assert Configuration.Overrides.stored(atom, Map.fetch!(opts, atom)) == value
         end
 
         assert {:error, _} = Configuration.init(%{key => "bogus"}), key

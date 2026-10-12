@@ -33,18 +33,45 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   The fingerprint covers the method, the URL, the headers (names
   lowercased, sorted; the framing and hop-by-hop ones the proxy owns left
   out, `ignored_headers/0`) and the body.
+
+  The kept copy holds the response body whole up to
+  `Defaults.in_memory_hold_max_bytes/0`, the most the preview holds of a
+  body, so a later preview runs the response side on the body the call
+  answered and not on a cut of it. Up to 64 KB (`StepOutputs.max_value_bytes/0`)
+  it stays in the entry; above, `keep_body/3` writes it, redacted as the
+  entry is, to `body_file/2` in the tenant's part of the body storage
+  directory (one file per pipeline, replaced by the next call) and the
+  entry names it (`"file" => true`). A body over the bound is cut to 64 KB
+  as the request's is, and the preview reports it as cut.
+
+  A response with a `Content-Encoding` is decoded before the response side
+  runs on it and before it is kept (`decoded_body/2`), as the codecs decode
+  a held body for the body steps (`Streaming.BodyRewrite`): the same
+  codings, a single one, within the same 16 MiB. The headers are kept as
+  the upstream sent them, `Content-Encoding` included, and the kept body
+  names the coding it was decoded from (`"decoded_from"`). A body that
+  cannot be decoded (an unknown coding, several, a broken or truncated
+  stream, one that inflates past the bound) is not kept: the entry says
+  why (`"undecoded"`), and the response side runs without a body, as on
+  traffic.
   """
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Compression
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ReplayExecutor
+  alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
   @key "__upstream__"
 
   @default_timeout_ms 10_000
+
+  # The codings the codecs decode a held body from (`Streaming.BodyRewrite`).
+  @decodable_codings ~w(gzip x-gzip deflate br zstd)
 
   @safe_methods ~w(GET HEAD OPTIONS)
 
@@ -53,6 +80,12 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   @ignored_headers ~w(host content-length connection keep-alive proxy-connection
     proxy-authorization proxy-authenticate te trailer transfer-encoding upgrade
     x-reactive-proxy-depth)
+
+  # Above this a kept response body goes to a file (`keep_body/3`): the cap
+  # of one saved value. Read at run time: `StepOutputs` aliases this module.
+  defp inline_body_max, do: StepOutputs.max_value_bytes()
+
+  defp inline_body_kb, do: div(inline_body_max(), 1024)
 
   @doc "The `step_outputs` key the played upstream response is kept under."
   @spec key() :: String.t()
@@ -252,8 +285,9 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
 
   @doc """
   Sends `forwarded` to the upstream once (the sender seam, see the module
-  doc) and answers the played entry for `StepOutputs.entry/2`, or
-  `{:error, message}` (logged).
+  doc) and answers the played entry for `StepOutputs.entry/2` and the
+  response, `%{status, headers, body}` with `body` as `decoded_body/2`
+  answers it; or `{:error, message}` (logged) when the call failed.
   """
   @spec play(map(), map(), String.t() | nil, map()) :: {:ok, map(), map()} | {:error, String.t()}
   def play(forwarded, exchange, tenant_id, directives) do
@@ -294,10 +328,12 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   defp play_resolved(forwarded, attrs, timeout) do
     case sender().replay(attrs, timeout: timeout) do
       {:ok, %{status: status} = response} ->
+        headers = header_list(Map.get(response, :headers))
+
         response = %{
           status: status,
-          headers: header_list(Map.get(response, :headers)),
-          body: Map.get(response, :body) || <<>>
+          headers: headers,
+          body: decoded_body(headers, Map.get(response, :body) || <<>>)
         }
 
         played = %{
@@ -343,16 +379,40 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   @doc """
   The response a saved upstream entry holds, for the response side:
   `%{status, headers, body}`, `body` being `{:ok, binary}` or
-  `{:error, reason}` when the copy cut it.
+  `{:error, reason}` when the copy cut it or its file cannot be read. A
+  body kept in a file (`keep_body/3`) is read from `file`, the pipeline's
+  `body_file/2`; without one it is not read.
   """
-  @spec saved_response(StepOutputs.entry()) :: map() | nil
-  def saved_response(%{"record" => %{"response" => %{"status" => status} = response}}) do
+  @spec saved_response(StepOutputs.entry(), Path.t() | nil) :: map() | nil
+  def saved_response(entry, file \\ nil)
+
+  def saved_response(%{"record" => %{"response" => %{"status" => status} = response}}, file) do
     headers = Enum.map(Map.get(response, "headers") || [], fn [n, v] -> {n, v} end)
 
     body =
       case Map.get(response, "body") do
+        %{"truncated" => true, "size" => size} when is_integer(size) ->
+          if size > Defaults.in_memory_hold_max_bytes(),
+            do:
+              {:error,
+               "the called response's body (#{size} bytes) is over the " <>
+                 "#{Defaults.in_memory_hold_max_bytes()} bytes a preview holds, " <>
+                 "so only its first #{inline_body_kb()} KB were kept"},
+            else:
+              {:error,
+               "the called response's body was cut at #{inline_body_kb()} KB when it was kept; " <>
+                 "call the upstream again to keep it whole"}
+
         %{"truncated" => true} ->
-          {:error, "the called response's body was cut at 64 KB when it was kept"}
+          {:error,
+           "the called response's body was cut at #{inline_body_kb()} KB when it was kept; " <>
+             "call the upstream again to keep it whole"}
+
+        %{"file" => true} = kept ->
+          read_kept_body(kept, file)
+
+        %{"undecoded" => reason} when is_binary(reason) ->
+          {:error, reason}
 
         %{"text" => text} ->
           {:ok, text}
@@ -367,7 +427,181 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
     %{status: status, headers: headers, body: body}
   end
 
-  def saved_response(_entry), do: nil
+  def saved_response(_entry, _file), do: nil
+
+  @doc """
+  Where pipeline `pipeline_id` keeps its called response's body when it is
+  over 64 KB: `{root}/{tenant_id}/pipelines/{pipeline_id}/upstream_response.bin`,
+  beside the tenant's mock bodies (configuration, which the recorded-traffic
+  sweeps leave alone). Nil unless both ids are UUIDs, since they become
+  path segments.
+  """
+  @spec body_file(String.t() | nil, String.t() | nil) :: Path.t() | nil
+  def body_file(tenant_id, pipeline_id) do
+    with {:ok, tenant} <- Ecto.UUID.cast(tenant_id || ""),
+         {:ok, pipeline} <- Ecto.UUID.cast(pipeline_id || "") do
+      Path.join([
+        BodyStorage.storage_root(),
+        tenant,
+        "pipelines",
+        pipeline,
+        "upstream_response.bin"
+      ])
+    else
+      :error -> nil
+    end
+  end
+
+  @doc """
+  `entry` (a saved upstream entry, redacted) with its response body moved
+  to `body_file/2` when it is over 64 KB, and the previous call's file
+  removed when it is not. A body that cannot be written is cut to 64 KB
+  as one over the bound is (logged), so the entry never grows past what
+  the pipeline row is meant to hold.
+  """
+  @spec keep_body(StepOutputs.entry(), String.t() | nil, String.t() | nil) :: StepOutputs.entry()
+  def keep_body(%{"record" => %{"response" => %{"body" => body}}} = entry, tenant_id, pipeline_id)
+      when is_map(body) do
+    path = body_file(tenant_id, pipeline_id)
+
+    kept =
+      case kept_bytes(body) do
+        {format, bytes} ->
+          if byte_size(bytes) > inline_body_max() do
+            write_kept_body(path, format, bytes, body)
+          else
+            remove_kept_body(path)
+            body
+          end
+
+        nil ->
+          remove_kept_body(path)
+          body
+      end
+
+    put_in(
+      entry,
+      ["record", "response", "body"],
+      Map.merge(kept, Map.take(body, ["decoded_from"]))
+    )
+  end
+
+  def keep_body(entry, _tenant_id, _pipeline_id), do: entry
+
+  @doc "Removes pipeline `pipeline_id`'s kept response body file, if any."
+  @spec forget_body(String.t() | nil, String.t() | nil) :: :ok
+  def forget_body(tenant_id, pipeline_id) do
+    remove_kept_body(body_file(tenant_id, pipeline_id))
+    :ok
+  end
+
+  defp kept_bytes(%{"text" => text, "truncated" => false}) when is_binary(text),
+    do: {"text", text}
+
+  defp kept_bytes(%{"base64" => data, "truncated" => false}) when is_binary(data) do
+    case Base.decode64(data) do
+      {:ok, bytes} -> {"binary", bytes}
+      :error -> nil
+    end
+  end
+
+  defp kept_bytes(_body), do: nil
+
+  defp write_kept_body(nil, format, bytes, _body) do
+    Logger.error(
+      "Pipeline preview: the called response's body could not be kept in a file: " <>
+        "the tenant or pipeline id is not a UUID"
+    )
+
+    cut_kept(format, bytes)
+  end
+
+  defp write_kept_body(path, format, bytes, _body) do
+    # Written beside and renamed over, so a preview reading the previous
+    # call's file never reads half of this one.
+    tmp = path <> ".tmp-" <> Integer.to_string(System.unique_integer([:positive]))
+
+    # Only the proxy's own user reads it, as `Proxy.BodySpool` keeps a held
+    # body: a response can carry what the tenant's patterns do not redact.
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(tmp, bytes),
+         :ok <- File.chmod(tmp, 0o600),
+         :ok <- File.rename(tmp, path) do
+      %{"file" => true, "format" => format, "size" => byte_size(bytes), "truncated" => false}
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline preview: failed to write the called response's body to #{path}: " <>
+            inspect(reason)
+        )
+
+        _ = File.rm(tmp)
+        cut_kept(format, bytes)
+    end
+  end
+
+  defp cut_kept("text", bytes),
+    do: %{
+      "text" => ExchangeSnapshot.cut_body(bytes),
+      "size" => byte_size(bytes),
+      "truncated" => true
+    }
+
+  defp cut_kept(_binary, bytes) do
+    %{
+      "base64" => Base.encode64(binary_part(bytes, 0, inline_body_max())),
+      "size" => byte_size(bytes),
+      "truncated" => true
+    }
+  end
+
+  defp remove_kept_body(nil), do: :ok
+
+  defp remove_kept_body(path) do
+    case File.rm(path) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline preview: failed to remove the kept body #{path}: #{inspect(reason)}"
+        )
+
+        :ok
+    end
+  end
+
+  # The file is the pipeline's (`body_file/2`, built from its ids), never a
+  # path the entry names, so a hand-edited entry cannot point a preview at
+  # another file. One whose size differs from the entry's is another call's.
+  defp read_kept_body(_kept, nil),
+    do: {:error, "the called response's body is kept in a file this preview cannot read"}
+
+  defp read_kept_body(%{"size" => size}, file) do
+    case File.read(file) do
+      {:ok, bytes} when byte_size(bytes) == size ->
+        {:ok, bytes}
+
+      {:ok, bytes} ->
+        Logger.warning(
+          "Pipeline preview: the kept body #{file} holds #{byte_size(bytes)} bytes, " <>
+            "the entry #{inspect(size)}"
+        )
+
+        {:error,
+         "the called response's kept body no longer matches the call; call the upstream again"}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline preview: failed to read the kept body #{file}: #{inspect(reason)}"
+        )
+
+        {:error, "the called response's kept body could not be read; call the upstream again"}
+    end
+  end
 
   # A kept binary body is base64; one that does not decode (a hand-edited or
   # damaged entry) is reported as not previewed, never raised.
@@ -394,24 +628,106 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
       "response" => %{
         "status" => response.status,
         "headers" => Enum.map(response.headers, fn {n, v} -> [n, v] end),
-        "body" => copy_body(response.body),
+        "body" => kept_response_body(response),
         "exchange_id" => nil
       }
     }
   end
 
-  defp copy_body(body) do
-    max = ExchangeSnapshot.max_body_size()
-    cut? = byte_size(body) > max
+  @doc """
+  The body of a called response as the response side takes it:
+  `{:ok, body}` decoded from the `Content-Encoding` among `headers` (as
+  is when there is none), or `{:error, reason}` (logged) for a coding the
+  proxy does not decode on traffic either (an unknown one, or several), a
+  stream that does not decode or is cut short, and one that inflates past
+  `Defaults.in_memory_hold_max_bytes/0`.
+  """
+  @spec decoded_body([{String.t(), String.t()}], binary()) ::
+          {:ok, binary()} | {:error, String.t()}
+  def decoded_body(headers, body) do
+    coding = decoded_from(headers)
 
-    if String.valid?(body) do
-      %{"text" => ExchangeSnapshot.cut_body(body), "size" => byte_size(body), "truncated" => cut?}
-    else
-      %{
-        "base64" => Base.encode64(binary_part(body, 0, min(byte_size(body), max))),
-        "size" => byte_size(body),
-        "truncated" => cut?
-      }
+    cond do
+      coding == "identity" ->
+        {:ok, body}
+
+      coding not in @decodable_codings ->
+        undecoded(coding, "it is in content-encoding #{inspect(coding)}, which is not decoded")
+
+      true ->
+        case Compression.decompress_capped(body, coding, Defaults.in_memory_hold_max_bytes()) do
+          {:ok, decoded} ->
+            {:ok, decoded}
+
+          {:error, :decompressed_too_large} ->
+            undecoded(
+              coding,
+              "it inflates past the #{Defaults.in_memory_hold_max_bytes()} bytes a preview holds"
+            )
+
+          {:error, reason} ->
+            undecoded(coding, "it does not decode as #{coding} (#{inspect(reason)})")
+        end
+    end
+  end
+
+  defp undecoded(coding, why) do
+    Logger.warning(
+      "Pipeline preview: the called response's #{coding} body is not decoded: #{why}"
+    )
+
+    {:error, "the called response's body cannot be previewed: #{why}"}
+  end
+
+  # The response's body as kept: decoded and whole up to the preview's
+  # bound, naming the coding it was decoded from; or why it was not.
+  defp kept_response_body(%{headers: headers, body: {:ok, body}}) do
+    kept = copy_body(body, Defaults.in_memory_hold_max_bytes())
+
+    case decoded_from(headers) do
+      "identity" -> kept
+      coding -> Map.put(kept, "decoded_from", coding)
+    end
+  end
+
+  defp kept_response_body(%{body: {:error, reason}}),
+    do: %{"undecoded" => reason, "truncated" => false}
+
+  # The response's coding, normalized; `"identity"` when it has none.
+  defp decoded_from(headers) do
+    headers
+    |> Enum.find_value(fn {name, value} ->
+      if String.downcase(name) == "content-encoding", do: value
+    end)
+    |> Compression.normalize_encoding()
+  end
+
+  # The request's body is kept up to 64 KB, the response's whole up to the
+  # preview's bound (`keep_body/3` moves a large one to a file).
+  defp copy_body(body, keep_max \\ ExchangeSnapshot.max_body_size()) do
+    max = ExchangeSnapshot.max_body_size()
+    cut? = byte_size(body) > keep_max
+
+    cond do
+      not cut? and String.valid?(body) ->
+        %{"text" => body, "size" => byte_size(body), "truncated" => false}
+
+      not cut? ->
+        %{"base64" => Base.encode64(body), "size" => byte_size(body), "truncated" => false}
+
+      String.valid?(body) ->
+        %{
+          "text" => ExchangeSnapshot.cut_body(body),
+          "size" => byte_size(body),
+          "truncated" => true
+        }
+
+      true ->
+        %{
+          "base64" => Base.encode64(binary_part(body, 0, max)),
+          "size" => byte_size(body),
+          "truncated" => true
+        }
     end
   end
 
