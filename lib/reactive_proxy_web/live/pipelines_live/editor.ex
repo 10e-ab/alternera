@@ -1417,7 +1417,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         %{"_target" => ["condition", key, field]} = params,
         socket
       )
-      when field in ["name", "operator", "value", "key"] do
+      when field in ["name", "path", "operator", "value", "key"] do
     case get_in(params, ["condition", key, field]) do
       value when is_binary(value) ->
         {:noreply, change_condition(socket, key, &Map.put(&1, field, value))}

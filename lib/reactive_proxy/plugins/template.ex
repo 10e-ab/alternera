@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Plugins.Template do
   Resolves a template a step's settings hold (a Respond body or header,
   a Fail message) against the exchange view (`Plugins.Location.view/0`),
   the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
-  `${var.<name>}` from the view's variables, `${error.<name>}` from the
+  `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
   error a catch or On error handles, and the request's `${method}`,
   `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`; and
   the tenant's variables, `{{NAME}}` and `{{secret.NAME}}`, from the view's

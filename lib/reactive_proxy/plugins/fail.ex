@@ -149,7 +149,7 @@ defmodule ReactiveProxy.Plugins.Fail do
         type: :string,
         required: false,
         description:
-          "The error message, a template (`${var.<name>}`, `${error.<name>}`, `${path}`, a plain tenant variable `{{NAME}}`; never a secret), at most #{@max_message_bytes} bytes."
+          "The error message, a template (`${var.<name>}`, `${var.<name>.<path>}`, `${error.<name>}`, `${path}`, a plain tenant variable `{{NAME}}`; never a secret), at most #{@max_message_bytes} bytes."
       },
       %{
         key: "status",

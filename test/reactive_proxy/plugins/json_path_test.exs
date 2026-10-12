@@ -56,4 +56,19 @@ defmodule ReactiveProxy.Plugins.JsonPathTest do
     assert JsonPath.put(json, ["a", "b", "c"], 1) ==
              {:error, "c is not inside an object or array"}
   end
+
+  test "fetch/2 walks a plain map by key" do
+    assert JsonPath.fetch(%{"etag" => "v1", "a" => %{"b" => [1, 2]}}, ["a", "b", "1"]) == {:ok, 2}
+    assert JsonPath.fetch(%{"etag" => "v1"}, ["missing"]) == :error
+  end
+
+  test "dig/2 reads inside a value: text as JSON first, nothing inside other text" do
+    {:ok, order} = JsonPath.decode(~s({"status":"shipped","items":[{"sku":"a"}]}))
+
+    assert JsonPath.dig(order, ["items", "0", "sku"]) == {:ok, "a"}
+    assert JsonPath.dig(~s({"status":"shipped"}), ["status"]) == {:ok, "shipped"}
+    assert JsonPath.dig("plain text", ["status"]) == :error
+    assert JsonPath.dig("plain text", []) == {:ok, "plain text"}
+    assert JsonPath.dig(42, ["a"]) == :error
+  end
 end

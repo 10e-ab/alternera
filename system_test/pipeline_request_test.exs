@@ -20,6 +20,9 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
        on the proxy user the step calls as; the step holds none.
     5. The To list: the service's status and one of its headers go to
        variables, which a Respond step reads.
+    6. Paths inside a variable: the service's JSON goes to one variable, a
+       Choice branches on `status` inside it and the answer reads two
+       fields with `${var.order.…}`.
 
   The proxy user the steps call as is created granted to pipelines.
   Pipelines are named `Test: Request …`, swept on entry and exit.
@@ -239,6 +242,52 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
 
     assert response.status == 200
     assert response.body == "201 \"v7\""
+  end
+
+  test "6. a branch and an answer read paths inside the variable the service's JSON went to",
+       %{ctx: ctx} do
+    {:ok, _} = TestServer.start()
+
+    TestServer.add("/order",
+      to: fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, ~s({"id":"o-1","status":"shipped","items":[{"sku":"a-7"}]}))
+      end
+    )
+
+    shipped = %{
+      "type" => "var",
+      "name" => "order",
+      "path" => "status",
+      "operator" => "equals",
+      "value" => "shipped"
+    }
+
+    H.create_pipeline!(ctx, "paths", "/reqsys-paths", %{
+      on_receive: [
+        request_step(ctx, %{
+          "url" => TestServer.url("/order"),
+          "target" => %{"in" => "vars", "name" => "order"}
+        }),
+        %{
+          "type" => "choice",
+          "id" => "by-status",
+          "branches" => [
+            %{
+              "when" => [shipped],
+              "steps" => [H.respond(200, "${var.order.id} ${var.order.items.0.sku}")]
+            }
+          ],
+          "otherwise" => [H.respond(409, "not shipped")]
+        }
+      ]
+    })
+
+    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/reqsys-paths"))
+
+    assert response.status == 200
+    assert response.body == "o-1 a-7"
   end
 end
 

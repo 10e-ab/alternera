@@ -148,7 +148,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   # A script that changes one field of a body decodes and encodes the body
   # itself: a body target is the whole body.
-  defp whole_body(%{path: [_ | _]}),
+  defp whole_body(%{in: kind, path: [_ | _]}) when kind in [:request_body, :response_body],
     do:
       {:error,
        "Script target: a script writes a whole body; to change one field, decode and encode the body in the script"}

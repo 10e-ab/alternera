@@ -124,6 +124,33 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
              "other"
   end
 
+  test "a branch on a path inside a variable" do
+    tier_is = %{
+      "type" => "var",
+      "name" => "order",
+      "path" => "customer.tier",
+      "operator" => "equals",
+      "value" => "gold"
+    }
+
+    p =
+      pipeline(%{
+        on_receive: [
+          set_var("order", "X-Order"),
+          choice([{[tier_is], [set("X-Branch", "gold")]}], [set("X-Branch", "other")])
+        ]
+      })
+
+    # The variable holds the header's text: a path reads it as JSON.
+    gold = with_header("X-Order", ~s({"customer":{"tier":"gold"}}))
+    lead = with_header("X-Order", ~s({"customer":{"tier":"lead"}}))
+    assert Runner.run_request(p, gold).message.headers["X-Branch"] == "gold"
+    assert Runner.run_request(p, lead).message.headers["X-Branch"] == "other"
+
+    assert Runner.run_request(p, with_header("X-Order", "not json")).message.headers["X-Branch"] ==
+             "other"
+  end
+
   test "the head phase's decision is followed in the body phase" do
     p =
       pipeline(%{

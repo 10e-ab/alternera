@@ -8,7 +8,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   suggestions, `hints/2`).
 
   A role (`"source"`, `"target"`) is stored in the step's settings as
-  `%{"in" => kind, "name" | "path" => text}`, and left out when it is the
+  `%{"in" => kind, "name" | "path" => text}` (a variable as a source may
+  have both: its name and a path inside it, from a second field, the
+  `-path` input), and left out when it is the
   default, the side's whole body, so a step that keeps it is stored as
   before. Only the kinds the step's side allows are offered
   (`Location.allowed/3`); one stored before a direction switch is shown,
@@ -56,7 +58,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     with true <- String.starts_with?(name, "#{prefix}-loc-"),
          [role, part] <-
            name |> String.replace_prefix("#{prefix}-loc-", "") |> String.split("-", parts: 2),
-         true <- role in ["source", "target"] and part in ["in", "address"] do
+         true <- role in ["source", "target"] and part in ["in", "address", "path"] do
       # A field's own change event carries the field alone: the kind is
       # then the one stored.
       kind =
@@ -65,10 +67,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           _absent -> stored_kind(settings, role, side)
         end
 
-      address =
-        if part == "in", do: "", else: Map.get(params, "#{prefix}-loc-#{role}-address", "")
+      # A field reports alone: the other field of a variable source keeps
+      # what is stored.
+      stored = Map.get(settings, role) || %{}
 
-      {:ok, put(settings, role, kind, address, side)}
+      {address, path} =
+        case part do
+          "in" ->
+            {"", ""}
+
+          "address" ->
+            {Map.get(params, "#{prefix}-loc-#{role}-address", ""), stored_path(stored)}
+
+          "path" ->
+            {Map.get(stored, "name", ""), Map.get(params, "#{prefix}-loc-#{role}-path", "")}
+        end
+
+      {:ok, put(settings, role, kind, address, path, side)}
     else
       _ -> :error
     end
@@ -83,14 +98,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     end
   end
 
-  defp put(settings, role, kind, address, side) do
+  defp stored_path(%{"in" => "vars", "path" => path}) when is_binary(path), do: path
+  defp stored_path(_stored), do: ""
+
+  defp put(settings, role, kind, address, path, side) do
     location =
       cond do
-        kind in @bodies and address == "" -> %{"in" => kind}
-        kind in @bodies -> %{"in" => kind, "path" => address}
+        kind in @bodies and address == "" ->
+          %{"in" => kind}
+
+        kind in @bodies ->
+          %{"in" => kind, "path" => address}
+
         # The query or the headers without a name: all of them (a source).
-        kind != "vars" and String.trim(address) == "" -> %{"in" => kind}
-        true -> %{"in" => kind, "name" => address}
+        kind != "vars" and String.trim(address) == "" ->
+          %{"in" => kind}
+
+        # A path inside a variable is read only: a source's.
+        kind == "vars" and role == "source" and String.trim(path) != "" ->
+          %{"in" => kind, "name" => address, "path" => String.trim(path)}
+
+        true ->
+          %{"in" => kind, "name" => address}
       end
 
     if location == %{"in" => "#{side}_body"},
@@ -260,6 +289,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         kinds: assigns.kinds || kinds(assigns.role, assigns.side),
         custom_kinds?: assigns.kinds != nil,
         named?: kind != "response_status",
+        var_path?: kind == "vars" and assigns.role == "source",
+        var_path: Map.get(location, "path", ""),
         suggestions: Map.get(assigns.hints, kind),
         placeholder: placeholder(kind, assigns.role)
       )
@@ -329,6 +360,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"
         >
         </div>
+        <input
+          :if={@var_path?}
+          type="text"
+          id={"#{@prefix}-loc-#{@role}-path"}
+          name={"#{@prefix}-loc-#{@role}-path"}
+          value={@var_path}
+          phx-change={@event}
+          phx-debounce="300"
+          phx-target={@target}
+          autocomplete="off"
+          aria-label={"#{@label}: path inside the variable"}
+          placeholder="path inside it, e.g. items.0 (optional)"
+          class={[@input_class, "font-mono mt-1"]}
+        />
       </div>
       <p
         :if={@error}

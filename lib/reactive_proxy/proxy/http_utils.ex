@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   """
 
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Plugins.JsonPath
 
   @doc """
   Builds a URL from request components with consistent formatting.
@@ -276,7 +277,11 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
   `${path}`, `${var.<name>}`, the exchange variable `name` from
   `data[:pipeline_vars]` (`Pipelines.Runner`): a string as it is, any
-  other JSON value as JSON text, nothing for a variable no step set, and
+  other JSON value as JSON text, nothing for a variable no step set;
+  `${var.<name>.<path>}`, the value at a JSON path inside it
+  (`Plugins.JsonPath.dig/2`: text is read as JSON first, a plain map is
+  walked by key), read the same way and nothing when the path leads
+  nowhere; and
   `${error.<name>}` (`type`, `message`, `step_id`, `status`, `attempt`),
   the error a catch or On error handles, from `data[:pipeline_error]`:
   nothing outside one; `${error.outputs.<name>}`, a value the failed
@@ -328,7 +333,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${path}", fn _ -> data[:path] || "/" end)
   end
 
-  @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
+  # A variable's name, then an optional path after a dot (a name holds no
+  # dot, so the first dot starts the path).
+  @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
   @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
 
@@ -372,10 +379,21 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   defp error_fields(_none), do: %{}
 
+  defp exchange_variable(vars, name, ""), do: Map.get(vars || %{}, name)
+
+  defp exchange_variable(vars, name, path) do
+    with {:ok, value} <- Map.fetch(vars || %{}, name),
+         {:ok, found} <- JsonPath.dig(value, JsonPath.segments(path)) do
+      found
+    else
+      :error -> nil
+    end
+  end
+
   defp substitute_exchange_variables(value, vars) do
     if String.contains?(value, "${var.") do
-      Regex.replace(@exchange_variable, value, fn _whole, name ->
-        case Map.get(vars || %{}, name) do
+      Regex.replace(@exchange_variable, value, fn _whole, name, path ->
+        case exchange_variable(vars, name, path) do
           nil -> ""
           text when is_binary(text) -> text
           other -> Jason.encode!(other)

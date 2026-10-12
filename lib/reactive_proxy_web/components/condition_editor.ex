@@ -35,7 +35,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       select's `proxy_user_condition[<key>]`);
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
-      `_target` naming it: the fields of the `var`, `response_status`,
+      `_target` naming it: the fields of the `var` (with its `path`), `response_status`,
       `response_header` and `error` types);
     * `toggle_condition` (`key`), with `enabled_toggle?`;
     * `remove_condition` (`key`).
@@ -763,7 +763,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     assigns = assign(assigns, :operators, @var_operators)
 
     ~H"""
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
       <.field_input
         key={@key}
         field="name"
@@ -771,6 +771,14 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label="Variable"
         placeholder="name"
+      />
+      <.field_input
+        key={@key}
+        field="path"
+        condition={@condition}
+        opts={@opts}
+        label="Path inside the variable"
+        placeholder="path, e.g. items.0.sku (optional)"
       />
       <.field_select
         key={@key}

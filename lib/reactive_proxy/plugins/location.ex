@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Plugins.Location do
       {"in": "request_body"}                      (the whole body)
       {"in": "response_body", "path": "$.user.id"}
       {"in": "vars", "name": "order_id"}
+      {"in": "vars", "name": "order", "path": "items.0.sku"}  (read only)
 
   `parse/1` turns that into a `t:t/0`, plain data the compiler can embed.
 
@@ -23,7 +24,10 @@ defmodule ReactiveProxy.Plugins.Location do
       without regard to case, or, without a name, all of them;
     * `request_body` / `response_body` — the whole body, or the value at a
       JSON path in it (`Plugins.JsonPath`);
-    * `vars` — a variable of the exchange, by name;
+    * `vars` — a variable of the exchange, by name; as a source, with an
+      optional `path`, the value at that JSON path inside it
+      (`JsonPath.dig/2`: a plain map is walked by key, text is read as
+      JSON first). A path is never written (`allowed/3`);
     * `response_status` — the response's status, an integer: read in the
       response phases, written by an On send head step (100..599);
     * `error` — the error a catch or On error handles, read only, by
@@ -41,7 +45,7 @@ defmodule ReactiveProxy.Plugins.Location do
 
   A header, a query parameter and a whole body read as a string. A body
   path reads the JSON value there, and a variable whatever was stored in
-  it. A header or query parameter sent more than once reads as its values
+  it, or with a path the value there. A header or query parameter sent more than once reads as its values
   joined with `", "`. All the query parameters, or all of a head's
   headers, read as one JSON object of name to value (header names in
   lower case), keys sorted; they are read only, never written at once. Written where a string is needed (a header, a query
@@ -105,7 +109,11 @@ defmodule ReactiveProxy.Plugins.Location do
   """
   @type t ::
           %{in: :query | :request_headers | :response_headers, name: String.t() | nil}
-          | %{in: :vars, name: String.t()}
+          | %{
+              required(:in) => :vars,
+              required(:name) => String.t(),
+              optional(:path) => JsonPath.segments()
+            }
           | %{in: :request_body | :response_body, path: JsonPath.segments() | nil}
           | %{in: :response_status}
           | %{in: :error, name: String.t()}
@@ -177,7 +185,13 @@ defmodule ReactiveProxy.Plugins.Location do
 
   def parse(%{"in" => kind} = settings) when kind in @kind_names do
     kind = String.to_existing_atom(kind)
-    allowed_keys = if kind in @bodies, do: ["in", "path"], else: ["in", "name"]
+
+    allowed_keys =
+      cond do
+        kind in @bodies -> ["in", "path"]
+        kind == :vars -> ["in", "name", "path"]
+        true -> ["in", "name"]
+      end
 
     case Map.keys(settings) -- allowed_keys do
       [] -> parse_address(kind, settings)
@@ -207,9 +221,31 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
+  # A variable's path, read only, is kept only when it names something
+  # inside it: an empty path is the variable itself.
+  defp parse_address(:vars, settings) do
+    with {:ok, location} <- parse_name(:vars, settings) do
+      case Map.get(settings, "path") do
+        nil ->
+          {:ok, location}
+
+        path when is_binary(path) ->
+          case JsonPath.segments(path) do
+            [] -> {:ok, location}
+            segments -> {:ok, Map.put(location, :path, segments)}
+          end
+
+        _other ->
+          {:error, "the path of vars is not text"}
+      end
+    end
+  end
+
+  defp parse_address(kind, settings), do: parse_name(kind, settings)
+
   # The query or a head's headers without a name is all of them; a
   # variable always needs one.
-  defp parse_address(kind, settings) do
+  defp parse_name(kind, settings) do
     case Map.get(settings, "name") do
       name when is_binary(name) -> check_name(kind, String.trim(name))
       nil when kind != :vars -> {:ok, %{in: kind, name: nil}}
@@ -245,6 +281,10 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec to_settings(t()) :: map()
   def to_settings(%{in: :response_status}), do: %{"in" => "response_status"}
   def to_settings(%{in: :error, name: name}), do: %{"in" => "error", "name" => name}
+
+  def to_settings(%{in: :vars, name: name, path: segments}),
+    do: %{"in" => "vars", "name" => name, "path" => Enum.join(segments, ".")}
+
   def to_settings(%{in: kind, path: nil}), do: %{"in" => Atom.to_string(kind)}
 
   def to_settings(%{in: kind, path: segments}),
@@ -277,6 +317,11 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec allowed(t(), :request | :response, :read | :write) :: :ok | {:error, String.t()}
   def allowed(%{in: :error} = location, _direction, :write),
     do: {:error, "the #{describe(location)} is read only"}
+
+  def allowed(%{in: :vars, path: [_ | _]} = location, _direction, :write),
+    do:
+      {:error,
+       "a path inside a variable is read only: write the #{describe(%{location | path: []})}"}
 
   def allowed(%{name: nil} = location, _direction, :write) do
     {:error, "the #{describe(location)} cannot be written at once: name one"}
@@ -314,6 +359,10 @@ defmodule ReactiveProxy.Plugins.Location do
   def describe(%{in: :query, name: name}), do: "query parameter #{name}"
   def describe(%{in: :request_headers, name: name}), do: "request header #{name}"
   def describe(%{in: :response_headers, name: name}), do: "response header #{name}"
+
+  def describe(%{in: :vars, name: name, path: [_ | _] = segments}),
+    do: "variable #{name} at #{Enum.join(segments, ".")}"
+
   def describe(%{in: :vars, name: name}), do: "variable #{name}"
   def describe(%{in: :response_status}), do: "response status"
   def describe(%{in: :error, name: name}), do: "error #{name}"
@@ -337,7 +386,8 @@ defmodule ReactiveProxy.Plugins.Location do
         description <>
           " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
           "`name` for a query parameter, a header or a variable; for a body, " <>
-          "an optional JSON `path` (the whole body without one)."
+          "an optional JSON `path` (the whole body without one); for a variable read, " <>
+          "an optional `path` inside it (never on a write)."
     }
   end
 
@@ -414,9 +464,11 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  def read(%{in: :vars, name: name}, view) do
-    case Map.fetch(view.vars, name) do
-      {:ok, value} -> {:ok, value}
+  def read(%{in: :vars, name: name} = location, view) do
+    with {:ok, value} <- Map.fetch(view.vars, name),
+         {:ok, value} <- JsonPath.dig(value, Map.get(location, :path, [])) do
+      {:ok, value}
+    else
       :error -> :missing
     end
   end

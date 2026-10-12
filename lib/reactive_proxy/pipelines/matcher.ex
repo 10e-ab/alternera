@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
@@ -272,8 +273,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   condition never holds here (they are refused at save: a branch is
   decided on the head). The node types:
 
-    * `var` — `name`, `operator` (`equals`, `not_equals`, `exists`,
-      `contains`, `regex`), `value`. A variable that is not text is
+    * `var` — `name`, an optional `path` inside the variable
+      (`JsonPath.dig/2`: text read as JSON first; a path that leads
+      nowhere is absent), `operator` (`equals`, `not_equals`, `exists`,
+      `contains`, `regex`), `value`. A value that is not text is
       compared as its JSON;
     * `response_status` — `operator` (`equals`, `in_list`, `class` like
       `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
@@ -311,7 +314,13 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
   defp evaluate_node_condition(%{"type" => "var"} = condition, subject) do
     vars = Map.get(subject, :vars) || %{}
-    compare_value(condition, Map.fetch(vars, Map.get(condition, "name")))
+
+    found =
+      with {:ok, value} <- Map.fetch(vars, Map.get(condition, "name")) do
+        JsonPath.dig(value, JsonPath.segments(Map.get(condition, "path")))
+      end
+
+    compare_value(condition, found)
   end
 
   defp evaluate_node_condition(%{"type" => "error"} = condition, subject) do

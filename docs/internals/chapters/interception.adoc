@@ -661,8 +661,14 @@ documents one.
   `HttpUtils.resolve_variables/2` (`${client_ip}`, `${request_id}`,
   `${timestamp}`, `${method}`, `${path}`, and `${var.<name>}`, the
   exchange variable from the data's `:pipeline_vars`, a non-string value
-  as JSON text and an unset one as nothing), which returns a value
-  without `${` as it is. On the request the variables ride on the request
+  as JSON text and an unset one as nothing, or `${var.<name>.<path>}`,
+  the value at a dot path inside it: one regex, `@exchange_variable`,
+  takes the name and an optional tail after the first dot, which a name
+  cannot hold, and `JsonPath.dig/2` reads it, text decoded as JSON first,
+  a plain map walked by key, a path that leads nowhere as nothing), which
+  returns a value without `${` as it is. The path costs a template
+  without one nothing measurable: the `${var.` short cut and the single
+  pass stay. On the request the variables ride on the request
   (<<the-exchange>>); on the response `Rewrite.response/3` passes the
   view's variables to `Transform.Head.apply_response/3`, and
   `exchange?/1` asks for the view only for a response step one of whose
@@ -1388,7 +1394,13 @@ request_body, response_body, vars}`: a header reads case-insensitively
 with repeated values (a list, or several spellings) joined with `", "`,
 a query parameter likewise from `:query_string` (or the URL's query);
 a body path decodes the body (`JsonPath.decode/1`) and reads with
-`JsonPath.fetch/2`. A write keeps a header's existing spelling and value
+`JsonPath.fetch/2`. A `:vars` location may carry a `path` too, kept only
+when it has segments (`%{in: :vars, name: n, path: segments}`), so every
+pattern on a plain variable still matches; it reads the value there with
+`JsonPath.dig/2` (`fetch/2` that decodes text as JSON first and walks a
+plain map by key, as a headers variable is) and is read only:
+`allowed/3` refuses it for `:write`. A Variable condition's `path`
+(`Matcher`) reads the same way, checked as text at save. A write keeps a header's existing spelling and value
 shape (a list on a `Proxy.Response` or where the value already is one),
 drops its other spellings, refuses `Content-Length` and
 `Transfer-Encoding` and a value with a control character but a tab; a
