@@ -129,6 +129,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   # A request whose body steps all stream (`Runner.plan_body/4`) is not
   # held: the upstream stream opens at once without a length and the body
   # passes through the steps as the client sends it.
+  # 6 MiB through the codec takes well under a second here, but more than
+  # the client's default 5 s frame wait on a loaded CI runner.
+  @large_body_recv_timeout_ms 30_000
+
   describe "a request whose steps all stream" do
     test "reaches the upstream without a length, with the steps' values", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
@@ -185,7 +189,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       allow_transformations(ctx.tenant)
       body = String.duplicate("x", 6 * 1024 * 1024)
 
-      conn = connect(ctx.tenant.id)
+      conn = connect(ctx.tenant.id, recv_timeout_ms: @large_body_recv_timeout_ms)
       conn = send_request_streamed(conn, 1, post_headers(ctx.authority, "/orders"), body)
       assert {_conn, "200", "upstream", _} = read_response(conn, 1)
 
@@ -204,7 +208,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       allow_transformations(ctx.tenant)
       body = String.duplicate("z", 6 * 1024 * 1024)
 
-      conn = connect(ctx.tenant.id)
+      conn = connect(ctx.tenant.id, recv_timeout_ms: @large_body_recv_timeout_ms)
       conn = send_request_streamed(conn, 1, post_headers(ctx.authority, "/orders"), body)
       assert {_conn, "200", "upstream", _} = read_response(conn, 1)
       assert upstream_hit().body == "short"

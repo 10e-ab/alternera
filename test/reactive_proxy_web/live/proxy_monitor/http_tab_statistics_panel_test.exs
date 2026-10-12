@@ -69,7 +69,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
   # How many times this view read the figures since this was last asked,
   # once every read it started has landed.
   defp statistics_reads(view) do
-    render_async(view)
+    render_async(view, 5_000)
     count_statistics_reads(view.pid, 0)
   end
 
@@ -120,10 +120,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
     assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 1_000
   end
 
-  # Mounts the monitor and lets the first read land.
+  # Mounts the monitor and lets the first read land. The read is a real
+  # query: `render_async/2`'s 500 ms default ran out on a loaded CI runner.
   defp open_monitor(conn, path \\ "/monitor") do
     {:ok, view, _html} = live(conn, path)
-    render_async(view)
+    render_async(view, 5_000)
     view
   end
 
