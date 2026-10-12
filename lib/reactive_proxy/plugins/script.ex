@@ -370,7 +370,8 @@ defmodule ReactiveProxy.Plugins.Script do
   # The names a script passes as a literal, as references, so a save checks
   # them as it checks a template's. A secret is allowed on both sides: the
   # script only ever gets the reference text, which may feed a Request
-  # step's call; toward the client it goes as text.
+  # step's call; toward the client it goes as `{{secret.NAME}}`, without
+  # the exchange's token (`Pipelines.WireSecrets`).
   @impl true
   def templates(%{"source" => source}) when is_binary(source) do
     %{plain: plain, secret: secret} = literal_names(source)

@@ -425,7 +425,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   # on, with the secret references stamped with the exchange's token
   # resolved (`Pipelines.WireSecrets`). `{:error, reason}` (logged) for one
   # that cannot be resolved. A response body goes to the client as the
-  # steps left it, and a body after a step answered or failed goes nowhere.
+  # steps left it, its references already unstamped (`Runner.run_body/6`),
+  # and a body after a step answered or failed goes nowhere.
   # A body still in a file is one no step changed (a step's result is in
   # memory): it holds no reference a step stamped, and goes as it is.
   defp wire_body(%{status: :cont, body: {:file, _path, _size} = body}, :request), do: {:ok, body}

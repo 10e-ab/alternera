@@ -1468,8 +1468,8 @@ socket (`Pipelines.WireSecrets`, below).
 optional `templates/1`, each with the kind it allows: `:secret` where
 the text may feed a request (Rewrite request header and query values,
 Transform action values and Script literal names on either side, since
-what they write may feed a Request step and goes to the client as text
-otherwise, Request URL path and query and header values), `:plain` for
+what they write may feed a Request step and goes to the client as
+`{{secret.NAME}}` otherwise, Request URL path and query and header values), `:plain` for
 one that certainly reaches the client or an error (response-side
 rewrites, Respond, Fail). Script declares `tenant_vars?/1` when its
 source mentions `tenant.`, and lists the literal names of its
@@ -1560,7 +1560,8 @@ it, and nowhere else:
 * a request body, in `Streaming.BodyRewrite.rewrite/7` (`wire_body/2`,
   the token from the exchange's request): the copy that is encoded again
   and framed carries the value, the decoded body the result reports
-  keeps the stamped reference; a response body is never resolved. The
+  keeps the stamped reference; a response body is never resolved
+  (it is unstamped, below). The
   cap applies to the resolved copy as well as to the steps' body;
 * the preview's "call upstream now", in `PreviewUpstream.play/4` before
   `ReplayExecutor.replay/2`, from the stamped copy under the forwarded
@@ -1602,6 +1603,23 @@ request a mock or test is matched against is unstamped by
 condition holding `{{secret.NAME}}` still matches. A term without a
 reference comes back untouched, without allocating. A place that missed
 the strip would show a dead token, never a value.
+
+Nothing the proxy sends the client holds it either: a response is
+never resolved, and every write a step makes toward the client is
+unstamped where the step's result leaves the runner or the head
+applier, so the client gets `{{secret.NAME}}` as the setting writes it.
+An answer (Respond, a Script's, On error's, in any phase and on every
+door, a mock's On send included) in `Runner`'s `responded/4`; a held
+response body in `Runner.run_body/6`, whose result
+`BodyRewrite.rewrite/7` both encodes for the client and reports as the
+decoded body to record; what a streamed response step writes before and
+after the body in `Runner`'s `plan_filter/5` and `stream_finish/1`
+(the body between passes as it came); a response header value a step
+wrote in `ResponsePipelineTransforms.apply_recorded/4`, the upstream's
+own values left as they came. The exchange's `response` keeps the
+stamps for the response body phase. A fail-closed answer carries no
+step text. The recorder unstamps the response's headers as well
+(`WireSecrets.unstamp_response/1`).
 
 *Cache.* `Testing.Changes.InvalidateVariableCache` clears the local
 entries and broadcasts `{:variables_changed, tenant_id}` on

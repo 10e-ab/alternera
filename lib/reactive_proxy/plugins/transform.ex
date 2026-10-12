@@ -377,8 +377,9 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   # The values an action writes take references, secrets included on both
   # sides: what a step writes may feed a Request step's call, and a
-  # reference that reaches the client instead goes as text, never a value
-  # (`Pipelines.WireSecrets` resolves toward the upstream only).
+  # reference that reaches the client instead goes as `{{secret.NAME}}`,
+  # never a value nor the exchange's token (`Pipelines.WireSecrets`
+  # resolves toward the upstream only and unstamps toward the client).
   @impl true
   def templates(settings) when is_map(settings) do
     for %{} = action <- List.wrap(Map.get(settings, "actions")),

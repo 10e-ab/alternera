@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.WireSecrets
 
   # A filter: `prefix` before the body, each chunk upcased when `upcase`,
   # `suffix` after it. Its whole-body form does the same.
@@ -113,6 +114,30 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       assert length(filters) == 2
       assert Enum.map(flat(outcomes), & &1.outcome) == [:streamed, :streamed]
       assert stream(filters, ["ab", "c"]) == "<abc>"
+    end
+
+    test "what a response step writes around the body goes without the exchange's token" do
+      stamped = WireSecrets.stamp("TOKEN", WireSecrets.new_token())
+      settings = %{prefix: "<" <> stamped, suffix: stamped <> ">"}
+
+      response = [
+        pipeline(1, %{on_send: [step(Filter, "r", settings, %{path: "on_send/0"})]})
+      ]
+
+      assert {:stream, %{filters: filters}} =
+               Runner.plan_body(response, :response_body, Runner.exchange(nil))
+
+      # The body between passes as it came.
+      assert stream(filters, ["-", stamped]) ==
+               "<{{secret.TOKEN}}-" <> stamped <> "{{secret.TOKEN}}>"
+
+      # A request step's pieces keep the stamp the upstream write resolves.
+      request = [pipeline(1, %{on_receive: [step(Filter, "q", settings)]})]
+
+      assert {:stream, %{filters: filters}} =
+               Runner.plan_body(request, :request_body, Runner.exchange(nil))
+
+      assert stream(filters, ["-"]) == "<" <> stamped <> "-" <> stamped <> ">"
     end
 
     test "one step that holds anywhere holds the side, naming it and why" do
