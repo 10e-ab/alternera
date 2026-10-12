@@ -1349,8 +1349,8 @@ and for text with characters XML cannot hold.
 ### A script per record
 
 A script that defines a function `each` at its top level is called once
-for each element of a JSON array body, instead of once for the whole
-body:
+for each element of a JSON array body, or for each child element of an
+XML body's root, instead of once for the whole body:
 
 ```lua
 local currency = vars.currency          -- runs once, before the first record
@@ -1377,8 +1377,17 @@ or `req.body`) or writes somewhere other than its body.
 The Script editor says so under the script, beside what it reads, while
 the script defines `each`.
 
-- A body that is not a JSON array goes on unchanged, and the step is
-  recorded as skipped.
+- An XML body's records are the child elements of its root. `each` gets
+  one as [`xml.decode`](#xml-in-a-script) gives an element, and returns
+  an element (written as `xml.encode` writes one), a string (written as
+  it is) or `nil`. Everything else stays as it came: the XML declaration,
+  the root's start and end tags, and the text and comments between the
+  records, including the whitespace around a record left out. The
+  content type becomes `application/xml` unless the message already says
+  XML. A record that uses a namespace prefix the root declares keeps the
+  prefix in its name, as `xml.decode` keeps it.
+- A body that is neither a JSON array nor XML goes on unchanged, and the
+  step is recorded as skipped.
 - Every 1,000 records the script goes back to the state it had just
   after its top-level code ran: globals that code set stay, changes
   `each` made to them are lost. Do not count or collect across records in
@@ -1389,7 +1398,8 @@ the script defines `each`.
   the body.
 - A script with `each` cannot call `pipeline.call`: saving one is
   refused.
-- Only JSON arrays: an XML body is not split into records.
+- An XML body is split at its root only: records deeper in the document
+  (a SOAP body's items) are not reached. A `DOCTYPE` is refused.
 - An error in `each`, or a limit, after records already went out cannot
   get an error status any more: a response is cut off where it stopped,
   a request's client gets the proxy's error, and on HTTP/2 the stream is

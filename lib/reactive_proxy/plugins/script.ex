@@ -94,9 +94,11 @@ defmodule ReactiveProxy.Plugins.Script do
   alias ReactiveProxy.Plugins.JsonArrayStream
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Lua
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Plugins.Script.Settings
+  alias ReactiveProxy.Plugins.XmlRecordStream
   alias ReactiveProxy.Settings, as: TenantSettings
   alias ReactiveProxy.Settings.Defaults
 
@@ -135,9 +137,10 @@ defmodule ReactiveProxy.Plugins.Script do
 
   # The filter: `JsonArrayStream` hands over each element as it completes;
   # a record worker (`Sandbox.start_records/4`), started at the first
-  # element, maps them a batch per piece. A body that is not an array is
-  # told apart before anything is sent and goes on as it came, without a
-  # worker. The step's time left bounds each batch; the tenant's read
+  # element, maps them a batch per piece. A body that is no array may be
+  # XML, whose root's child elements are the records (`XmlRecordStream`).
+  # One that is neither is told apart before anything is sent and goes on
+  # as it came, without a worker. The step's time left bounds each batch; the tenant's read
   # timeout bounds the whole stream.
   @impl true
   def stream_init(opts, context) do
@@ -178,7 +181,7 @@ defmodule ReactiveProxy.Plugins.Script do
         end
 
       {:not_array, seen} ->
-        {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
+        start_xml(seen, state)
 
       {:error, reason} ->
         stop_worker(state)
@@ -186,28 +189,62 @@ defmodule ReactiveProxy.Plugins.Script do
     end
   end
 
-  @impl true
-  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
+  def stream_chunk(bytes, %{mode: :xml} = state) do
+    case XmlRecordStream.feed(state.scan, bytes) do
+      {:ok, pieces, scan} ->
+        xml_records(pieces, %{state | scan: scan})
 
-  def stream_finish(state) do
-    stop_worker(state)
-
-    case JsonArrayStream.finish(state.scan) do
-      :ok -> {:ok, "]", %{records: state.records, dropped: state.dropped}}
-      :not_array -> {:ok, JsonArrayStream.pending(state.scan), %{skipped: "not_json"}}
-      {:error, reason} -> {:error, {:not_json, reason}}
+      {:error, reason} ->
+        stop_worker(state)
+        {:error, {:not_xml, reason}}
     end
   end
 
-  defp each_records([], state), do: {:ok, [], state}
+  # A body that is no JSON array may be an XML document, whose root's child
+  # elements are the records (`XmlRecordStream`); one that is neither goes
+  # on as it came.
+  defp start_xml(seen, state) do
+    case XmlRecordStream.feed(XmlRecordStream.new(), seen) do
+      {:ok, pieces, scan} ->
+        env = Map.put(state.env, :records, :xml)
+        xml_records(pieces, %{state | mode: :xml, scan: scan, env: env})
 
-  defp each_records(elements, state) do
+      {:not_xml, seen} ->
+        {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
+
+      {:error, reason} ->
+        {:error, {:not_xml, reason}}
+    end
+  end
+
+  # The records of a piece mapped as one batch, spliced back between the
+  # bytes around them.
+  defp xml_records(pieces, state) do
+    with {:ok, elements} <- xml_elements(pieces),
+         {:ok, outputs, state} <- run_batch(elements, state) do
+      {:ok, Lua.splice_records(pieces, outputs), state}
+    else
+      {:error, _reason} = error ->
+        stop_worker(state)
+        error
+    end
+  end
+
+  defp xml_elements(pieces) do
+    case Lua.xml_records(pieces) do
+      {:ok, elements} -> {:ok, elements}
+      {:skip, :not_xml} -> {:error, {:not_xml, :element}}
+    end
+  end
+
+  defp run_batch([], state), do: {:ok, [], state}
+
+  defp run_batch(elements, state) do
     with :ok <- within_stream_time(state),
-         {:ok, decoded} <- decode_records(elements),
          {:ok, state} <- ensure_worker(state) do
-      case Sandbox.records(state.worker, decoded) do
+      case Sandbox.records(state.worker, elements) do
         {:ok, outputs} ->
-          {:ok, encode_outputs(outputs, state), counted(outputs, state)}
+          {:ok, outputs, counted(outputs, state)}
 
         # The caller only has the state from before `ensure_worker/1`: stop
         # the worker here, so no path that leaves it alive can leak it.
@@ -217,6 +254,39 @@ defmodule ReactiveProxy.Plugins.Script do
       end
     end
   end
+
+  @impl true
+  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
+
+  def stream_finish(%{mode: :xml} = state) do
+    stop_worker(state)
+
+    case XmlRecordStream.finish(state.scan) do
+      {:ok, pieces} -> {:ok, Lua.splice_records(pieces, []), counts(state)}
+      {:error, reason} -> {:error, {:not_xml, reason}}
+    end
+  end
+
+  def stream_finish(state) do
+    stop_worker(state)
+
+    case JsonArrayStream.finish(state.scan) do
+      :ok -> {:ok, "]", counts(state)}
+      :not_array -> {:ok, JsonArrayStream.pending(state.scan), %{skipped: "not_json"}}
+      {:error, reason} -> {:error, {:not_json, reason}}
+    end
+  end
+
+  defp each_records([], state), do: {:ok, [], state}
+
+  defp each_records(elements, state) do
+    with {:ok, decoded} <- decode_records(elements),
+         {:ok, outputs, next} <- run_batch(decoded, state) do
+      {:ok, encode_outputs(outputs, state), next}
+    end
+  end
+
+  defp counts(state), do: %{records: state.records, dropped: state.dropped}
 
   defp decode_records(elements) do
     Enum.reduce_while(elements, {:ok, []}, fn text, {:ok, acc} ->

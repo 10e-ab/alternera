@@ -177,4 +177,75 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
       assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
     end
   end
+
+  describe "an XML body" do
+    @xml_context %{@context | content_type: "application/xml"}
+
+    @xml_each """
+    function each(order)
+      if xml.attr(order, "skip") then return nil end
+      if order.name == "raw" then return "<raw/>" end
+      return xml.element("o", obj("id", xml.attr(order, "id")), { xml.text(order) })
+    end
+    """
+
+    @orders """
+    <?xml version="1.0"?>
+    <orders xmlns:x="urn:x" n="4">
+      <order id="1">one</order>
+      <!-- kept -->
+      <x:order id="2" skip="yes"/>
+      <order id="3"><![CDATA[a<b]]></order>
+      <raw/>
+    </orders>
+    """
+
+    # The dropped record's place keeps the whitespace around it.
+    @mapped ~s(<?xml version="1.0"?>\n<orders xmlns:x="urn:x" n="4">\n) <>
+              ~s(  <o id="1">one</o>\n  <!-- kept -->\n  \n) <>
+              ~s(  <o id="3">a&lt;b</o>\n  <raw/>\n</orders>\n)
+
+    test "maps the root's children, nil dropping one, the rest as it came" do
+      assert {:ok, out, %{records: 4, dropped: 1}} =
+               Script.run(@orders, init!(@xml_each), @xml_context)
+
+      assert out == @mapped
+    end
+
+    test "streamed gives the held path's bytes, however the body is cut" do
+      opts = init!(@xml_each)
+      {:ok, whole, _summary} = Script.run(@orders, opts, @xml_context)
+      n = byte_size(@orders)
+
+      for i <- 0..n//5, j <- i..n//9 do
+        pieces = [
+          binary_part(@orders, 0, i),
+          binary_part(@orders, i, j - i),
+          binary_part(@orders, j, n - j)
+        ]
+
+        assert {:ok, ^whole, %{records: 4, dropped: 1}} = stream_run(opts, pieces),
+               inspect(pieces)
+      end
+    end
+
+    test "the output is XML: application/xml unless the message already says XML" do
+      text_context = %{@context | content_type: "text/plain"}
+
+      assert {:ok, _out, _summary, %{content_type: "application/xml"}} =
+               Script.run("<a><b/></a>", init!(@xml_each), text_context)
+    end
+
+    test "each must return an element, a string or nil" do
+      source = "function each(r) return 42 end"
+      assert {:error, _type, message} = Script.run("<a><b/></a>", init!(source), @xml_context)
+      assert message =~ "XML cannot hold"
+    end
+
+    test "a record that is not well-formed: held skips, streamed fails" do
+      body = "<a><b></c></a>"
+      assert {:skip, :not_xml} = Script.run(body, init!(@xml_each), @xml_context)
+      assert {:error, {:not_xml, _reason}} = stream_run(init!(@xml_each), [body])
+    end
+  end
 end
