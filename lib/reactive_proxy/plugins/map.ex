@@ -41,6 +41,8 @@ defmodule ReactiveProxy.Plugins.Map do
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
+  alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.Map.ArrayStream
   alias ReactiveProxy.Plugins.Map.Mapper
   alias ReactiveProxy.Plugins.Map.Settings
 
@@ -56,6 +58,68 @@ defmodule ReactiveProxy.Plugins.Map do
 
   @impl true
   def response_body(body, opts, _context), do: Mapper.run(body, opts)
+
+  # `each` over the root array streams (`ReactiveProxy.Plugin`'s "Streaming
+  # steps"): `Map.ArrayStream` hands over each element's text as it
+  # completes, decoded and mapped as the held path maps it, so the body is
+  # never held; memory is bounded by the largest element. A body that is not
+  # an array is told apart before anything is sent and goes on as it came,
+  # as the held path skips it; one that breaks off after elements went out
+  # is an error, and the codec cuts it off.
+  @impl true
+  def streams?(%{each: []}), do: true
+  def streams?(%{each: nil}), do: {:holds, "the root object is mapped whole"}
+  def streams?(_opts), do: {:holds, "each names an array inside the body"}
+
+  @impl true
+  def stream_init(opts, _context),
+    do: {:ok, [], %{opts: opts, scan: ArrayStream.new(), mode: :scan, items: 0, opened?: false}}
+
+  @impl true
+  def stream_chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
+
+  def stream_chunk(bytes, %{mode: :scan} = state) do
+    case ArrayStream.feed(state.scan, bytes) do
+      {:ok, elements, scan} ->
+        opening = if not state.opened? and ArrayStream.opened?(scan), do: "[", else: []
+        mapped(elements, %{state | scan: scan, opened?: ArrayStream.opened?(scan)}, [opening])
+
+      {:not_array, seen} ->
+        {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  @impl true
+  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
+
+  def stream_finish(state) do
+    case ArrayStream.finish(state.scan) do
+      :ok -> {:ok, "]", %{items: state.items}}
+      :not_array -> {:ok, ArrayStream.pending(state.scan), %{skipped: "not_json"}}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp mapped([], state, out), do: {:ok, out, state}
+
+  defp mapped([text | rest], state, out) do
+    case JsonPath.decode(text) do
+      {:ok, json} ->
+        separator = if state.items > 0, do: ",", else: []
+
+        mapped(rest, %{state | items: state.items + 1}, [
+          out,
+          separator,
+          Mapper.element(json, state.opts)
+        ])
+
+      {:error, _reason} ->
+        {:error, :not_json}
+    end
+  end
 
   @impl true
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.MapEditor

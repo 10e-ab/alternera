@@ -1059,6 +1059,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    # A Map step over the root array streams too, an element at a time.
+    defp map_pipeline(tenant) do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "map",
+            "settings" => %{
+              "direction" => "response",
+              "each" => "",
+              "fields" => [%{"to" => "id", "from" => "Id"}]
+            }
+          }
+        ]
+      })
+
+      allow_transformations(tenant)
+    end
+
+    test "a Map over the root array maps each element as it arrives", %{tenant: tenant} do
+      tenant = map_pipeline(tenant)
+      {first, rest} = {~s([{"Id":1,"x":0},), ~s({"Id":2}])}
+
+      head =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(first <> rest)}\r\nConnection: close\r\n\r\n"
+
+      {upstream_port, upstream} = start_gated_upstream(head, first, rest)
+      {client, task} = open_exchange(tenant, upstream_port)
+
+      early = recv_until(client, ~s({"id":1}))
+      send(upstream, :go)
+      response = early <> recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == ~s([{"id":1},{"id":2}])
+    end
+
+    # Elements already went out: the body can only be cut off, never sent
+    # as one that looks complete.
+    test "an upstream array that breaks off partway is cut off", %{tenant: tenant} do
+      tenant = map_pipeline(tenant)
+      # The broken array arrives in one piece, and a piece the step cannot
+      # go on with sends nothing: the client has the head and no end.
+      {head, body} = exchange(tenant, upstream_response(~s([{"Id":1},{"Id" 2}])))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      refute String.ends_with?(body, "0\r\n\r\n")
+    end
+
     test "a content type a step sets goes on the head", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [], %{
         steps: [

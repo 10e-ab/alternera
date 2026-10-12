@@ -6945,6 +6945,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp classify_request_body_error(reason), do: reason
 
   defp request_failure_status({:client_framing, _}), do: 400
+  # A streaming step could not go on with the client's body: its bytes.
+  defp request_failure_status({:stream_filter_failed, _}), do: 400
   # The request body never completed — the client went silent or dripped
   # under the tenant's rate floor. Its fault, on THIS hop: 408, shared with
   # the other doors through `BodyRateFloor` so they cannot drift.
@@ -6966,6 +6968,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # upstream had no part in.
   defp request_failure_body(_parsed, {:client_framing, reason}) do
     "Bad request - invalid chunked message framing (#{reason})"
+  end
+
+  defp request_failure_body(_parsed, {:stream_filter_failed, reason}) do
+    "Bad request - a pipeline step could not read the request body (#{inspect(reason)})"
   end
 
   defp request_failure_body(_parsed, reason)
@@ -7320,7 +7326,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp pump_streamed_request(state, conn, parsed, acc, plan) do
-    {first, filters} = Runner.stream_start(plan.filters)
     out_spool = streamed_request_spool(state, parsed)
 
     reader =
@@ -7331,21 +7336,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     # Every failure carries the spool as it last stood (`out`): one that
     # has spilled to a file since it was opened is discarded with its file.
-    with {:ok, conn, out} <- send_streamed_upstream(state, conn, out_spool, first),
+    with {:ok, first, filters} <- streamed_start(plan) |> with_spool(conn, out_spool),
+         {:ok, conn, out} <- send_streamed_upstream(state, conn, out_spool, first),
          {:ok, state, conn, acc, filters, out, trailers} <-
            pump_streamed_pieces(state, conn, reader, acc, filters, out),
-         {last, summaries} = Runner.stream_finish(filters),
+         {:ok, last, summaries} <- streamed_finish(filters) |> with_spool(conn, out),
          {:ok, conn, out} <- send_streamed_upstream(state, conn, out, last),
          {:ok, conn} <- send_streamed_eof(conn, trailers, out) do
       type = plan.content_type || header_value(parsed.headers, "content-type")
       {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out}, :request, type)
       {:ok, state, conn, hold_body(parsed, rewritten), acc}
     else
+      {:error, {:stream_filter_failed, _} = reason, conn, out} ->
+        discard_streamed_spool(out)
+        log_stream_filter_failure(parsed, reason)
+        {:error, reason, conn}
+
       {:error, reason, conn, out} ->
         discard_streamed_spool(out)
         {:error, reason, conn}
     end
   end
+
+  # A filter failure in the request pump's error shape, with the spool.
+  defp with_spool({:error, reason}, conn, out), do: {:error, reason, conn, out}
+  defp with_spool(result, _conn, _out), do: result
 
   defp send_streamed_eof(conn, trailers, out) do
     case H1Connection.send_body_eof(conn, trailer_lines(trailers)) do
@@ -7425,9 +7440,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # filters to the upstream.
   defp stream_piece(state, conn, piece, acc, filters, out) do
     acc = Recording.capture_request_data(acc, piece)
-    {bytes, filters} = Runner.stream_chunk(filters, piece)
 
-    with {:ok, conn, out} <- send_streamed_upstream(state, conn, out, bytes) do
+    with {:ok, bytes, filters} <- streamed_chunk(filters, piece) |> with_spool(conn, out),
+         {:ok, conn, out} <- send_streamed_upstream(state, conn, out, bytes) do
       {:ok, conn, acc, filters, out}
     end
   end
@@ -7889,20 +7904,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         buffered_sent_headers(parsed, head_headers, status, {:as_is, nil})
       )
 
-    {first, filters} = Runner.stream_start(plan.filters)
     out_spool = streamed_spool(state, parsed, headers)
 
-    with :ok <- send_inbound(state, build_buffered_response_head(parsed, status, head_headers)),
+    with {:ok, first, filters} <- streamed_start(plan),
+         :ok <- send_inbound(state, build_buffered_response_head(parsed, status, head_headers)),
          {:ok, out_spool} <- send_streamed(state, out_spool, first) do
       if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
       fold0 = %{rec: acc, filters: filters, out: out_spool}
 
       collector = fn bytes, fold ->
         touch_tracker_activity()
-        {out, filters} = Runner.stream_chunk(fold.filters, bytes)
 
-        case send_streamed(state, fold.out, out) do
-          {:ok, out_spool} -> {:ok, %{fold | filters: filters, out: out_spool}}
+        with {:ok, out, filters} <- streamed_chunk(fold.filters, bytes),
+             {:ok, out_spool} <- send_streamed(state, fold.out, out) do
+          {:ok, %{fold | filters: filters, out: out_spool}}
+        else
           {:error, reason} -> {:error, {:head_sent, reason}}
         end
       end
@@ -7920,6 +7936,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       )
       |> finish_streamed_body(state, parsed, status, resp_headers, plan)
     else
+      {:error, {:stream_filter_failed, _} = reason} ->
+        discard_streamed_spool(out_spool)
+        log_stream_filter_failure(parsed, reason)
+
+        emit_failure_recording_with_status(state, parsed, acc, reason,
+          termination_phase: :awaiting_response_head
+        )
+
+        {:error, reason}
+
       {:error, reason} ->
         discard_streamed_spool(out_spool)
 
@@ -7931,11 +7957,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # The steps' filters, with a failure tagged as theirs: a body they cannot
+  # go on with (`Runner.stream_chunk/2`) is cut off where it is.
+  # Tagged `{:ok, …}`: the runner's own results are bare 2-tuples, which a
+  # `with` clause would confuse with `{:error, reason}`.
+  defp streamed_start(plan), do: tag_stream(Runner.stream_start(plan.filters))
+  defp streamed_chunk(filters, bytes), do: tag_stream(Runner.stream_chunk(filters, bytes))
+  defp streamed_finish(filters), do: tag_stream(Runner.stream_finish(filters))
+
+  defp tag_stream({:error, reason}), do: {:error, {:stream_filter_failed, reason}}
+  defp tag_stream({out, rest}), do: {:ok, out, rest}
+
+  defp log_stream_filter_failure(parsed, {:stream_filter_failed, reason}) do
+    Logger.warning(
+      "[H1PoolForwarder] a streaming step could not go on with the body " <>
+        "(#{parsed.method} #{parsed.host}#{parsed.target}): #{inspect(reason)}; cut off"
+    )
+  end
+
+  # The last piece goes out before the chunked terminator. A filter that
+  # cannot finish (a body that ended early) leaves the terminator unsent:
+  # the client sees the body cut off rather than one that looks complete.
   defp finish_streamed_body({:ok, _total, fold, conn}, state, parsed, status, resp_headers, plan) do
-    {last, summaries} = Runner.stream_finish(fold.filters)
     acc = append_response_trailers(fold.rec, conn.response_trailers)
 
-    with {:ok, out_spool} <- send_streamed(state, fold.out, last),
+    with {:ok, last, summaries} <- streamed_finish(fold.filters),
+         {:ok, out_spool} <- send_streamed(state, fold.out, last),
          :ok <- send_inbound(state, "0\r\n\r\n") do
       type = plan.content_type || header_value(resp_headers, "content-type")
       {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out_spool}, :response, type)
@@ -7943,6 +7990,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       release_if_file(rewritten)
       result
     else
+      {:error, {:stream_filter_failed, inner} = reason} ->
+        discard_streamed_spool(fold.out)
+        log_stream_filter_failure(parsed, reason)
+        streamed_after_head_failed(state, parsed, acc, status, {:upstream_body_unreadable, inner})
+
       {:error, reason} ->
         discard_streamed_spool(fold.out)
         streamed_after_head_failed(state, parsed, acc, status, {:inbound_send_failed, reason})
@@ -7954,9 +8006,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     reason =
       case reason do
+        {:inbound_send_failed, {:head_sent, {:stream_filter_failed, _} = inner}} -> inner
+        {:head_sent, {:stream_filter_failed, _} = inner} -> inner
         {:inbound_send_failed, {:head_sent, inner}} -> {:inbound_send_failed, inner}
         {:head_sent, inner} -> {:inbound_send_failed, inner}
         other -> other
+      end
+
+    reason =
+      case reason do
+        {:stream_filter_failed, inner} ->
+          log_stream_filter_failure(parsed, reason)
+          {:upstream_body_unreadable, inner}
+
+        other ->
+          other
       end
 
     streamed_after_head_failed(state, parsed, fold.rec, status, reason)

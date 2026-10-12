@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       end
     end
 
+    def stream_chunk("boom" <> _, _opts), do: {:error, :boom}
     def stream_chunk(chunk, opts), do: {:ok, change(chunk, opts), opts}
     def stream_finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
 
@@ -242,6 +243,17 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
 
         assert stream(filters, cut) == whole, "#{inspect(opts)} over #{inspect(cut)}"
       end
+    end
+
+    test "a filter that cannot go on stops the stream with its reason" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "a", %{}), step(Filter, "b", %{})]})]
+
+      {:stream, %{filters: filters}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      assert {"ok", filters} = Runner.stream_chunk(filters, "ok")
+      assert {:error, :boom} = Runner.stream_chunk(filters, "boom!")
     end
 
     test "finish reports each step's summary with the bytes it took and gave" do

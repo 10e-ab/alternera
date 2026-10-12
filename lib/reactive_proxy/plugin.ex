@@ -206,10 +206,13 @@ defmodule ReactiveProxy.Plugin do
     * `stream_finish(state)`: after the last piece; returns `{:ok, last,
       summary}`, `summary` what the step's outcome records.
 
-  The callbacks return exactly these shapes; anything else crashes the
-  forwarder's process, which ends the connection mid-body (the head is
-  already out), so a filter must not fail: whatever might, belongs in the
-  held path.
+  `stream_chunk/2` and `stream_finish/1` may also return `{:error,
+  reason}` when the body turns out to be one the filter cannot go on with
+  (JSON that breaks off partway): what went out cannot be taken back, so
+  the codec ends the body where it is, logs the reason and records the
+  exchange as failed. A filter decides what it can before it sends
+  anything (a body that is not the shape it maps goes on as it came). Any
+  other return crashes the forwarder's process.
 
   A side's body streams only when every step the walk reaches in its body
   phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
@@ -403,8 +406,8 @@ defmodule ReactiveProxy.Plugin do
               {:ok, iodata(), term()}
               | {:ok, iodata(), term(), %{content_type: String.t()}}
               | {:skip, atom() | String.t()}
-  @callback stream_chunk(binary(), term()) :: {:ok, iodata(), term()}
-  @callback stream_finish(term()) :: {:ok, iodata(), map()}
+  @callback stream_chunk(binary(), term()) :: {:ok, iodata(), term()} | {:error, term()}
+  @callback stream_finish(term()) :: {:ok, iodata(), map()} | {:error, term()}
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}

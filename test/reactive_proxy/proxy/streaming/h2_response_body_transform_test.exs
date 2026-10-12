@@ -218,6 +218,56 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       assert big_fetch(ctx, {:repeat, "z", 6 * 1024 * 1024}) == "short"
     end
 
+    defp map_root(ctx) do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "map",
+            "settings" => %{
+              "direction" => "response",
+              "each" => "",
+              "fields" => [%{"to" => "id", "from" => "Id"}]
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+    end
+
+    test "a Map over the root array maps each element", ctx do
+      map_root(ctx)
+
+      {"200", headers, body} =
+        fetch(ctx, 200, [{"x-stream-in-chunks", "5"}], ~s([{"Id":1,"x":0},{"Id":2}]))
+
+      assert body == ~s([{"id":1},{"id":2}])
+      assert header(headers, "content-length") == nil
+    end
+
+    # Elements may already be out: the stream is reset, never ended as if
+    # the body were complete.
+    test "an upstream array that breaks off partway resets the stream", ctx do
+      map_root(ctx)
+      answer = {200, [{"x-stream-in-chunks", "4"}], ~s([{"Id":1},{"Id" 2}])}
+      encoded = answer |> :erlang.term_to_binary() |> Base.encode64()
+      conn = connect(ctx.tenant.id)
+
+      conn =
+        send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+
+      assert until_end(conn, 1) == :reset
+    end
+
+    defp until_end(conn, sid) do
+      case recv_content_frame(conn) do
+        {{:rst_stream, ^sid, _code}, _conn} -> :reset
+        {{:data, ^sid, true, _payload, _}, _conn} -> :ended
+        {{:headers, ^sid, true, _, _}, _conn} -> :ended
+        {_frame, conn} -> until_end(conn, sid)
+      end
+    end
+
     test "a step that does not stream holds the whole side", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
         body_op("json_remove", %{"field" => "secret"}),

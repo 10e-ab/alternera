@@ -61,6 +61,14 @@ defmodule ReactiveProxy.Plugins.Map.Mapper do
     end
   end
 
+  @doc """
+  One decoded element mapped and encoded, as `run/2` maps each element of
+  `each`: the streamed path (`Plugins.Map`'s `stream_chunk/2`) maps a root
+  array an element at a time through this.
+  """
+  @spec element(term(), map()) :: binary()
+  def element(json, opts), do: encode(object(opts.tree, json, opts.missing))
+
   # Every value came from `Jason.decode` or a literal `init/1` decoded, so
   # encoding cannot fail; a failure would be a bug, and the runner records
   # a raise as the step's failure.

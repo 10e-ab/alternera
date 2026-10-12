@@ -1284,41 +1284,67 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Starts the filters: what goes out before the body (each filter's first
   piece, passed through the filters after it), and the filters to feed.
+  `{:error, reason}` when a filter cannot go on (`stream_chunk/2`).
   """
-  @spec stream_start([stream_filter()]) :: {binary(), [stream_filter()]}
+  @spec stream_start([stream_filter()]) :: {binary(), [stream_filter()]} | {:error, term()}
   def stream_start(filters) do
-    {filters, out} =
-      Enum.map_reduce(filters, <<>>, fn filter, input ->
-        {mid, filter} = feed(filter, input)
-        out = IO.iodata_to_binary([filter.first, mid])
+    filters
+    |> Enum.reduce_while({[], <<>>}, fn filter, {done, input} ->
+      case feed(filter, input) do
+        {:error, _reason} = error ->
+          {:halt, error}
 
-        {%{filter | first: [], bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)},
-         out}
-      end)
+        {mid, filter} ->
+          out = IO.iodata_to_binary([filter.first, mid])
 
-    {out, filters}
+          filter = %{
+            filter
+            | first: [],
+              bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)
+          }
+
+          {:cont, {[filter | done], out}}
+      end
+    end)
+    |> then(fn
+      {:error, _reason} = error -> error
+      {done, out} -> {out, Enum.reverse(done)}
+    end)
   end
 
-  @doc "One piece of the body through every filter in order: what goes out, and the filters."
-  @spec stream_chunk([stream_filter()], binary()) :: {binary(), [stream_filter()]}
+  @doc """
+  One piece of the body through every filter in order: what goes out, and
+  the filters; `{:error, reason}` when a filter cannot go on. The codec then
+  ends the body where it is: what went out cannot be taken back.
+  """
+  @spec stream_chunk([stream_filter()], binary()) ::
+          {binary(), [stream_filter()]} | {:error, term()}
   def stream_chunk(filters, chunk) do
-    {filters, out} =
-      Enum.map_reduce(filters, chunk, fn filter, input -> feed(filter, input) |> swap() end)
-
-    {out, filters}
+    filters
+    |> Enum.reduce_while({[], chunk}, fn filter, {done, input} ->
+      case feed(filter, input) do
+        {:error, _reason} = error -> {:halt, error}
+        {out, filter} -> {:cont, {[filter | done], out}}
+      end
+    end)
+    |> then(fn
+      {:error, _reason} = error -> error
+      {done, out} -> {out, Enum.reverse(done)}
+    end)
   end
 
   @doc """
   Finishes the filters: what goes out after the body (each filter's last
   piece, passed through the filters after it), and each filter's summary
   with the bytes it took and gave, by its key (`stream_outcomes/2`).
+  `{:error, reason}` when a filter cannot finish (a body that ended early).
   """
-  @spec stream_finish([stream_filter()]) :: {binary(), %{term() => map()}}
+  @spec stream_finish([stream_filter()]) :: {binary(), %{term() => map()}} | {:error, term()}
   def stream_finish(filters) do
-    {summaries, out} =
-      Enum.map_reduce(filters, <<>>, fn filter, input ->
-        {mid, filter} = feed(filter, input)
-        {:ok, last, summary} = filter.module.stream_finish(filter.state)
+    filters
+    |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
+      with {mid, filter} <- feed(filter, input),
+           {:ok, last, summary} <- filter.module.stream_finish(filter.state) do
         last = IO.iodata_to_binary(last)
 
         summary =
@@ -1327,10 +1353,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
             bytes_out: filter.bytes_out + byte_size(last)
           })
 
-        {{filter.key, summary}, mid <> last}
-      end)
-
-    {out, Map.new(summaries)}
+        {:cont, {[{filter.key, summary} | summaries], mid <> last}}
+      else
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+    |> then(fn
+      {:error, _reason} = error -> error
+      {summaries, out} -> {out, Map.new(summaries)}
+    end)
   end
 
   @doc "The outcomes of `plan_body/4` with each streamed step's summary from `stream_finish/1`."
@@ -1352,19 +1383,22 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp feed(filter, <<>>), do: {<<>>, filter}
 
   defp feed(filter, input) do
-    {:ok, out, state} = filter.module.stream_chunk(input, filter.state)
-    out = IO.iodata_to_binary(out)
+    case filter.module.stream_chunk(input, filter.state) do
+      {:ok, out, state} ->
+        out = IO.iodata_to_binary(out)
 
-    {out,
-     %{
-       filter
-       | state: state,
-         bytes_in: filter.bytes_in + byte_size(input),
-         bytes_out: filter.bytes_out + byte_size(out)
-     }}
+        {out,
+         %{
+           filter
+           | state: state,
+             bytes_in: filter.bytes_in + byte_size(input),
+             bytes_out: filter.bytes_out + byte_size(out)
+         }}
+
+      {:error, _reason} = error ->
+        error
+    end
   end
-
-  defp swap({out, filter}), do: {filter, out}
 
   # The phases after the request head run over every applied pipeline in
   # cascade order, sharing the exchange.

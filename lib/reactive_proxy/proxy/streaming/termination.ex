@@ -247,6 +247,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
 
   # ── proxy refused ──────────────────────────────────────────────────────
   def classify({:client_framing, _}), do: {:proxy_refused, :request_framing}
+  # A streaming pipeline step could not go on with the client's body (JSON
+  # that breaks off partway, `Pipelines.Runner.stream_chunk/2`).
+  def classify({:stream_filter_failed, _}), do: {:proxy_refused, :request_framing}
+  # ... or with the upstream's: the response is cut off.
+  def classify({:upstream_body_unreadable, _}), do: {:upstream_aborted, :upstream_protocol_error}
   def classify({:malformed_request, _}), do: {:proxy_refused, :request_framing}
   def classify({:content_length_overflow, _, _}), do: {:proxy_refused, :request_framing}
   def classify({:content_length_underflow, _, _}), do: {:proxy_refused, :request_framing}
