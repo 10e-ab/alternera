@@ -110,7 +110,11 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
 
   # The body cut to the inline threshold, as an original from a host off the
   # file-storage list is. Redaction runs over a window past the cut so that
-  # a match the cut would split is redacted whole before it is cut.
+  # a match the cut would split is redacted whole before it is cut. A match
+  # longer than the window's tail (another `threshold` bytes) that starts
+  # before the cut is not matched in the window and its start is kept as
+  # read; an original is cut before it is redacted, so it shares the edge
+  # with any match the cut splits.
   defp store_prefix(held, size, content_type, tenant_id) do
     threshold = BodyStorage.inline_threshold()
 

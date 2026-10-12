@@ -1139,19 +1139,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  # 7.3: load the bytes of a body the streaming path staged to file and
-  # deferred (`realize_before_store: true`), deleting the staging file —
-  # the pipeline below writes its own file at the canonical path when the
-  # body is large enough to spill again.
   # A staged file the tee cut at the tenant's recording limit
   # (`is_truncated`) holds a prefix: the pipeline must keep saying so, since
   # the prefix may well fit the inline threshold or a file whole.
   defp put_truncated(map, %{is_truncated: true}, key), do: Map.put(map, key, true)
   defp put_truncated(map, _storage_info, _key), do: map
 
+  # 7.3: load the bytes of a body the streaming path staged to file and
+  # deferred (`realize_before_store: true`), deleting the staging file —
+  # the pipeline below writes its own file at the canonical path when the
+  # body is large enough to spill again.
   defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
        when is_binary(path) do
-    # Defense-in-depth twin of Streaming.Recording's staged_too_large?/1:
+    # Defense-in-depth twin of Streaming.Recording's staged_too_large?/2:
     # never read a staged file past the realization ceiling back into
     # memory — callers store the file verbatim instead
     # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
