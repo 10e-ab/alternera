@@ -202,8 +202,14 @@ defmodule ReactiveProxy.Plugins.Script do
          {:ok, decoded} <- decode_records(elements),
          {:ok, state} <- ensure_worker(state) do
       case Sandbox.records(state.worker, decoded) do
-        {:ok, outputs} -> {:ok, encode_outputs(outputs, state), counted(outputs, state)}
-        other -> {:error, stream_error(other)}
+        {:ok, outputs} ->
+          {:ok, encode_outputs(outputs, state), counted(outputs, state)}
+
+        # The caller only has the state from before `ensure_worker/1`: stop
+        # the worker here, so no path that leaves it alive can leak it.
+        other ->
+          stop_worker(state)
+          {:error, stream_error(other)}
       end
     end
   end
