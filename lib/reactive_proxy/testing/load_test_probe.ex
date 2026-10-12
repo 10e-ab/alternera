@@ -10,6 +10,10 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
   cannot run on a remote node, and one RPC per sample is what keeps the
   sampler's own footprint small.
 
+  `held` and `spool` are what the pipelines keep for their body steps: the
+  held-bytes budget's bytes and claims, and the spool files on disk. After a
+  run settles both must be back at zero; anything left is a leak.
+
   Latency and throughput say whether the proxy is fast. They say nothing about
   whether it is *bounded*: a fast upstream feeding a slow client completes
   correctly whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is
@@ -29,6 +33,7 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
 
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Telemetry.RecordingBufferDepth
+  alias ReactiveProxy.Testing.PipelineProbe
 
   @default_top_n 5
 
@@ -50,6 +55,12 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
           top_mailboxes: [process_entry()],
           max_process_memory: non_neg_integer(),
           top_memory: [process_entry()],
+          held: %{
+            limit_bytes: non_neg_integer(),
+            held_bytes: non_neg_integer(),
+            claims: non_neg_integer()
+          },
+          spool: %{files: non_neg_integer(), bytes: non_neg_integer()},
           cpu: %{
             reductions: non_neg_integer(),
             runtime_ms: non_neg_integer(),
@@ -88,6 +99,8 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
       top_mailboxes: top_mailboxes,
       max_process_memory: max_value(top_memory),
       top_memory: top_memory,
+      held: PipelineProbe.held_bytes(),
+      spool: PipelineProbe.spool_summary(:all),
       cpu: cpu_counters()
     }
   end

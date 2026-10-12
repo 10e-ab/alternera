@@ -204,6 +204,55 @@ sweeps are slow and are never run casually; the affected files plus one
 or two related ones are the norm. The `system-load-testing` skill holds
 the runbook.
 
+==== The pipeline matrix
+
+A pipeline behaves the same whether the request came through the forward
+port or a reverse site, and whether the tenant runs its pipelines
+interpreted or compiled, but each of those takes a different path through
+the codecs. The pipeline files built on
+`system_test/support/pipeline_matrix.ex` therefore run every test once per
+row of door (`:forward`, `:reverse`) × evaluation mode (`:interpreted`,
+`:compiled`) × client protocol, as ExUnit `parameterize:` rows; the row is
+part of each test's name. The forward door takes `:http1`, `:h2c`,
+`:http2` and `:https1`; the reverse door `:http1` on the plain listener and
+`:https1` and `:http2` on the TLS one. `run_system_test.sh --door` and
+`--mode` (the `PIPELINE_DOORS`, `PIPELINE_MODES` and `PIPELINE_PROTOCOLS`
+variables) narrow the rows, and `--quick` excludes the `:large_body` tag.
+A row that cannot run is dropped with a printed reason: a protocol the
+door does not serve, or every reverse row when the reverse plain listener
+does not answer.
+
+Evaluation mode is a tenant setting, so the rows are ordered mode-major
+and the files stay `async: false`; `PipelineMatrix.setup!/2` puts the
+row's mode on the tenant in `setup_all` and the original mode back on
+exit. The same `setup_all` starts the file's upstream
+(`PipelineUpstream`: a plain and a TLS Bandit listener on ports that stay
+put, an echo that reports headers and a SHA-256 of the body, and
+generated bodies of any size), and for a reverse row a reverse site
+pointing at it. The site comes from `Conformance.Fixtures`, whose
+`with_*/N` helpers undo their fixture when their function returns;
+`ReverseSite` runs them in a holder process that parks inside the
+innermost function until the file's `on_exit`, so the site, its
+certificate and the tenant's reverse-proxy flag are removed in that order.
+A pipeline created through `PipelineScenarioHelper.create_pipeline!/4`
+matches `localhost` on the forward door and the site host on the reverse
+door. `PipelineClient` sends the request: through the proxy for the
+forward door, straight to the reverse listeners with Host and SNI set to
+the site host for the reverse door. Bodies come from `BodyGen` as
+deterministic streams, so a 100 MB body is never one binary in the test
+VM and both ends compare SHA-256 digests.
+
+The large-body files need to see inside the proxy: the held-bytes budget,
+the spool files a pipeline keeps on disk, memory. `ProxyProbe` calls
+`ReactiveProxy.Testing.PipelineProbe` on the proxy node over distributed
+Erlang, so the proxy must run as a named node (`PROXY_NODE`, by default
+`reactive_proxy@127.0.0.1`). The reads are always allowed; lowering the
+budget for one test, forcing the held-file sweep and killing the one
+process that holds a body claim are refused unless `:test_mode_enabled`
+is on. The holder is found through its `HeldBytesBudget` claim, because no
+registry maps a request to its connection process, and the kill is
+refused unless exactly one process holds a claim.
+
 === Load tests
 
 `load_test/run_load_test.sh` drives scenarios over HTTP, HTTPS, HTTP/2 and

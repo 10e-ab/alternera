@@ -12,6 +12,9 @@
 #   --skip-loopback    Skip tests requiring loopback aliases
 #   -n, --notify       Enable ntfy.sh notifications when done (requires NTFY_TOPIC env var or --ntfy)
 #   --ntfy TOPIC       Set ntfy.sh topic (implies --notify)
+#   --door D           Pipeline matrix files: forward | reverse | both (default both)
+#   --mode M           Pipeline matrix files: interpreted | compiled | both (default both)
+#   --quick            Exclude :large_body cases (bodies over 16 MiB)
 #   --help             Show this help message
 #
 # Examples:
@@ -44,6 +47,7 @@ SKIP_LOOPBACK=false
 RUN_ALL=false
 NOTIFY=false
 NTFY_TOPIC="${NTFY_TOPIC:-}"
+QUICK=false
 TEST_FILES=()
 
 # Parse arguments
@@ -79,8 +83,20 @@ while [[ $# -gt 0 ]]; do
       NTFY_TOPIC="${1#*=}"
       shift
       ;;
+    --door)
+      export PIPELINE_DOORS="$2"
+      shift 2
+      ;;
+    --mode)
+      export PIPELINE_MODES="$2"
+      shift 2
+      ;;
+    --quick)
+      QUICK=true
+      shift
+      ;;
     --help)
-      head -n 20 "$0" | tail -n 18
+      head -n 23 "$0" | tail -n 21
       exit 0
       ;;
     *)
@@ -91,6 +107,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 cd "$PROJECT_DIR"
+
+echo "Pipeline matrix: doors=${PIPELINE_DOORS:-both} modes=${PIPELINE_MODES:-both}$([ "$QUICK" = true ] && echo ' (quick: no :large_body)')"
 
 # Portable TCP connectivity check: nc if available, otherwise bash /dev/tcp with timeout.
 check_port() {
@@ -240,6 +258,9 @@ for test_file in "${TEST_FILES[@]}"; do
   EXCLUDE_TAGS=""
   if [ "$SKIP_LOOPBACK" = true ]; then
     EXCLUDE_TAGS="--exclude requires_loopback_aliases --exclude requires_loopback_alias_127_0_0_99"
+  fi
+  if [ "$QUICK" = true ]; then
+    EXCLUDE_TAGS="$EXCLUDE_TAGS --exclude large_body"
   fi
 
   # Credential-less identity modes: basic-auth (027, FR-051/053) and none

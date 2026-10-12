@@ -17,6 +17,11 @@ defmodule ReactiveProxy.Testing.LoadTestProbeTest do
       assert %{exchange_buffer: %{queued: queued, mailbox: mailbox}} = snapshot.buffers
       assert is_integer(queued) and is_integer(mailbox)
 
+      assert %{limit_bytes: _, held_bytes: held, claims: claims} = snapshot.held
+      assert is_integer(held) and is_integer(claims)
+      assert %{files: files, bytes: bytes} = snapshot.spool
+      assert is_integer(files) and is_integer(bytes)
+
       # Crosses the distribution boundary: no pids, refs or funs anywhere.
       assert snapshot == snapshot |> :erlang.term_to_binary() |> :erlang.binary_to_term([:safe])
     end

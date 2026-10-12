@@ -1,0 +1,157 @@
+defmodule ReactiveProxy.SystemTest.ReverseSite do
+  @moduledoc """
+  A reverse site for the pipeline system tests' reverse door: the system
+  test tenant with reverse proxy enabled, a throwaway self-signed
+  certificate and a site whose fixed upstream is the test file's upstream.
+
+  Built on `ReactiveProxy.Conformance.Fixtures`, whose `with_*/N` helpers
+  run a function and undo their fixture afterwards. A test file needs the
+  site for all of its tests, from `setup_all` to its `on_exit`, so
+  `start!/3` runs the nested `with_*` calls in a holder process that parks
+  inside the innermost function until `stop/1`: teardown then happens in
+  the fixtures' own reverse order (site, certificate, tenant flag), and a
+  crashed test VM still lets the conformance reclaim path remove a leaked
+  site on the next run.
+
+  Requests go to the reverse listeners directly, never through the forward
+  port: plain on `REVERSE_PROXY_HTTP_PORT` (8080) and TLS on
+  `REVERSE_PROXY_TLS_PORT` (8443), with Host and SNI set to the site host.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Conformance.Fixtures
+
+  @suite_tag "systest-047"
+
+  @doc "The reverse listener ports."
+  def http_port, do: String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
+  def tls_port, do: String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
+
+  @doc """
+  `:ok` when the plain reverse listener accepts connections, else
+  `{:skip, reason}`. Whether the feature is licensed shows only when the
+  tenant flag is set, so `start!/3` reports that case.
+  """
+  def available? do
+    case :gen_tcp.connect(~c"127.0.0.1", http_port(), [:binary, active: false], 2_000) do
+      {:ok, socket} ->
+        :gen_tcp.close(socket)
+        :ok
+
+      {:error, reason} ->
+        {:skip,
+         "reverse listener 127.0.0.1:#{http_port()} unreachable (#{inspect(reason)}); " <>
+           "start the proxy with REVERSE_PROXY_ENABLED=true"}
+    end
+  end
+
+  @doc """
+  Creates the site for `slug` (`"<slug>.rp-systest.test"`) pointing at
+  `upstream` (`%{scheme: "http" | "https", host, port}`) and returns
+  `{:ok, site}` with `%{id, host, cert_id, holder}`, or `{:skip, reason}`
+  when the reverse door cannot be used (not licensed, listener down).
+  """
+  def start(ctx, slug, upstream) do
+    host = "#{slug}.rp-systest.test"
+
+    api =
+      Fixtures.new(
+        api_base_url: api_base_url(),
+        api_key: ctx.api_key,
+        tenant_id: ctx.tenant.id,
+        tag: @suite_tag
+      )
+
+    parent = self()
+    log = fn line -> Logger.info(line) end
+
+    attributes = %{
+      upstream_scheme: upstream.scheme,
+      upstream_host: upstream.host,
+      upstream_port: upstream.port
+    }
+
+    {holder, monitor} =
+      spawn_monitor(fn ->
+        result =
+          Fixtures.with_reverse_proxy_enabled(api, log, fn ->
+            Fixtures.with_certificate(api, log, [host], fn cert_id ->
+              Fixtures.with_site(api, log, [host], Map.put(attributes, :server_certificate_id, cert_id), fn site_id ->
+                send(parent, {:reverse_site_up, self(), %{id: site_id, host: host, cert_id: cert_id}})
+
+                receive do
+                  {:reverse_site_down, from} -> {:released, from}
+                end
+              end)
+            end)
+          end)
+
+        case result do
+          {:released, from} -> send(from, {:reverse_site_gone, self()})
+          {:error, message} -> send(parent, {:reverse_site_failed, self(), message})
+          other -> send(parent, {:reverse_site_failed, self(), inspect(other)})
+        end
+      end)
+
+    receive do
+      {:reverse_site_up, ^holder, site} ->
+        Process.demonitor(monitor, [:flush])
+        wait_until_routed(host)
+        {:ok, Map.put(site, :holder, holder)}
+
+      {:reverse_site_failed, ^holder, message} ->
+        Process.demonitor(monitor, [:flush])
+        {:skip, "reverse site not available: #{message}"}
+
+      {:DOWN, ^monitor, :process, ^holder, reason} ->
+        {:skip, "reverse site setup crashed: #{inspect(reason)}"}
+    after
+      30_000 ->
+        Process.exit(holder, :kill)
+        {:skip, "reverse site setup timed out"}
+    end
+  end
+
+  @doc "Removes the site, its certificate and (if this run set it) the tenant flag."
+  def stop(%{holder: holder}) do
+    ref = Process.monitor(holder)
+    send(holder, {:reverse_site_down, self()})
+
+    receive do
+      {:reverse_site_gone, ^holder} -> :ok
+      {:DOWN, ^ref, :process, ^holder, _} -> :ok
+    after
+      30_000 -> Logger.error("ReverseSite: teardown did not finish within 30 s")
+    end
+  end
+
+  # The serving node refreshes its site cache synchronously on the JSON:API
+  # write, but the listener may still be finishing a reload: wait until the
+  # site host stops answering 421 (unknown host).
+  defp wait_until_routed(host, attempts \\ 20) do
+    request = "GET / HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+
+    status =
+      with {:ok, socket} <-
+             :gen_tcp.connect(~c"127.0.0.1", http_port(), [:binary, active: false], 2_000),
+           :ok <- :gen_tcp.send(socket, request),
+           {:ok, <<"HTTP/1.1 ", code::binary-size(3), _::binary>>} <- :gen_tcp.recv(socket, 0, 5_000) do
+        :gen_tcp.close(socket)
+        code
+      else
+        _ -> nil
+      end
+
+    cond do
+      status not in [nil, "421"] -> :ok
+      attempts == 0 -> Logger.warning("ReverseSite: #{host} still not routed (#{inspect(status)})")
+      true -> Process.sleep(100) && wait_until_routed(host, attempts - 1)
+    end
+  end
+
+  defp api_base_url do
+    System.get_env("API_BASE_URL") ||
+      "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}"
+  end
+end
