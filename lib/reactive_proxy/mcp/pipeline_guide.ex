@@ -279,8 +279,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     without a name all of them, likewise), "request_body" / "response_body"
     (the whole body, or with "path" the JSON value at a dot path like
     "user.id"), "vars" (a variable of the exchange, by name: letters,
-    digits and _, at most 64; as a source also with "path", a dot path
-    inside it, text read as JSON first; never on a target),
+    digits and _, at most 64; also with "path", a dot path inside it:
+    read with text read as JSON first, written into the variable, an
+    unset one created as an object; a headers row writes a whole
+    variable only),
     "response_status", and "error" (read only:
     the error a catch or On error handles). A variable lives for one
     exchange: set on the request, it is read on the response; at most

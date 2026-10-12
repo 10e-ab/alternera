@@ -71,4 +71,12 @@ defmodule ReactiveProxy.Plugins.JsonPathTest do
     assert JsonPath.dig("plain text", []) == {:ok, "plain text"}
     assert JsonPath.dig(42, ["a"]) == :error
   end
+
+  test "put/3 sets by key in a plain map, making plain maps on the way" do
+    assert JsonPath.put(%{"etag" => "v1"}, ["a", "b"], 1) ==
+             {:ok, %{"etag" => "v1", "a" => %{"b" => 1}}}
+
+    assert JsonPath.put(%{"a" => 5}, ["a", "b"], 1) ==
+             {:error, "b is not inside an object or array"}
+  end
 end

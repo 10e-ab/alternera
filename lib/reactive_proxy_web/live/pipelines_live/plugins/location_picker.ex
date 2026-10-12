@@ -8,9 +8,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   suggestions, `hints/2`).
 
   A role (`"source"`, `"target"`) is stored in the step's settings as
-  `%{"in" => kind, "name" | "path" => text}` (a variable as a source may
-  have both: its name and a path inside it, from a second field, the
-  `-path` input), and left out when it is the
+  `%{"in" => kind, "name" | "path" => text}` (a variable may have both:
+  its name and a path inside it, read or written, from a second field,
+  the `-path` input), and left out when it is the
   default, the side's whole body, so a step that keeps it is stored as
   before. Only the kinds the step's side allows are offered
   (`Location.allowed/3`); one stored before a direction switch is shown,
@@ -114,8 +114,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         kind != "vars" and String.trim(address) == "" ->
           %{"in" => kind}
 
-        # A path inside a variable is read only: a source's.
-        kind == "vars" and role == "source" and String.trim(path) != "" ->
+        kind == "vars" and String.trim(path) != "" ->
           %{"in" => kind, "name" => address, "path" => String.trim(path)}
 
         true ->
@@ -289,7 +288,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         kinds: assigns.kinds || kinds(assigns.role, assigns.side),
         custom_kinds?: assigns.kinds != nil,
         named?: kind != "response_status",
-        var_path?: kind == "vars" and assigns.role == "source",
+        var_path?: kind == "vars",
         var_path: Map.get(location, "path", ""),
         suggestions: Map.get(assigns.hints, kind),
         placeholder: placeholder(kind, assigns.role)

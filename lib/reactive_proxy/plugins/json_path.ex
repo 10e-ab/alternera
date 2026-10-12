@@ -141,6 +141,20 @@ defmodule ReactiveProxy.Plugins.JsonPath do
     with {:ok, child} <- put(child, rest, value), do: {:ok, put_key(object, key, child)}
   end
 
+  # A plain map (a head's headers as a variable holds them) is set by key;
+  # a missing or null key on the way gets a plain map to set into.
+  def put(%{} = map, [key], value) when not is_struct(map), do: {:ok, Map.put(map, key, value)}
+
+  def put(%{} = map, [key | rest], value) when not is_struct(map) do
+    child =
+      case Map.get(map, key) do
+        nil -> %{}
+        nested -> nested
+      end
+
+    with {:ok, child} <- put(child, rest, value), do: {:ok, Map.put(map, key, child)}
+  end
+
   def put(list, [segment | rest], value) when is_list(list) do
     case index(segment, list) do
       {:ok, i} when rest == [] ->

@@ -142,6 +142,26 @@ defmodule ReactiveProxy.Pipelines.TargetsTest do
                parse(%{"targets" => [row("status", var("a")), row("status", var("b"))]})
     end
 
+    test "paths inside one variable: a path clashes with the whole and with a path into it" do
+      at = fn path -> %{"in" => "vars", "name" => "ctx", "path" => path} end
+
+      assert {:ok, [_, _]} =
+               parse(%{"targets" => [row("status", at.("a")), row("body", at.("b"))]})
+
+      assert {:error, message} =
+               parse(%{"targets" => [row("status", var("ctx")), row("body", at.("b"))]})
+
+      assert message =~ "To row 2 (body): writes where row 1 writes"
+
+      assert {:error, _} =
+               parse(%{"targets" => [row("status", at.("a.b")), row("body", at.("a"))]})
+
+      # A header goes to a whole variable only: its masking marks the variable.
+      assert {:error,
+              "To row 1 (headers · etag): a header goes to a whole variable, not to a path inside one"} =
+               parse(%{"targets" => [row("headers", "etag", at.("etag"))]})
+    end
+
     test "malformed rows" do
       assert {:error, "\"targets\" must be a list"} = parse(%{"targets" => %{}})
       assert {:error, "To row 1: a row must be an object"} = parse(%{"targets" => ["body"]})

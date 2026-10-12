@@ -23,6 +23,8 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
     6. Paths inside a variable: the service's JSON goes to one variable, a
        Choice branches on `status` inside it and the answer reads two
        fields with `${var.order.…}`.
+    7. Writing into paths: the To rows put the service's status and body
+       into `ctx` at `upstream.status` and `stock`, built from nothing.
 
   The proxy user the steps call as is created granted to pipelines.
   Pipelines are named `Test: Request …`, swept on entry and exit.
@@ -288,6 +290,39 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
 
     assert response.status == 200
     assert response.body == "o-1 a-7"
+  end
+
+  test "7. To rows write into paths of one variable, built field by field", %{ctx: ctx} do
+    {:ok, _} = TestServer.start()
+
+    TestServer.add("/stock",
+      to: fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(202, ~s({"sku":"a-7","left":3}))
+      end
+    )
+
+    to_ctx = fn output, path ->
+      %{"output" => output, "to" => %{"in" => "vars", "name" => "ctx", "path" => path}}
+    end
+
+    H.create_pipeline!(ctx, "path writes", "/reqsys-path-writes", %{
+      on_receive: [
+        request_step(ctx, %{
+          "url" => TestServer.url("/stock"),
+          "targets" => [to_ctx.("status", "upstream.status"), to_ctx.("body", "stock")]
+        }),
+        H.respond(200, "${var.ctx.upstream.status} ${var.ctx.stock.left} ${var.ctx}")
+      ]
+    })
+
+    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/reqsys-path-writes"))
+
+    assert response.status == 200
+
+    assert response.body ==
+             ~s(202 3 {"upstream":{"status":202},"stock":{"sku":"a-7","left":3}})
   end
 end
 

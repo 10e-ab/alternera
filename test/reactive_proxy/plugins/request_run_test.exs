@@ -499,6 +499,30 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
              }
     end
 
+    test "a row writes into a path inside a variable" do
+      script([{201, ~s({"text":"hej"})}])
+
+      to_path = fn output, path ->
+        %{"output" => output, "to" => %{"in" => "vars", "name" => "ctx", "path" => path}}
+      end
+
+      result =
+        run(
+          [
+            step(
+              "a",
+              rows_settings([to_path.("status", "upstream.status"), to_path.("body", "answer")])
+            )
+          ],
+          %{}
+        )
+
+      assert var(result, "ctx") == %{
+               "upstream" => %{"status" => 201},
+               "answer" => %{"text" => "hej"}
+             }
+    end
+
     test "all the headers go to a variable as an object of lower-case names" do
       script([{200, "{}"}])
       result = run([step("a", rows_settings([to_var("headers", "h")]))], %{})

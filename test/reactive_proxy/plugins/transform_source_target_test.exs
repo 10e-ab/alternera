@@ -158,7 +158,7 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
            } = Runner.run_request(p, @request)
   end
 
-  test "a path inside a variable as the source; never as the target" do
+  test "a path inside a variable as the source" do
     p =
       pipeline(:on_receive, [
         %{
@@ -175,12 +175,25 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
 
     assert %Result{status: :cont, message: %{pipeline_vars: %{"sku" => "a"}}} =
              Runner.run_request(p, request)
+  end
 
-    assert {:error, ["Transform: a path inside a variable is read only" <> _]} =
-             Transform.init(%{
-               "direction" => "request",
-               "target" => %{"in" => "vars", "name" => "order", "path" => "status"}
-             })
+  test "paths inside a variable as the targets build it field by field" do
+    p =
+      pipeline(:on_receive, [
+        %{
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "vars", "name" => "ctx", "path" => "user.id"}
+        },
+        %{
+          "source" => %{"in" => "query", "name" => "page"},
+          "target" => %{"in" => "vars", "name" => "ctx", "path" => "page"}
+        }
+      ])
+
+    assert %Result{status: :cont, message: %{pipeline_vars: %{"ctx" => ctx}}} =
+             Runner.run_request(p, @request)
+
+    assert Jason.encode!(ctx) == ~s({"user":{"id":"42"},"page":"2"})
   end
 
   test "a content type goes with a write of the step's own body, not of a variable" do

@@ -397,7 +397,7 @@ needs one, a name or a JSON path:
 | Query parameter | a parameter of the request's query, by name; without a name, all of them | `{"in": "query", "name": "page"}` |
 | Request header, Response header | a header, by name, whatever its case; without a name, all of them | `{"in": "request_headers", "name": "X-User-Id"}` |
 | Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
-| Variable | a variable of the exchange, by name; as a From, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
+| Variable | a variable of the exchange, by name, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 
@@ -452,7 +452,21 @@ text that is not JSON has nothing inside it. A path that leads nowhere
 reads as an unset variable does: nothing in a template, absent in a
 condition. The same path goes on a **Variable** condition (**Path**) and
 on a variable used as a From (`{"in": "vars", "name": "order", "path":
-"items"}`); a To never takes one: write the whole variable.
+"items"}`).
+
+A To takes a path too, and sets that one value inside the variable,
+which is then stored back whole: two Transform steps writing to `ctx`
+at `tenant` and at `region` build `{"tenant": …, "region": …}`, which
+a Request step can then send as its body. A variable no step has set
+starts as an empty object, and a missing key on the way becomes one; a
+variable holding JSON as text is decoded first and keeps the decoded
+value. A step fails when the path cannot be set: a number or text in
+the way, an array index past the end, or a variable holding text that
+is not JSON. The variable's size limit counts what it holds after the
+write. In a [To list](#the-request-plugin), no two rows write the same
+variable unless they name different paths, neither inside the other
+(`ctx.a` and `ctx.b`, not `ctx` and `ctx.a`), and a **Headers** row
+writes a whole variable only: its masking covers the whole variable.
 
 A variable is shown and recorded like a header of the same name: the
 tenant's header [masking](recording.md#masking) and
@@ -1796,14 +1810,15 @@ select offers what a Request step returns:
 
 | Output        | What it is | Where it may go |
 |---------------|------------|-----------------|
-| Response body | the body as it came to a whole body, as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write; one row at most |
-| Status        | the status of the final response, after redirects and retries | a variable, or the response status |
-| Headers       | with a **key**, one header by name (any case); without one, all of them as an object of lower-case names | one header: a variable or a header of the step's side; all of them: a variable |
+| Response body | the body as it came to a whole body, as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write, a path inside a variable too; one row at most |
+| Status        | the status of the final response, after redirects and retries | a variable or a path inside one, or the response status |
+| Headers       | with a **key**, one header by name (any case); without one, all of them as an object of lower-case names | one header: a whole variable or a header of the step's side; all of them: a whole variable |
 
 A header sent twice reads as its values joined with `, `, and a header
 the response lacks writes nothing, so the variable stays unset. No two
-rows may write the same variable or header, and at most one row writes
-a whole body. The key field suggests the header names the call
+rows may write the same variable or header, except into different
+[paths](#sources-targets-and-variables) of one variable, and at most
+one row writes a whole body. The key field suggests the header names the call
 returned when the step has run in the preview. A step stored with a
 single `target` reads as one **Response body** row, and the editor saves
 it as a list. The step's section bounds every row, as for Transform. A
