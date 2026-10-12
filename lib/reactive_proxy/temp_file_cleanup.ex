@@ -50,7 +50,8 @@ defmodule ReactiveProxy.TempFileCleanup do
 
   @doc """
   Manually triggers cleanup (useful for testing); its held pass reads
-  every date directory. Returns {:ok, cleanup_stats} where cleanup_stats contains files deleted and errors.
+  every date directory. Returns {:ok, cleanup_stats} where cleanup_stats
+  contains files deleted and errors.
   """
   def trigger_cleanup do
     GenServer.call(__MODULE__, :trigger_cleanup, :timer.minutes(5))
