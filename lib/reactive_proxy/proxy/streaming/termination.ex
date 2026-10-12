@@ -265,6 +265,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify(:graceful_shutdown), do: {:proxy_error, :internal_error}
   def classify({:crash, _}), do: {:proxy_error, :internal_error}
   def classify({:translator_down, _}), do: {:proxy_error, :internal_error}
+  # A secret reference in the request head that cannot be sent
+  # (`Pipelines.WireSecrets`): refused before the upstream write.
+  def classify({:secret_reference, _}), do: {:proxy_error, :internal_error}
 
   def classify(term) do
     Logger.warning("[Termination] unclassified termination: #{inspect(term)}")

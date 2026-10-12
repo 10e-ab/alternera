@@ -243,6 +243,8 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
       {:graceful_shutdown, {:proxy_error, :internal_error}},
       {{:crash, :boom}, {:proxy_error, :internal_error}},
       {{:translator_down, :killed}, {:proxy_error, :internal_error}},
+      {{:secret_reference, "the value of {{secret.X}} holds a CR"},
+       {:proxy_error, :internal_error}},
       {:body_too_large, {:proxy_refused, :request_too_large}},
       {:internal_error, {:proxy_error, :internal_error}}
     ]

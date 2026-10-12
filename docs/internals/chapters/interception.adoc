@@ -1620,7 +1620,11 @@ it, and nowhere else:
   before `H2ConnectionHolder.open_stream/4`, and in
   `start_bridge_translator/8` before `H2ToH1Translator.start/4`
   (`wire_request_headers/3`, the token from the stream's pending meta);
-  both record from the unresolved `decoded_headers`;
+  both record from the unresolved `decoded_headers`, and both answer a
+  head they cannot resolve through `refuse_secret_reference/7`: the 502
+  the H1 pool sends (`secret_reference_failure/4`), recorded with
+  termination `proxy_error`, and no On error, since no upstream was
+  contacted;
 * the WebSocket upgrade, in `WebSocketUpgrade.upstream_request_bytes/4`,
   with the token from the H1 `parsed`;
 * a request body, in `Streaming.BodyRewrite.rewrite/7` (`wire_body/2`,
