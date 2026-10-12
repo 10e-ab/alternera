@@ -6837,8 +6837,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The head as it goes to the upstream: the secret references the pipeline
   # steps left in it resolved (`Pipelines.WireSecrets`), after the recording
-  # takes the head as the steps left it. One that cannot be resolved fails
-  # the stream as an unreachable upstream does, naming no value.
+  # takes the head as the steps left it. One that cannot be resolved is
+  # logged here, naming no value, and the caller answers it with a 502
+  # (`refuse_secret_reference/7`).
   defp wire_request_headers(state, sid, decoded_headers) do
     case WireSecrets.resolve_headers(
            decoded_headers,
