@@ -495,6 +495,9 @@ answer. So `H1PoolForwarder` ends a connection through
 side, which sends the FIN after the answer, then reads and discards what
 the client sends until it closes, for at most 2 seconds and 16 MiB, and
 closes past either bound. A client that has already closed costs one read.
+The handler gives up its tenant slot before the drain; the per-IP limit,
+and a reverse site's connection limit, still count the connection until the
+handler exits.
 TLS gives no half-close to use: a `close_notify` makes OTP's client, and
 any TLS 1.2 peer, stop its own writes, and without one a client reading a
 response delimited by the close would wait the whole drain. A TLS socket

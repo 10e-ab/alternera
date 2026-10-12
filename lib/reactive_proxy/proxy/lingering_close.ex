@@ -58,8 +58,9 @@ defmodule ReactiveProxy.Proxy.LingeringClose do
 
     # The drain reads with recv/3: a socket left in active mode would hand the
     # bytes to the mailbox instead, and an `:http_bin` packet mode would parse
-    # them. Failing here means the socket is already gone; the shutdown below
-    # says so.
+    # them. Anything buffered in the old mode is read as raw bytes and
+    # discarded with the rest. Failing here means the socket is already gone;
+    # the shutdown below says so.
     _ = setopts.(socket, active: false, packet: :raw)
 
     outcome =

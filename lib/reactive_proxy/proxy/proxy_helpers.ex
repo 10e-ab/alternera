@@ -50,12 +50,17 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
     :ssl.close(socket)
   end
 
-  # `close_socket/1` after a closing refusal that may have left the request
-  # body unread: half-close and drain before the close, so the client still
-  # writing its body reads the refusal instead of a reset (`LingeringClose`).
+  # `close_socket/1` after a refusal at the head that may have left the
+  # request body unread: half-close and drain before the close, so the client
+  # still writing its body reads the refusal instead of a reset
+  # (`LingeringClose`). These refusals come before any authentication, and a
+  # malformed head is cheap to send on purpose, so the drain takes 1 MiB here
+  # rather than the 16 MiB a codec close allows.
+  @head_refusal_drain_bytes 1024 * 1024
+
   def lingering_close_socket(socket) do
     release_tenant_slot_if_claimed()
-    _ = LingeringClose.close(socket)
+    _ = LingeringClose.close(socket, max_bytes: @head_refusal_drain_bytes)
     :ok
   end
 

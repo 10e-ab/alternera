@@ -10050,12 +10050,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Linger instead (RFC 9112 §9.6, `LingeringClose`); when the client has
   # already closed, the drain ends at once. A head that timed out is closed
   # plainly: the client is idle between requests or too slow to finish a
-  # head, and lingering would only hand it the time back.
+  # head, and lingering would only hand it the time back. The tenant slot this
+  # handler holds is released before the drain, so a client that keeps its
+  # side open holds no tenant capacity while it lingers; the per-IP limit (and
+  # a reverse site's connection limit) still count it until the handler exits.
   defp close_inbound_after(state, {:error, reason})
        when reason in [:timeout, :head_deadline_exceeded],
        do: close_inbound(state)
 
   defp close_inbound_after(%{inbound_socket: s}, _result) do
+    ProxyHelpers.release_tenant_slot_if_claimed()
     _ = LingeringClose.close(s)
     :ok
   end
