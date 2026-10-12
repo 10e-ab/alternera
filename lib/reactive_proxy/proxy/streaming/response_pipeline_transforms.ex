@@ -19,6 +19,11 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
   through verbatim. Removed keys drop all instances; pure additions are
   appended at the end under their downcased names.
 
+  A value a step wrote goes with its secret references unstamped
+  (`Pipelines.WireSecrets.unstamp/1`): the head goes to the client, which
+  gets `{{secret.NAME}}` as the setting writes it, never the exchange's
+  token.
+
   `Content-Length` and `Transfer-Encoding` are not a step's to change: the
   body is relayed with the framing the upstream announced, so both keep the
   upstream's value, or stay absent.
@@ -33,6 +38,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.WireSecrets
   @type h1_headers :: [{String.t(), String.t()}]
 
   @framing_headers ["content-length", "transfer-encoding"]
@@ -165,6 +171,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
         Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
       end)
       |> pin_framing_headers(orig_map)
+      |> unstamp_written(orig_map)
 
     # Keys the transform added or whose value it changed (vs the first-wins
     # `orig_map` value).
@@ -219,6 +226,18 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
       end
 
       if is_nil(original), do: Map.delete(acc, key), else: Map.put(acc, key, original)
+    end)
+  end
+
+  # The head goes to the client: a secret reference a step stamped into a
+  # value goes as the setting writes it, `{{secret.NAME}}`, without the
+  # exchange's token (`Pipelines.WireSecrets`). Only the values a step
+  # wrote are touched; the upstream's own go as they came.
+  defp unstamp_written(tmap, orig_map) do
+    Map.new(tmap, fn {key, value} ->
+      if Map.get(orig_map, key) == value,
+        do: {key, value},
+        else: {key, WireSecrets.unstamp(value)}
     end)
   end
 

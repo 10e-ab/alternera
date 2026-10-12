@@ -90,6 +90,21 @@ defmodule ReactiveProxy.Pipelines.WireSecretsTest do
                secret_token: token
              }
     end
+
+    test "unstamp_response/1 touches the headers only", %{token: token} do
+      response = %{
+        status: 200,
+        headers: [{"X-Tok", "Bearer #{ref("TOKEN", token)}"}],
+        body: ref("TOKEN", token)
+      }
+
+      assert WireSecrets.unstamp_response(response) == %{
+               response
+               | headers: [{"X-Tok", "Bearer {{secret.TOKEN}}"}]
+             }
+
+      assert WireSecrets.unstamp_response(%{status: 502}) == %{status: 502}
+    end
   end
 
   describe "references?/1 and references_target?/1" do

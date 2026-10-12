@@ -127,6 +127,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
+  alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Sandbox
@@ -1185,7 +1186,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         })
       end)
 
-    result = %{result | body: in_form(result.body, body)}
+    result = %{result | body: result.body |> client_body(phase) |> in_form(body)}
 
     exchange =
       if phase == :request_body and keep_request_body?(pipelines),
@@ -1194,6 +1195,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     %{result | exchange: exchange}
   end
+
+  # A response body goes to the client: a secret reference a step stamped
+  # into it goes as the setting writes it, without the exchange's token
+  # (`Pipelines.WireSecrets`); the codec sends this body and records it. A
+  # body still in a file is one no step changed. A request body keeps its
+  # stamps, which the upstream write resolves.
+  defp client_body({:inline, body}, :response_body), do: {:inline, WireSecrets.unstamp(body)}
+  defp client_body(body, :response_body) when is_binary(body), do: WireSecrets.unstamp(body)
+  defp client_body(body, _phase), do: body
 
   # A body phase's result in the form its caller gave the body: a handle
   # for a handle, a binary for a binary (an inline handle then, since only
@@ -1215,7 +1225,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           first: iodata(),
           state: term(),
           bytes_in: non_neg_integer(),
-          bytes_out: non_neg_integer()
+          bytes_out: non_neg_integer(),
+          client?: boolean()
         }
 
   @doc """
@@ -1345,7 +1356,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
       with {mid, filter} <- feed(filter, input),
            {:ok, last, summary} <- filter.module.stream_finish(filter.state) do
-        last = IO.iodata_to_binary(last)
+        last = filter |> client_piece(last) |> IO.iodata_to_binary()
 
         summary =
           Map.merge(summary, %{
@@ -2585,14 +2596,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
       first: first,
       state: state,
       bytes_in: 0,
-      bytes_out: 0
+      bytes_out: 0,
+      client?: frame.phase == :response_body
     }
+
+    filter = %{filter | first: client_piece(filter, first)}
 
     out =
       step |> outcome(frame, :streamed, %{}, nil) |> Map.put(:stream_key, filter.key)
 
     {:applied, put_stream_plan(frame, [filter | plan]), out}
   end
+
+  # What a streamed response step writes before and after the body goes to
+  # the client: a secret reference a step stamped into it goes without the
+  # exchange's token (`Pipelines.WireSecrets`). The body between passes as
+  # it came: a step writes no reference into it.
+  defp client_piece(%{client?: true}, piece),
+    do: piece |> IO.iodata_to_binary() |> WireSecrets.unstamp()
+
+  defp client_piece(_filter, piece), do: piece
 
   defp put_stream_plan(frame, plan), do: %{frame | ex: Map.put(frame.ex, :stream_plan, plan)}
 
@@ -2760,9 +2783,18 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # ── answers and errors from a step ─────────────────────────────────────
 
+  # An answer goes to the client, never to an upstream: a secret reference
+  # a step stamped into it goes as the setting writes it,
+  # `{{secret.NAME}}`, without the exchange's token (`Pipelines.WireSecrets`).
   defp responded(step, frame, answer, extras) do
     case check_answer(answer) do
       {:ok, answer} ->
+        answer = %{
+          answer
+          | headers: WireSecrets.unstamp_term(answer.headers),
+            body: WireSecrets.unstamp(answer.body)
+        }
+
         summary = Map.get(extras, :summary, %{status: answer.status})
         {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
 

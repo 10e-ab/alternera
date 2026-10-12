@@ -185,6 +185,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   """
   def record_exchange_async(prepared_request, response, response_time_us, retry_count \\ 0) do
     prepared_request = WireSecrets.unstamp_term(prepared_request)
+    response = WireSecrets.unstamp_response(response)
     # Rate limit check is now done earlier in the request flow (before broadcast)
     # This function is only called when recording is allowed
 
@@ -259,6 +260,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # kept as the settings write them (`Pipelines.WireSecrets`): the view,
     # the row and a mock made from them never hold the token.
     prepared_request = WireSecrets.unstamp_term(prepared_request)
+    response = WireSecrets.unstamp_response(response)
     record_id = prepared_request.record_id
     exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
 

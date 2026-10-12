@@ -6,7 +6,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteWireSecretsTest do
   the token off). A reference the client wrote itself is sent as written. A
   reference that cannot be resolved fails the exchange closed, and the cap
   applies to the body as it would be sent. A response body goes to the
-  client as the steps left it. A body no step holds is resolved by
+  client with the reference as the setting writes it, without the token. A body no step holds is resolved by
   `resolve_secrets/5` (a Request step's call).
   """
   use ReactiveProxy.DataCase, async: true
@@ -133,14 +133,36 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteWireSecretsTest do
              )
   end
 
-  test "a response body keeps the reference toward the client", %{tenant: tenant, token: token} do
-    assert {:ok, sent, _decoded, _outcomes, _type, _exchange} =
+  test "a response body carries the reference toward the client, without the token", %{
+    tenant: tenant,
+    token: token
+  } do
+    assert {:ok, sent, decoded, _outcomes, _type, _exchange} =
              rewrite(~s({"id":1}), tenant, token,
                pipelines: pipelines("response"),
                side: :response
              )
 
-    assert Jason.decode!(sent)["token"] == "{{secret.TOKEN.#{token}}}"
+    assert Jason.decode!(sent)["token"] == "{{secret.TOKEN}}"
+    assert Jason.decode!(decoded)["token"] == "{{secret.TOKEN}}"
+    refute sent =~ token
+  end
+
+  test "a coded response body is unstamped before it is encoded again", %{
+    tenant: tenant,
+    token: token
+  } do
+    assert {:ok, sent, _decoded, _outcomes, _type, _exchange} =
+             rewrite(:zlib.gzip(~s({"id":1})), tenant, token,
+               encoding: "gzip",
+               pipelines: pipelines("response"),
+               side: :response
+             )
+
+    assert sent |> :zlib.gunzip() |> Jason.decode!() == %{
+             "id" => 1,
+             "token" => "{{secret.TOKEN}}"
+           }
   end
 
   describe "resolve_secrets/5" do

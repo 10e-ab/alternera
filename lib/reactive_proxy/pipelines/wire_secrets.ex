@@ -25,11 +25,21 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   secret reference into its own request, to an upstream it chose, gets
   the text it wrote sent there, never the value.
 
-  Nothing the proxy keeps or shows holds the token: the recorder, the
+  Nothing the proxy keeps or shows holds the token: the recorder (the
+  request, and the response's headers through `unstamp_response/1`), the
   pending row, the pipeline executions, the step outputs, the preview and
   the request a mock or test is matched against all take the text
   through `unstamp/1` or `unstamp_term/1`, which leaves `{{secret.NAME}}`.
   A place that missed it would show a dead token, never a value.
+
+  Nothing the proxy sends the client holds it either. A response is never
+  resolved; what a step writes toward the client is unstamped where it
+  leaves the steps: an answer (Respond, a Script's, On error's) and a held
+  response body in `Pipelines.Runner`, the pieces a streamed response step
+  writes before and after the body in its filter, and the response header
+  values a step wrote in `Streaming.ResponsePipelineTransforms`. Every
+  door serves those, so the client gets `{{secret.NAME}}` as the setting
+  writes it.
 
   Where a reference sits decides the form it takes and the value it is
   replaced with:
@@ -134,6 +144,18 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   end
 
   def unstamp_request(request), do: request
+
+  @doc """
+  A response map (`%{headers: ...}`) as the recorder takes it, with its
+  headers unstamped (`unstamp_term/1`). The body is the one the codec
+  sent, which a step's references already left unstamped
+  (`Pipelines.Runner`), and is not scanned again.
+  """
+  @spec unstamp_response(map()) :: map()
+  def unstamp_response(%{headers: headers} = response),
+    do: %{response | headers: unstamp_term(headers)}
+
+  def unstamp_response(response), do: response
 
   defp marked?(text) when is_binary(text), do: :binary.match(text, @marks) != :nomatch
   defp marked?([head | tail]), do: marked?(head) or marked?(tail)

@@ -909,8 +909,11 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   def lua_tenant_var(_args, st), do: lua_error("tenant.var: expects a variable's name", st)
 
   @doc false
-  # `tenant.secret(name)`: a secret tenant variable, on the request side
-  # only (a response step's result goes to the client).
+  # `tenant.secret(name)`: a secret tenant variable, on both sides. The
+  # script gets the reference text, stamped with the exchange's token,
+  # never the value: the upstream write resolves it, and toward the client
+  # it goes without the token, as `{{secret.NAME}}`
+  # (`Pipelines.WireSecrets`).
   def lua_tenant_secret([name | _rest], st) when is_binary(name),
     do: tenant_value(:secret, name, st)
 
