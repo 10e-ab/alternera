@@ -314,6 +314,14 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       assert File.read!(path) == binary_part(body, 0, 3_000)
     end
 
+    test "a body exactly at the cap is complete" do
+      tee = spilling(3_000) |> BodyTee.capture(:binary.copy("x", 3_000))
+
+      assert tee.mode == :file
+      assert {:file, path, 3_000} = BodyTee.finalize(tee)
+      assert File.stat!(path).size == 3_000
+    end
+
     test "a cap crossed by the chunk that overflows the threshold applies at once" do
       tee = spilling(1_500) |> BodyTee.capture(:binary.copy("y", 4_000))
 
