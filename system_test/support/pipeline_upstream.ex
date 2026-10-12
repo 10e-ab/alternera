@@ -35,7 +35,7 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     def init(opts), do: opts
 
     @impl true
-    def call(conn, _opts), do: PipelineUpstream.handle(conn)
+    def call(conn, log), do: PipelineUpstream.handle(conn, log)
   end
 
   @doc """
@@ -49,14 +49,18 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
 
     holder =
       spawn(fn ->
-        {:ok, plain} = Bandit.start_link(plug: Router, port: 0, ip: {127, 0, 0, 1}, startup_log: false)
+        log = :ets.new(:pipeline_upstream_log, [:bag, :public])
+
+        {:ok, plain} =
+          Bandit.start_link(plug: {Router, log}, port: 0, ip: {127, 0, 0, 1}, startup_log: false)
+
         {:ok, {_, plain_port}} = ThousandIsland.listener_info(plain)
 
         %{cert: cert, key: key} = self_signed()
 
         {:ok, tls} =
           Bandit.start_link(
-            plug: Router,
+            plug: {Router, log},
             port: 0,
             ip: {127, 0, 0, 1},
             scheme: :https,
@@ -65,7 +69,7 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
           )
 
         {:ok, {_, tls_port}} = ThousandIsland.listener_info(tls)
-        send(parent, {:upstream_up, self(), plain_port, tls_port})
+        send(parent, {:upstream_up, self(), plain_port, tls_port, log})
 
         receive do
           :stop -> :ok
@@ -73,11 +77,12 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
       end)
 
     receive do
-      {:upstream_up, ^holder, plain_port, tls_port} ->
+      {:upstream_up, ^holder, plain_port, tls_port, log} ->
         %{
           plain: %{scheme: "http", host: "localhost", port: plain_port},
           tls: %{scheme: "https", host: "localhost", port: tls_port},
-          holder: holder
+          holder: holder,
+          log: log
         }
     after
       10_000 -> raise "pipeline upstream did not start"
@@ -87,9 +92,27 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
   @doc "Stops both listeners."
   def stop(%{holder: holder}), do: send(holder, :stop)
 
+  @doc """
+  The requests that reached either listener carrying `x-test-request-id:
+  test_id`, as `%{method, path, headers}` maps, oldest first. `[]` proves
+  a request never got past the proxy.
+  """
+  def seen(%{log: log}, test_id) do
+    log |> :ets.lookup(test_id) |> Enum.map(&elem(&1, 1))
+  end
+
   @doc false
-  def handle(conn) do
+  def handle(conn, log) do
     conn = Plug.Conn.fetch_query_params(conn)
+
+    case Plug.Conn.get_req_header(conn, "x-test-request-id") do
+      [test_id | _] ->
+        entry = %{method: conn.method, path: conn.request_path, headers: conn.req_headers}
+        :ets.insert(log, {test_id, entry})
+
+      [] ->
+        :ok
+    end
 
     case conn.path_info do
       ["gen", bytes, seed, kind] -> generated(conn, bytes, seed, kind)

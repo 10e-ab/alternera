@@ -5,6 +5,7 @@ Code.require_file("system_test/support/proxy_probe.ex")
 Code.require_file("system_test/support/reverse_site.ex")
 Code.require_file("system_test/support/pipeline_upstream.ex")
 Code.require_file("system_test/support/pipeline_client.ex")
+Code.require_file("system_test/support/secret_vars.ex")
 
 defmodule ReactiveProxy.SystemTest.PipelineMatrix do
   @moduledoc """
@@ -204,6 +205,28 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
       :ok -> :ok
       {:error, reason} -> Logger.error("PipelineMatrix: could not restore interpreted mode: #{inspect(reason)}")
     end
+  end
+
+  @doc """
+  Sets tenant settings for the rest of the file (`%{body_transformations_enabled: true}`)
+  and puts the values they had back on exit.
+  """
+  def put_tenant_settings!(ctx, attrs) do
+    original = Map.take(SystemTestHelper.get_system_test_tenant(), Map.keys(attrs))
+
+    case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, attrs) do
+      {:ok, _} -> :ok
+      {:error, error} -> raise "could not set tenant settings #{inspect(attrs)}: #{inspect(error)}"
+    end
+
+    ExUnit.Callbacks.on_exit(fn ->
+      case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, original) do
+        {:ok, _} -> :ok
+        {:error, error} -> Logger.error("PipelineMatrix: could not restore #{inspect(original)}: #{inspect(error)}")
+      end
+    end)
+
+    :ok
   end
 
   @doc """

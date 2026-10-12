@@ -128,9 +128,12 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
 
   # The serving node refreshes its site cache synchronously on the JSON:API
   # write, but the listener may still be finishing a reload: wait until the
-  # site host stops answering 421 (unknown host).
+  # site host stops answering 421 (unknown host). The probe is a CONNECT,
+  # which the reverse listener refuses itself (405): it must never reach
+  # the upstream, which may be a one-connection capture or a TestServer
+  # that fails on a route it was not given.
   defp wait_until_routed(host, attempts \\ 20) do
-    request = "GET / HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+    request = "CONNECT #{host}:443 HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
 
     status =
       with {:ok, socket} <-

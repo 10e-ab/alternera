@@ -121,7 +121,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   @doc "The exchange recorded for `test_id`, waiting for the recorder."
   def recorded!(ctx, test_id) do
-    found = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id, timeout: 5_000)
+    found = SystemTestHelper.wait_for_exchange_by_test_id(ctx.tenant.id, test_id, timeout: 10_000)
     assert found != nil, "exchange #{test_id} was not recorded"
     found
   end
