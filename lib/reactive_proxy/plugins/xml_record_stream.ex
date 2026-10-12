@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
             root: nil,
             record: [],
             record_bytes: 0,
+            resume: nil,
             depth: 0,
             max: 16 * 1024 * 1024
 
@@ -83,9 +84,9 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
   defp scan(%{buf: <<>>} = st, pieces), do: held(st, pieces)
 
   defp scan(%{phase: :record} = st, pieces) do
-    case take(st.buf) do
-      :more ->
-        held(st, pieces)
+    case take(st.buf, st.resume) do
+      {:more, resume} ->
+        held(%{st | resume: resume}, pieces)
 
       {:error, _reason} = error ->
         error
@@ -93,7 +94,7 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
       {kind, token, rest} ->
         depth = st.depth + depth_change(kind)
         record = [st.record, token]
-        st = %{st | record_bytes: st.record_bytes + byte_size(token)}
+        st = %{st | record_bytes: st.record_bytes + byte_size(token), resume: nil}
 
         if depth == 0,
           do:
@@ -106,10 +107,10 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
   end
 
   defp scan(st, pieces) do
-    case take(st.buf) do
-      :more -> held(st, pieces)
+    case take(st.buf, st.resume) do
+      {:more, resume} -> held(%{st | resume: resume}, pieces)
       {:error, _reason} = error -> error
-      {kind, token, rest} -> outside(kind, token, %{st | buf: rest}, pieces)
+      {kind, token, rest} -> outside(kind, token, %{st | buf: rest, resume: nil}, pieces)
     end
   end
 
@@ -168,30 +169,44 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
   defp depth_change(_kind), do: 0
 
   # The next construct at the start of `buf`: `{kind, token, rest}`, or
-  # `:more` when it is not complete yet. Text runs to the next `<`; at the
-  # end of the buffer it is taken whole (the next piece may add to it, a
-  # text token is never judged by its end).
-  defp take(<<"<!--", _rest::binary>> = buf), do: until(buf, "-->", 4, :comment)
-  defp take(<<"<![CDATA[", _rest::binary>> = buf), do: until(buf, "]]>", 9, :cdata)
-  defp take(<<"<?", _rest::binary>> = buf), do: until(buf, "?>", 2, :pi)
-  defp take(<<"<!DOCTYPE", _rest::binary>>), do: {:error, :doctype}
-  defp take(<<"<!", rest::binary>>) when byte_size(rest) < 7, do: :more
-  defp take(<<"<!", _rest::binary>>), do: {:error, :not_well_formed}
-  defp take(<<"<">>), do: :more
-  defp take(<<"</", _rest::binary>> = buf), do: tag(buf, :end)
-  defp take(<<"<", _rest::binary>> = buf), do: tag(buf, :start)
+  # `{:more, resume}` when it is not complete yet, `resume` saying where the
+  # search stopped so the next piece goes on from there instead of
+  # rescanning the construct from its start (the buffer only grows at its
+  # end until a token is taken). Text runs to the next `<`; at the end of
+  # the buffer it is taken whole (the next piece may add to it, a text
+  # token is never judged by its end).
+  defp take(<<"<!--", _rest::binary>> = buf, resume), do: until(buf, "-->", 4, :comment, resume)
 
-  defp take(buf) do
+  defp take(<<"<![CDATA[", _rest::binary>> = buf, resume),
+    do: until(buf, "]]>", 9, :cdata, resume)
+
+  defp take(<<"<?", _rest::binary>> = buf, resume), do: until(buf, "?>", 2, :pi, resume)
+  defp take(<<"<!DOCTYPE", _rest::binary>>, _resume), do: {:error, :doctype}
+  defp take(<<"<!", rest::binary>>, _resume) when byte_size(rest) < 7, do: {:more, nil}
+  defp take(<<"<!", _rest::binary>>, _resume), do: {:error, :not_well_formed}
+  defp take(<<"<">>, _resume), do: {:more, nil}
+  defp take(<<"</", _rest::binary>> = buf, resume), do: tag(buf, :end, resume)
+  defp take(<<"<", _rest::binary>> = buf, resume), do: tag(buf, :start, resume)
+
+  defp take(buf, _resume) do
     case :binary.match(buf, "<") do
       :nomatch -> {:text, buf, <<>>}
       {at, 1} -> {:text, binary_part(buf, 0, at), binary_part(buf, at, byte_size(buf) - at)}
     end
   end
 
-  defp until(buf, mark, from, kind) do
+  # The mark may straddle the old end of the buffer: the search resumes
+  # just before it.
+  defp until(buf, mark, from, kind, resume) do
+    from =
+      case resume do
+        {:until, searched} -> max(from, searched - byte_size(mark) + 1)
+        _none -> from
+      end
+
     case :binary.match(buf, mark, scope: {from, byte_size(buf) - from}) do
       :nomatch ->
-        :more
+        {:more, {:until, byte_size(buf)}}
 
       {at, len} ->
         cut = at + len
@@ -201,10 +216,16 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
 
   # A start or end tag up to its `>`, past any `>` inside a quoted
   # attribute value.
-  defp tag(buf, kind) do
-    case tag_end(buf, 1, nil) do
-      :more ->
-        :more
+  defp tag(buf, kind, resume) do
+    {at, quote} =
+      case resume do
+        {:tag, at, quote} -> {at, quote}
+        _none -> {1, nil}
+      end
+
+    case tag_end(buf, at, quote) do
+      {:more, _at, _quote} = more ->
+        {:more, put_elem(more, 0, :tag)}
 
       {:error, _reason} = error ->
         error
@@ -216,7 +237,7 @@ defmodule ReactiveProxy.Plugins.XmlRecordStream do
     end
   end
 
-  defp tag_end(buf, at, _quote) when at >= byte_size(buf), do: :more
+  defp tag_end(buf, at, quote) when at >= byte_size(buf), do: {:more, at, quote}
 
   defp tag_end(buf, at, quote) do
     case :binary.at(buf, at) do

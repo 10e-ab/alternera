@@ -65,6 +65,13 @@ defmodule ReactiveProxy.Plugins.XmlRecordStreamTest do
     end
   end
 
+  # Every construct is incomplete for many pieces in a row: the search
+  # resumes where it stopped, and the result is the same.
+  test "gives the same records and bytes fed a byte at a time" do
+    {:ok, records, bytes} = run([@doc_text])
+    assert {:ok, ^records, ^bytes} = run(for <<byte <- @doc_text>>, do: <<byte>>)
+  end
+
   test "a root without children, or self-closing, has no records" do
     assert {:ok, [], "<a></a>"} = run(["<a></a>"])
     assert {:ok, [], "<a/>"} = run(["<a/>"])
