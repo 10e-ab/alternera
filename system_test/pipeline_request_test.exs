@@ -18,6 +18,8 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
     3. An address the SSRF guard refuses: `blocked`.
     4. The service's credential is added by a forward-side pipeline matched
        on the proxy user the step calls as; the step holds none.
+    5. The To list: the service's status and one of its headers go to
+       variables, which a Respond step reads.
 
   The proxy user the steps call as is created granted to pipelines.
   Pipelines are named `Test: Request …`, swept on entry and exit.
@@ -207,6 +209,36 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
 
     assert response.status == 200
     assert response.body == "keyed"
+  end
+
+  test "5. the To list writes the service's status and a header to variables", %{ctx: ctx} do
+    {:ok, _} = TestServer.start()
+
+    TestServer.add("/tagged",
+      to: fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("etag", "\"v7\"")
+        |> Plug.Conn.send_resp(201, "created")
+      end
+    )
+
+    H.create_pipeline!(ctx, "to list", "/reqsys-tagged", %{
+      on_receive: [
+        request_step(ctx, %{
+          "url" => TestServer.url("/tagged"),
+          "targets" => [
+            %{"output" => "status", "to" => %{"in" => "vars", "name" => "service_status"}},
+            %{"output" => "headers", "key" => "ETag", "to" => %{"in" => "vars", "name" => "service_etag"}}
+          ]
+        }),
+        H.respond(200, "${var.service_status} ${var.service_etag}")
+      ]
+    })
+
+    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/reqsys-tagged"))
+
+    assert response.status == 200
+    assert response.body == "201 \"v7\""
   end
 end
 

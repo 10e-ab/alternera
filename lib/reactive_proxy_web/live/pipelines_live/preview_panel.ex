@@ -1283,7 +1283,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       id={@ids.dropped}
       class="text-xs text-amber-700 dark:text-amber-400"
     >
-      The output was too large to keep ({saved(@saved, :writes_bytes) || 0} bytes, over 64 KB); the steps after this one see nothing from it.
+      <%= if saved(@saved, :writes_partial?) == true do %>
+        Part of the output was too large to keep (over 64 KB a value, {saved(@saved, :writes_bytes) ||
+          0} bytes in all); the steps after this one see only the rest.
+      <% else %>
+        The output was too large to keep ({saved(@saved, :writes_bytes) || 0} bytes, over 64 KB); the steps after this one see nothing from it.
+      <% end %>
     </p>
     """
   end

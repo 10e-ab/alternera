@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Plugins.Transform do
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
     feature: nil
 
+  alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
@@ -76,18 +77,34 @@ defmodule ReactiveProxy.Plugins.Transform do
   @own_keys @location_keys ++ ["content_type"]
 
   @impl true
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Result",
+        description: "The value after the actions",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      }
+    ]
+  end
+
+  @impl true
   def init(settings) when is_map(settings) do
-    {own, rest} = split_own(settings)
+    with {:ok, settings} <- single_target(settings) do
+      {own, rest} = split_own(settings)
 
-    case Settings.init(rest, @shape, &problem/2) do
-      {:ok, opts} ->
-        case put_own(opts, own) do
-          {:ok, opts} -> {:ok, opts}
-          {:error, message} -> {:error, [message]}
-        end
+      case Settings.init(rest, @shape, &problem/2) do
+        {:ok, opts} ->
+          case put_own(opts, own) do
+            {:ok, opts} -> {:ok, opts}
+            {:error, message} -> {:error, [message]}
+          end
 
-      {:error, messages} ->
-        {:error, messages}
+        {:error, messages} ->
+          {:error, messages}
+      end
     end
   end
 
@@ -100,9 +117,9 @@ defmodule ReactiveProxy.Plugins.Transform do
   # than not running.
   @impl true
   def load(settings) when is_map(settings) do
-    {own, rest} = split_own(settings)
-
-    with {:ok, opts, skipped} <- Settings.load(rest, @shape, &problem/2) do
+    with {:ok, settings} <- single_target(settings),
+         {own, rest} = split_own(settings),
+         {:ok, opts, skipped} <- Settings.load(rest, @shape, &problem/2) do
       case put_own(opts, own) do
         {:ok, opts} -> {:ok, opts, skipped}
         {:error, message} -> {:error, [message]}
@@ -111,6 +128,14 @@ defmodule ReactiveProxy.Plugins.Transform do
   end
 
   def load(settings), do: Settings.load(settings, @shape, &problem/2)
+
+  # A one-row To list is the target it names (`Targets.single_target/2`).
+  defp single_target(settings) do
+    case Targets.single_target(settings, outputs()) do
+      {:ok, settings} -> {:ok, settings}
+      {:error, message} -> {:error, ["Transform: " <> message]}
+    end
+  end
 
   # The settings this plugin reads itself, beside the shared shape: the
   # locations and the content type.
@@ -447,6 +472,7 @@ defmodule ReactiveProxy.Plugins.Transform do
         "Where the step writes the result. Defaults to the whole body of its direction. A request step writes the request and the variables; a response step the response and the variables.",
         false
       ),
+      Targets.schema_field(outputs(), "A Transform step takes one row."),
       %{
         key: "actions",
         type: :list,

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   where it runs.
   """
 
+  alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Lua
   alias ReactiveProxy.Plugins.Script.Reads
@@ -42,6 +43,25 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   def directions, do: @directions
   def languages, do: @languages
 
+  @doc """
+  What a Script step produces (`ReactiveProxy.Plugin`'s `outputs/0`): the
+  value the script returns, written to its one To row (`"target"`, or a
+  one-row `"targets"`, `Pipelines.Targets.single_target/2`).
+  """
+  @spec outputs() :: [ReactiveProxy.Plugin.output()]
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Result",
+        description: "What the script returns, with the content type it sets",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      }
+    ]
+  end
+
   @doc "The largest source a step takes, in bytes."
   def max_source_bytes, do: @max_source_bytes
 
@@ -49,7 +69,8 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   def init(settings) when is_map(settings) do
     settings = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
 
-    with :ok <- known_keys(settings),
+    with {:ok, settings} <- prefixed(Targets.single_target(settings, outputs()), "Script: "),
+         :ok <- known_keys(settings),
          {:ok, direction} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),

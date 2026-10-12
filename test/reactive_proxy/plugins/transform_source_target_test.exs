@@ -28,6 +28,42 @@ defmodule ReactiveProxy.Plugins.TransformSourceTargetTest do
   @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
 
   describe "init/1" do
+    test "a one-row To list is the target it names" do
+      to = %{"in" => "vars", "name" => "out"}
+      base = %{"direction" => "response", "actions" => []}
+
+      assert {:ok, %{target: %{in: :vars, name: "out"}}} =
+               Transform.init(Map.put(base, "targets", [%{"output" => "body", "to" => to}]))
+
+      assert Transform.init(Map.put(base, "targets", [%{"output" => "body", "to" => to}])) ==
+               Transform.init(Map.put(base, "target", to))
+
+      assert {:ok, %{target: %{in: :response_body, path: nil}}} =
+               Transform.init(Map.put(base, "targets", []))
+    end
+
+    test "a To list of more than one row, another output, or beside target is refused" do
+      to = %{"in" => "vars", "name" => "out"}
+      base = %{"direction" => "response", "actions" => []}
+      row = %{"output" => "body", "to" => to}
+
+      assert {:error, ["Transform: this step takes one To row"]} =
+               Transform.init(Map.put(base, "targets", [row, row]))
+
+      assert {:error, ["Transform: To row 1: " <> _]} =
+               Transform.init(Map.put(base, "targets", [%{"output" => "status", "to" => to}]))
+
+      assert {:error, ["Transform: a step takes \"targets\" or \"target\", not both"]} =
+               Transform.init(base |> Map.put("targets", [row]) |> Map.put("target", to))
+
+      assert {:error, ["Transform: a step takes \"targets\" or \"target\", not both"]} =
+               Transform.load(base |> Map.put("targets", [row]) |> Map.put("target", to))
+    end
+
+    test "registers one output, the body" do
+      assert [%{name: "body", kind: :body, keyed?: false, default?: true}] = Transform.outputs()
+    end
+
     test "source and target default to the direction's whole body" do
       {:ok, opts} = Transform.init(%{"direction" => "response", "actions" => []})
       assert opts.source == %{in: :response_body, path: nil}

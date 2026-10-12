@@ -2861,12 +2861,27 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end)
   end
 
+  # A failure that hands over what the step's To rows selected
+  # (`Runner.Error`'s `outputs`).
+  defp plugin_error(step, frame, type, message, %{} = extra) do
+    error = plugin_error(step, frame, type, message, Map.get(extra, :status))
+
+    %{
+      error
+      | outputs: present(Map.get(extra, :outputs)),
+        header_vars: present(Map.get(extra, :header_vars))
+    }
+  end
+
   defp plugin_error(step, frame, type, message, status) do
     type = to_string(type)
     type = if Error.valid_type?(type), do: type, else: "failed"
     status = if is_integer(status) and status in 100..599, do: status
     step_error(step, frame, type, to_string(message), status)
   end
+
+  defp present(%{} = map) when map_size(map) > 0, do: map
+  defp present(_none), do: nil
 
   # ── pipeline calls ─────────────────────────────────────────────────────
 

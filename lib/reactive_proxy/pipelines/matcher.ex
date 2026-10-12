@@ -283,8 +283,9 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       `", "` (`Plugins.Location.headers/1`); never holds without a
       response;
     * `error` — `name` (`type`, `message`, `step_id`, `status`,
-      `attempt`), `operator` and `value` as for `var`; never holds outside
-      a catch or On error.
+      `attempt`, or `outputs` with a `key`: a value the failed step's To
+      rows selected, `Runner.Error`'s `outputs`), `operator` and `value`
+      as for `var`; never holds outside a catch or On error.
 
   `negate` inverts any of them.
   """
@@ -319,7 +320,13 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         false
 
       error ->
-        value = error |> Map.from_struct() |> Map.get(error_field(Map.get(condition, "name")))
+        value =
+          case Map.get(condition, "name") do
+            # A value the failed step's To rows selected, by its `key`.
+            "outputs" -> output_value(Map.get(error, :outputs), Map.get(condition, "key"))
+            name -> error |> Map.from_struct() |> Map.get(error_field(name))
+          end
+
         compare_value(condition, if(is_nil(value), do: :error, else: {:ok, value}))
     end
   end
@@ -358,6 +365,9 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   }
 
   defp error_field(name), do: Map.get(@error_fields, name, :type)
+
+  defp output_value(%{} = outputs, key) when is_binary(key), do: Map.get(outputs, key)
+  defp output_value(_outputs, _key), do: nil
 
   defp response_status(%{status: status}) when is_integer(status), do: status
   defp response_status(%{status_code: status}) when is_integer(status), do: status

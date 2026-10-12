@@ -5,11 +5,20 @@ defmodule ReactiveProxy.Pipelines.StepVars do
 
   A variable is named like a header and treated like one: the tenant's
   header redaction (`ReactiveProxy.DataRedactor`) applies to its name when
-  the pipeline execution is recorded (`redact_summary/2`), and its header
-  masking when it is shown (`shown/3`), the whole value either way, not
+  the pipeline execution is recorded (`redact_summary/3`), and its header
+  masking when it is shown (`shown/4`), the whole value either way, not
   fields inside it.
 
-  `redact_summary/2` also redacts the query of every URL a step's summary
+  A variable a step wrote from a response header (a Request step's To row
+  `headers · etag`, or all its headers) is a header as well: the step's
+  summary marks it (`header_vars`, variable name to the header's
+  lower-case name, `"*"` for all of them), and the header's own rules
+  apply to its value too, key by key for all of them
+  (`header_marks/1`). The marks are collected across everything a record
+  or a view holds, since a variable outlives the step and the pipeline
+  that wrote it.
+
+  `redact_summary/3` also redacts the query of every URL a step's summary
   names (a Request step's `calls`, `DataRedactor.redact_url_queries/2`),
   as the recording redacts the exchange's own URL.
   """
@@ -20,29 +29,66 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   @phases [:response, :request_body, :response_body]
 
   @doc """
+  The header marks in `term` (summaries, outcomes, lists of them): every
+  `header_vars` map found at any depth, merged.
+  """
+  @spec header_marks(term()) :: %{String.t() => String.t()}
+  def header_marks(term), do: collect_marks(term, %{})
+
+  defp collect_marks(%_{} = _struct, acc), do: acc
+
+  defp collect_marks(%{} = map, acc) do
+    acc =
+      case Map.get(map, :header_vars) || Map.get(map, "header_vars") do
+        %{} = marks ->
+          Map.merge(acc, Map.new(marks, fn {k, v} -> {to_string(k), to_string(v)} end))
+
+        _none ->
+          acc
+      end
+
+    Enum.reduce(map, acc, fn {_key, value}, acc -> collect_marks(value, acc) end)
+  end
+
+  defp collect_marks(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_marks/2)
+  defp collect_marks(_other, acc), do: acc
+
+  @doc """
   An execution summary with the variables of every step entry, and of each
   later phase's entry under it, redacted for `tenant_id`, and the query of
-  every URL in a step's summary.
+  every URL in a step's summary. `marks` are the header marks to apply
+  (`header_marks/1`); by default the summary's own.
   """
-  @spec redact_summary(map(), String.t() | nil) :: map()
-  def redact_summary(%{steps: steps} = summary, tenant_id) when is_list(steps),
-    do: %{summary | steps: Enum.map(steps, &redact_entry(&1, tenant_id))}
+  @spec redact_summary(map(), String.t() | nil, map() | nil) :: map()
+  def redact_summary(summary, tenant_id, marks \\ nil)
 
-  def redact_summary(summary, _tenant_id), do: summary
+  def redact_summary(%{steps: steps} = summary, tenant_id, marks) when is_list(steps) do
+    marks = marks || header_marks(summary)
+
+    %{summary | steps: Enum.map(steps, &redact_entry(&1, tenant_id, marks))}
+    |> redact_error(tenant_id, marks)
+  end
+
+  def redact_summary(summary, _tenant_id, _marks), do: summary
 
   # A call step's entry holds the called pipeline's entries (`calls`), and a
   # later phase's entry may too: their variables are redacted alike.
-  defp redact_entry(%{} = entry, tenant_id) do
+  defp redact_entry(%{} = entry, tenant_id, marks) do
     entry =
       entry
-      |> redact_vars(tenant_id)
-      |> redact_calls(tenant_id)
+      |> redact_vars(tenant_id, marks)
+      |> redact_error(tenant_id, marks)
+      |> redact_calls(tenant_id, marks)
       |> redact_summary_urls(tenant_id)
 
     Enum.reduce(@phases, entry, fn phase, acc ->
       case Map.get(acc, phase) do
         %{} = phase_entry ->
-          Map.put(acc, phase, phase_entry |> redact_vars(tenant_id) |> redact_calls(tenant_id))
+          Map.put(
+            acc,
+            phase,
+            phase_entry |> redact_vars(tenant_id, marks) |> redact_calls(tenant_id, marks)
+          )
 
         _ ->
           acc
@@ -50,17 +96,48 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     end)
   end
 
-  defp redact_entry(entry, _tenant_id), do: entry
+  defp redact_entry(entry, _tenant_id, _marks), do: entry
 
-  defp redact_calls(%{calls: calls} = entry, tenant_id) when is_list(calls),
-    do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id))}
+  defp redact_calls(%{calls: calls} = entry, tenant_id, marks) when is_list(calls),
+    do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id, marks))}
 
-  defp redact_calls(entry, _tenant_id), do: entry
+  defp redact_calls(entry, _tenant_id, _marks), do: entry
 
-  defp redact_vars(%{vars: %{} = vars} = entry, tenant_id),
-    do: %{entry | vars: DataRedactor.redact_headers(vars, tenant_id)}
+  defp redact_vars(%{vars: %{} = vars} = entry, tenant_id, marks),
+    do: %{entry | vars: redact_vars_map(vars, tenant_id, marks)}
 
-  defp redact_vars(entry, _tenant_id), do: entry
+  defp redact_vars(entry, _tenant_id, _marks), do: entry
+
+  # What a failed step's To rows selected (`Runner.Error`'s `outputs`) is
+  # keyed like the variables they would have written, and redacted alike.
+  defp redact_error(%{error: %{outputs: %{} = outputs} = error} = entry, tenant_id, marks),
+    do: %{entry | error: %{error | outputs: redact_vars_map(outputs, tenant_id, marks)}}
+
+  defp redact_error(entry, _tenant_id, _marks), do: entry
+
+  @doc """
+  Variables redacted for `tenant_id` as a record keeps them: each by its
+  name as a header, and a marked one (`header_marks/1`) also by the
+  header it came from.
+  """
+  @spec redact_vars_map(map(), String.t() | nil, map()) :: map()
+  def redact_vars_map(vars, tenant_id, marks \\ %{}) do
+    vars
+    |> Map.new(fn {name, value} ->
+      {name, redact_marked(value, Map.get(marks, to_string(name)), tenant_id)}
+    end)
+    |> DataRedactor.redact_headers(tenant_id)
+  end
+
+  defp redact_marked(value, nil, _tenant_id), do: value
+
+  defp redact_marked(%{} = value, "*", tenant_id),
+    do: DataRedactor.redact_headers(value, tenant_id)
+
+  defp redact_marked(value, header, tenant_id) when is_binary(header) and header != "*",
+    do: Map.fetch!(DataRedactor.redact_headers(%{header => value}, tenant_id), header)
+
+  defp redact_marked(value, _mark, _tenant_id), do: value
 
   # The whole entry is walked: its own summary and those of its later
   # phases and called pipelines (a URL appears under `url` only there).
@@ -70,18 +147,38 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   @doc """
   Variables as a viewer is shown them: each value as text (a string as it
   is, any other value as JSON), redacted by `tenant_id` and masked under
-  `scope` (`DataMasker.shown_headers/3`).
+  `scope` (`DataMasker.shown_headers/3`), by its name and, for a marked
+  one (`marks`, `header_marks/1`), by the header it came from.
   """
-  @spec shown(map() | nil, String.t() | nil, :unmasked | String.t()) :: %{
+  @spec shown(map() | nil, String.t() | nil, :unmasked | String.t(), map()) :: %{
           String.t() => String.t()
         }
-  def shown(nil, _tenant_id, _scope), do: %{}
+  def shown(vars, tenant_id, scope, marks \\ %{})
 
-  def shown(vars, tenant_id, scope) when is_map(vars) do
+  def shown(nil, _tenant_id, _scope, _marks), do: %{}
+
+  def shown(vars, tenant_id, scope, marks) when is_map(vars) do
     vars
-    |> Map.new(fn {name, value} -> {to_string(name), text(value)} end)
+    |> Map.new(fn {name, value} ->
+      name = to_string(name)
+      {name, shown_marked(value, Map.get(marks, name), tenant_id, scope)}
+    end)
     |> DataMasker.shown_headers(tenant_id, scope)
   end
+
+  defp shown_marked(value, nil, _tenant_id, _scope), do: text(value)
+
+  defp shown_marked(%{} = value, "*", tenant_id, scope) do
+    value
+    |> Map.new(fn {name, header} -> {to_string(name), text(header)} end)
+    |> DataMasker.shown_headers(tenant_id, scope)
+    |> text()
+  end
+
+  defp shown_marked(value, header, tenant_id, scope) when is_binary(header) and header != "*",
+    do: Map.fetch!(DataMasker.shown_headers(%{header => text(value)}, tenant_id, scope), header)
+
+  defp shown_marked(value, _mark, _tenant_id, _scope), do: text(value)
 
   # The variable floor (`Location.max_var_bytes/0`): a value any tenant may
   # hold is recorded whole; only a body-sized one is cut. Decided 2026-10-09.

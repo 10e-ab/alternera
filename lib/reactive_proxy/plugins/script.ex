@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
   alias ReactiveProxy.MediaType
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.JsonArrayStream
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
@@ -104,6 +105,9 @@ defmodule ReactiveProxy.Plugins.Script do
 
   @impl true
   def init(settings), do: Settings.init(settings)
+
+  @impl true
+  def outputs, do: Settings.outputs()
 
   @impl true
   def requirements(%{source: nil}), do: []
@@ -507,7 +511,8 @@ defmodule ReactiveProxy.Plugins.Script do
         "target",
         "Where the returned value goes. Defaults to the whole body of the step's direction. A request step writes the request and the variables; a response step the response and the variables.",
         false
-      )
+      ),
+      Targets.schema_field(outputs(), "A Script step takes one row.")
     ]
   end
 

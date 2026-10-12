@@ -950,8 +950,20 @@ error on unchanged.
 ==== Errors, On error and failing closed
 
 An error is a `Runner.Error`: `type` (a slug, `Error.valid_type?/1`),
-`message`, `step_id`, `pipeline_id`, `attempt` and an optional `status`
-(100..599). Under a step's `fail` policy an error no try caught ends the
+`message`, `step_id`, `pipeline_id`, `attempt`, an optional `status`
+(100..599), and, from a step whose To rows selected something from the
+result that failed, `outputs` and `header_vars`. A plugin hands them over
+by failing with `{:error, type, message, %{status:, outputs:,
+header_vars:}}` instead of a bare status (`plugin_error/5`); a Request
+step does on `http_status`, with what its non-body rows selected
+(`Targets.selected/2`, keyed by the variable a row writes, else
+`output` or `output.key`). The step still writes nothing. A template
+reads one as `${error.outputs.<name>}` (`HttpUtils`, a string as it is,
+any other value as JSON), an Error condition as `name: "outputs"` with a
+`key` (`Matcher`, a key required at save), Lua as `err.outputs`, and the
+recording redacts them as variables, a marked one as its header
+(`StepVars.redact_summary/3`, on every entry's error and the summary's).
+Under a step's `fail` policy an error no try caught ends the
 pipeline's walk with `:error`; the cascade stops there
 (`cascade_step/2` returns `continue?` false) and `finish_cascade/2`
 looks for an On error: the failing pipeline's, else the nearest earlier
@@ -1061,11 +1073,28 @@ before its callee, one file at a time, ends with the call working.
 A `request` step (`Plugins.Request`) calls a service as a proxy user of
 the tenant. The URL's scheme, host and port are fixed at `init/1`; the
 path and query and the header values are resolved against the view
-(`Plugins.Template.resolve/2`) when it runs. `source` is the body sent,
-`target` the location the response body is written to, through the
-step's `writes` as for Transform. `requirements/1` puts the step in its
-direction's body phase when either names that body, else in the head
-phase. It is `stoppable?/1` and `run_in_task?/1`.
+(`Plugins.Template.resolve/2`) when it runs. `source` is the body sent.
+The step registers three outputs (`outputs/0`): `body` (the default),
+`status` and `headers`, keyed. Its To list (`"targets"`,
+`Targets.parse/3`) takes at least one row and the body to one place at
+most; a single `"target"` is one body row and keeps its old messages
+(`target is required…`). `opts.target` is the body row's location, nil
+without one, and `opts.targets` the rows; a step prepared before the
+list has only `target`, read as one row. On a response, `written/2`
+builds the values, the body as `written_value/2` reads it for the body
+row's location (a spooled file released when no row takes the body),
+the final status and `Location.headers/1` of the final response (names
+lower-cased, repeats joined with `", "`), and `Targets.writes/2` makes
+the step's `writes`, as for Transform. `replay_recorded/2` does the same
+from a recorded exchange and, without a body row, replays a body it
+cannot read as empty. The summary marks the variables its header rows
+write (`header_vars`: variable name to header name, `"*"` for all of
+them) for redaction. `requirements/1` puts the step in its direction's
+body phase when the source or the body row names that body, else in the
+head phase; since `Runner.write_one/5` refuses the response status in
+the response body phase, `init/1` refuses a status row to
+`response_status` when the body row makes the step run there. It is
+`stoppable?/1` and `run_in_task?/1`.
 
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
 application env key `:forward_call` (the plugin's tests stub it). It
@@ -1256,11 +1285,13 @@ so `mask/2` never shows the raw call: it drops `played` and masks a
 `shown_url/3`, `shown_body/3`).
 
 `Pipelines.StepOutputs.entry/2` turns `played` into the stored entry:
-string keys, the locations as settings (`Location.to_settings/1`), the
-writes kept only when each value is at most 64 KB as JSON
-(`writes_kept`, `writes_bytes`, each value encoded once), the writes
+string keys, the locations as settings (`Location.to_settings/1`), each
+write kept when its value is at most 64 KB as JSON (`writes_kept` when
+all are, `writes_partial` when some are, `writes_bytes` the sum, each
+value encoded once; `writes/1` hands the runner those kept), the writes
 redacted as the recording redacts first (a variable or header by name,
-the whole value, as `StepVars.redact_summary/2` does; a query parameter
+the whole value, and a variable a header row wrote also as that header,
+as `StepVars.redact_summary/3` does; a query parameter
 by name; a body or a JSON value at a path in one by the body patterns,
 through its JSON text), so a later preview writes the redaction marker
 where the step wrote a redacted value, the query of every `url` in the
@@ -1372,7 +1403,7 @@ with `Location.max_var_bytes/0` (65,536 bytes) as its floor and as the
 cap without a tenant. The execution summary copies the variables after
 every step that wrote, so it keeps a cut copy (`StepVars.cut/1`): a value
 whose text is over 65,536 bytes, the variable floor, becomes
-`%{"$cut" => true, "bytes" => n, "head" => …}`, which `StepVars.shown/3`
+`%{"$cut" => true, "bytes" => n, "head" => …}`, which `StepVars.shown/4`
 reads as its head and its size. A value any tenant may hold is recorded
 whole; only a body-sized one is cut.
 The Script sandbox sizes its memory limit from the bodies and the
@@ -1393,6 +1424,27 @@ first refusal or failed write fails the step and undoes its whole result,
 body and content type included. A step that wrote records the variables
 after it as `vars` on its outcome. A head phase may also return `{:skip,
 reason}`, recorded as `:skipped`.
+
+Where a step writes is its To list. A plugin registers the values one
+run can produce with `outputs/0` (default none): a name, a label, a
+kind (`:body`, `:status`, `:headers`, `:value`), whether it takes a key
+(one named value of a set, a header) and which one is the default.
+`Pipelines.Catalogue` publishes the registration. A step's settings
+carry `"targets"`, rows of `output`, an optional `key` and a `to`
+location, or a single `"target"`, which is one row of the default
+output; a step carries one or the other. `Pipelines.Targets.parse/3`
+checks the rows in `init/1`, so a refusal reaches the save with the
+step's label (`To row 2 (headers · etag): …`): a registered output, a
+key only on a keyed one, a location that fits the kind (a status to a
+variable or the response status, one header to a variable or one header
+of the side, all headers to a variable only, since a head's headers are
+never written at once), the direction, one write per whole body and
+distinct JSON paths into it, and no two rows to one variable, header or
+the response status. `Targets.writes/2` turns the rows and a run's
+values into the `writes` above, in row order, skipping a keyed row whose
+key is absent. Transform and Script register one `body` output and take
+a one-row list through `Targets.single_target/2`, which hands their own
+target checks the location it names.
 
 The exchange is carried as follows:
 
@@ -1442,12 +1494,20 @@ The exchange is carried as follows:
   original response.
 
 `Pipelines.StepVars` treats a variable like a header of its name:
-`Pipelines.Engine.build_execution_record/4` redacts the `vars` of every
+`Pipelines.Engine.build_execution_record/5` redacts the `vars` of every
 step entry and phase entry with the tenant's header redaction
-(`redact_summary/2`), and `PipelineExecutionComponents.step_outcomes/1`
+(`redact_summary/3`), and `PipelineExecutionComponents.step_outcomes/1`
 shows the variables after a step's last phase that wrote them, masked by
-the tenant's header masking (`shown/3`, under `vars_scope`) or as the
-preview already masked them (`Preview.mask/2`). The same record redacts
+the tenant's header masking (`shown/4`, under `vars_scope`) or as the
+preview already masked them (`Preview.mask/2`). A variable a Request
+step's header row wrote is a header as well: `StepVars.header_marks/1`
+collects every `header_vars` mark in what it is given, and the
+redaction and the masking apply the marked header's rules to the value
+too, key by key for `"*"`. The engine collects the marks across all the
+executions of the exchange before it builds any record, since a
+variable outlives the pipeline that wrote it; the preview collects them
+from its whole result and `step_outcomes/1` from its steps. The
+executions view drops `header_vars` from the summary it shows. The same record redacts
 the query of every URL the entries name, a Request step's `calls` in its
 own, its later phases' and its called pipelines' entries
 (`DataRedactor.redact_url_queries/2`, the walk `StepOutputs` uses for a

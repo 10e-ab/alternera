@@ -59,6 +59,19 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
     assert message =~ "already used"
   end
 
+  test "a refused To row names the step and the row" do
+    to = %{"in" => "vars", "name" => "out"}
+
+    transform = %{
+      "id" => "shape",
+      "plugin" => "transform",
+      "settings" => %{"actions" => [], "targets" => [%{"output" => "size", "to" => to}]}
+    }
+
+    assert [message] = messages(check(%{"on_send" => [transform]}))
+    assert message =~ "on_send step shape: Transform: To row 1: "
+  end
+
   test "Configuration only in On receive" do
     config = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}
     assert {:ok, _} = check(%{"on_receive" => [config]})
@@ -253,6 +266,21 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
                )
 
       assert m =~ "operator"
+    end
+
+    test "an error condition on outputs needs a key" do
+      outputs = %{
+        "type" => "error",
+        "name" => "outputs",
+        "operator" => "equals",
+        "value" => "404"
+      }
+
+      assert {:ok, _} =
+               check(%{"on_error" => [choice([branch([Map.put(outputs, "key", "st")])])]})
+
+      assert [m] = messages(check(%{"on_error" => [choice([branch([outputs])])]}))
+      assert m =~ "needs a key"
     end
 
     test "response_status only in On send and On error" do

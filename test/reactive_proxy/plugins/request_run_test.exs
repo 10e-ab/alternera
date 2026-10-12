@@ -457,6 +457,159 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
     end
   end
 
+  describe "the To list" do
+    defp rows_settings(rows),
+      do: settings() |> Map.delete("target") |> Map.put("targets", rows)
+
+    defp to_var(output, name),
+      do: %{"output" => output, "to" => %{"in" => "vars", "name" => name}}
+
+    defp to_var(output, key, name),
+      do: %{"output" => output, "key" => key, "to" => %{"in" => "vars", "name" => name}}
+
+    test "writes the status, a header by name in any case, and the body, each where its row says" do
+      script([{201, ~s({"text":"hej"})}])
+
+      result =
+        run(
+          [
+            step(
+              "a",
+              rows_settings([
+                to_var("body", "result"),
+                to_var("status", "status"),
+                to_var("headers", "Content-Type", "type"),
+                to_var("headers", "x-missing", "missing")
+              ])
+            )
+          ],
+          %{}
+        )
+
+      assert result.exchange.vars["status"] == 201
+      assert result.exchange.vars["type"] == "application/json"
+      assert var(result, "result") == %{"text" => "hej"}
+      # A header the response lacks writes nothing.
+      refute Map.has_key?(result.exchange.vars, "missing")
+
+      # The summary marks the variables header rows write, for redaction.
+      assert outcome(result, "a").summary.header_vars == %{
+               "type" => "content-type",
+               "missing" => "x-missing"
+             }
+    end
+
+    test "all the headers go to a variable as an object of lower-case names" do
+      script([{200, "{}"}])
+      result = run([step("a", rows_settings([to_var("headers", "h")]))], %{})
+
+      assert result.exchange.vars["h"] == %{
+               "content-type" => "application/json",
+               "x-trace" => "t1"
+             }
+    end
+
+    test "without a body row the call still runs and only its status is written" do
+      script([{204, ""}])
+      result = run([step("a", rows_settings([to_var("status", "status")]))], %{})
+
+      assert_received {:called, _}
+      assert result.exchange.vars == %{"lang" => "sv", "status" => 204}
+    end
+
+    test "a dry run names every row" do
+      result =
+        run(
+          [step("a", rows_settings([to_var("status", "s"), to_var("headers", "etag", "e")]))],
+          %{dry_run?: true}
+        )
+
+      assert outcome(result, "a").summary.targets == [
+               "status → variable s",
+               "headers etag → variable e"
+             ]
+    end
+
+    test "the list is checked: one row at least, the body to one place, no status in the body phase" do
+      init = fn rows, direction ->
+        Request.init(rows |> rows_settings() |> Map.put("direction", direction))
+      end
+
+      assert {:error, ["Request: targets: add at least one row" <> _]} = init.([], "request")
+
+      assert {:error, ["Request: targets: the response body goes to one place"]} =
+               init.([to_var("body", "a"), to_var("body", "b")], "request")
+
+      assert {:error,
+              [
+                "Request: targets: a step that writes the response body runs in the body phase" <>
+                  _
+              ]} =
+               init.(
+                 [
+                   %{"output" => "body", "to" => %{"in" => "response_body"}},
+                   %{"output" => "status", "to" => %{"in" => "response_status"}}
+                 ],
+                 "response"
+               )
+
+      assert {:ok, %{target: nil, targets: [%{output: "status"}]}} =
+               init.([to_var("status", "s")], "request")
+    end
+
+    test "a status the step does not take writes nothing and puts the selected values on the error" do
+      script([{404, "not here"}])
+
+      result =
+        run(
+          [
+            step(
+              "a",
+              rows_settings([
+                to_var("body", "result"),
+                to_var("status", "status"),
+                to_var("headers", "x-trace", "trace")
+              ])
+            )
+          ],
+          %{}
+        )
+
+      assert result.status == :error
+      assert %{type: "http_status", status: 404} = result.error
+      # The body is not selected: it was released with the response.
+      assert result.error.outputs == %{"status" => 404, "trace" => "t1"}
+      assert result.error.header_vars == %{"trace" => "x-trace"}
+      refute Map.has_key?(result.exchange.vars, "status")
+    end
+
+    test "replay_recorded/2 writes every row, and needs no readable body without a body row" do
+      {:ok, opts} =
+        Request.init(
+          [to_var("status", "status"), to_var("headers", "content-type", "type")]
+          |> rows_settings()
+          |> Map.put("direction", "request")
+        )
+
+      exchange = %{
+        id: "rec-3",
+        method: "GET",
+        url: "https://api.example.com/x",
+        status_code: 304,
+        response_headers: %{"Content-Type" => "application/json"},
+        response_storage_type: "inline_text",
+        response_text_body: "{}",
+        response_is_truncated: true
+      }
+
+      assert {:ok,
+              [
+                {%{in: :vars, name: "status"}, 304},
+                {%{in: :vars, name: "type"}, "application/json"}
+              ], %{status: 304}, _record} = Request.replay_recorded(opts, exchange)
+    end
+  end
+
   test "Request reaches outside the proxy" do
     assert Request.side_effect?()
     refute Transform.side_effect?()

@@ -73,4 +73,70 @@ defmodule ReactiveProxy.Pipelines.StepVarsTest do
     refute token =~ "t-2"
     refute token =~ "t-1"
   end
+
+  describe "variables from response headers" do
+    test "recorded: a marked variable is redacted as its header, all headers key by key", ctx do
+      summary = %{
+        steps: [
+          %{
+            summary: %{header_vars: %{"cookie_var" => "secret", "all" => "*"}},
+            vars: %{
+              "cookie_var" => "c=1",
+              "all" => %{"secret" => "x", "etag" => "v1"},
+              "plain" => %{"secret" => "kept: a plain variable is redacted by its name only"}
+            }
+          },
+          # A later step's snapshot of the same variables is redacted alike.
+          %{response: %{vars: %{"cookie_var" => "c=1"}}}
+        ]
+      }
+
+      %{steps: [first, second]} = StepVars.redact_summary(summary, ctx.tenant.id)
+      redacted = DataRedactor.redacted_value()
+      assert first.vars["cookie_var"] == redacted
+      assert first.vars["all"] == %{"secret" => redacted, "etag" => "v1"}
+      assert first.vars["plain"]["secret"] =~ "kept"
+      assert second.response.vars["cookie_var"] == redacted
+    end
+
+    test "recorded: marks from another pipeline's summary apply", ctx do
+      summary = %{steps: [%{vars: %{"cookie_var" => "c=1"}}]}
+
+      marks =
+        StepVars.header_marks([
+          %{steps: [%{summary: %{"header_vars" => %{"cookie_var" => "secret"}}}]}
+        ])
+
+      assert marks == %{"cookie_var" => "secret"}
+
+      %{steps: [entry]} = StepVars.redact_summary(summary, ctx.tenant.id, marks)
+      assert entry.vars["cookie_var"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: a failed step's selected values on its error are redacted alike", ctx do
+      error = %{
+        type: "http_status",
+        outputs: %{"cookie_var" => "c=1", "st" => 500},
+        header_vars: %{"cookie_var" => "secret"}
+      }
+
+      %{steps: [entry], error: top} =
+        StepVars.redact_summary(%{steps: [%{error: error}], error: error}, ctx.tenant.id)
+
+      redacted = DataRedactor.redacted_value()
+      assert entry.error.outputs == %{"cookie_var" => redacted, "st" => 500}
+      assert top.outputs["cookie_var"] == redacted
+    end
+
+    test "shown: a marked variable is masked as its header", ctx do
+      marks = %{"t" => "token", "all" => "*"}
+      vars = %{"t" => "abc", "all" => %{"token" => "abc", "etag" => "v1"}}
+      shown = StepVars.shown(vars, ctx.tenant.id, ctx.tenant.id, marks)
+
+      refute shown["t"] == "abc"
+      refute shown["all"] =~ "abc"
+      assert shown["all"] =~ "v1"
+      assert StepVars.shown(vars, ctx.tenant.id, :unmasked, marks)["t"] == "abc"
+    end
+  end
 end

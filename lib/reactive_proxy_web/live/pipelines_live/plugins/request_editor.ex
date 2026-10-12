@@ -12,11 +12,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       is kept as typed and refused by name on save, as in the Respond
       editor.
     * **Send a body** and **From** (`source`, optional: without it the call
-      has no body) and **To** (`target`, where the response body is
-      written), the `LocationPicker` the Transform editor uses, bounded by
-      the side of the step's section. Both are always stored explicitly:
-      the picker's default (the side's whole body) is a real choice here,
-      not the absence of one.
+      has no body), the `LocationPicker` the Transform editor uses, bounded
+      by the side of the step's section, and stored explicitly: the
+      picker's default (the side's whole body) is a real choice here, not
+      the absence of one.
+    * **To** (`targets`), the `TargetList`: which of the response body,
+      status and headers (`Plugins.Request.outputs/0`) go where, one row
+      each. A step stored with the single `target` it had before shows as
+      one Body row and is saved back as `targets` once edited. A header
+      row's name is suggested from the step's played call or saved output
+      (`played_header_names`), else the preview exchange's response
+      headers, else common ones (`TargetList.key_suggestions/2`).
     * **Proxy user**, a select of the tenant's proxy users granted to
       pipelines (`ProxyUser.granted_proxy_users/1`, `granted_proxy_users`
       from the pipeline editor); without any, a note says a tenant admin
@@ -34,10 +40,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the section's side in `direction`), `errors`,
-  `read_only`, `json_paths`, `name_hints`, `granted_proxy_users` and
-  `notify`. Every field reports as it is typed (`change`, its own
-  `phx-change` inside the pipeline form, `_target` naming it); the pickers
-  report through `location`. The new settings go to the pipeline editor
+  `read_only`, `json_paths`, `name_hints`, `played_header_names`,
+  `granted_proxy_users` and `notify`. Every field reports as it is typed
+  (`change`, its own `phx-change` inside the pipeline form, `_target`
+  naming it); From reports through `location`, the To list through
+  `targets`, `add_target` and `remove_target`. The new settings go to the pipeline editor
   with `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
   use ReactiveProxyWeb, :live_component
@@ -46,6 +53,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   alias ReactiveProxy.Plugins.Request
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs [{"None", "none"}, {"Linear", "linear"}, {"Exponential", "exponential"}]
@@ -68,7 +76,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     "on" => ["5xx", "connection", "timeout"]
   }
 
-  @keys ~w(direction method url headers source target proxy_user_id success_statuses
+  @keys ~w(direction method url headers source targets proxy_user_id success_statuses
            follow_redirects retry)
 
   @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
@@ -78,16 +86,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   @doc """
   The settings a Request step added from a picker starts with: a GET to
-  `https://` (to be completed), the response written to the variable
-  `response`, success on `2xx`, and the proxy user preselected only when
-  exactly one is granted.
+  `https://` (to be completed), one To row writing the response body to the
+  variable `response`, success on `2xx`, and the proxy user preselected
+  only when exactly one is granted.
   """
   @spec initial_settings([map()]) :: map()
   def initial_settings(granted_proxy_users) do
     settings = %{
       "method" => "GET",
       "url" => "https://",
-      "target" => %{"in" => "vars", "name" => "response"},
+      "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "response"}}],
       "success_statuses" => ["2xx"]
     }
 
@@ -106,6 +114,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:played_header_names, fn -> [] end)
      |> assign_new(:granted_proxy_users, fn -> [] end)
      |> assign_new(:statuses_text, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -131,9 +140,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     end
   end
 
-  # From or To: the kind select or the name/path field. Both roles stay
-  # stored explicitly (the picker drops a role set to its side's whole
-  # body, which for a Request is a choice like any other).
+  # From: the kind select or the name/path field. It stays stored
+  # explicitly (the picker drops a role set to its side's whole body,
+  # which for a Request is a choice like any other).
   def handle_event("location", params, socket) do
     %{prefix: prefix, settings: raw} = socket.assigns
     settings = settings(raw)
@@ -142,19 +151,51 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     case LocationPicker.changed(params, prefix, settings, side) do
       {:ok, changed} ->
         changed =
-          changed
-          |> Map.put_new("target", %{"in" => "#{side}_body"})
-          |> then(fn changed ->
-            if Map.has_key?(settings, "source"),
-              do: Map.put_new(changed, "source", %{"in" => "#{side}_body"}),
-              else: changed
-          end)
+          if Map.has_key?(settings, "source"),
+            do: Map.put_new(changed, "source", %{"in" => "#{side}_body"}),
+            else: changed
 
         put_settings(socket, changed)
 
       :error ->
         Logger.warning("RequestEditor ignored a location change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
+    end
+  end
+
+  # A To row's output, key or location.
+  def handle_event("targets", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+
+    case TargetList.changed(
+           params,
+           prefix,
+           settings["targets"],
+           side(settings),
+           Request.outputs()
+         ) do
+      {:ok, rows} ->
+        put_settings(socket, Map.put(settings, "targets", rows))
+
+      :error ->
+        Logger.warning("RequestEditor ignored a To row change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_target", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    rows = TargetList.add(settings["targets"], Request.outputs())
+    put_settings(socket, Map.put(settings, "targets", rows))
+  end
+
+  def handle_event("remove_target", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case TargetList.remove(settings["targets"], row) do
+      {:ok, rows} -> put_settings(socket, Map.put(settings, "targets", rows))
+      :error -> ignore(socket, "remove_target #{inspect(row)}")
     end
   end
 
@@ -286,11 +327,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     end
   end
 
-  # Only the keys the plugin reads, string keys.
+  # Only the keys the plugin reads, string keys, and the To list always as
+  # `targets`: a legacy `target` is its one Body row (`TargetList.rows/2`).
   defp settings(settings) when is_map(settings) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
     settings
-    |> Map.new(fn {key, value} -> {to_string(key), value} end)
     |> Map.take(@keys)
+    |> Map.put("targets", TargetList.rows(settings, Request.outputs()))
     |> Map.update("headers", [], fn
       list when is_list(list) -> Enum.filter(list, &is_map/1)
       _ -> []
@@ -300,7 +344,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     end)
   end
 
-  defp settings(_settings), do: %{}
+  defp settings(_settings), do: %{"targets" => []}
 
   defp side(%{"direction" => "response"}), do: "response"
   defp side(_settings), do: "request"
@@ -362,6 +406,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
         methods: @methods,
         backoffs: @backoffs,
         retry_on: @retry_on,
+        outputs: Request.outputs(),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         input_class: @input_class,
@@ -373,7 +418,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes the response body to To. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
+          Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes its response body, status or headers where the To rows say. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.
         </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 items-end">
@@ -483,9 +528,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
             checked={@send_body?}
             target={@myself}
           />
-          <LocationPicker.grid id={"#{@prefix}-locations"}>
+          <LocationPicker.grid :if={@send_body?} id={"#{@prefix}-locations"}>
             <LocationPicker.picker
-              :if={@send_body?}
               prefix={@prefix}
               role="source"
               label="From"
@@ -496,19 +540,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               target={@myself}
               input_class={@input_class}
             />
-            <LocationPicker.picker
-              prefix={@prefix}
-              role="target"
-              label="To"
-              error={LocationPicker.error_for(@errors, "target")}
-              side={@side}
-              settings={@values}
-              hints={@location_hints}
-              target={@myself}
-              input_class={@input_class}
-            />
           </LocationPicker.grid>
         </div>
+
+        <TargetList.list
+          prefix={@prefix}
+          rows={@values["targets"]}
+          outputs={@outputs}
+          side={@side}
+          errors={@errors}
+          hints={@location_hints}
+          key_suggestions={TargetList.key_suggestions(@played_header_names, @name_hints || %{})}
+          target={@myself}
+          input_class={@input_class}
+          select_class={@select_class}
+        />
 
         <div>
           <label for={"#{@prefix}-proxy-user"} class={label_class()}>Proxy user</label>

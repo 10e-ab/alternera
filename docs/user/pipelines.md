@@ -203,7 +203,7 @@ send and On error too; to branch on what the upstream answered, use
 | Variable | a [variable](#sources-targets-and-variables) `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "kind", "operator": "equals", "value": "gold"}` |
 | Response status | in On send or On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in On send or On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
-| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
 
 `"negate": true` inverts any of them. A response status or response
 header condition in On receive is refused on save; they and an error
@@ -384,9 +384,13 @@ caused by a spent budget can still be answered.
 
 A [Transform](#from-and-to) step reads a value from a **source** and
 writes the result to a **target**; a [Script](#the-script-plugin) step
-reads the whole exchange and writes one target. Both name places of the
-exchange the same way, as a kind and, where the kind needs one, a name
-or a JSON path:
+reads the whole exchange and writes one target; a
+[Request](#the-request-plugin) step writes a list of them, one per thing
+its call returned. Through the API or an import, a Transform or Script
+step may also give its target as a one-row list,
+`"targets": [{"output": "body", "to": <location>}]`. All of them name
+places of the exchange the same way, as a kind and, where the kind
+needs one, a name or a JSON path:
 
 | Kind | Where | Stored as |
 |------|-------|-----------|
@@ -1644,8 +1648,10 @@ step, as the response's content type on the exchange the
 [preview](#previewing-against-the-recorded-exchange) runs on, which the
 answer replaces; change or clear it. Templates resolve like
 a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
-`${error.<name>}`, `${method}`, `${path}`, `${client_ip}`,
-`${request_id}`, `${timestamp}`. `Content-Length` and
+`${error.<name>}`, `${error.outputs.<name>}`
+([what a failed step selected](#statuses-errors-and-retries)),
+`${method}`, `${path}`, `${client_ip}`, `${request_id}`,
+`${timestamp}`. `Content-Length` and
 `Transfer-Encoding` are the proxy's and refused on save; a header value
 that resolves to a line break fails the step, and a `Connection` header
 is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
@@ -1748,7 +1754,12 @@ response into the exchange:
   "url": "https://api.example.com/v2/translate?lang=${var.lang}",
   "headers": [{"name": "Accept", "value": "application/json"}],
   "source": {"in": "request_body"},
-  "target": {"in": "vars", "name": "translation"},
+  "targets": [
+    {"output": "body", "to": {"in": "vars", "name": "translation"}},
+    {"output": "status", "to": {"in": "vars", "name": "translation_status"}},
+    {"output": "headers", "key": "content-language",
+     "to": {"in": "vars", "name": "translation_language"}}
+  ],
   "proxy_user_id": "0192f0c4-…"}}
 ```
 
@@ -1766,12 +1777,38 @@ From that is a whole body the pipeline holds on disk (over the
 [spool threshold](#body-size)) is sent from there, so a large body costs
 the step no memory; a From with a JSON path reads the body, at most
 16 MiB, and fails the step with `invalid_source` above that.
-**To** (`target`) is where the response body goes: a whole body as it
-came, a JSON path or a variable as JSON when the body is JSON. The
-step's section bounds both, as for Transform. A step whose From or To is
-its side's body runs in the body phase, so it runs only while the tenant
-has [body transformations](#body-transformations) on and the body is
-within the cap; otherwise it is skipped, as a Transform step is.
+**To** (`targets`) is a list: each row takes one thing the call
+returned and says where it goes. **Add target** adds a row; the first
+select offers what a Request step returns:
+
+| Output        | What it is | Where it may go |
+|---------------|------------|-----------------|
+| Response body | the body as it came to a whole body, as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write; one row at most |
+| Status        | the status of the final response, after redirects and retries | a variable, or the response status |
+| Headers       | with a **key**, one header by name (any case); without one, all of them as an object of lower-case names | one header: a variable or a header of the step's side; all of them: a variable |
+
+A header sent twice reads as its values joined with `, `, and a header
+the response lacks writes nothing, so the variable stays unset. No two
+rows may write the same variable or header, and at most one row writes
+a whole body. The key field suggests the header names the call
+returned when the step has run in the preview. A step stored with a
+single `target` reads as one **Response body** row, and the editor saves
+it as a list. The step's section bounds every row, as for Transform. A
+step whose From or To is its side's body runs in the body phase, so it
+runs only while the tenant has
+[body transformations](#body-transformations) on and the body is within
+the cap; otherwise it is skipped, as a Transform step is. A step that
+runs in the response body phase cannot write the response status any
+more: save refuses a Status row to the response status there; write the
+status to a variable instead.
+
+A variable a Headers row writes is treated as that header wherever it
+is recorded or shown: the tenant's header
+[redaction](recording.md#redaction) and
+[masking](recording.md#masking) apply to its value, key by key for all
+the headers, as well as the rules for the variable's own name.
+A step that only reads the status or the headers still runs the call;
+without a Response body row the body is read and dropped.
 
 The response may be up to 16 MiB (a larger one fails the step with
 `connection`). A whole-body To takes up to the pipeline's
@@ -1817,7 +1854,13 @@ its exchange, method, URL, status, time and attempt.
 
 A status in **Success statuses** (`success_statuses`, default `2xx`;
 entries are `2xx`, `201` or `200-204`) writes To. Any other status fails
-the step with `http_status`, the status in `${error.status}`. A failed
+the step with `http_status`, the status in `${error.status}`. The step
+then writes none of its To rows, but what its Status and Headers rows
+selected from that response goes with the error, under the variable the
+row would have written: `${error.outputs.order_etag}` in a template, an
+**Error** condition on **outputs** with that name in a branch or catch.
+A row that writes no variable is named after its output (`status`,
+`headers.etag`). The body is not kept. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),

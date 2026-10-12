@@ -252,4 +252,53 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     assert shown.stale?
     assert shown.changed == ["headers, body or proxy user"]
   end
+
+  describe "a step whose To list writes several values" do
+    defp played(writes, summary),
+      do: %{plugin: "request", fingerprint: nil, writes: writes, summary: summary, record: nil}
+
+    test "a variable a header row wrote is kept redacted as that header", %{tenant: tenant} do
+      entry =
+        StepOutputs.entry(
+          played(
+            [
+              {%{in: :vars, name: "auth_var"}, "Bearer t0ken"},
+              {%{in: :vars, name: "status"}, 200}
+            ],
+            %{header_vars: %{"auth_var" => "authorization"}}
+          ),
+          %{tenant_id: tenant.id}
+        )
+
+      redacted = ReactiveProxy.DataRedactor.redacted_value()
+
+      assert entry["writes"] == [
+               [%{"in" => "vars", "name" => "auth_var"}, redacted],
+               [%{"in" => "vars", "name" => "status"}, 200]
+             ]
+
+      assert entry["writes_kept"]
+      refute entry["writes_partial"]
+    end
+
+    test "each write is kept on its own: a small status stays when the body is too large",
+         %{tenant: tenant} do
+      big = String.duplicate("y", 70_000)
+
+      entry =
+        StepOutputs.entry(
+          played(
+            [{%{in: :vars, name: "body"}, big}, {%{in: :vars, name: "status"}, 200}],
+            %{}
+          ),
+          %{tenant_id: tenant.id}
+        )
+
+      refute entry["writes_kept"]
+      assert entry["writes_partial"]
+      assert entry["writes"] == [[%{"in" => "vars", "name" => "status"}, 200]]
+      assert {:ok, [{%{in: :vars, name: "status"}, 200}]} = StepOutputs.writes(entry)
+      assert StepOutputs.shown(entry, %{}).writes_partial?
+    end
+  end
 end

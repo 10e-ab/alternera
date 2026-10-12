@@ -7,7 +7,9 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 
@@ -251,6 +253,20 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
              Runner.run_response([p], %{status: 200, headers: %{"content-type" => "text/plain"}}).message.headers,
              "X-Response"
            )
+  end
+
+  test "an error condition reads a value the failed step's To rows selected" do
+    error =
+      Error.new("http_status", "the call answered 404", outputs: %{"st" => 404})
+
+    holds? = fn condition ->
+      Matcher.node_matches?([condition], %{error: error, vars: %{}})
+    end
+
+    on = %{"type" => "error", "name" => "outputs", "key" => "st", "operator" => "equals"}
+    assert holds?.(Map.put(on, "value", "404"))
+    refute holds?.(Map.put(on, "value", "200"))
+    refute holds?.(on |> Map.put("key", "other") |> Map.put("operator", "exists"))
   end
 
   test "response_header operators" do

@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   a choice's `branch`, a try's `caught`, a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
-  redacted when the execution is recorded, `StepVars.redact_summary/2`).
+  redacted when the execution is recorded, `StepVars.redact_summary/3`).
   The description is not recorded.
   """
   @spec summary(map()) :: map()
