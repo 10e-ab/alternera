@@ -31,6 +31,15 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudgetTest do
     assert {:ok, _} = HeldBytesBudget.claim(100, budget)
   end
 
+  test "claimants/1 names each process holding a claim once" do
+    budget = start_budget(100)
+    {:ok, _} = HeldBytesBudget.claim(10, budget)
+    {:ok, _} = HeldBytesBudget.claim(10, budget)
+
+    assert HeldBytesBudget.claimants(budget) == [self()]
+    assert HeldBytesBudget.claimants(:no_such_budget) == []
+  end
+
   test "a release is counted once" do
     budget = start_budget(100)
     {:ok, claim} = HeldBytesBudget.claim(40, budget)

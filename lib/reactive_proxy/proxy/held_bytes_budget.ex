@@ -113,6 +113,21 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
   end
 
   @doc """
+  The processes holding an open claim, each once. For test tooling that
+  has to find the connection process holding a body (`Testing.PipelineProbe`);
+  `[]` when the budget is off or not running.
+  """
+  @spec claimants(atom()) :: [pid()]
+  def claimants(budget \\ __MODULE__) do
+    case tables(budget) do
+      nil -> []
+      tables -> tables.ledger |> :ets.select([{{:_, :"$1", :_}, [], [:"$1"]}]) |> Enum.uniq()
+    end
+  rescue
+    ArgumentError -> []
+  end
+
+  @doc """
   The limit when none is given at start: `configured` (the
   `:held_bytes_budget_bytes` setting) when set, else a quarter of
   `total_memory`, else 1 GiB when the system's memory is unknown.

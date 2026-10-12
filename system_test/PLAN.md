@@ -59,6 +59,29 @@ mix run system_test/setup_tenants.exs
 | 127.0.0.5 | System Test 2 | Multitenancy tests |
 | 127.0.0.99 | (none) | Unauthorized IP for auth rejection tests |
 
+### 5. Pipeline files run the door × mode matrix (spec 047)
+New pipeline system tests use `system_test/support/pipeline_matrix.ex`:
+`use ExUnit.Case, async: false, parameterize: PipelineMatrix.rows(protocols: [...])`
+and `PipelineMatrix.setup!/2` in `setup_all`. Every test then runs per
+door (forward, reverse) × evaluation mode (interpreted, compiled) × client
+protocol, and the row is in the test name.
+
+- Narrow a run with `--door forward|reverse` and `--mode interpreted|compiled`;
+  `--quick` skips `:large_body` cases (bodies over 16 MiB).
+- The reverse door needs the reverse listeners (8080/8443) and the licence.
+  When the plain listener is down, the reverse rows are dropped with a
+  printed reason; when the site cannot be created, `setup_all` fails and
+  names `--door forward`.
+- Reverse sites are `<prefix-slug>-<mode>.rp-systest.test`, created and
+  removed per file. The reverse door has no source-IP auth (the site picks
+  the tenant), so it connects from 127.0.0.1.
+- `setup_all` switches the System Test tenant's evaluation mode and puts it
+  back on exit. Pipeline matrix files must stay `async: false`.
+- The large-body files read the proxy node over distributed Erlang
+  (`ProxyProbe`): start the proxy with `--name reactive_proxy@127.0.0.1
+  --cookie reactive_proxy_secret` (or set `PROXY_NODE`) and
+  `TEST_MODE_ENABLED=true`.
+
 ---
 
 ## Progress Summary

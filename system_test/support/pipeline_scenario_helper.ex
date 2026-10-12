@@ -22,8 +22,14 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
     :ssl_skip_verification_hostnames
   ]
 
-  @doc "The JSON:API base URL of the running Phoenix server."
-  def api_base, do: "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
+  @doc "The JSON:API base URL of the running Phoenix server (`API_BASE_URL` for a playground)."
+  def api_base do
+    base =
+      System.get_env("API_BASE_URL") ||
+        "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}"
+
+    base <> "/api"
+  end
 
   @doc """
   The context a test file runs with: the system test tenant, its API key,
@@ -72,10 +78,11 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
   end
 
   @doc """
-  Creates a pipeline named `"<prefix> <name>"` for `localhost`, matching
-  paths that start with `path_prefix`, with `sections` (`on_receive`,
-  `on_send`, `on_error`, `deadline_ms`, `continue`, `priority`).
-  Returns its id.
+  Creates a pipeline named `"<prefix> <name>"` for the context's host
+  (`ctx.host_pattern`; `localhost` unless a `PipelineMatrix` reverse row
+  set the site's host), matching paths that start with `path_prefix`, with
+  `sections` (`on_receive`, `on_send`, `on_error`, `deadline_ms`,
+  `continue`, `priority`, `body_max_bytes`, `over_limit`). Returns its id.
   """
   def create_pipeline!(ctx, name, path_prefix, sections) do
     conditions =
@@ -88,7 +95,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
         %{
           name: "#{ctx.prefix} #{name}",
           enabled: true,
-          host_pattern: "^localhost.*$",
+          host_pattern: Map.get(ctx, :host_pattern, "^localhost.*$"),
           priority: 1,
           tenant_id: ctx.tenant.id,
           conditions: conditions
@@ -140,6 +147,114 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
       "plugin" => "fail",
       "settings" => Map.merge(%{"type" => type, "message" => message}, extra)
     }
+
+  @doc "A Transform step with `actions` (and `extra` settings: source, target, content_type)."
+  def transform(actions, extra \\ %{}),
+    do: %{"plugin" => "transform", "settings" => Map.merge(%{"actions" => actions}, extra)}
+
+  @doc "A Lua Script step."
+  def script(source, extra \\ %{}),
+    do: %{
+      "plugin" => "script",
+      "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
+    }
+
+  @doc "A Validate step with a JSON Schema."
+  def validate(schema), do: %{"plugin" => "validate", "settings" => %{"schema" => schema}}
+
+  @doc "A Configuration step (`retry_policy`, `timeout_ms`, `protocol_preference`)."
+  def configuration(settings), do: %{"plugin" => "configuration", "settings" => settings}
+
+  @doc "A Call step running the pipeline `pipeline_id`."
+  def call(pipeline_id), do: %{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline_id}}
+
+  @doc "A Request step."
+  def request(settings), do: %{"plugin" => "request", "settings" => settings}
+
+  @doc "A choice: `branches` is a list of `{conditions, steps}`, `otherwise` a step list."
+  def choice(branches, otherwise \\ []),
+    do: %{
+      "type" => "choice",
+      "branches" =>
+        Enum.map(branches, fn {conditions, steps} -> %{"when" => conditions, "steps" => steps} end),
+      "otherwise" => otherwise
+    }
+
+  @doc ~S'A try: `steps` guarded by `catches` (`%{"errors" => [...], "steps" => [...], "then" => ...}`).'
+  def try_catch(steps, catches), do: %{"type" => "try", "steps" => steps, "catches" => catches}
+
+  @doc """
+  The pipeline execution rows recorded for the exchange of `test_id`,
+  waiting for them: they are written after the exchange row. Returns them
+  in the order they were written. `count:` is how many to wait for (1).
+  """
+  def executions!(ctx, test_id, opts \\ []) do
+    exchange = recorded!(ctx, test_id)
+    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout_ms, 5_000)
+    wait_executions(ctx, exchange.id, Keyword.get(opts, :count, 1), deadline)
+  end
+
+  defp wait_executions(ctx, exchange_id, count, deadline) do
+    {:ok, all} =
+      SystemTestHelper.list_pipeline_executions(ctx.tenant.id, limit: 500, since_seconds: 600)
+
+    mine = Enum.filter(all, &(&1["exchange_id"] == exchange_id))
+
+    cond do
+      length(mine) >= count ->
+        Enum.sort_by(mine, & &1["inserted_at"])
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk(
+          "expected #{count} execution row(s) for exchange #{exchange_id}, found #{length(mine)}"
+        )
+
+      true ->
+        Process.sleep(150)
+        wait_executions(ctx, exchange_id, count, deadline)
+    end
+  end
+
+  @doc "The last execution row for `test_id`."
+  def execution!(ctx, test_id), do: ctx |> executions!(test_id) |> List.last()
+
+  @doc """
+  The step `step_id` in an execution row's summary (`summary.steps`,
+  searched depth-first, so a step inside a branch, a catch or a later
+  phase's entry is found too).
+  """
+  def step!(execution, step_id) do
+    steps = get_in(execution, ["summary", "steps"]) || []
+
+    case find_step(steps, step_id) do
+      nil -> flunk("no step #{inspect(step_id)} in #{inspect(steps, pretty: true)}")
+      step -> step
+    end
+  end
+
+  defp find_step(steps, step_id) when is_list(steps) do
+    Enum.find_value(steps, &find_step(&1, step_id))
+  end
+
+  defp find_step(%{"id" => step_id} = step, step_id), do: step
+  defp find_step(%{} = map, step_id), do: find_step(Map.values(map), step_id)
+  defp find_step(_other, _step_id), do: nil
+
+  @doc """
+  Asserts the outcome of `step_id` (`"applied"`, `"failed"`, `"caught"`,
+  …) and of any field given in `opts` (`error_type: "timeout"`,
+  `branch: 0`). Returns the step.
+  """
+  def assert_outcome(execution, step_id, outcome, opts \\ []) do
+    step = step!(execution, step_id)
+    assert step["outcome"] == outcome, "step #{step_id}: #{inspect(step)}"
+
+    for {key, expected} <- opts do
+      assert step[Atom.to_string(key)] == expected, "step #{step_id} #{key}: #{inspect(step)}"
+    end
+
+    step
+  end
 
   @doc "A port nothing listens on."
   def unused_port do

@@ -10,6 +10,13 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
   cannot run on a remote node, and one RPC per sample is what keeps the
   sampler's own footprint small.
 
+  `held` is what the pipelines keep in memory for their body steps: the
+  held-bytes budget's bytes and claims, one ETS read. Their spool files on
+  disk take a directory scan, too slow for every sample, so `spool/0` is a
+  call of its own, made once before a run and once after it settles. After
+  a run settles both must be back where they started; anything left is a
+  leak.
+
   Latency and throughput say whether the proxy is fast. They say nothing about
   whether it is *bounded*: a fast upstream feeding a slow client completes
   correctly whether the proxy held 64 KiB or 600 MiB to do it. Backpressure is
@@ -29,6 +36,7 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
 
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Telemetry.RecordingBufferDepth
+  alias ReactiveProxy.Testing.PipelineProbe
 
   @default_top_n 5
 
@@ -50,6 +58,11 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
           top_mailboxes: [process_entry()],
           max_process_memory: non_neg_integer(),
           top_memory: [process_entry()],
+          held: %{
+            limit_bytes: non_neg_integer(),
+            held_bytes: non_neg_integer(),
+            claims: non_neg_integer()
+          },
           cpu: %{
             reductions: non_neg_integer(),
             runtime_ms: non_neg_integer(),
@@ -88,9 +101,18 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
       top_mailboxes: top_mailboxes,
       max_process_memory: max_value(top_memory),
       top_memory: top_memory,
+      held: PipelineProbe.held_bytes(),
       cpu: cpu_counters()
     }
   end
+
+  @doc """
+  Count and size of the pipelines' spool files on disk, every tenant. A
+  directory scan, so it is not part of `snapshot/1`: take it before a run
+  and after it settles.
+  """
+  @spec spool() :: %{files: non_neg_integer(), bytes: non_neg_integer()}
+  def spool, do: PipelineProbe.spool_summary(:all)
 
   # Cumulative since the VM started; only differences mean anything.
   #
