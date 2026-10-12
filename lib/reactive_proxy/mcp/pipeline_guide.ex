@@ -57,7 +57,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     ... return json.encode(value). For a body target, a second return
     value, a string, replaces the message's Content-Type
     (return json.encode(v), "application/json"); without one it is
-    unchanged; for any other target it is ignored. An invalid value
+    unchanged; for any other target it is ignored. A script that defines
+    a top-level function each(record) is called once per element of a
+    JSON array body instead: its other top-level code runs once first,
+    each returns the element's replacement (nil leaves it out), the body
+    becomes the array of results, and it streams (the array is never
+    held); its state goes back to after setup every 1000 records, and it
+    cannot use pipeline.call. An invalid value
     (control characters, empty, over 256 bytes) fails the step. The
     bodies a step holds follow from what its text reads: a request
     script that never names req.body holds no request body.

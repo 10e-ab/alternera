@@ -64,4 +64,31 @@ defmodule ReactiveProxy.Plugins.Script.ReadsTest do
     assert Reads.describe(unknown) =~ "anything"
     assert Reads.describe(fields("return 'x'")) == "nothing of the exchange"
   end
+
+  # A record script (`Plugins.Script`, 046 3c) defines a top-level global
+  # `each`; the parse tree tells, never the text.
+  describe "each?/1" do
+    test "a top-level global function each" do
+      assert Reads.each?("local c = vars.x\nfunction each(record) return record end")
+      assert Reads.each?("each = function(r) return r end")
+    end
+
+    test "a local, nested, field or missing each is not one" do
+      refute Reads.each?("local function each(r) return r end")
+      refute Reads.each?("local each = function(r) return r end")
+      refute Reads.each?("local M = {}\nfunction M.each(r) end")
+      refute Reads.each?("function outer() function each(r) end end")
+      refute Reads.each?("return 'function each(r) end'")
+      refute Reads.each?("return (")
+    end
+  end
+
+  describe "calls_pipeline?/1" do
+    test "a script that names pipeline.call" do
+      assert Reads.calls_pipeline?(~s{pipeline.call("x")})
+      assert Reads.calls_pipeline?(~s{function each(r) pipeline.call("x") return r end})
+      refute Reads.calls_pipeline?(~s{return "pipeline.call"})
+      refute Reads.calls_pipeline?("return vars.pipeline")
+    end
+  end
 end

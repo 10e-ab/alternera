@@ -34,7 +34,8 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
           source: String.t() | nil,
           hash: String.t() | nil,
           target: Location.t(),
-          reads: Reads.t()
+          reads: Reads.t(),
+          records: boolean()
         }
 
   @doc "The directions and languages a step can have."
@@ -52,6 +53,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          {:ok, direction} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),
+         {:ok, records} <- records(source),
          {:ok, target} <- target(settings["target"], direction) do
       {:ok,
        %{
@@ -59,7 +61,8 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          source: source,
          hash: source && hash(source),
          target: target,
-         reads: if(source, do: Reads.analyse(source), else: %{fields: [], unknown: false})
+         reads: if(source, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
+         records: records
        }}
     else
       {:error, message} -> {:error, [message]}
@@ -166,4 +169,22 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   defp source(nil), do: {:ok, nil}
   defp source(other), do: {:error, "Script source must be text, got #{inspect(other, limit: 3)}"}
+
+  # A record script (a top-level `each`, `Reads.each?/1`) is called once per
+  # element; a `pipeline.call` in it would run a pipeline per record.
+  defp records(nil), do: {:ok, false}
+
+  defp records(source) do
+    cond do
+      not Reads.each?(source) ->
+        {:ok, false}
+
+      Reads.calls_pipeline?(source) ->
+        {:error,
+         "Script defines each (a record script) and names pipeline.call: a record script cannot call a pipeline for every record"}
+
+      true ->
+        {:ok, true}
+    end
+  end
 end

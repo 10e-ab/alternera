@@ -55,6 +55,59 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   def reads_body?(%{unknown: true}, _base), do: true
   def reads_body?(%{fields: fields}, base), do: "#{base}.body" in fields
 
+  @doc """
+  Whether the script defines a top-level global `each`, a record script
+  (`Plugins.Script`): `function each(r) … end` or `each = function(r) … end`
+  in the chunk itself. A `local` one, one inside a function, `M.each` and
+  a script that does not parse are not.
+  """
+  @spec each?(String.t()) :: boolean()
+  def each?(source) when is_binary(source) do
+    case parse(source) do
+      {:ok, {:functiondef, _line, _params, body}} -> Enum.any?(body, &defines_each?/1)
+      :error -> false
+    end
+  end
+
+  @doc "Whether the script names `pipeline.call`."
+  @spec calls_pipeline?(String.t()) :: boolean()
+  def calls_pipeline?(source) when is_binary(source) do
+    case parse(source) do
+      {:ok, chunk} -> names_pipeline_call?(chunk)
+      :error -> false
+    end
+  end
+
+  defp parse(source) do
+    with {:ok, tokens, _end} <- :luerl_scan.string(String.to_charlist(source)),
+         {:ok, chunk} <- :luerl_parse.chunk(tokens) do
+      {:ok, chunk}
+    else
+      _error -> :error
+    end
+  rescue
+    _error -> :error
+  end
+
+  defp defines_each?({:functiondef, _line, {:NAME, _name_line, "each"}, _params, _body}),
+    do: true
+
+  defp defines_each?({:assign, _line, [{:NAME, _name_line, "each"}], [{:functiondef, _, _, _}]}),
+    do: true
+
+  defp defines_each?(_statement), do: false
+
+  defp names_pipeline_call?({:., _line, {:NAME, _l, "pipeline"}, suffix}),
+    do: first_field(suffix) == {:ok, "call"} or names_pipeline_call?(suffix)
+
+  defp names_pipeline_call?(node) when is_tuple(node),
+    do: node |> Tuple.to_list() |> names_pipeline_call?()
+
+  defp names_pipeline_call?(nodes) when is_list(nodes),
+    do: Enum.any?(nodes, &names_pipeline_call?/1)
+
+  defp names_pipeline_call?(_leaf), do: false
+
   @doc "The analysis in words, for the editor: `\"req.headers, res.body\"`."
   @spec describe(t()) :: String.t()
   def describe(%{unknown: true}), do: "anything (every body its direction allows is held)"

@@ -1109,6 +1109,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       refute String.ends_with?(body, "0\r\n\r\n")
     end
 
+    # A Script step with each(record) streams too, a record at a time.
+    defp record_script(tenant, source) do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{"direction" => "response", "language" => "lua", "source" => source}
+          }
+        ]
+      })
+
+      allow_transformations(tenant)
+    end
+
+    test "a record script maps each record as it arrives", %{tenant: tenant} do
+      tenant =
+        record_script(tenant, """
+        function each(r)
+          if r.skip then return nil end
+          return obj("id", r.Id)
+        end
+        """)
+
+      {first, rest} = {~s([{"Id":1},{"skip":true},), ~s({"Id":2}])}
+
+      head =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(first <> rest)}\r\nConnection: close\r\n\r\n"
+
+      {upstream_port, upstream} = start_gated_upstream(head, first, rest)
+      {client, task} = open_exchange(tenant, upstream_port)
+
+      early = recv_until(client, ~s({"id":1}))
+      send(upstream, :go)
+      response = early <> recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == ~s([{"id":1},{"id":2}])
+    end
+
+    test "a record script error mid-body cuts the response off", %{tenant: tenant} do
+      tenant = record_script(tenant, "function each(r) return r.a.b end")
+      {head, body} = exchange(tenant, upstream_response(~s([{"Id":1}])))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      refute String.ends_with?(body, "0\r\n\r\n")
+    end
+
     test "a content type a step sets goes on the head", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [], %{
         steps: [

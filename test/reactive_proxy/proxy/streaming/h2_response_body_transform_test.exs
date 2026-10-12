@@ -268,6 +268,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       end
     end
 
+    test "a record script maps each record", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "response",
+              "language" => "lua",
+              "source" => "function each(r) return obj(\"id\", r.Id) end"
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+
+      {"200", headers, body} =
+        fetch(ctx, 200, [{"x-stream-in-chunks", "4"}], ~s([{"Id":1,"x":0},{"Id":2}]))
+
+      assert body == ~s([{"id":1},{"id":2}])
+      assert header(headers, "content-length") == nil
+    end
+
     test "a step that does not stream holds the whole side", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
         body_op("json_remove", %{"field" => "secret"}),

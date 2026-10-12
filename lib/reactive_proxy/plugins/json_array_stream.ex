@@ -1,8 +1,9 @@
-defmodule ReactiveProxy.Plugins.Map.ArrayStream do
+defmodule ReactiveProxy.Plugins.JsonArrayStream do
   @moduledoc """
   Splits a top-level JSON array that arrives in pieces into its elements'
-  text, so a Map step can map a large array an element at a time
-  (`Plugins.Map`'s streaming). Pieces may be cut anywhere, inside a string
+  text, so a step can work on a large array an element at a time: the Map
+  plugin's `each` over the root and a Script's `each(record)` stream through
+  it. Pieces may be cut anywhere, inside a string
   or an escape included.
 
   It tracks only what the array's shape needs: strings (with escapes), the
@@ -112,27 +113,28 @@ defmodule ReactiveProxy.Plugins.Map.ArrayStream do
       byte in @ws and not st.started? ->
         scan(after_byte, st, seg, elements)
 
-      byte == ?] and st.depth == 1 ->
-        close(after_byte, st, slice(seg, rest), elements)
-
-      # A `}` at the top level closes nothing: without this the depth would
-      # drop below the array and the rest of the body would be buffered.
-      byte == ?} and st.depth == 1 ->
-        {:error, :bad_nesting}
-
-      byte == ?, and st.depth == 1 ->
-        with {:ok, elements} <- flush(st, slice(seg, rest), elements) do
-          scan(
-            after_byte,
-            %{st | current: [], started?: false, after_comma?: true},
-            nil,
-            elements
-          )
-        end
+      st.depth == 1 and byte in [?], ?}, ?,] ->
+        top_level(byte, after_byte, rest, st, seg, elements)
 
       true ->
-        st = %{st | started?: true, depth: depth(st.depth, byte), string?: byte == ?"}
-        scan(after_byte, st, seg || rest, elements)
+        scan(after_byte, element_byte(st, byte), seg || rest, elements)
+    end
+  end
+
+  defp element_byte(st, byte),
+    do: %{st | started?: true, depth: depth(st.depth, byte), string?: byte == ?"}
+
+  # A byte that shapes the array itself: its closing bracket, a comma
+  # between elements, or a `}` that closes nothing (without this the depth
+  # would drop below the array and the rest of the body would be buffered).
+  defp top_level(?], after_byte, rest, st, seg, elements),
+    do: close(after_byte, st, slice(seg, rest), elements)
+
+  defp top_level(?}, _after_byte, _rest, _st, _seg, _elements), do: {:error, :bad_nesting}
+
+  defp top_level(?,, after_byte, rest, st, seg, elements) do
+    with {:ok, elements} <- flush(st, slice(seg, rest), elements) do
+      scan(after_byte, %{st | current: [], started?: false, after_comma?: true}, nil, elements)
     end
   end
 

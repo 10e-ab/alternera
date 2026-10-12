@@ -1,13 +1,13 @@
-defmodule ReactiveProxy.Plugins.Map.ArrayStreamTest do
+defmodule ReactiveProxy.Plugins.JsonArrayStreamTest do
   @moduledoc """
-  `Map.ArrayStream` splits a top-level JSON array arriving in pieces into
+  `JsonArrayStream` splits a top-level JSON array arriving in pieces into
   its elements' text, however the pieces are cut; a body that is not an
   array is told apart before anything of it is consumed.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias ReactiveProxy.Plugins.Map.ArrayStream
+  alias ReactiveProxy.Plugins.JsonArrayStream, as: ArrayStream
 
   # Feeds `pieces` and returns the elements, or the first non-ok answer.
   defp run(pieces) do
