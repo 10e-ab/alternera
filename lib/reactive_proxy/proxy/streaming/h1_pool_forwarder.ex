@@ -7844,12 +7844,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc = append_response_trailers(fold.rec, conn.response_trailers)
         finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, fold)
 
-      {:error, refused, fold, conn}
-      when refused in [:response_body_refused, {:inbound_send_failed, :response_body_refused}] ->
-        discard_spool(fold)
-        refused = refused_response_body(parsed, parsed.response_rewrite, hold, resp_headers)
-        stop = Runner.stop(exchange_of(refused))
-        answer_response(state, conn, refused, fold.rec, status, resp_headers, stop)
+      {:error, {:response_body_refused, skip_reason}, fold, conn} ->
+        answer_past_hold(state, conn, parsed, fold, status, resp_headers, skip_reason)
+
+      {:error, {:inbound_send_failed, {:response_body_refused, skip_reason}}, fold, conn} ->
+        answer_past_hold(state, conn, parsed, fold, status, resp_headers, skip_reason)
 
       {:error, reason, fold, _conn} ->
         discard_spool(fold)
@@ -8112,17 +8111,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A body over the hold is refused (rather than sent on) when the hold
-  # refuses and the refusal leaves a stop: an On error answer or the 502.
-  defp refuses_response?(parsed, resp_headers) do
+  # The response steps of a body that goes past its hold, nothing sent yet:
+  # refused over a refusing hold (`BodyRewrite.refused/5`), otherwise run
+  # without the body (`skip_reason`, or over the hold), where a step that
+  # requires it (Validate) fails (`BodyRewrite.unheld/5`). A stop they leave
+  # is answered in place of the response (`answer_past_hold/7`); none means
+  # the body goes on as it came (the overflow leg).
+  defp response_past_hold(parsed, resp_headers, skip_reason) do
     case {Map.get(parsed, :response_hold), Map.get(parsed, :response_rewrite, [])} do
-      {%{over_limit: :refuse} = hold, [_ | _] = pipelines} ->
-        refused = refused_response_body(parsed, pipelines, hold, resp_headers)
-        Runner.stop(exchange_of(refused)) != nil
+      {_hold, []} ->
+        parsed
 
-      _ ->
-        false
+      {%{over_limit: :refuse} = hold, pipelines} when is_nil(skip_reason) ->
+        refused_response_body(parsed, pipelines, hold, resp_headers)
+
+      {hold, pipelines} ->
+        reason = skip_reason || BodyRewrite.over_body_reason(hold)
+        unheld_response_body(parsed, pipelines, reason, resp_headers)
     end
+  end
+
+  defp answer_past_hold(state, conn, parsed, fold, status, resp_headers, skip_reason) do
+    discard_spool(fold)
+    parsed = response_past_hold(parsed, resp_headers, skip_reason)
+    stop = Runner.stop(exchange_of(parsed))
+    answer_response(state, conn, parsed, fold.rec, status, resp_headers, stop)
   end
 
   # Per-chunk fold sink for the spy body-buffering path. Accumulates into
@@ -8169,7 +8182,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
         fold = %{fold | spool: nil, buf: [], skip_reason: "spool failed"}
-        spy_overflow_leg(state, parsed, resp_headers, status, recovered, fold)
+        spy_overflow(state, parsed, resp_headers, status, recovered, fold)
 
       {:error, :spool_failed, nil} ->
         {:error, :spool_failed}
@@ -8185,12 +8198,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp discard_spool(%{spool: %BodySpool{} = spool}), do: BodySpool.discard(spool)
   defp discard_spool(_fold), do: :ok
 
-  # The chunk that takes the buffer past the cap. Over a refusing hold,
-  # nothing sent yet: the receive stops here and `recv_spy_buffered_body/6`
-  # answers with the refusal. Otherwise the overflow leg below.
+  # The chunk that takes the buffer past the cap (or whose spool failed,
+  # `fold.skip_reason`). When the response steps, run without the body,
+  # leave a stop (`response_past_hold/3`), nothing sent yet: the receive
+  # stops here and `recv_spy_buffered_body/6` answers with it. Otherwise the
+  # overflow leg below.
   defp spy_overflow(state, parsed, resp_headers, status, bytes, fold) do
-    if refuses_response?(parsed, resp_headers),
-      do: {:error, :response_body_refused},
+    past = response_past_hold(parsed, resp_headers, fold.skip_reason)
+
+    if Runner.stop(exchange_of(past)) != nil,
+      do: {:error, {:response_body_refused, fold.skip_reason}},
       else: spy_overflow_leg(state, parsed, resp_headers, status, bytes, fold)
   end
 
@@ -8259,10 +8276,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp finalize_spy_buffered(state, conn, parsed, acc, resp_headers, status, bufstate) do
     cond do
       bufstate.head_sent? ->
-        reason =
-          bufstate.skip_reason || BodyRewrite.over_body_reason(response_hold(state, parsed))
-
-        finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, reason)
+        finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, bufstate)
 
       bufstate.spool != nil ->
         case BodySpool.to_body(bufstate.spool) do
@@ -8283,8 +8297,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp buffered_bytes(bufstate), do: bufstate.buf |> Enum.reverse() |> IO.iodata_to_binary()
 
   # Overflow leg: head and leading chunks are on the wire; end the stream.
-  defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, reason) do
-    parsed = skip_response_body_rewrite(parsed, reason)
+  # The response steps ran without the body and left no stop
+  # (`spy_overflow/6`); their outcomes are recorded here.
+  defp finalize_spy_overflow(state, conn, parsed, acc, resp_headers, status, bufstate) do
+    if Map.get(parsed, :response_rewrite, []) != [] do
+      reason =
+        bufstate.skip_reason || BodyRewrite.over_body_reason(response_hold(state, parsed))
+
+      Logger.info(
+        "[H1PoolForwarder] response body transformation without the body " <>
+          "(#{parsed.method} #{parsed.host}): #{reason}"
+      )
+    end
+
+    parsed = response_past_hold(parsed, resp_headers, bufstate.skip_reason)
 
     case send_inbound(state, "0\r\n\r\n") do
       :ok ->

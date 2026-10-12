@@ -971,7 +971,8 @@ not all at once.
   choice does not apply to it, and the editor hides it.
 
 A body over the tenant's cap that no pipeline's limit covers goes
-through untouched, as before.
+through untouched, as before, unless a
+[Validate step](#the-validate-plugin) needs it: that step fails.
 
 Two limits keep large bodies from taking the proxy's memory. A step that
 works on a body larger than 64 KiB, or on one written to disk, runs in a
@@ -985,9 +986,10 @@ counts only up to the spool threshold. A body that would pass it goes
 through untouched, and the execution records `held-bytes budget`. If the
 body cannot be written to disk (a full disk, a folder the proxy may not
 write), it also goes through untouched and the execution records
-`spool failed`; when that happens after part of the body was already
-written, the exchange fails instead (the client gets 503 for a request
-body, 502 for a response body, or its HTTP/2 stream is reset). A spy on
+`spool failed` (in both cases a Validate step fails rather than let
+the body through). When the disk fails after part of the body was
+already written, the exchange fails instead (the client gets 503 for a
+request body, 502 for a response body, or its HTTP/2 stream is reset). A spy on
 an exchange whose pipeline raised the limit sees the whole body the
 pipeline held, or its first spool-threshold bytes when the body was
 written to disk.
@@ -1710,9 +1712,12 @@ A Validate step needs the body. Where another body step is skipped
 because the proxy does not hold the body, a Validate step fails with
 `validation` and the reason: when
 [body transformations](tenant-settings.md) are off for the tenant (the
-default), when the body is over the tenant's **Body inspection cap**,
-when its coding is one the proxy cannot decode, for a request that has
-no body, for a `206` partial response and for an event stream. A
+default), when the body is over the tenant's **Body inspection cap**
+(also when it has no declared length and crosses the cap as it arrives,
+on HTTP/1.1 and HTTP/2 alike), when the proxy's bound on held bodies or
+the disk would not take it (`held-bytes budget`, `spool failed`), when
+its coding is one the proxy cannot decode, for a request that has no
+body, for a `206` partial response and for an event stream. A
 response that has no body by the protocol (to a `HEAD`, a `204`, a
 `304`) is not checked. So turn body transformations on for a tenant
 whose pipelines validate bodies.
