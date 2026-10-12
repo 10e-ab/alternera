@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
   @method %{"type" => "method", "value" => "POST"}
   @append %{"action" => "append", "value" => "!"}
+  @regex %{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}
 
   setup %{conn: conn} do
     tenant =
@@ -78,6 +79,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
         priority: 50,
         conditions: [@method],
         on_receive: [%{"plugin" => "script", "settings" => settings}]
+      },
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  # A pipeline whose On receive holds one Transform step per actions list.
+  defp create_request_pipeline(tenant, actions_per_step, on_send \\ []) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Body Tx Streaming Pipeline #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        priority: 50,
+        conditions: [@method],
+        on_receive:
+          Enum.map(actions_per_step, fn actions ->
+            %{"plugin" => "transform", "settings" => %{"actions" => actions}}
+          end),
+        on_send:
+          Enum.map(on_send, fn actions ->
+            %{"plugin" => "transform", "settings" => %{"actions" => actions}}
+          end)
       },
       authorize?: false,
       tenant: tenant.id
@@ -413,5 +440,45 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     assert html =~ "json_set user.name = &quot;Ada&quot;"
     assert html =~ "regex_replace /a+/ → b"
     assert html =~ "json_remove user.password"
+  end
+
+  describe "the streaming cue on a step card" do
+    test "marks a streaming step, and a holding one with its reason", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_request_pipeline(tenant, [[@append], [@regex]])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-step-on_receive-0-streams")
+      refute has_element?(view, "#pipeline-step-on_receive-0-holds")
+
+      refute has_element?(view, "#pipeline-step-on_receive-1-streams")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-on_receive-1-holds[title*='regex_replace needs the whole body']"
+             )
+    end
+
+    # Each side streams on its own: a streaming request step says nothing
+    # about the response's steps.
+    test "is judged per side", %{conn: conn, tenant: tenant} do
+      pipeline = create_request_pipeline(tenant, [[@append]], [[@regex]])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-step-on_receive-0-streams")
+      assert has_element?(view, "#pipeline-step-on_send-0")
+      refute has_element?(view, "#pipeline-step-on_send-0-holds")
+    end
+
+    test "shows nothing when no step streams", %{conn: conn, tenant: tenant} do
+      pipeline = create_request_pipeline(tenant, [[@regex]])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-step-on_receive-0")
+      refute has_element?(view, "#pipeline-step-on_receive-0-streams")
+      refute has_element?(view, "#pipeline-step-on_receive-0-holds")
+    end
   end
 end

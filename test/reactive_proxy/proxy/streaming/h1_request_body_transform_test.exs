@@ -43,6 +43,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     {:ok, tenant: create_tenant()}
   end
 
+  # A step that changes nothing and cannot stream (`Runner.plan_body/4`):
+  # added to an append-only pipeline whose test is about the held path.
+  @holds %{
+    "type" => "body",
+    "action" => "regex_replace",
+    "pattern" => "(?!)",
+    "replacement" => ""
+  }
+
   defp update_settings(tenant, attrs) do
     tenant =
       tenant
@@ -274,7 +283,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   describe "body transformations on" do
     test "a text transformation is forwarded with a new Content-Length", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => " world"})
+        body_op("append", %{"value" => " world"}),
+        @holds
       ])
 
       tenant = allow_transformations(tenant)
@@ -343,7 +353,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     test "a body over the cap goes through untouched", %{tenant: tenant} do
-      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"}),
+        @holds
+      ])
+
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
       body = String.duplicate("x", 32)
 
@@ -360,7 +374,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       create_pipeline(
         tenant,
         [path_condition("/orders")],
-        [body_op("append", %{"value" => "!"})],
+        [body_op("append", %{"value" => "!"}), @holds],
         %{
           body_max_bytes: 64,
           over_limit: "bypass"
@@ -382,7 +396,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       create_pipeline(
         tenant,
         [path_condition("/orders")],
-        [body_op("append", %{"value" => "!"})],
+        [body_op("append", %{"value" => "!"}), @holds],
         %{
           body_max_bytes: 16,
           over_limit: "bypass"
@@ -494,7 +508,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     test "a body the held-bytes budget cannot take goes through, recorded as such", %{
       tenant: tenant
     } do
-      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"}),
+        @holds
+      ])
+
       tenant = allow_transformations(tenant)
       with_held_bytes_limit(4)
 
@@ -555,7 +573,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
 
     defp spooling_pipeline(tenant, transformations) do
-      create_pipeline(tenant, [path_condition("/orders")], transformations, %{
+      create_pipeline(tenant, [path_condition("/orders")], transformations ++ [@holds], %{
         body_max_bytes: 1_048_576,
         over_limit: "refuse"
       })
@@ -719,6 +737,211 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
                await_body_outcome(tenant.id, :request)
+    end
+  end
+
+  # A request whose body steps all stream (`Runner.plan_body/4`) is not
+  # held: its head goes upstream at once, chunked, and the body passes
+  # through the steps as the client sends it.
+  describe "a request whose steps all stream" do
+    # An upstream that tells the test each piece of the request it reads,
+    # then answers once the chunked body is complete.
+    defp start_reporting_upstream do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      parent = self()
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        request = report_until_complete(sock, parent, <<>>)
+        send(parent, {:upstream_request, request})
+
+        :gen_tcp.send(
+          sock,
+          "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nupstream"
+        )
+
+        :gen_tcp.close(sock)
+      end)
+
+      port
+    end
+
+    defp report_until_complete(sock, parent, acc) do
+      if request_complete?(acc) do
+        acc
+      else
+        case :gen_tcp.recv(sock, 0, 3_000) do
+          {:ok, bytes} ->
+            send(parent, {:upstream_part, bytes})
+            report_until_complete(sock, parent, acc <> bytes)
+
+          _ ->
+            acc
+        end
+      end
+    end
+
+    defp open_client(tenant, upstream_port) do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      parent = self()
+      ref = make_ref()
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        :gen_tcp.close(listener)
+        :ok = :gen_tcp.controlling_process(sock, parent)
+        send(parent, {ref, sock})
+      end)
+
+      {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+      inbound = receive do: ({^ref, sock} -> sock), after: (2_000 -> raise("no inbound"))
+
+      task =
+        Task.async(fn ->
+          H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+        end)
+
+      {client, task, "127.0.0.1:#{upstream_port}"}
+    end
+
+    defp await_upstream_part(pattern, acc \\ <<>>) do
+      if String.contains?(acc, pattern) do
+        acc
+      else
+        receive do
+          {:upstream_part, bytes} -> await_upstream_part(pattern, acc <> bytes)
+        after
+          2_000 -> flunk("the upstream never got #{inspect(pattern)}: #{inspect(acc)}")
+        end
+      end
+    end
+
+    test "goes upstream chunked as the client sends it", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("prepend", %{"value" => "<"}),
+        body_op("append", %{"value" => ">"})
+      ])
+
+      tenant = allow_transformations(tenant)
+      {client, task, host} = open_client(tenant, start_reporting_upstream())
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 10\r\n" <>
+            "Connection: close\r\n\r\nfirst"
+        )
+
+      # The head and the first part reach the upstream before the client
+      # sent the rest.
+      early = await_upstream_part("first")
+      [head, _] = :binary.split(early, "\r\n\r\n")
+      assert head =~ ~r/transfer-encoding: chunked/i
+      refute head =~ ~r/content-length/i
+
+      :ok = :gen_tcp.send(client, "-last")
+      assert recv_all(client) =~ "upstream"
+      assert Task.await(task, 3_000) == :ok
+
+      {_head, body} = split(upstream_request())
+      assert dechunk(body) == "<first-last>"
+
+      recorded = await_recorded_exchange(tenant.id)
+      assert recorded.request == "first-last"
+      assert %{"request" => %{"text" => "<first-last>"}} = recorded.rewritten
+    end
+
+    # The spool keeping the body as sent has spilled to a file by then: a
+    # client that leaves mid-body must not leave it behind.
+    test "a client that leaves mid-body leaves no file", %{tenant: tenant} do
+      %{scratch: scratch} = spool_storage()
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
+      {client, task, host} = open_client(tenant, start_reporting_upstream())
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 300000\r\n" <>
+            "Connection: close\r\n\r\n" <> :binary.copy("p", 200_000)
+        )
+
+      await_upstream_part(String.duplicate("p", 100))
+      assert_receive {:spilled, %{record_id: record_id}}, 2_000
+      assert record_id =~ "-held-streamed-request"
+      :ok = :gen_tcp.close(client)
+
+      Task.await(task, 3_000)
+      assert_no_held_files(scratch)
+    end
+
+    test "a chunked body is re-chunked through the steps", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+                 "Connection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == "abcde!"
+    end
+
+    test "is not held: over the tenant's cap it is still changed", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      {_head, forwarded} = split(upstream_request())
+      assert dechunk(forwarded) == body <> "!"
+    end
+
+    test "an HTTP/1.0 request is held and sent with a length", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.0\r\nHost: {upstream}\r\nContent-Length: 5\r\n\r\nhello"
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      refute head =~ ~r/transfer-encoding/i
+      assert body == "hello!"
+      assert declared_length(head) == 6
+    end
+
+    test "a body read to match on is held", %{tenant: tenant} do
+      create_pipeline(tenant, [body_condition("hello")], [body_op("append", %{"value" => "!"})])
+
+      tenant =
+        allow_transformations(tenant, %{body_matching_enabled: true, body_match_max_bytes: 1_024})
+
+      assert post(tenant, "/orders", "hello") == "upstream"
+      {head, body} = split(upstream_request())
+      assert body == "hello!"
+      assert declared_length(head) == 6
+    end
+  end
+
+  defp dechunk(body), do: dechunk(body, [])
+
+  defp dechunk(body, acc) do
+    [size_line, rest] = :binary.split(body, "\r\n")
+
+    case String.to_integer(size_line, 16) do
+      0 ->
+        IO.iodata_to_binary(Enum.reverse(acc))
+
+      size ->
+        <<chunk::binary-size(^size), "\r\n", rest::binary>> = rest
+        dechunk(rest, [chunk | acc])
     end
   end
 end

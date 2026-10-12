@@ -2662,6 +2662,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end)
   end
 
+  # Per enabled body step's node key, whether it streams for its settings
+  # (`true`) or holds its body (`{:holds, reason}`), judged per section (a
+  # side streams only when all its body steps do). A section without a
+  # streaming step gets no cues: holding is the norm, so it is only worth
+  # saying beside one that streams. Worked out once per render of the step
+  # list.
+  defp streaming_cues(sections) do
+    Enum.reduce(EditorTree.section_names(), %{}, fn section, acc ->
+      cues =
+        %{section => Map.get(sections, section, [])}
+        |> EditorTree.walk()
+        |> Enum.flat_map(fn {node, _list, _index} ->
+          if node.kind == :step and node_enabled?(node) and
+               body_step?(node.plugin, node.settings, section),
+             do: [{node.key, step_streams(node.plugin, node.settings, section)}],
+             else: []
+        end)
+
+      if Enum.any?(cues, fn {_key, streams} -> streams == true end),
+        do: Map.merge(acc, Map.new(cues)),
+        else: acc
+    end)
+  end
+
+  # A step's `streams?/1` answer for its settings as they stand, prepared
+  # as `stoppable?/3` prepares them.
+  defp step_streams(plugin_id, settings, section) do
+    case Plugins.fetch(plugin_id) do
+      {:ok, plugin} ->
+        opts =
+          case plugin.init(editor_settings(plugin_id, settings, section)) do
+            {:ok, opts} -> opts
+            {:error, _messages} -> %{}
+          end
+
+        case ReactiveProxy.Plugin.streams(plugin, opts) do
+          true -> true
+          {:holds, reason} when is_binary(reason) -> {:holds, reason}
+        end
+
+      :error ->
+        {:holds, "not streamable"}
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "PipelinesLive.Editor: #{plugin_id}'s streams?/1 raised: #{Exception.message(error)}"
+      )
+
+      {:holds, "not streamable"}
+  end
+
   defp body_step?(plugin_id, settings, section) do
     with {:ok, plugin} <- Plugins.fetch(plugin_id),
          {:ok, opts} <- plugin.init(editor_settings(plugin_id, settings, section)) do
@@ -2719,6 +2771,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       name_hints: assigns.name_hints,
       step_input?: assigns.step_input?,
       body_note_key: body_note_key(sections),
+      streaming: streaming_cues(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
@@ -3078,6 +3131,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.outside_cue
               :if={@node.kind == :step and side_effect?(@node.plugin)}
               id={"#{@dom}-outside"}
+            />
+            <.streaming_cue
+              :if={@node.kind == :step and Map.has_key?(@ctx.streaming, @node.key)}
+              dom={@dom}
+              streams={Map.fetch!(@ctx.streaming, @node.key)}
             />
           </span>
           <span
@@ -3498,6 +3556,42 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       class="inline-flex align-middle ml-0.5"
     >
       <.icon name="hero-globe-alt" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+    </span>
+    """
+  end
+
+  # Whether a body step filters its body as it passes or holds it
+  # (`ReactiveProxy.Plugin.streams/2`): a muted pill beside its name.
+  # `streaming_cues/1` only hands one out when some step streams.
+  attr :dom, :string, required: true
+  attr :streams, :any, required: true
+
+  defp streaming_cue(%{streams: true} = assigns) do
+    ~H"""
+    <span
+      id={"#{@dom}-streams"}
+      data-streams
+      title="Filters the body as it passes, without holding it"
+      aria-label="Streams the body"
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
+    </span>
+    """
+  end
+
+  defp streaming_cue(%{streams: {:holds, reason}} = assigns) do
+    assigns = assign(assigns, :reason, reason)
+
+    ~H"""
+    <span
+      id={"#{@dom}-holds"}
+      data-holds
+      title={@reason}
+      aria-label={"Holds the body: #{@reason}"}
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-pause" class="w-3 h-3" /> holds the body
     </span>
     """
   end

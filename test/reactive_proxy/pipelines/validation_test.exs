@@ -44,6 +44,41 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
     assert count(t) == 0
   end
 
+  describe "streaming" do
+    @append %{
+      "plugin" => "transform",
+      "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+    }
+
+    @regex %{
+      "plugin" => "transform",
+      "settings" => %{
+        "actions" => [%{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}]
+      }
+    }
+
+    test "says per side whether its body steps stream, and why not", %{tenant_id: t} do
+      assert %{valid: true, streaming: streaming} =
+               Validation.validate(attrs(%{on_receive: [@append], on_send: [@regex]}),
+                 tenant_id: t
+               )
+
+      assert streaming.request == true
+      assert %{holds: reason} = streaming.response
+      assert reason =~ "regex_replace needs the whole body"
+    end
+
+    test "a side without body steps says nothing", %{tenant_id: t} do
+      assert %{streaming: %{request: nil, response: nil}} =
+               Validation.validate(attrs(%{on_receive: [@header]}), tenant_id: t)
+    end
+
+    test "an invalid pipeline has no streaming answer", %{tenant_id: t} do
+      assert %{valid: false, streaming: nil} =
+               Validation.validate(%{name: "", host_pattern: "a.example.com"}, tenant_id: t)
+    end
+  end
+
   test "string keys are taken as well", %{tenant_id: t} do
     assert %{valid: true} =
              Validation.validate(

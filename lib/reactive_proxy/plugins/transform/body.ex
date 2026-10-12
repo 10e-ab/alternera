@@ -78,6 +78,35 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
     {body, Enum.reverse(skipped)}
   end
 
+  @streaming ~w(replace append prepend)
+
+  @doc "The actions that can work on a body as it passes (`filter/1`)."
+  @spec streaming_actions() :: [String.t()]
+  def streaming_actions, do: @streaming
+
+  @doc """
+  `replace`, `append` and `prepend` transformations folded into one filter,
+  in order: the text before the body, whether the body itself goes on,
+  and the text after it. `prefix <> body <> suffix` (the body dropped
+  when `keep?` is false) is what `apply/2` gives: a replace drops the body
+  and what came before it, its value becomes the suffix an append adds to.
+  Every transformation must be one of `streaming_actions/0`; the caller
+  checks that first (`Plugins.Transform.streams?/1`), and any other action
+  raises.
+  """
+  @spec filter([map()]) :: %{prefix: binary(), keep?: boolean(), suffix: binary()}
+  def filter(transformations) when is_list(transformations) do
+    Enum.reduce(transformations, %{prefix: "", keep?: true, suffix: ""}, fn transformation, acc ->
+      transformation = stringify(transformation)
+
+      case Map.get(transformation, "action") do
+        "append" -> %{acc | suffix: acc.suffix <> value(transformation)}
+        "prepend" -> %{acc | prefix: value(transformation) <> acc.prefix}
+        "replace" -> %{prefix: "", keep?: false, suffix: value(transformation)}
+      end
+    end)
+  end
+
   @doc """
   Checks a body transformation as its step is saved. Returns `:ok` or
   `{:error, message}`.

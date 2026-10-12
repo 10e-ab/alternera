@@ -307,6 +307,91 @@ defmodule ReactiveProxy.Plugins.TransformTest do
     end
   end
 
+  # A step on its own body whose actions are all append, prepend and replace
+  # is a filter: the body passes, the values go before and after it.
+  describe "streaming" do
+    @streamable ["append", "prepend", "replace"]
+
+    defp filter_run(opts, chunks) do
+      context = %{@context | phase: :request_body}
+
+      {first, state} =
+        case Transform.stream_init(opts, context) do
+          {:ok, first, state} -> {first, state}
+          {:ok, first, state, _extras} -> {first, state}
+        end
+
+      {middle, state} =
+        Enum.map_reduce(chunks, state, fn chunk, state ->
+          {:ok, out, state} = Transform.stream_chunk(chunk, state)
+          {out, state}
+        end)
+
+      {:ok, last, summary} = Transform.stream_finish(state)
+      {IO.iodata_to_binary([first, middle, last]), summary}
+    end
+
+    test "streams an in-place step of append, prepend and replace, with or without a content type" do
+      {:ok, opts} = Transform.init(request_actions([@request_body, @response_body]))
+      assert Transform.streams?(opts) == true
+
+      {:ok, typed} =
+        Transform.init(Map.put(request_actions([@request_body]), "content_type", "text/csv"))
+
+      assert Transform.streams?(typed) == true
+
+      assert {:ok, _first, _state, %{content_type: "text/csv"}} =
+               Transform.stream_init(typed, %{@context | phase: :request_body})
+    end
+
+    test "holds for another action, a From or To, a secret in a value, or no actions" do
+      regex = %{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}
+      {:ok, opts} = Transform.init(request_actions([@request_body, regex]))
+      assert {:holds, reason} = Transform.streams?(opts)
+      assert reason =~ "regex_replace"
+
+      {:ok, sourced} =
+        Transform.init(
+          Map.put(request_actions([@request_body]), "target", %{"in" => "vars", "name" => "v"})
+        )
+
+      assert {:holds, "a From or To needs the whole body"} = Transform.streams?(sourced)
+
+      secret = %{"action" => "append", "value" => "{{secret.KEY}}"}
+      {:ok, secreted} = Transform.init(request_actions([secret]))
+      assert {:holds, "a value names a secret"} = Transform.streams?(secreted)
+
+      {:ok, empty} = Transform.init(request_actions([]))
+      assert {:holds, "no actions"} = Transform.streams?(empty)
+
+      # An atom-keyed action is read the same way.
+      atom_keyed = %{secreted | actions: [%{action: "append", value: "{{secret.KEY}}"}]}
+      assert {:holds, "a value names a secret"} = Transform.streams?(atom_keyed)
+    end
+
+    test "gives what the whole-body path gives, for every order and cut" do
+      values = %{"append" => "A", "prepend" => "P", "replace" => "R"}
+
+      lists =
+        for a <- @streamable,
+            b <- @streamable,
+            c <- [nil | @streamable],
+            do: Enum.reject([a, b, c], &is_nil/1)
+
+      for list <- lists, cut <- [["body"], ["bo", "dy"], ["", "b", "ody", ""]] do
+        actions = Enum.map(list, &%{"action" => &1, "value" => values[&1]})
+        {:ok, opts} = Transform.init(request_actions(actions))
+
+        {:ok, whole, _summary} =
+          Transform.request_body("body", opts, %{@context | phase: :request_body})
+
+        {streamed, summary} = filter_run(opts, cut)
+        assert streamed == whole, "#{inspect(list)} over #{inspect(cut)}"
+        assert summary == %{skipped: []}
+      end
+    end
+  end
+
   describe "a Transform step's content type" do
     defp typed(settings, type), do: Map.put(settings, "content_type", type)
 

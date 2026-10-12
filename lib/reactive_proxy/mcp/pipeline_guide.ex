@@ -219,7 +219,12 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     body_too_large (413 for a request body, 502 for a response body; a
     catch or On error can answer instead), "bypass" sends the body on
     untouched; a limit above 16 MiB must refuse. A body step whose working memory passes its limit fails with
-    memory_limit.
+    memory_limit. A side whose body steps all stream (a Transform step on
+    its own body with only append, prepend and replace) is not held: the
+    body passes through as it arrives, re-framed (chunked on HTTP/1.1, no
+    content-length on HTTP/2), its outcome "streamed", and the body limit
+    and spool threshold do not apply; validate_pipeline's streaming says
+    which sides stream.
 
     #### Step ids and descriptions
     "id" identifies the node in its pipeline ("plugin" is the plugin id).

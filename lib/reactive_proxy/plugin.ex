@@ -182,6 +182,40 @@ defmodule ReactiveProxy.Plugin do
   and the view of the response phases carries it. Without one, the
   response phases' view has no request body.
 
+  ## Streaming steps
+
+  A body step normally gets the whole body, so the forwarder holds it
+  until the steps ran. `streams?/1` (optional) says a step can work on the
+  body as it passes instead: `true`, or `{:holds, reason}`, a short reason
+  the editor and the validation output show; a plugin that does not
+  export it holds, `"not streamable"` (`streams/2`). A step that answers
+  `true` is a filter of three callbacks, run in the forwarder's own process
+  in the order the steps are walked, each one's output the next one's
+  input:
+
+    * `stream_init(opts, context)`: once, before the first byte, with the
+      context a body step gets (`content_type`, the view for an
+      `exchange?/1` step without its bodies, tenant variables). Returns
+      `{:ok, first, state}`, `first` the iodata to send before the body
+      (`[]` for nothing), `{:ok, first, state, %{content_type: value}}` to
+      send the message with that `Content-Type` (checked as a body phase's
+      is), or `{:skip, reason}` to take no part.
+    * `stream_chunk(chunk, state)`: for each piece of the decoded body, of
+      whatever size the socket or the frame gave; returns `{:ok, out,
+      state}`.
+    * `stream_finish(state)`: after the last piece; returns `{:ok, last,
+      summary}`, `summary` what the step's outcome records.
+
+  The callbacks return exactly these shapes; anything else crashes the
+  forwarder's process, which ends the connection mid-body (the head is
+  already out), so a filter must not fail: whatever might, belongs in the
+  held path.
+
+  A side's body streams only when every step the walk reaches in its body
+  phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
+  before and each step runs its `request_body/3` / `response_body/3`, so a
+  streaming plugin implements those too (the preview always runs them).
+
   `settings_schema/0` describes the settings `init/1` takes, as plain data
   (`t:schema_field/0`): the `reference-plugins` page of the user guide is
   generated from it. Build it from the constants `init/1` checks against,
@@ -364,6 +398,13 @@ defmodule ReactiveProxy.Plugin do
   @callback body_required?(opts()) :: boolean()
   @callback run_in_task?(opts()) :: boolean()
   @callback body_handles?(opts()) :: boolean()
+  @callback streams?(opts()) :: true | {:holds, String.t()}
+  @callback stream_init(opts(), context()) ::
+              {:ok, iodata(), term()}
+              | {:ok, iodata(), term(), %{content_type: String.t()}}
+              | {:skip, atom() | String.t()}
+  @callback stream_chunk(binary(), term()) :: {:ok, iodata(), term()}
+  @callback stream_finish(term()) :: {:ok, iodata(), map()}
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
@@ -381,6 +422,10 @@ defmodule ReactiveProxy.Plugin do
                       calls: 1,
                       run_in_task?: 1,
                       body_handles?: 1,
+                      streams?: 1,
+                      stream_init: 2,
+                      stream_chunk: 2,
+                      stream_finish: 1,
                       replay_recorded: 2,
                       templates: 1,
                       tenant_vars?: 1
@@ -407,6 +452,18 @@ defmodule ReactiveProxy.Plugin do
         }
       end
     end
+  end
+
+  @doc """
+  Whether a step of `module` with `opts` streams its body (`streams?/1`):
+  `true`, or `{:holds, reason}`; `{:holds, "not streamable"}` for a plugin
+  that does not say.
+  """
+  @spec streams(module(), map()) :: true | {:holds, String.t()}
+  def streams(module, opts) do
+    if function_exported?(module, :streams?, 1),
+      do: module.streams?(opts),
+      else: {:holds, "not streamable"}
   end
 
   @max_content_type_bytes 256

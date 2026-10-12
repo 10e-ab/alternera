@@ -94,6 +94,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{port}"}
   end
 
+  # A step that changes nothing and cannot stream (`Runner.plan_body/4`):
+  # added to an append-only pipeline whose test is about the held path.
+  @holds %{
+    "type" => "body",
+    "action" => "regex_replace",
+    "pattern" => "(?!)",
+    "replacement" => ""
+  }
+
   defp update_settings(tenant, attrs) do
     tenant =
       tenant
@@ -142,8 +151,86 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     {status, resp_headers, resp_body}
   end
 
+  # A large answer sent in chunks, the client's windows opened wide.
+  defp big_fetch(ctx, body) do
+    answer = {200, [{"x-stream-in-chunks", "65536"}], body}
+    encoded = answer |> :erlang.term_to_binary() |> Base.encode64()
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+    conn = open_receive_windows(conn, 1, 16 * 1024 * 1024)
+    {_conn, "200", resp_body, _headers} = read_response(conn, 1)
+    resp_body
+  end
+
   defp header(headers, name),
     do: Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
+
+  # A response whose body steps all stream (`Runner.plan_body/4`) is not
+  # held: its HEADERS go out without a length and the body passes through
+  # the steps as it arrives.
+  describe "a response whose steps all stream" do
+    test "goes out without a length, with the steps' values", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("prepend", %{"value" => "<"}),
+        body_op("append", %{"value" => ">"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      {"200", headers, body} =
+        fetch(ctx, 200, [{"x-stream-in-chunks", "3"}], "first-last")
+
+      assert body == "<first-last>"
+      assert header(headers, "content-length") == nil
+    end
+
+    test "is not held: over the tenant's cap it is still changed", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"})
+      ])
+
+      allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+      big = String.duplicate("x", 64)
+
+      assert {"200", _headers, body} = fetch(ctx, 200, [], big)
+      assert body == big <> "!"
+    end
+
+    test "a body larger than the stream window streams whole", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      body = big_fetch(ctx, {:repeat, "y", 200_000})
+      assert byte_size(body) == 200_001
+      assert String.ends_with?(body, "y!")
+    end
+
+    # Every byte a replace drops is credited to the upstream at once: the
+    # client never receives them, so they would never be.
+    test "a replace over a body larger than the stream window does not stall", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("replace", %{"value" => "short"})
+      ])
+
+      allow_transformations(ctx.tenant)
+      assert big_fetch(ctx, {:repeat, "z", 6 * 1024 * 1024}) == "short"
+    end
+
+    test "a step that does not stream holds the whole side", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [
+        body_op("json_remove", %{"field" => "secret"}),
+        body_op("append", %{"value" => "!"})
+      ])
+
+      allow_transformations(ctx.tenant)
+
+      {"200", headers, body} = fetch(ctx, 200, [], ~s({"keep":1,"secret":"s"}))
+      assert body == ~s({"keep":1}!)
+      assert header(headers, "content-length") == Integer.to_string(byte_size(body))
+    end
+  end
 
   test "body transformations off: the response goes through untouched", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
@@ -183,7 +270,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
   test "a body over the cap goes through untouched", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"})
+      body_op("append", %{"value" => "!"}),
+      @holds
     ])
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
@@ -213,7 +301,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     create_pipeline(
       ctx.tenant,
       [path_condition("/orders")],
-      [body_op("append", %{"value" => "!"})],
+      [body_op("append", %{"value" => "!"}), @holds],
       %{body_max_bytes: 16, over_limit: "bypass"}
     )
 
@@ -407,7 +495,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     # already declares.
     test "a rewrite of the empty body reaches the client", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => "X"})
+        body_op("append", %{"value" => "X"}),
+        @holds
       ])
 
       allow_transformations(ctx.tenant)
@@ -421,7 +510,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     test "a spy evaluates the rewritten body the client gets", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => "X"})
+        body_op("append", %{"value" => "X"}),
+        @holds
       ])
 
       allow_transformations(ctx.tenant)
@@ -438,7 +528,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     # rewritten body goes out before the trailers.
     test "with trailers and no DATA, the rewritten body precedes the trailers", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => "X"})
+        body_op("append", %{"value" => "X"}),
+        @holds
       ])
 
       allow_transformations(ctx.tenant)

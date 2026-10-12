@@ -857,6 +857,36 @@ step still run. A step with an action that could never work (a pattern
 that does not compile, a JSON action without a field, a merge value that
 is not an object) is refused when you save it.
 
+#### Streaming the body
+
+A Transform step on its own body whose actions are all **Replace**,
+**Append** and **Prepend** works on the body as it passes. When every
+body step of a side does so, the proxy does not hold that body: the
+upstream or the client gets it as it arrives, with the values added
+before and after it (or in its place, for Replace), and with its length
+left open (chunked on HTTP/1.1, no `content-length` on HTTP/2). The step's
+outcome reads `streamed`, and the body limit, the inspection cap and the
+spool threshold do not apply to a body that is not held.
+
+The side's body is held as described below instead when any body step on
+it holds (another action, a From or To, a value that names a
+[secret](#tenant-variables-and-secrets), or another plugin), when the
+body is compressed, when a spy checks the body, when a response step
+reads the request body, when a pipeline's [body limit](#body-size) is set
+to refuse, when the client speaks HTTP/1.0 (it cannot take a chunked
+body), and, for a request, when the body was already read to match on or
+the request goes on over HTTP/2 from an HTTP/1.1 client. The editor
+marks which steps stream and why the others hold, and
+`validate_pipeline` says it per side. A streamed request body is never
+re-sent to the upstream.
+
+Since the head goes out before the body, a streamed body that breaks off
+partway (the client or the upstream stops sending, or a connection drops)
+cannot get an error status any more. A response is cut off where it
+stopped. A request's upstream gets a body that ends early, and the client,
+unless it is the one that left, gets the proxy's error. A held body has no such window: it is complete
+before anything is sent.
+
 Body transformations are applied only while the tenant's **Allow body
 transformations** is on in
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
@@ -2341,6 +2371,13 @@ branch or a catch inside a choice or try folds the same way, its row
 then saying how many conditions and steps it holds); the card keeps it while you move
 it, a card with an error stays open, and nothing of it is saved.
 
+A step that works on a body is marked **streams** when its settings let
+it change the body as it passes, without holding it
+([streaming](#streaming-the-body)). When a section has such a step, each
+of its other body steps is marked **holds the body**, and pointing at the
+mark says why (for example "regex_replace needs the whole body"). A
+section with no streaming step shows neither mark.
+
 Below the header, **Id & description** opens the node's id and
 description fields; they are closed until you open them, and open on
 their own while one of them has an error. A node you add shows its
@@ -2510,6 +2547,7 @@ outcomes:
 | `called`      | A Call pipeline step; the called pipeline's step outcomes are listed under it |
 | `responded`   | A Respond step answered the exchange |
 | `skipped`     | The step had nothing to do in that phase, or a body phase skipped the body, with the reason |
+| `streamed`    | The step changed the body as it passed, without holding it ([streaming](#streaming-the-body)); it shows the bytes it took and gave |
 | `disabled`    | The step is [disabled](#disabling-a-step); it did not run |
 
 A step that also changed the response head shows that outcome on a
@@ -2520,8 +2558,9 @@ wrote [variables](#sources-targets-and-variables) lists them on a
 of those names are; one the tenant redacts was recorded redacted.
 
 For a pipeline with body transformations, the list also says per side
-whether they were **applied**, left the body **unchanged** or were
-**skipped** (with the reason), and names any action that was skipped. A
+whether they were **applied**, **streamed**, left the body **unchanged**
+or were **skipped** (with the reason), and names any action that was
+skipped. A
 body step's own line shows what its plugin recorded: a Script step its
 run time, and a skipped step its
 reason (`not_json`, `no_result`).

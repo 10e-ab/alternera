@@ -53,8 +53,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
       priority: 10,
       continue: true,
       conditions: [],
-      request_transformations: [%{"type" => "body", "action" => "append", "value" => " (sent)"}],
-      response_transformations: [%{"type" => "body", "action" => "prepend", "value" => "seen "}]
+      # Each side's no-op regex keeps its body held: these tests are about
+      # held bodies (an append or prepend alone streams, `Runner.plan_body/4`).
+      request_transformations: [
+        %{"type" => "body", "action" => "append", "value" => " (sent)"},
+        %{"type" => "body", "action" => "regex_replace", "pattern" => "(?!)", "replacement" => ""}
+      ],
+      response_transformations: [
+        %{"type" => "body", "action" => "prepend", "value" => "seen "},
+        %{"type" => "body", "action" => "regex_replace", "pattern" => "(?!)", "replacement" => ""}
+      ]
     })
 
     Pipelines.Engine.clear_cache(tenant.id)

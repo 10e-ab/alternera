@@ -473,7 +473,8 @@ termination beside the answer (<<interception>>).
   safe methods GET, HEAD, OPTIONS and TRACE, `idempotent` those plus PUT
   and DELETE, `all_methods` anything; a request whose body already went
   upstream is never re-sent under any policy, since bodies are streamed,
-  not buffered. Re-dialling when the first write to a pooled socket fails
+  not buffered (a body streamed through a pipeline's steps too,
+  <<streaming-steps>>). Re-dialling when the first write to a pooled socket fails
   is not governed by the policy: the upstream never saw that request.
 * A request body the client stops sending, or drips below the tenant's
   rate floor: 408, with the reason (`inbound_body_timeout` or

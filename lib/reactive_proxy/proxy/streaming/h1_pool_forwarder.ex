@@ -1450,12 +1450,76 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       pipelines ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
-          rewrite_request_body(state, parsed, pipelines)
+          case stream_request(state, parsed, pipelines) do
+            {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
+            {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)
+          end
         else
           reason = "body transformations are off for this tenant"
           {:ok, state, unheld_request_body(parsed, pipelines, reason)}
         end
     end
+  end
+
+  # Whether the request body streams through its steps to the upstream
+  # instead of being held (`BodyRewrite.stream_or_hold/6`). It holds when it
+  # was already read (to match on), when the request has none, and when the
+  # request goes through the HTTP/2 bridge, whose body feed has no filters.
+  defp stream_request(state, parsed, pipelines) do
+    cond do
+      Map.has_key?(parsed, :prebuffered_body) ->
+        {:hold, "the body was read to match on"}
+
+      parsed.body_mode == :none ->
+        {:hold, "the request has no body"}
+
+      # The request line goes upstream as the client wrote it, and an
+      # HTTP/1.0 request cannot carry a chunked body.
+      parsed.version == "HTTP/1.0" ->
+        {:hold, "an HTTP/1.0 request cannot carry a chunked body"}
+
+      bridging?(state, parsed) ->
+        {:hold, "the request goes through the HTTP/2 bridge"}
+
+      true ->
+        BodyRewrite.stream_or_hold(
+          pipelines,
+          :request,
+          header_value(parsed.headers, "content-encoding"),
+          header_value(parsed.headers, "content-type"),
+          exchange_of(parsed),
+          hold: BodyRewrite.hold_cap(pipelines, :request, inspection_buf_cap(state))
+        )
+    end
+  end
+
+  # The upstream head of a streamed request: its length is not known, so it
+  # goes chunked (Content-Length and Transfer-Encoding replaced; the names
+  # keep the client's case), with the Content-Type a step set. The client's
+  # own framing still decides how its body is read (`body_mode`).
+  defp put_streamed_request(state, parsed, plan) do
+    case_map = original_header_case_map(parsed.headers_block)
+
+    kept =
+      parsed.headers
+      |> Enum.reject(fn {k, _v} ->
+        String.downcase(k) in ["transfer-encoding", "content-length"]
+      end)
+      |> Enum.map(fn {k, v} -> {Map.get(case_map, String.downcase(k), k), v} end)
+
+    headers =
+      BodyRewrite.put_content_type(
+        kept ++ [{Map.get(case_map, "transfer-encoding", "Transfer-Encoding"), "chunked"}],
+        plan.content_type
+      )
+
+    parsed
+    |> keep_original_request(state, plan.content_type)
+    |> Map.merge(%{
+      headers: headers,
+      headers_block: rebuild_headers_block(headers),
+      streamed_request: plan
+    })
   end
 
   defp rewrite_request_body(state, parsed, pipelines) do
@@ -5143,8 +5207,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # `protocol_preference` override replaces the tenant setting for this
     # request), or the allowed-outbound list excludes H1 so only the
     # bridge can serve.
-    bridge_required? =
-      h2_outbound_preferred?(state, parsed) or h1_outbound_disallowed?(state.tenant_id)
+    bridge_required? = bridge_required?(state, parsed)
 
     # T110: :disabled → refuse the H1→H2 bridge without even attempting
     # upstream — but ONLY when the bridge would actually be the selected
@@ -5164,6 +5227,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       bridging? = bridge_setting == :force_on or bridge_required?
       outbound_protocol = resolve_outbound_protocol(state, bridging?)
       dispatch_after_policy(state, parsed, bridge_setting, bridging?, outbound_protocol)
+    end
+  end
+
+  defp bridge_required?(state, parsed),
+    do: h2_outbound_preferred?(state, parsed) or h1_outbound_disallowed?(state.tenant_id)
+
+  # Whether the request will go through the H1→H2 bridge
+  # (`forward_with_bridge_decision/2`'s `bridging?`).
+  defp bridging?(state, parsed) do
+    case bridge_h1_to_h2_setting(state.tenant_id) do
+      :force_on -> true
+      :disabled -> false
+      :auto -> bridge_required?(state, parsed)
     end
   end
 
@@ -7212,6 +7288,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A body whose steps all stream (`stream_request/3`): each decoded piece
+  # the client sends goes through the steps' filters to the upstream as a
+  # chunk. The upstream has the body as it arrives; it is never re-sent.
+  defp continue_exchange(state, conn, %{streamed_request: plan} = parsed, acc) do
+    case pump_streamed_request(start_body_floor(state), conn, parsed, acc, plan) do
+      {:ok, state, conn, parsed, acc} -> recv_phase(state, conn, parsed, acc)
+      {:error, reason, _conn} -> record_request_body_failure(state, parsed, acc, reason)
+    end
+  end
+
   # The body streams to the upstream as it arrives. A body that decides
   # which test matches never gets here unread: `dispatch_after_pipelines/2` read
   # it first, and the clause above replays it.
@@ -7231,6 +7317,147 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           record_request_body_failure(state, parsed, acc, reason)
         end
     end
+  end
+
+  defp pump_streamed_request(state, conn, parsed, acc, plan) do
+    {first, filters} = Runner.stream_start(plan.filters)
+    out_spool = streamed_request_spool(state, parsed)
+
+    reader =
+      case parsed.body_mode do
+        :content_length -> {:length, parsed.content_length}
+        :chunked -> {:chunked, H1ChunkedDecoder.new(unwrap: true)}
+      end
+
+    # Every failure carries the spool as it last stood (`out`): one that
+    # has spilled to a file since it was opened is discarded with its file.
+    with {:ok, conn, out} <- send_streamed_upstream(state, conn, out_spool, first),
+         {:ok, state, conn, acc, filters, out, trailers} <-
+           pump_streamed_pieces(state, conn, reader, acc, filters, out),
+         {last, summaries} = Runner.stream_finish(filters),
+         {:ok, conn, out} <- send_streamed_upstream(state, conn, out, last),
+         {:ok, conn} <- send_streamed_eof(conn, trailers, out) do
+      type = plan.content_type || header_value(parsed.headers, "content-type")
+      {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out}, :request, type)
+      {:ok, state, conn, hold_body(parsed, rewritten), acc}
+    else
+      {:error, reason, conn, out} ->
+        discard_streamed_spool(out)
+        {:error, reason, conn}
+    end
+  end
+
+  defp send_streamed_eof(conn, trailers, out) do
+    case H1Connection.send_body_eof(conn, trailer_lines(trailers)) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason, conn} -> {:error, reason, conn, out}
+    end
+  end
+
+  # The client's body, decoded, a piece at a time: by its Content-Length,
+  # or through the chunked decoder (its trailers go on after the last
+  # chunk). Bytes past the body stay in `recv_buffer` for the next request.
+  defp pump_streamed_pieces(state, conn, {:length, 0}, acc, filters, out),
+    do: {:ok, state, conn, acc, filters, out, []}
+
+  defp pump_streamed_pieces(state, conn, {:length, left}, acc, filters, out) do
+    case take_request_bytes(state, left) do
+      {:ok, piece, state} ->
+        with {:ok, conn, acc, filters, out} <-
+               stream_piece(state, conn, piece, acc, filters, out) do
+          pump_streamed_pieces(state, conn, {:length, left - byte_size(piece)}, acc, filters, out)
+        end
+
+      {:error, reason} ->
+        {:error, reason, conn, out}
+    end
+  end
+
+  defp pump_streamed_pieces(state, conn, {:chunked, decoder}, acc, filters, out) do
+    case buffered_or_recv(state) do
+      {:ok, bytes, state} ->
+        bytes
+        |> then(&H1ChunkedDecoder.feed(decoder, &1))
+        |> pump_decoded(state, conn, acc, filters, out)
+
+      {:error, reason} ->
+        {:error, reason, conn, out}
+    end
+  end
+
+  defp pump_decoded({:more, piece, decoder}, state, conn, acc, filters, out) do
+    with {:ok, conn, acc, filters, out} <- stream_piece(state, conn, piece, acc, filters, out) do
+      pump_streamed_pieces(state, conn, {:chunked, decoder}, acc, filters, out)
+    end
+  end
+
+  defp pump_decoded({:done, piece, leftover, trailers}, state, conn, acc, filters, out) do
+    state = %{state | recv_buffer: leftover}
+
+    with {:ok, conn, acc, filters, out} <- stream_piece(state, conn, piece, acc, filters, out) do
+      {:ok, state, conn, acc, filters, out, trailers}
+    end
+  end
+
+  defp pump_decoded({:error, reason}, _state, conn, _acc, _filters, out),
+    do: {:error, reason, conn, out}
+
+  # At most `left` bytes of the body: from `recv_buffer`, else read.
+  defp take_request_bytes(%{recv_buffer: buffer} = state, left) when byte_size(buffer) > 0 do
+    take = min(left, byte_size(buffer))
+
+    {:ok, binary_part(buffer, 0, take),
+     %{state | recv_buffer: binary_part(buffer, take, byte_size(buffer) - take)}}
+  end
+
+  defp take_request_bytes(state, left) do
+    with {:ok, bytes, state} <- recv_body(state, 0) do
+      take_request_bytes(%{state | recv_buffer: bytes}, left)
+    end
+  end
+
+  defp buffered_or_recv(%{recv_buffer: buffer} = state) when byte_size(buffer) > 0,
+    do: {:ok, buffer, %{state | recv_buffer: <<>>}}
+
+  defp buffered_or_recv(state), do: recv_body(state, 0)
+
+  # One decoded piece: recorded as the client sent it, then through the
+  # filters to the upstream.
+  defp stream_piece(state, conn, piece, acc, filters, out) do
+    acc = Recording.capture_request_data(acc, piece)
+    {bytes, filters} = Runner.stream_chunk(filters, piece)
+
+    with {:ok, conn, out} <- send_streamed_upstream(state, conn, out, bytes) do
+      {:ok, conn, acc, filters, out}
+    end
+  end
+
+  # One piece to the upstream as a chunk (the head said chunked), and into
+  # the spool for the recording.
+  defp send_streamed_upstream(_state, conn, out, <<>>), do: {:ok, conn, out}
+
+  defp send_streamed_upstream(state, conn, out, bytes) do
+    {sent, _state} =
+      timed_upstream(state, fn ->
+        H1Connection.send_body_chunk(conn, IO.iodata_to_binary(chunk_frame(bytes)))
+      end)
+
+    case sent do
+      {:ok, conn} ->
+        {:ok, out} = feed_streamed(out, bytes)
+        {:ok, conn, out}
+
+      {:error, reason, conn} ->
+        {:error, reason, conn, out}
+    end
+  end
+
+  defp trailer_lines([]), do: nil
+  defp trailer_lines(trailers), do: Enum.map(trailers, fn {k, v} -> [k, ": ", v, "\r\n"] end)
+
+  defp streamed_request_spool(state, parsed) do
+    if recording_possible?(state),
+      do: BodySpool.open(spool_opts(state, parsed, "streamed-request"))
   end
 
   # Complete the InspectionBuffer `prebuffer_for_match/2` fed: the decoded
@@ -7367,6 +7594,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # A step that requires the body failed because it could not be held.
       stop = Runner.stop(exchange_of(parsed)) ->
         answer_response(state, conn, parsed, acc, status, resp_headers, stop)
+
+      plan = Map.get(parsed, :response_stream) ->
+        recv_streamed_body(
+          state,
+          conn,
+          Map.delete(parsed, :response_stream),
+          acc,
+          status,
+          resp_headers,
+          plan
+        )
 
       rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) ->
         try do
@@ -7626,6 +7864,173 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # correct client-visible error.
           {:error, reason}
         end
+    end
+  end
+
+  # A response whose body steps all stream (`stream_response/6`): the head
+  # goes out at once, re-framed as chunked (its length is not known yet),
+  # and each decoded piece of the upstream's body goes through the steps'
+  # filters to the client as it arrives. Nothing is held. The recording
+  # keeps the body as it came (the tee) and, past it, the body as sent,
+  # teed into a spool (`streamed-response`).
+  defp recv_streamed_body(state, conn, parsed, acc, status, resp_headers, plan) do
+    {parsed, acc, headers} = streamed_response_type(parsed, acc, resp_headers, plan.content_type)
+    exchange = exchange_of(parsed)
+    parsed = put_response_head_changes(parsed, exchange, plan.exchange)
+
+    {parsed, acc, eval_headers, headers} =
+      apply_response_head_changes(parsed, acc, headers, headers)
+
+    {head_headers, acc, spied?} = evaluate_buffered_spy(parsed, acc, eval_headers, status, <<>>)
+
+    acc =
+      Recording.put_response_sent_headers(
+        acc,
+        buffered_sent_headers(parsed, head_headers, status, {:as_is, nil})
+      )
+
+    {first, filters} = Runner.stream_start(plan.filters)
+    out_spool = streamed_spool(state, parsed, headers)
+
+    with :ok <- send_inbound(state, build_buffered_response_head(parsed, status, head_headers)),
+         {:ok, out_spool} <- send_streamed(state, out_spool, first) do
+      if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
+      fold0 = %{rec: acc, filters: filters, out: out_spool}
+
+      collector = fn bytes, fold ->
+        touch_tracker_activity()
+        {out, filters} = Runner.stream_chunk(fold.filters, bytes)
+
+        case send_streamed(state, fold.out, out) do
+          {:ok, out_spool} -> {:ok, %{fold | filters: filters, out: out_spool}}
+          {:error, reason} -> {:error, {:head_sent, reason}}
+        end
+      end
+
+      rec_tee =
+        if recording_possible?(state) do
+          fn bytes, fold -> %{fold | rec: Recording.capture_response_data(fold.rec, bytes)} end
+        end
+
+      conn
+      |> H1Connection.recv_body_to(collector, fold0,
+        tee: rec_tee,
+        unwrap_chunked: true,
+        timeout_ms: response_recv_timeout(state)
+      )
+      |> finish_streamed_body(state, parsed, status, resp_headers, plan)
+    else
+      {:error, reason} ->
+        discard_streamed_spool(out_spool)
+
+        emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason},
+          termination_phase: :awaiting_response_head
+        )
+
+        {:error, reason}
+    end
+  end
+
+  defp finish_streamed_body({:ok, _total, fold, conn}, state, parsed, status, resp_headers, plan) do
+    {last, summaries} = Runner.stream_finish(fold.filters)
+    acc = append_response_trailers(fold.rec, conn.response_trailers)
+
+    with {:ok, out_spool} <- send_streamed(state, fold.out, last),
+         :ok <- send_inbound(state, "0\r\n\r\n") do
+      type = plan.content_type || header_value(resp_headers, "content-type")
+      {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out_spool}, :response, type)
+      result = finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+      release_if_file(rewritten)
+      result
+    else
+      {:error, reason} ->
+        discard_streamed_spool(fold.out)
+        streamed_after_head_failed(state, parsed, acc, status, {:inbound_send_failed, reason})
+    end
+  end
+
+  defp finish_streamed_body({:error, reason, fold, _conn}, state, parsed, status, _headers, _plan) do
+    discard_streamed_spool(fold.out)
+
+    reason =
+      case reason do
+        {:inbound_send_failed, {:head_sent, inner}} -> {:inbound_send_failed, inner}
+        {:head_sent, inner} -> {:inbound_send_failed, inner}
+        other -> other
+      end
+
+    streamed_after_head_failed(state, parsed, fold.rec, status, reason)
+  end
+
+  # The head is on the wire: the response cannot become an error status, so
+  # it is recorded and the connection closed mid-body (`recv_body_phase/6`).
+  defp streamed_after_head_failed(state, parsed, acc, status, reason) do
+    Logger.warning(
+      "[H1PoolForwarder] streamed response body failed after head was sent " <>
+        "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+    )
+
+    emit_failure_recording_with_status(state, parsed, acc, reason)
+    {:close, {:close, state, status}}
+  end
+
+  # A step that set the content type changes the head sent and recorded, as
+  # on the held path (`finalize_spy_body/7`).
+  defp streamed_response_type(parsed, acc, headers, nil), do: {parsed, acc, headers}
+
+  defp streamed_response_type(parsed, acc, headers, type) do
+    new_headers = BodyRewrite.put_content_type(headers, type)
+
+    {keep_original_response(parsed, headers, new_headers),
+     Recording.put_response_content_type(acc, type), new_headers}
+  end
+
+  # The body as sent, for the recording's After pipelines: a spool, only
+  # when the exchange can be recorded.
+  defp streamed_spool(state, parsed, headers) do
+    if recording_possible?(state),
+      do: BodySpool.open(spool_opts(state, parsed, "streamed-response", headers))
+  end
+
+  # One piece out to the client, chunk-framed, and into the spool.
+  defp send_streamed(state, out_spool, bytes) do
+    with :ok <- send_chunk_if_any(state, bytes) do
+      feed_streamed(out_spool, bytes)
+    end
+  end
+
+  defp feed_streamed(nil, _bytes), do: {:ok, nil}
+  defp feed_streamed(spool, <<>>), do: {:ok, spool}
+
+  defp feed_streamed(spool, bytes) do
+    case BodySpool.feed(spool, bytes) do
+      {:ok, spool} ->
+        {:ok, spool}
+
+      # The client still gets every byte: only the recording loses the body
+      # as sent (the spool logged why).
+      {:error, :spool_failed, _recovered} ->
+        {:ok, nil}
+    end
+  end
+
+  defp discard_streamed_spool(%BodySpool{} = spool), do: BodySpool.discard(spool)
+  defp discard_streamed_spool(_spool), do: :ok
+
+  # The outcomes and the body as sent go on the exchange's pipeline meta, as
+  # a held body's do (`rewrite_response_body/4`). Returns the body as sent,
+  # for the caller to release once the recording linked it.
+  defp record_streamed(parsed, {plan, summaries, out_spool}, side, content_type) do
+    outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+
+    parsed =
+      parsed
+      |> record_body_outcome(side, {:streamed, outcomes})
+      |> put_exchange(plan.exchange)
+
+    case out_spool && BodySpool.to_body(out_spool) do
+      {:ok, body} -> {put_rewritten_meta(parsed, side, body, content_type), body}
+      _none -> {parsed, nil}
     end
   end
 
@@ -8013,7 +8418,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       pipelines ->
         case response_skip_reason(state, parsed, conn, status, resp_headers) do
           nil ->
-            claim_response_hold(state, parsed, pipelines, resp_headers)
+            case stream_response(state, parsed, conn, status, resp_headers, pipelines) do
+              {:stream, plan} -> {Map.put(parsed, :response_stream, plan), []}
+              {:hold, _reason} -> claim_response_hold(state, parsed, pipelines, resp_headers)
+            end
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
@@ -8023,6 +8431,32 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           reason ->
             {unheld_response_body(parsed, pipelines, reason, resp_headers), []}
         end
+    end
+  end
+
+  # Whether the response body streams through its steps instead of being
+  # held (`BodyRewrite.stream_or_hold/6`): never under a spy that checks the
+  # body, which evaluates the body the client gets as a whole.
+  defp stream_response(state, parsed, conn, status, resp_headers, pipelines) do
+    cond do
+      # A streamed response is chunked, which an HTTP/1.0 client cannot read.
+      parsed.version == "HTTP/1.0" ->
+        {:hold, "an HTTP/1.0 client cannot take a chunked body"}
+
+      spy_needs_response_body?(parsed, conn, status, parsed.method) ->
+        {:hold, "a spy checks the body"}
+
+      true ->
+        hold = BodyRewrite.hold_cap(pipelines, :response, SpyInjection.body_cap(state.tenant_id))
+
+        BodyRewrite.stream_or_hold(
+          pipelines,
+          :response,
+          header_value(resp_headers, "content-encoding"),
+          header_value(resp_headers, "content-type"),
+          exchange_of(parsed),
+          hold: hold
+        )
     end
   end
 

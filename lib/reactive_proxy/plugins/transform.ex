@@ -203,6 +203,61 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   def keeps_request_body?(_opts), do: false
 
+  # A step on its own whole body whose actions are all replace, append and
+  # prepend streams (`ReactiveProxy.Plugin`'s "Streaming steps"): the values
+  # go before and after the body, which passes as it comes. A value naming
+  # a secret holds: a held request body has its secret references resolved
+  # as it leaves the proxy (`BodyRewrite`), a streamed one would not.
+  @impl true
+  def streams?(%{actions: [_ | _] = actions} = opts) do
+    cond do
+      not in_place?(opts) ->
+        {:holds, "a From or To needs the whole body"}
+
+      holding = Enum.find(actions, &(action_name(&1) not in Body.streaming_actions())) ->
+        {:holds, "#{action_name(holding)} needs the whole body"}
+
+      Enum.any?(actions, &names_secret?/1) ->
+        {:holds, "a value names a secret"}
+
+      true ->
+        true
+    end
+  end
+
+  def streams?(_opts), do: {:holds, "no actions"}
+
+  @impl true
+  def stream_init(%{actions: stored} = opts, context) do
+    filter = stored |> resolve_actions(context) |> Body.filter()
+
+    case opts do
+      %{content_type: type} when is_binary(type) ->
+        {:ok, filter.prefix, filter, %{content_type: type}}
+
+      _ ->
+        {:ok, filter.prefix, filter}
+    end
+  end
+
+  @impl true
+  def stream_chunk(chunk, %{keep?: true} = filter), do: {:ok, chunk, filter}
+  def stream_chunk(_chunk, filter), do: {:ok, [], filter}
+
+  @impl true
+  def stream_finish(filter), do: {:ok, filter.suffix, %{skipped: []}}
+
+  defp action_name(action), do: to_string(Map.get(action, "action") || Map.get(action, :action))
+
+  # Either key form, as `action_name/1` reads them: an atom-keyed action
+  # must not slip past the check.
+  defp names_secret?(action) do
+    Enum.any?([{"value", :value}, {"replacement", :replacement}], fn {key, atom} ->
+      value = Map.get(action, key) || Map.get(action, atom)
+      is_binary(value) and String.contains?(value, "{{secret.")
+    end)
+  end
+
   @impl true
   def request(request, opts, context), do: head(request, opts, context)
 

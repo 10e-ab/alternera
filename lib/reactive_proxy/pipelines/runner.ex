@@ -605,6 +605,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
             stoppable?: optional_flag(module, :stoppable?, opts),
             run_in_task?: optional_flag(module, :run_in_task?, opts),
             body_handles?: optional_flag(module, :body_handles?, opts),
+            # `true`, or `{:holds, reason}`: whether the step can filter its
+            # body as it passes (`plan_body/3`).
+            streams?: ReactiveProxy.Plugin.streams(module, opts),
             # Whether the step reads the tenant's variables: a reference in
             # a setting that takes one, or a name only known at run time.
             tenant_vars?:
@@ -805,6 +808,47 @@ defmodule ReactiveProxy.Pipelines.Runner do
       List.wrap(Map.get(pipeline, :on_receive)) ++
         List.wrap(Map.get(pipeline, :on_send)) ++ on_error_steps
     )
+  end
+
+  @doc """
+  Per side, whether a prepared pipeline's body steps stream, judged from
+  its settings alone (the editor, `Pipelines.Validation`): `nil` when no step
+  works on that body, `true` when every one streams, `%{holds: reason}`
+  naming the first that does not and why. Live traffic decides on the walk
+  it takes (`plan_body/4`), so a step in a branch it skips does not count
+  there.
+  """
+  @spec body_streaming(pipeline()) :: %{request: term(), response: term()}
+  def body_streaming(pipeline) do
+    %{
+      request: side_streaming(pipeline, :request_body),
+      response: side_streaming(pipeline, :response_body)
+    }
+  end
+
+  defp side_streaming(pipeline, phase) do
+    case Enum.filter(section_steps(pipeline, phase), &asks_for?(&1, phase)) do
+      [] ->
+        nil
+
+      steps ->
+        holding =
+          if phase == :request_body and keep_request_body?([pipeline]),
+            do: "a response step reads the request body",
+            else: Enum.find_value(steps, &holding_reason/1)
+
+        if holding, do: %{holds: holding}, else: true
+    end
+  end
+
+  defp holding_reason(step) do
+    case Map.get(step, :streams?) || ReactiveProxy.Plugin.streams(step.module, step.opts) do
+      true ->
+        nil
+
+      {:holds, reason} ->
+        "step #{Map.get(step, :id) || Map.get(step, :path)} (#{step.plugin}): #{reason}"
+    end
   end
 
   @doc """
@@ -1163,6 +1207,164 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # A phase starts with no stop: the one in the exchange is the last
   # phase's, which the codec has acted on.
   defp fresh_phase(exchange), do: %{normalize_exchange(exchange) | stop: nil}
+
+  @typedoc "One step's part of a streamed body (`plan_body/4`)."
+  @type stream_filter :: %{
+          key: term(),
+          module: module(),
+          first: iodata(),
+          state: term(),
+          bytes_in: non_neg_integer(),
+          bytes_out: non_neg_integer()
+        }
+
+  @doc """
+  Whether the body phase `phase` of `pipelines` can stream, decided on the
+  walk the exchange takes (its head, variables and choices, exactly as
+  `run_body/6` would walk it): every step that runs in the phase must
+  stream (`ReactiveProxy.Plugin.streams/2`), and on the request side no
+  response step may keep the request body (`keep_request_body?/1`).
+
+  `{:stream, plan}` gives in `plan.filters` the steps' filters in walk
+  order (`stream_start/1`, `stream_chunk/2`, `stream_finish/1`), in
+  `plan.outcomes` their outcomes (`:streamed`, or `:skipped` for a step
+  whose `stream_init/2` skipped; `stream_outcomes/2` adds what each filter
+  reported), in `plan.exchange` the exchange as the walk left it, and in
+  `plan.content_type` the `Content-Type` a step set for the message (nil
+  when none changed it). `{:hold, reason}` names the first step
+  that holds and why: the codec then holds the body and runs `run_body/6`.
+  """
+  @spec plan_body(
+          [pipeline()],
+          :request_body | :response_body,
+          exchange() | nil,
+          String.t() | nil
+        ) ::
+          {:stream,
+           %{
+             filters: [stream_filter()],
+             outcomes: [[outcome()]],
+             exchange: exchange(),
+             content_type: String.t() | nil
+           }}
+          | {:hold, String.t()}
+  def plan_body(pipelines, phase, exchange, content_type \\ nil)
+      when phase in [:request_body, :response_body] do
+    if phase == :request_body and keep_request_body?(pipelines) do
+      {:hold, "a response step reads the request body"}
+    else
+      exchange = exchange |> fresh_phase() |> Map.put(:stream_plan, [])
+
+      result =
+        run_phase(pipelines, phase, exchange, fn frame ->
+          Map.merge(frame, %{body: nil, content_type: content_type})
+        end)
+
+      {plan, exchange} = Map.pop(result.exchange, :stream_plan)
+
+      case {result.status, plan} do
+        {_status, {:hold, reason}} ->
+          {:hold, reason}
+
+        {:cont, filters} ->
+          {:stream,
+           %{
+             filters: Enum.reverse(filters),
+             outcomes: result.outcomes,
+             exchange: exchange,
+             content_type: if(result.content_type != content_type, do: result.content_type)
+           }}
+
+        {status, _filters} ->
+          {:hold, "the body phase ended #{status} while planning"}
+      end
+    end
+  end
+
+  @doc """
+  Starts the filters: what goes out before the body (each filter's first
+  piece, passed through the filters after it), and the filters to feed.
+  """
+  @spec stream_start([stream_filter()]) :: {binary(), [stream_filter()]}
+  def stream_start(filters) do
+    {filters, out} =
+      Enum.map_reduce(filters, <<>>, fn filter, input ->
+        {mid, filter} = feed(filter, input)
+        out = IO.iodata_to_binary([filter.first, mid])
+
+        {%{filter | first: [], bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)},
+         out}
+      end)
+
+    {out, filters}
+  end
+
+  @doc "One piece of the body through every filter in order: what goes out, and the filters."
+  @spec stream_chunk([stream_filter()], binary()) :: {binary(), [stream_filter()]}
+  def stream_chunk(filters, chunk) do
+    {filters, out} =
+      Enum.map_reduce(filters, chunk, fn filter, input -> feed(filter, input) |> swap() end)
+
+    {out, filters}
+  end
+
+  @doc """
+  Finishes the filters: what goes out after the body (each filter's last
+  piece, passed through the filters after it), and each filter's summary
+  with the bytes it took and gave, by its key (`stream_outcomes/2`).
+  """
+  @spec stream_finish([stream_filter()]) :: {binary(), %{term() => map()}}
+  def stream_finish(filters) do
+    {summaries, out} =
+      Enum.map_reduce(filters, <<>>, fn filter, input ->
+        {mid, filter} = feed(filter, input)
+        {:ok, last, summary} = filter.module.stream_finish(filter.state)
+        last = IO.iodata_to_binary(last)
+
+        summary =
+          Map.merge(summary, %{
+            bytes_in: filter.bytes_in,
+            bytes_out: filter.bytes_out + byte_size(last)
+          })
+
+        {{filter.key, summary}, mid <> last}
+      end)
+
+    {out, Map.new(summaries)}
+  end
+
+  @doc "The outcomes of `plan_body/4` with each streamed step's summary from `stream_finish/1`."
+  @spec stream_outcomes(term(), %{term() => map()}) :: term()
+  def stream_outcomes(outcomes, summaries) when is_list(outcomes),
+    do: Enum.map(outcomes, &stream_outcomes(&1, summaries))
+
+  def stream_outcomes(%{stream_key: key} = outcome, summaries) do
+    outcome
+    |> Map.delete(:stream_key)
+    |> Map.update!(:summary, &Map.merge(&1, Map.get(summaries, key, %{})))
+  end
+
+  def stream_outcomes(%{steps: steps} = outcome, summaries) when is_list(steps),
+    do: %{outcome | steps: stream_outcomes(steps, summaries)}
+
+  def stream_outcomes(outcome, _summaries), do: outcome
+
+  defp feed(filter, <<>>), do: {<<>>, filter}
+
+  defp feed(filter, input) do
+    {:ok, out, state} = filter.module.stream_chunk(input, filter.state)
+    out = IO.iodata_to_binary(out)
+
+    {out,
+     %{
+       filter
+       | state: state,
+         bytes_in: filter.bytes_in + byte_size(input),
+         bytes_out: filter.bytes_out + byte_size(out)
+     }}
+  end
+
+  defp swap({out, filter}), do: {filter, out}
 
   # The phases after the request head run over every applied pipeline in
   # cascade order, sharing the exchange.
@@ -2274,6 +2476,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> Map.put(:error, frame.ex.error)
   end
 
+  # Planning a streamed body (`plan_body/4`): a step that streams adds its
+  # filter, the first that holds marks the plan held, and every step after
+  # that is skipped rather than run.
+  defp call_body(step, context, %{ex: %{stream_plan: plan}} = frame) when is_list(plan),
+    do: call_plan_body(step, context, frame, plan)
+
+  defp call_body(step, _context, %{ex: %{stream_plan: {:hold, _reason}}} = frame),
+    do: {:skip, frame, outcome(step, frame, :skipped, %{reason: "the body is held"}, nil)}
+
   # A body over the limit of a pipeline that refuses it: every body step of
   # that pipeline but an any-phase one fails with the refusal, so the step's
   # policy, a try or On error decides what the client gets. Every other
@@ -2292,6 +2503,64 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: call_unheld(step, context, frame, reason)
 
   defp call_body(step, context, frame), do: call_held_body(step, context, frame)
+
+  defp call_plan_body(step, context, frame, plan) do
+    case Map.get(step, :streams?) || ReactiveProxy.Plugin.streams(step.module, step.opts) do
+      true ->
+        context =
+          context
+          |> Map.put(:content_type, frame.content_type)
+          |> with_view(step, fn -> body_view(frame, nil) end)
+
+        step.module
+        |> apply_plugin(:stream_init, [step.opts, context])
+        |> planned(step, frame, plan)
+
+      {:holds, reason} ->
+        label = "step #{Map.get(step, :id) || Map.get(step, :path)} (#{step.plugin})"
+        frame = put_stream_plan(frame, {:hold, "#{label}: #{reason}"})
+        {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+    end
+  end
+
+  defp planned({:ok, first, state}, step, frame, plan),
+    do: plan_filter(step, frame, plan, first, state)
+
+  defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan) do
+    case ReactiveProxy.Plugin.check_content_type(type) do
+      :ok ->
+        plan_filter(step, %{frame | content_type: type}, plan, first, state)
+
+      {:error, reason} ->
+        {:failed, step_error(step, frame, "invalid_content_type", reason), frame}
+    end
+  end
+
+  defp planned({:error, type, message}, step, frame, _plan),
+    do: {:failed, step_error(step, frame, type, message), frame}
+
+  defp planned({:skip, reason}, step, frame, _plan),
+    do: {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+
+  defp plan_filter(step, frame, plan, first, state) do
+    filter = %{
+      # Unique by construction: it ties the filter's summary back to its
+      # outcome (`stream_outcomes/2`) whatever the step's path.
+      key: make_ref(),
+      module: step.module,
+      first: first,
+      state: state,
+      bytes_in: 0,
+      bytes_out: 0
+    }
+
+    out =
+      step |> outcome(frame, :streamed, %{}, nil) |> Map.put(:stream_key, filter.key)
+
+    {:applied, put_stream_plan(frame, [filter | plan]), out}
+  end
+
+  defp put_stream_plan(frame, plan), do: %{frame | ex: Map.put(frame.ex, :stream_plan, plan)}
 
   defp refusing?(frame, %{pipelines: ids}), do: pipeline_id(frame.pipeline) in ids
   defp refusing?(_frame, _refused), do: false

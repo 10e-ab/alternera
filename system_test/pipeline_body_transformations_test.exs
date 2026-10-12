@@ -184,7 +184,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
         assert header(headers, "x-pipelined") == "yes"
       end
 
-      test "a request body is rewritten and sent with its new length", %{protocol: protocol} do
+      # An append alone streams (`Runner.plan_body/4`): the body is not
+      # held, so it goes on without a length, re-framed as it passes.
+      test "a request body is streamed through an append, without a length",
+           %{protocol: protocol} do
         allow_transformations(true)
         url = upstream("/xform-req-append/on")
 
@@ -192,7 +195,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
 
         {headers, body} = upstream_received()
         assert body == "hello world"
-        assert header(headers, "content-length") == "11"
+        assert header(headers, "content-length") == nil
       end
 
       test "a gzip request body is decoded, rewritten and compressed again",
