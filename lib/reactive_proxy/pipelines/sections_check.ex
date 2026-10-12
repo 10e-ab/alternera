@@ -19,11 +19,12 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       or `*`) and conditions; containers carry no `on_error` and no
       `timeout_ms`, and no key the stored shape does not have;
     * branch and catch conditions use the pipeline match's vocabulary
-      (`Pipelines.Condition`) plus `var`, `response_status` and `error`
-      (`Pipelines.Matcher.node_matches?/2`); a body condition is refused
-      (a choice is decided on the head: branch on a variable a body step
-      wrote), as is an unknown type; `response_status` only in On send
-      and On error;
+      (`Pipelines.Condition`) plus `var`, `response_status`,
+      `response_header` and `error` (`Pipelines.Matcher.node_matches?/2`);
+      a body condition is refused (a choice is decided on the head: branch
+      on a variable a body step wrote), as is an unknown type;
+      `response_status` and `response_header` only in On send and On
+      error;
     * ids are unique across all sections and depths.
 
   A message names the section and the node: `"on_receive step
@@ -57,7 +58,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   @spec match_types() :: [String.t()]
   def match_types, do: @match_types
 
-  @doc "The operators of a `var` (and `error`) condition."
+  @doc "The operators of a `var` (and `response_header` and `error`) condition."
   @spec var_operators() :: [String.t()]
   def var_operators, do: @var_operators
 
@@ -470,6 +471,9 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       type == "response_status" ->
         status_condition_error(condition, section)
 
+      type == "response_header" ->
+        response_header_condition_error(condition, section)
+
       type == "error" ->
         error_condition_error(condition)
 
@@ -490,6 +494,27 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     cond do
       not (is_binary(condition["name"]) and Regex.match?(@var_name, condition["name"])) ->
         "a variable condition needs a variable name"
+
+      operator not in @var_operators ->
+        "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"
+
+      operator == "regex" and regex_error(condition["value"]) ->
+        regex_error(condition["value"])
+
+      true ->
+        nil
+    end
+  end
+
+  defp response_header_condition_error(_condition, :on_receive),
+    do: "a response header condition cannot be used in On receive: there is no response yet"
+
+  defp response_header_condition_error(condition, _section) do
+    operator = Map.get(condition, "operator", "equals")
+
+    cond do
+      not (is_binary(condition["name"]) and String.trim(condition["name"]) != "") ->
+        "a response header condition needs a header name"
 
       operator not in @var_operators ->
         "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"

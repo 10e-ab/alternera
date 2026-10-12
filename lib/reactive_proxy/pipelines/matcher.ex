@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Pipelines.Matcher do
   @moduledoc """
   Pipeline matching: the host pattern, the node conditions of `choice`
-  branches and `try` catches (`var`, `response_status`, `error`), and the
+  branches and `try` catches (`var`, `response_status`, `response_header`,
+  `error`), and the
   entry points compiled pipeline modules call by name.
 
   What a match condition means is `ReactiveProxy.Matching`'s;
@@ -15,6 +16,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.RegexCache
 
@@ -179,7 +181,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @node_condition_types ~w(var response_status error)
+  @node_condition_types ~w(var response_status response_header error)
 
   # What each head condition type reads and the operators its clause
   # below tells apart; any other operator is read as `equals`. Kept here,
@@ -254,7 +256,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   @doc """
   The condition types a `choice` branch or a `try` catch may use besides
   the pipeline match's own vocabulary: `var` (an exchange variable),
-  `response_status` and `error` (the error a catch or On error handles).
+  `response_status`, `response_header` and `error` (the error a catch or
+  On error handles).
   """
   @spec node_condition_types() :: [String.t()]
   def node_condition_types, do: @node_condition_types
@@ -274,6 +277,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       compared as its JSON;
     * `response_status` — `operator` (`equals`, `in_list`, `class` like
       `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
+      response;
+    * `response_header` — `name` (any case), `operator` and `value` as
+      for `var`; a header sent more than once is its values joined with
+      `", "` (`Plugins.Location.headers/1`); never holds without a
       response;
     * `error` — `name` (`type`, `message`, `step_id`, `status`,
       `attempt`), `operator` and `value` as for `var`; never holds outside
@@ -328,6 +335,17 @@ defmodule ReactiveProxy.Pipelines.Matcher do
 
       _none ->
         false
+    end
+  end
+
+  defp evaluate_node_condition(%{"type" => "response_header"} = condition, subject) do
+    case Map.get(subject, :response) do
+      nil ->
+        false
+
+      response ->
+        name = condition |> Map.get("name") |> value_text() |> String.downcase()
+        compare_value(condition, Map.fetch(Location.headers(response), name))
     end
   end
 

@@ -35,8 +35,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       select's `proxy_user_condition[<key>]`);
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
-      `_target` naming it: the fields of the `var`, `response_status` and
-      `error` types);
+      `_target` naming it: the fields of the `var`, `response_status`,
+      `response_header` and `error` types);
     * `toggle_condition` (`key`), with `enabled_toggle?`;
     * `remove_condition` (`key`).
 
@@ -52,8 +52,10 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   `host` is not offered: the host is the owner's own field. A stored host
   condition still renders, so it can be read, edited and removed. Body
   conditions are offered for the match only: a branch or catch is decided
-  on the head (`Pipelines.SectionsCheck`). `response_status` is offered
-  outside On receive only.
+  on the head (`Pipelines.SectionsCheck`). `response_status` and
+  `response_header` are offered outside On receive only. The match's
+  header type is labelled **Request Headers**, which tells it apart from
+  **Response Header** in a branch.
   """
   use Phoenix.Component
 
@@ -69,7 +71,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Path Pattern", "path"},
     {"Method", "method"},
     {"Protocol", "protocol"},
-    {"Headers", "headers"},
+    {"Request Headers", "headers"},
     {"Query Parameters", "query"},
     {"Port", "port"},
     {"Client IP", "client_ip"},
@@ -85,8 +87,12 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   @node_types [
     {"Variable", "var"},
     {"Response Status", "response_status"},
+    {"Response Header", "response_header"},
     {"Error", "error"}
   ]
+
+  # The node types that read the response, which On receive has not got.
+  @response_types ~w(response_status response_header)
 
   # Types a stored condition can carry that no picker offers under this
   # name: the tests' spelling of headers, and the host condition the host
@@ -181,7 +187,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   @doc """
   The types a branch or catch offers in `section` (`"on_receive"`,
   `"on_send"`, `"on_error"`): the match's head types and
-  `Matcher.node_condition_types/0`, `response_status` outside On receive.
+  `Matcher.node_condition_types/0`, the response types outside On receive.
   """
   @spec node_types(String.t() | nil) :: [{String.t(), String.t()}]
   def node_types(section) do
@@ -189,7 +195,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
     @match_types ++
       Enum.filter(@node_types, fn {_label, type} ->
-        type in known and not (type == "response_status" and section == "on_receive")
+        type in known and not (type in @response_types and section == "on_receive")
       end)
   end
 
@@ -268,6 +274,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
+
+  def default_condition("response_header", _name_key),
+    do: %{"type" => "response_header", "name" => "", "operator" => "equals", "value" => ""}
 
   def default_condition("error", _name_key),
     do: %{"type" => "error", "name" => "type", "operator" => "equals", "value" => ""}
@@ -806,6 +815,41 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label="Status"
         placeholder="e.g. 404, 500|502, 5xx or 500-599"
+      />
+    </div>
+    """
+  end
+
+  defp fields(%{condition: %{"type" => "response_header"}} = assigns) do
+    assigns = assign(assigns, :operators, @var_operators)
+
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <.field_input
+        key={@key}
+        field="name"
+        condition={@condition}
+        opts={@opts}
+        label="Header name"
+        placeholder="e.g. content-type"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        opts={@opts}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
+      <.field_input
+        :if={Map.get(@condition, "operator", "equals") != "exists"}
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        label="Value"
+        placeholder="value"
       />
     </div>
     """

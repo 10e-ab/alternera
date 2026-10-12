@@ -110,6 +110,10 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
       assert status.operators == SectionsCheck.status_operators()
       assert status.sections == ["on_send", "on_error"]
 
+      header = Enum.find(conditions.node, &(&1.type == "response_header"))
+      assert header.operators == SectionsCheck.var_operators()
+      assert header.sections == ["on_send", "on_error"]
+
       error = Enum.find(conditions.node, &(&1.type == "error"))
       assert error.names == SectionsCheck.error_fields()
 

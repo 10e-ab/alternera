@@ -263,6 +263,32 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
       assert m =~ "cannot be used in On receive"
     end
 
+    test "response_header only in On send and On error, with a name and a known operator" do
+      header = %{
+        "type" => "response_header",
+        "name" => "content-type",
+        "operator" => "contains",
+        "value" => "xml"
+      }
+
+      assert {:ok, _} = check(%{"on_send" => [choice([branch([header])])]})
+      assert {:ok, _} = check(%{"on_error" => [choice([branch([header])])]})
+      assert [m] = messages(check(%{"on_receive" => [choice([branch([header])])]}))
+      assert m =~ "cannot be used in On receive"
+
+      assert [m] =
+               messages(check(%{"on_send" => [choice([branch([Map.put(header, "name", "")])])]}))
+
+      assert m =~ "needs a header name"
+
+      assert [m] =
+               messages(
+                 check(%{"on_send" => [choice([branch([Map.put(header, "operator", "class")])])]})
+               )
+
+      assert m =~ "operator"
+    end
+
     test "catch conditions are checked too" do
       body = %{"type" => "request_body_json", "json_path" => "$.a"}
 

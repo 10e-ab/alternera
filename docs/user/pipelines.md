@@ -193,17 +193,23 @@ are any, or else nothing. A new branch starts with no condition: pick
 one from **Add condition...**.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (a branch is
-decided before any body is read), plus three of their own:
+decided before any body is read), plus four of their own. A **Request
+Headers** condition reads the request's headers in every section, On
+send and On error too; to branch on what the upstream answered, use
+**Response Header**.
 
 | Condition | Holds when | Example |
 |-----------|-----------|---------|
 | Variable | a [variable](#sources-targets-and-variables) `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "kind", "operator": "equals", "value": "gold"}` |
 | Response status | in On send or On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
+| Response header | in On send or On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
 
-`"negate": true` inverts any of them. A response status condition in
-On receive is refused on save; it and an error condition never hold
-where there is no response or no error.
+`"negate": true` inverts any of them. A response status or response
+header condition in On receive is refused on save; they and an error
+condition never hold where there is no response or no error. In On
+error that covers an error on the request side: the upstream never
+answered, so a response condition does not hold.
 
 The branch is decided when the choice is first reached and kept for the
 exchange, so a body step inside a branch runs in the branch the head
@@ -579,7 +585,7 @@ The [editor](app:/pipelines/new) offers eleven condition types under
 | Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
-| Headers          | A header name, compared case-insensitively; a trailing `*` matches a name prefix |
+| Request Headers  | A request header by name, compared case-insensitively (a trailing `*` matches a name prefix), with **Equals**, **Exists**, **Contains**, **Starts with**, **Matches regex** or **Wildcard** on its value |
 | Query Parameters | A query parameter name, exactly                                      |
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex** or **In List** (comma-separated, each entry an exact address) |
@@ -588,14 +594,15 @@ The [editor](app:/pipelines/new) offers eleven condition types under
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
 | Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
 
-Headers and Query Parameters conditions test presence only: the header
-or parameter has to be there, whatever its value. A condition on the
-value itself can be written through the API, an MCP tool or an import,
-and the editor keeps it when you save the pipeline again: `equals`,
-`starts_with`, `contains`, `regex` (or `matches`) and `wildcard` compare
-the value, case-sensitively. A condition with an empty value, or with the
-operator `exists`, asks only that the header or parameter is there, even
-when a value is filled in.
+A Request Headers or Query Parameters condition starts as **Exists**:
+the header or parameter has to be there, whatever its value. The other
+operators, `equals`, `starts_with`, `contains`, `regex` (or `matches`)
+and `wildcard`, compare the value, case-sensitively. A condition with an
+empty value, or with the operator `exists`, asks only that the header or
+parameter is there, even when a value is filled in. A Request Headers
+condition reads the request, in every section; in a
+[branch](#choice-and-try) a **Response Header** condition reads the
+response.
 
 The same channels accept `negate: true` on any condition, which inverts
 it; the pipelines list prefixes such a condition with **NOT**. They also
@@ -620,7 +627,7 @@ protocol or port without a value), never matches, so its pipeline never
 applies. Older condition types that stored pipelines may carry are read
 as their current equivalent: `scheme` as **Protocol** (the scheme of the
 listener the request arrived on), `header_exists` and `header_equals` as a
-**Headers** condition, `query_param_exists` as a **Query Parameters**
+**Request Headers** condition, `query_param_exists` as a **Query Parameters**
 condition, and `user_agent` and `content_type` as a condition on the
 `User-Agent` and `Content-Type` headers. A `request_size` condition has no
 equivalent and never matches; the proxy logs a warning naming the type.
@@ -2468,7 +2475,8 @@ with the toggle closed.
 
 A **choice** card holds its branches, **Branch 1**, **Branch 2** and so
 on, each with its **When** conditions, edited like the match conditions
-(no body conditions, and no response status in **On receive**), and its
+(no body conditions, and no response status or response header in **On
+receive**), and its
 steps; **Add branch** adds one, **Add otherwise** adds the **Otherwise**
 list, which can be removed again. A **try** card holds its **Try** list
 and its catches, **Catch 1** and on, each with **Errors** (error types

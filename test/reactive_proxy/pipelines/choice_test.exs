@@ -212,4 +212,77 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
     assert holds?.(p.("range", "500-599"), 502)
     refute holds?.(p.("range", "500-599"), 499)
   end
+
+  test "a response_header branch reads the response's headers, a header branch the request's" do
+    xml = %{
+      "type" => "response_header",
+      "name" => "content-type",
+      "operator" => "contains",
+      "value" => "xml"
+    }
+
+    request_xml = %{
+      "type" => "header",
+      "name" => "content-type",
+      "operator" => "contains",
+      "value" => "xml"
+    }
+
+    p =
+      pipeline(%{
+        on_send: [
+          choice([{[xml], [set("X-Response", "xml")]}]),
+          %{
+            "id" => "choice-2",
+            "type" => "choice",
+            "branches" => [%{"when" => [request_xml], "steps" => [set("X-Request", "xml")]}]
+          }
+        ]
+      })
+
+    headers =
+      Runner.run_response([p], %{status: 200, headers: %{"Content-Type" => "application/xml"}}).message.headers
+
+    assert headers["X-Response"] == "xml"
+    # The request (`@request`) has no Content-Type: a header condition reads it, not the response.
+    refute Map.has_key?(headers, "X-Request")
+
+    refute Map.has_key?(
+             Runner.run_response([p], %{status: 200, headers: %{"content-type" => "text/plain"}}).message.headers,
+             "X-Response"
+           )
+  end
+
+  test "response_header operators" do
+    p = fn op, value ->
+      pipeline(%{
+        on_send: [
+          choice([
+            {[
+               %{
+                 "type" => "response_header",
+                 "name" => "X-Tier",
+                 "operator" => op,
+                 "value" => value
+               }
+             ], [set("X", "y")]}
+          ])
+        ]
+      })
+    end
+
+    holds? = fn pipeline, headers ->
+      Runner.run_response([pipeline], %{status: 200, headers: headers}).message.headers["X"] ==
+        "y"
+    end
+
+    assert holds?.(p.("equals", "gold"), %{"x-tier" => "gold"})
+    refute holds?.(p.("equals", "gold"), %{"x-tier" => "lead"})
+    assert holds?.(p.("not_equals", "gold"), %{})
+    assert holds?.(p.("exists", nil), %{"X-TIER" => "lead"})
+    refute holds?.(p.("exists", nil), %{})
+    assert holds?.(p.("regex", "^go"), %{"x-tier" => "gold"})
+    # A header sent twice reads as its values joined with ", ".
+    assert holds?.(p.("equals", "a, b"), %{"x-tier" => ["a", "b"]})
+  end
 end

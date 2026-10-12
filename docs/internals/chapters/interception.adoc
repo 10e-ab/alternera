@@ -194,7 +194,7 @@ arities cannot go. What the shims answer is `Matching`'s, versioned by
 `Pipelines.Matcher` still owns what is not a match condition: the host
 pattern (`compile_pattern/1`, `host_matches?/2`, `host_pattern_matches?/2`)
 and the node conditions of `choice` branches and `try` catches (`var`,
-`response_status`, `error`).
+`response_status`, `response_header`, `error`).
 
 Both compilers call `Matching.heads/3` for each pipeline or test and render
 its clause head from the map it returns; a condition not listed in its
@@ -741,7 +741,8 @@ A choice needs a branch and each branch a condition, a try a catch and
 each catch a `then` of `continue` or `propagate` with error types that
 are slugs; containers carry no policy, timeout or unknown key; branch and
 catch conditions must be node condition types without body conditions,
-and `response_status` is refused in `on_receive`. An error names the
+and `response_status` and `response_header` are refused in `on_receive`.
+An error names the
 section and the node, by id or path (`"on_send step rewrite-2: …"`),
 carries the plugin's message, and lands on the section's field; accepted
 sections are stored in normalised form. A step whose plugin is
@@ -920,7 +921,12 @@ A `choice` runs the first branch whose `when` conditions hold, else its
 conditions are decided by `Matcher.node_matches?/2`: the pipeline match's
 types, read from the request as `matches?/2` reads them (a body
 condition is refused on save and never holds here), plus `var`,
-`response_status` and `error` (`Matcher.node_condition_types/0`). The
+`response_status`, `response_header` and `error`
+(`Matcher.node_condition_types/0`). A `header` or `headers` condition
+therefore reads the request in every section; `response_header` reads
+the response's headers through `Plugins.Location.headers/1` (names
+lower-cased, repeats joined with `", "`) and never holds without a
+response. The
 branch is decided the first time the choice is reached and kept in the
 exchange's `decisions`, keyed by the pipeline's scope and the choice's id
 or path, so the body phase of the section follows the branch the head

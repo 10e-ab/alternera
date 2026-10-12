@@ -1410,7 +1410,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A field of a variable, response status or error condition
+  # A field of a variable, response status, response header or error condition
   # (`condition[<key>][<field>]`).
   def handle_event(
         "update_condition_field",

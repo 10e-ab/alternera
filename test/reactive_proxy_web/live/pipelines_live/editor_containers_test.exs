@@ -130,7 +130,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       assert has_element?(view, "##{@choice}-branch-0-remove[disabled]")
     end
 
-    test "the When picker offers head, variable, error and, outside On receive, status", %{
+    test "the When picker offers head, variable, error and, outside On receive, the response", %{
       conn: conn,
       pipeline: pipeline
     } do
@@ -143,11 +143,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       assert has_element?(view, "#{picker} option[value='var']")
       assert has_element?(view, "#{picker} option[value='error']")
       refute has_element?(view, "#{picker} option[value='response_status']")
+      refute has_element?(view, "#{picker} option[value='response_header']")
+      assert has_element?(view, "#{picker} option[value='headers']", "Request Headers")
       # A branch is decided on the head: no body condition.
       refute has_element?(view, "#{picker} option[value='request_body']")
 
       response = "#pipeline-step-on_send-0-branch-0-add-condition"
       assert has_element?(view, "#{response} option[value='response_status']")
+      assert has_element?(view, "#{response} option[value='response_header']", "Response Header")
     end
 
     test "branches, their conditions, steps and Otherwise are saved and shown on reload", %{
@@ -227,6 +230,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       assert has_element?(view, "#pipeline-step-on_receive-0-branch-0-0", "rewrite-1")
       assert has_element?(view, "##{@choice}-branch-1-when [data-condition-type='method']")
       assert has_element?(view, "#pipeline-step-on_receive-0-otherwise-0", "fail-1")
+    end
+
+    test "a Response Header branch in On send is saved with its name, operator and value", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, "on_send", "choice")
+
+      choice = "pipeline-step-on_send-0"
+      branch = part_key(view, "##{choice}-branch-0", "data-branch")
+
+      view
+      |> element("##{choice}-branch-0-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", branch],
+        "node_condition_type" => %{branch => "response_header"}
+      })
+
+      key = last_condition_key(view, "#{choice}-branch-0-when")
+      assert has_element?(view, "#pipeline-condition-#{key}", "Response Header")
+
+      for {field, value} <- [{"name", "content-type"}, {"operator", "contains"}, {"value", "xml"}] do
+        view
+        |> element("#pipeline-condition-#{key}-#{field}")
+        |> render_change(%{
+          "_target" => ["condition", key, field],
+          "condition" => %{key => %{field => value}}
+        })
+      end
+
+      save(view, pipeline)
+
+      assert [
+               %{
+                 "type" => "choice",
+                 "branches" => [
+                   %{
+                     "when" => [
+                       %{
+                         "type" => "response_header",
+                         "name" => "content-type",
+                         "operator" => "contains",
+                         "value" => "xml"
+                       }
+                     ]
+                   }
+                 ]
+               }
+             ] = stored(pipeline, tenant).on_send
     end
 
     test "a branch's id and description are saved, shown after its number, and must differ", %{

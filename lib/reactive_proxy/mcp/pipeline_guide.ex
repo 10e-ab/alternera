@@ -171,8 +171,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     runs the first catch that matches a failure in its steps. Branch and
     catch conditions use the conditions below (no body conditions) plus
     {"type": "var", "name": "kind", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "x"},
-    {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"}
-    (On send and On error only) and
+    {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"},
+    {"type": "response_header", "name": "content-type", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "xml"}
+    (both On send and On error only; a header condition reads the request) and
     {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}.
 
     #### Errors

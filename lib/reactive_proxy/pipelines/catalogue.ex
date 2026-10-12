@@ -258,6 +258,19 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
     }
   end
 
+  defp node_condition("response_header") do
+    %{
+      type: "response_header",
+      operators: SectionsCheck.var_operators(),
+      keys: %{
+        "name" => "the response header, any case",
+        "value" =>
+          "compared as text; a header sent more than once as its values joined with \", \""
+      },
+      sections: ["on_send", "on_error"]
+    }
+  end
+
   defp node_condition("error") do
     %{
       type: "error",
