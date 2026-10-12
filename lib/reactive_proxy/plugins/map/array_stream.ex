@@ -1,0 +1,173 @@
+defmodule ReactiveProxy.Plugins.Map.ArrayStream do
+  @moduledoc """
+  Splits a top-level JSON array that arrives in pieces into its elements'
+  text, so a Map step can map a large array an element at a time
+  (`Plugins.Map`'s streaming). Pieces may be cut anywhere, inside a string
+  or an escape included.
+
+  It tracks only what the array's shape needs: strings (with escapes), the
+  nesting depth, and the commas and the closing bracket at the top level.
+  Each element's text is handed back whole, without the whitespace around
+  it, for the caller to decode (`Plugins.JsonPath.decode/1`), which judges
+  it: `[1 2]` is one element, `1 2`, that does not decode. The scanner
+  judges the array: an empty element (`[1,]`, `[,1]`), anything but
+  whitespace after the closing bracket, and a body that ends inside the
+  array are errors.
+
+  A body whose first byte that is not whitespace is not `[` is no array:
+  `feed/2` answers `{:not_array, bytes}` with every byte fed so far, for
+  the caller to send on as it came. Memory is bounded by the largest
+  element, which is held until it is complete.
+  """
+
+  defstruct phase: :start,
+            seen: [],
+            depth: 1,
+            string?: false,
+            escape?: false,
+            current: [],
+            started?: false,
+            after_comma?: false
+
+  @type t :: %__MODULE__{}
+
+  @ws ~c" \t\n\r"
+
+  @doc "A scanner before the first byte."
+  @spec new() :: t()
+  def new, do: %__MODULE__{}
+
+  @doc """
+  The next piece: `{:ok, elements, scanner}` with the elements it
+  completed, `{:not_array, bytes}` for a body that is no array (every byte
+  fed so far), or `{:error, reason}`.
+  """
+  @spec feed(t(), binary()) :: {:ok, [binary()], t()} | {:not_array, binary()} | {:error, atom()}
+  def feed(%__MODULE__{phase: :start} = st, bytes) do
+    case skip_ws(bytes) do
+      <<>> -> {:ok, [], %{st | seen: [st.seen, bytes]}}
+      <<"[", rest::binary>> -> scan(rest, %{st | phase: :elements, seen: []}, nil, [])
+      _other -> {:not_array, IO.iodata_to_binary([st.seen, bytes])}
+    end
+  end
+
+  def feed(%__MODULE__{phase: :elements} = st, bytes) do
+    seg = if st.started?, do: bytes
+    scan(bytes, st, seg, [])
+  end
+
+  def feed(%__MODULE__{phase: :done} = st, bytes) do
+    if skip_ws(bytes) == <<>>, do: {:ok, [], st}, else: {:error, :text_after_array}
+  end
+
+  @doc "Whether the array's opening bracket has been read."
+  @spec opened?(t()) :: boolean()
+  def opened?(%__MODULE__{phase: phase}), do: phase != :start
+
+  @doc "The whitespace read before the array began (nothing once it has)."
+  @spec pending(t()) :: binary()
+  def pending(%__MODULE__{phase: :start, seen: seen}), do: IO.iodata_to_binary(seen)
+  def pending(%__MODULE__{}), do: <<>>
+
+  @doc """
+  After the last piece: `:ok` when the array was closed, `:not_array` for
+  a body that was empty or only whitespace, `{:error, reason}` for one that
+  ended inside the array.
+  """
+  @spec finish(t()) :: :ok | :not_array | {:error, atom()}
+  def finish(%__MODULE__{phase: :done}), do: :ok
+  def finish(%__MODULE__{phase: :start}), do: :not_array
+  def finish(%__MODULE__{}), do: {:error, :array_not_closed}
+
+  # `seg` is the rest of the piece where the current element's text in
+  # this piece began (nil while between elements).
+  defp scan(<<>>, st, seg, elements) do
+    current = if seg, do: [st.current, seg], else: st.current
+    {:ok, Enum.reverse(elements), %{st | current: current}}
+  end
+
+  defp scan(rest, %{string?: true, escape?: true} = st, seg, elements) do
+    <<_byte, rest::binary>> = rest
+    scan(rest, %{st | escape?: false}, seg, elements)
+  end
+
+  defp scan(rest, %{string?: true} = st, seg, elements) do
+    case :binary.match(rest, ["\"", "\\"]) do
+      :nomatch ->
+        scan(<<>>, st, seg, elements)
+
+      {at, 1} ->
+        <<_skipped::binary-size(^at), mark, after_mark::binary>> = rest
+
+        case mark do
+          ?" -> scan(after_mark, %{st | string?: false}, seg, elements)
+          ?\\ -> scan(after_mark, %{st | escape?: true}, seg, elements)
+        end
+    end
+  end
+
+  defp scan(<<byte, after_byte::binary>> = rest, st, seg, elements) do
+    cond do
+      byte in @ws and not st.started? ->
+        scan(after_byte, st, seg, elements)
+
+      byte == ?] and st.depth == 1 ->
+        close(after_byte, st, slice(seg, rest), elements)
+
+      byte == ?, and st.depth == 1 ->
+        with {:ok, elements} <- flush(st, slice(seg, rest), elements) do
+          scan(
+            after_byte,
+            %{st | current: [], started?: false, after_comma?: true},
+            nil,
+            elements
+          )
+        end
+
+      true ->
+        st = %{st | started?: true, depth: depth(st.depth, byte), string?: byte == ?"}
+        scan(after_byte, st, seg || rest, elements)
+    end
+  end
+
+  defp close(rest, st, text, elements) do
+    result =
+      if st.started? or st.after_comma?,
+        do: flush(st, text, elements),
+        else: {:ok, elements}
+
+    with {:ok, elements} <- result do
+      st = %{st | phase: :done, current: [], started?: false}
+
+      if skip_ws(rest) == <<>>,
+        do: {:ok, Enum.reverse(elements), st},
+        else: {:error, :text_after_array}
+    end
+  end
+
+  defp flush(st, text, elements) do
+    case [st.current, text] |> IO.iodata_to_binary() |> trim_trailing_ws() do
+      "" -> {:error, :empty_element}
+      element -> {:ok, [element | elements]}
+    end
+  end
+
+  defp depth(depth, byte) when byte in [?[, ?{], do: depth + 1
+  defp depth(depth, byte) when byte in [?], ?}], do: depth - 1
+  defp depth(depth, _byte), do: depth
+
+  # The element's text in this piece: from where it began to `rest`.
+  defp slice(nil, _rest), do: <<>>
+  defp slice(seg, rest), do: binary_part(seg, 0, byte_size(seg) - byte_size(rest))
+
+  defp skip_ws(<<byte, rest::binary>>) when byte in @ws, do: skip_ws(rest)
+  defp skip_ws(rest), do: rest
+
+  defp trim_trailing_ws(<<>>), do: <<>>
+
+  defp trim_trailing_ws(text) do
+    if :binary.last(text) in @ws,
+      do: trim_trailing_ws(binary_part(text, 0, byte_size(text) - 1)),
+      else: text
+  end
+end

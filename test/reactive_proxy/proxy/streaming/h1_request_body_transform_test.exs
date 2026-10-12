@@ -191,7 +191,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
     :ok = :gen_tcp.send(client, String.replace(raw, "{upstream}", "127.0.0.1:#{upstream_port}"))
     response = recv_all(client)
-    assert Task.await(task, 3_000) == :ok
+    result = Task.await(task, 3_000)
+    # A request whose body failed ends the connection with the error.
+    unless opts[:failed], do: assert(result == :ok)
 
     [head, body] = :binary.split(response, "\r\n\r\n")
     if opts[:full], do: {head, body}, else: body
@@ -875,6 +877,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       Task.await(task, 3_000)
       assert_no_held_files(scratch)
+    end
+
+    # A client body that breaks off partway cannot be taken back from the
+    # upstream; the client is told its body was bad.
+    test "a client array that breaks off partway gets a 400", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "map",
+            "settings" => %{
+              "direction" => "request",
+              "each" => "",
+              "fields" => [%{"to" => "id", "from" => "Id"}]
+            }
+          }
+        ]
+      })
+
+      tenant = allow_transformations(tenant)
+      body = ~s([{"Id":1},{"Id" 2}])
+
+      {head, response} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: #{byte_size(body)}\r\n" <>
+            "Connection: close\r\n\r\n" <> body,
+          full: true,
+          failed: true
+        )
+
+      assert head =~ "HTTP/1.1 400"
+      assert response =~ "a pipeline step could not read the request body"
     end
 
     test "a chunked body is re-chunked through the steps", %{tenant: tenant} do

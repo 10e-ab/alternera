@@ -2480,7 +2480,29 @@ and the step's summary). They run in the codec's process, in walk order,
 each filter's output the next one's input; a filter's first and last
 pieces pass through the filters after it, so the order of the steps
 composes as on the held path. `prepare/2` records the answer on the step
-as `:streams?`. Only Transform streams today.
+as `:streams?`. Transform streams, and so does the experimental Map for
+`each` over the root array (<<map-and-script>>).
+
+`stream_chunk/2` and `stream_finish/1` may return `{:error, reason}` for
+a body the filter cannot go on with (Map: JSON that breaks off partway);
+`Runner.stream_start/1`, `stream_chunk/2` and `stream_finish/1` then
+return it, and the codec ends the body where it is, logs a warning and
+records the exchange, since what went out cannot be taken back:
+
+* H1 response: no chunked terminator is sent (the client sees the body
+  cut off, never one that looks complete) and the connection closes;
+  termination `{:upstream_body_unreadable, reason}`, classified
+  `{:upstream_aborted, :upstream_protocol_error}`.
+* H1 request: the client gets 400 (`request_failure_status/1`), the
+  upstream connection is dropped; termination
+  `{:stream_filter_failed, reason}`, classified
+  `{:proxy_refused, :request_framing}`.
+* H2, either side: `abort_streamed/3` resets the stream (`RST_STREAM`
+  `INTERNAL_ERROR`) and releases it with the same terminations.
+
+A filter decides what it can before it sends anything: Map sends nothing
+until it has seen the array's opening bracket, so a body that is not an
+array goes on as it came.
 
 Before it holds a side's body, each codec asks
 `BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no
@@ -2629,6 +2651,24 @@ empty is dropped too). `:in_place` puts the mapped list back at the
 `Jason.encode_to_iodata!/1`. Skips are `:not_json`, `:each_not_an_array`
 and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
 `each` and `%{}` without.
+
+With `each` over the root array (`each: []`) the step streams
+(<<streaming-steps>>); without `each`, or with an array inside the body,
+it holds, since the scanner gets no key before its value.
+`Plugins.Map.ArrayStream` splits the array as it arrives into each
+element's text, tracking only strings (with escapes), the depth and the
+top-level commas and closing bracket, so memory is bounded by the largest
+element. Each element is decoded with `JsonPath.decode/1` and mapped by
+`Mapper.element/2`, the held path's own functions, so the output is the
+same bytes. The filter sends `[` once the opening bracket is read, `,`
+between elements and `]` at the end. A body whose first byte that is not
+whitespace is not `[` goes on as it came (summary `skipped:
+"each_not_an_array"`, or `"not_json"` for an empty one), as the held path
+skips it. An element that does not decode, an empty element, text after
+the array and a body that ends inside it are `{:error, reason}`. OTP's
+incremental `json` decoder was the first choice and is not used: its
+callbacks keep their accumulator inside an opaque state, so a mapped
+element could not be handed out between pieces.
 
 [[script-plugin]]
 ==== Script

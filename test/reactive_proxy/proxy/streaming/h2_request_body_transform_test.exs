@@ -145,6 +145,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       assert header(hit, "content-length") == nil
     end
 
+    # The upstream already has part of it: the stream is reset on both sides.
+    test "a client array that breaks off partway resets the stream", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "map",
+            "settings" => %{
+              "direction" => "request",
+              "each" => "",
+              "fields" => [%{"to" => "id", "from" => "Id"}]
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+      conn = connect(ctx.tenant.id)
+
+      conn =
+        send_request(conn, 1, post_headers(ctx.authority, "/orders"), ~s([{"Id":1},{"Id" 2}]))
+
+      assert reset?(conn, 1)
+    end
+
+    defp reset?(conn, sid) do
+      case recv_content_frame(conn) do
+        {{:rst_stream, ^sid, _code}, _conn} -> true
+        {{:headers, ^sid, _, _, _}, _conn} -> false
+        {_frame, conn} -> reset?(conn, sid)
+      end
+    end
+
     test "a body larger than the stream window streams whole", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
         body_op("append", %{"value" => "!"})

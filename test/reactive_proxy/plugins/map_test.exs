@@ -370,4 +370,92 @@ defmodule ReactiveProxy.Plugins.MapTest do
 
     assert {:ok, ~s({"x":1}), %{}} = MapPlugin.request_body(~s({"X": 1}), opts, @context)
   end
+
+  # `each` over the root array streams (`ReactiveProxy.Plugin`'s "Streaming
+  # steps"): each element is mapped as it completes (`Map.ArrayStream`).
+  describe "streaming" do
+    @fields [
+      %{"to" => "id", "from" => "Id"},
+      %{"to" => "name.full", "from" => "Name", "default" => ~s("?")}
+    ]
+
+    defp stream_run(opts, pieces) do
+      {:ok, first, state} = MapPlugin.stream_init(opts, @context)
+
+      Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
+        case MapPlugin.stream_chunk(piece, state) do
+          {:ok, more, state} -> {:cont, {[out, more], state}}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end)
+      |> case do
+        {:error, reason} ->
+          {:error, reason}
+
+        {out, state} ->
+          case MapPlugin.stream_finish(state) do
+            {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
+            {:error, reason} -> {:error, reason}
+          end
+      end
+    end
+
+    defp cut_three(text) do
+      n = byte_size(text)
+
+      for i <- 0..n//3, j <- i..n//5 do
+        [binary_part(text, 0, i), binary_part(text, i, j - i), binary_part(text, j, n - j)]
+      end
+    end
+
+    test "streams over the root array only" do
+      assert MapPlugin.streams?(init!(settings(@fields, %{"each" => ""}))) == true
+      assert MapPlugin.streams?(init!(settings(@fields, %{"each" => "$"}))) == true
+
+      assert {:holds, "the root object is mapped whole"} =
+               MapPlugin.streams?(init!(settings(@fields)))
+
+      assert {:holds, "each names an array inside the body"} =
+               MapPlugin.streams?(init!(settings(@fields, %{"each" => "resultSet1"})))
+    end
+
+    test "gives what the whole-body path gives, however the body is cut" do
+      body =
+        ~s( [ {"Id":1,"Name":"a]"} , {"Id":2} , 7 , {"Id":"x\\"","Name":null,"Id":3} ] )
+
+      opts = init!(settings(@fields, %{"each" => ""}))
+      {:ok, whole, %{items: 4}} = MapPlugin.response_body(body, opts, @context)
+
+      for pieces <- cut_three(body) do
+        assert {:ok, ^whole, %{items: 4}} = stream_run(opts, pieces), inspect(pieces)
+      end
+    end
+
+    test "an empty array maps to an empty array" do
+      opts = init!(settings(@fields, %{"each" => ""}))
+      assert {:ok, "[]", %{items: 0}} = stream_run(opts, ["[", " ]"])
+    end
+
+    # Told apart before anything was sent: it goes on as it came, as the
+    # held path skips it.
+    test "a body that is not an array goes on as it came" do
+      opts = init!(settings(@fields, %{"each" => ""}))
+      body = ~s( {"Id":1} )
+
+      assert {:skip, :each_not_an_array} = MapPlugin.response_body(body, opts, @context)
+
+      assert {:ok, ^body, %{skipped: "each_not_an_array"}} =
+               stream_run(opts, [" ", "{\"Id\":1} "])
+
+      assert {:ok, "", %{skipped: "not_json"}} = stream_run(opts, [""])
+    end
+
+    # Elements already went out: the body cannot be skipped any more.
+    test "an array that breaks off partway is an error" do
+      opts = init!(settings(@fields, %{"each" => ""}))
+      assert {:error, :not_json} = stream_run(opts, [~s([{"Id":1},{"Id" 2}])])
+      assert {:error, :empty_element} = stream_run(opts, [~s([{"Id":1},])])
+      assert {:error, :array_not_closed} = stream_run(opts, [~s([{"Id":1})])
+    end
+  end
 end
