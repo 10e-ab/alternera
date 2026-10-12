@@ -342,6 +342,21 @@ defmodule ReactiveProxy.Integration.PartitionCleanupTest do
       if blocked?, do: assert({:error, _reason} = result)
     end
 
+    # A pipeline's held body (`Proxy.BodySpool`) is written to the same date
+    # directory as the recorded bodies, so a spool its exchange never
+    # released goes with the day's directory.
+    test "removes a held body left in an elapsed day", %{tenant: tenant} do
+      period = elapsed_period()
+      dir = BodyStorage.date_dir(tenant.id, period.start_date)
+      File.mkdir_p!(dir)
+      held = Path.join(dir, "#{Ecto.UUID.generate()}-held-response_orders.json")
+      File.write!(held, "held")
+
+      assert :ok = FileCleanup.delete_period_files(:http_exchanges, tenant.id, period)
+
+      refute File.exists?(held)
+    end
+
     test "never touches the tenant's mock body files", %{tenant: tenant} do
       # Mock bodies live at `{storage_dir}/{tenant_id}/` — the parent of the
       # period tree — and are owned by Testing.Test, not by retention.

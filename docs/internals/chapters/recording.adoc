@@ -496,12 +496,20 @@ are released by the exchange's process when it is done. One is left
 behind only when that process dies first, and `TempFileCleanup` is the
 safety net. Its hourly sweep removes `proxy_body_*.tmp` files older than
 an hour from `System.tmp_dir!()`, and a second pass
-(`cleanup_held_bodies/1`) removes held-body files older than the same
-age from today's and yesterday's date directory of every tenant (UTC
-dates, the directory `BodyStorage.date_dir/3` gives with the tenant
-segment as a wildcard), not the whole storage tree: a spool is written
-on the day it is made. Partition retention and tenant deletion take any
-older one with the date tree. A file is a held body when
+(`cleanup_held_bodies/2`) removes held-body files older than the same
+age from every tenant's date directories (the directory
+`BodyStorage.date_dir/3` gives with the tenant segment as a wildcard).
+A spool is written on the day it is made, so the hourly pass reads only
+today's and yesterday's directory (UTC dates, scope `:recent`). An
+exchange that holds a body past midnight and dies a day or more later
+leaves its file in an older directory, so the first pass after the
+process starts, every 24th pass after that (`full_held_scan_every`) and
+`trigger_cleanup/0` read every date directory instead (scope `:all`,
+each digit of the year, month and day segments a `[0-9]` wildcard, so
+the `ws/` subtree never matches). That is one listing of the whole date
+tree a day rather than one an hour, and an orphan in an older directory
+stays at most about a day. Partition retention and tenant deletion take
+held files with the date tree as well. A file is a held body when
 `BodySpool.held_file?/1` says so: its name up to the first `_` (the
 record id, which has none) ends in `-held-` and a side (`request`,
 `response`, `call`, optionally `-raw`, `-decoded` or `-entity`). A
