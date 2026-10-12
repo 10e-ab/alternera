@@ -1239,8 +1239,9 @@ defmodule ReactiveProxy.Proxy.WebSocketRecorder do
 
     cond do
       # Payload too large - truncate and store inline (0 = no limit).
-      # Note: Unlike BodyStorage which rejects with {:error, :body_too_large},
-      # WebSocket messages are truncated because WS frames can't be rebuffered.
+      # An HTTP body over its limit keeps its first `limit` bytes
+      # (BodyStorage.store_body/10, BodyTee's :max_size); a message keeps
+      # only the inline threshold's worth.
       (limit = max_body_size(tenant_id)) > 0 and payload_size > limit ->
         # Clamp to min(payload_size, inline_threshold) to avoid ArgumentError
         # when max_body_size < inline_threshold (e.g. tenant sets 32KB limit, threshold is 64KB)
