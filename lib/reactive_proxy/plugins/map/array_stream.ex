@@ -10,7 +10,8 @@ defmodule ReactiveProxy.Plugins.Map.ArrayStream do
   Each element's text is handed back whole, without the whitespace around
   it, for the caller to decode (`Plugins.JsonPath.decode/1`), which judges
   it: `[1 2]` is one element, `1 2`, that does not decode. The scanner
-  judges the array: an empty element (`[1,]`, `[,1]`), anything but
+  judges the array: an empty element (`[1,]`, `[,1]`), a `}` at the top
+  level (`[1}`), anything but
   whitespace after the closing bracket, and a body that ends inside the
   array are errors.
 
@@ -113,6 +114,11 @@ defmodule ReactiveProxy.Plugins.Map.ArrayStream do
 
       byte == ?] and st.depth == 1 ->
         close(after_byte, st, slice(seg, rest), elements)
+
+      # A `}` at the top level closes nothing: without this the depth would
+      # drop below the array and the rest of the body would be buffered.
+      byte == ?} and st.depth == 1 ->
+        {:error, :bad_nesting}
 
       byte == ?, and st.depth == 1 ->
         with {:ok, elements} <- flush(st, slice(seg, rest), elements) do

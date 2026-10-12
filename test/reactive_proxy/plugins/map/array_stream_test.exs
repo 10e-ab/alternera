@@ -73,6 +73,8 @@ defmodule ReactiveProxy.Plugins.Map.ArrayStreamTest do
     assert {:error, _} = run(["[1]x"])
     assert {:error, _} = run(["[1"])
     assert {:error, _} = run(["[\"open"])
+    # Caught at once, not buffered until the body ends.
+    assert {:error, :bad_nesting} = ArrayStream.feed(ArrayStream.new(), "[1}")
   end
 
   property "elements decode to what the whole array decodes to" do
