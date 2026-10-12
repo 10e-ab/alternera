@@ -1755,7 +1755,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         held = byte_size(recovered) - byte_size(bytes)
         <<prefix::binary-size(^held), _::binary>> = recovered
         sb = %{sb | spool: nil, buf: [prefix], skip_reason: "spool failed"}
-        bypass_over_cap(state, bytes, end_stream?, sb, new_size)
+        spy_flush_over_cap(state, bytes, end_stream?, sb, new_size)
 
       {:error, :spool_failed, nil} ->
         exit({:shutdown, :spool_failed})
@@ -1781,21 +1781,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  # Buffer overflowed the inspection cap: evaluate the spy on the truncated
-  # body, flush head + buffered prefix + current chunk, then switch to
-  # streaming for the rest of the response.
-  # Over a refusing hold with a stop to answer: answered in place, the
-  # upstream stream reset (`answer_in_place/4`); nothing was sent yet.
-  defp spy_flush_over_cap(%{response_rewrite: [_ | _]} = state, bytes, end_stream?, sb, new_size)
-       when is_map_key(sb, :hold) and :erlang.map_get(:over_limit, sb.hold) == :refuse do
-    refused = refused_response(state, state.response_rewrite, sb.hold, sb.h1_headers)
+  # Buffer overflowed the inspection cap (or its spool failed,
+  # `sb.skip_reason`): evaluate the spy on the truncated body, flush head +
+  # buffered prefix + current chunk, then switch to streaming for the rest
+  # of the response.
+  # The response steps run without the body first (`response_past_hold/2`);
+  # a stop they leave (a refusal, a Validate step that fails, On error's
+  # answer) is answered in place, the upstream stream reset
+  # (`answer_in_place/4`); nothing was sent yet.
+  defp spy_flush_over_cap(%{response_rewrite: [_ | _]} = state, bytes, end_stream?, sb, new_size) do
+    state = response_past_hold(state, sb)
 
-    case Runner.stop(refused.exchange) do
+    case Runner.stop(state.exchange) do
       nil ->
         bypass_over_cap(state, bytes, end_stream?, sb, new_size)
 
       stop ->
-        refused
+        if sb.spool, do: BodySpool.discard(sb.spool)
+
+        state
         |> release_response_hold()
         |> answer_in_place(sb.status, sb.h1_headers, stop)
     end
@@ -1804,17 +1808,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp spy_flush_over_cap(state, bytes, end_stream?, sb, new_size),
     do: bypass_over_cap(state, bytes, end_stream?, sb, new_size)
 
+  # The response steps of a body past its hold: refused over a refusing
+  # hold (`BodyRewrite.refused/5`), otherwise run without the body, where a
+  # step that requires it (Validate) fails (`BodyRewrite.unheld/5`).
+  defp response_past_hold(state, sb) do
+    hold = Map.get(sb, :hold)
+
+    case Map.get(sb, :skip_reason) do
+      nil when is_map(hold) and hold.over_limit == :refuse ->
+        refused_response(state, state.response_rewrite, hold, sb.h1_headers)
+
+      skip_reason ->
+        reason = skip_reason || BodyRewrite.over_body_reason(hold || sb.cap)
+        Logger.info("[H1ToH2Translator] response body not held: #{reason}")
+
+        response_without_body(
+          state,
+          state.response_rewrite,
+          reason,
+          sb.h1_headers,
+          &BodyRewrite.unheld/5
+        )
+    end
+  end
+
   defp bypass_over_cap(state, bytes, end_stream?, sb, new_size) do
     state = release_response_hold(state)
     if state.spy_info, do: emit_body_truncated_telemetry(state, new_size)
-
-    reason =
-      Map.get(sb, :skip_reason) || BodyRewrite.over_body_reason(Map.get(sb, :hold) || sb.cap)
-
-    state =
-      if state.response_rewrite != [],
-        do: skip_response_rewrite(state, reason),
-        else: state
 
     {head_headers, state} = evaluate_buffered_spy(state, sb, sb.h1_headers, <<>>)
     head = build_buffered_response_head(sb.status, head_headers)

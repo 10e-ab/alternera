@@ -2052,8 +2052,30 @@ response before its head is sent. A response without a body by the
 protocol (`HEAD`, `204`, `304`, and on HTTP/2 a final HEADERS with
 END_STREAM) goes through `BodyRewrite.bodiless/5` (`run_body/6`'s
 `bodiless: true`): only a Respond or Fail runs, a Validate is not
-checked. A response body over the cap that a spy-buffered response has
-already started to send cannot fail: its head is out.
+checked.
+
+A held body that crosses its hold while it arrives (no declared length,
+or a declared length the hold took) goes the same way at the moment it
+crosses, before any of it is sent on, and so does one whose spool fails
+there with every byte still in memory ("spool failed"): over a refusing
+hold through `refused/5` (below), otherwise through `unheld/5` with the
+reason "body over the cap" (or "body over the limit", "body over the
+body matching cap", "spool failed"). A stop is answered in place of the
+message; with none the held prefix is flushed and the rest streams, the
+outcomes recorded. The sites: H1 request `rewrite_held_request_body/4`
+(`{:over_hold, …}` from `read_request_entity/3`), H1 response
+`spy_overflow/6` (`response_past_hold/3`, run once; a stop ends the
+receive with `{:response_body_refused, parsed}` for
+`recv_spy_buffered_body/6` to answer, and otherwise the fold carries the
+result to `finalize_spy_overflow/7`, which records the outcomes of a
+body that went on), H2 request `do_flush_deferred_overcap/4`
+(`unheld_held_stream/4`, the answer served by `serve_held_answer/4`;
+the H2→H1 bridge's request goes through it too), H2 response
+`over_response_hold/7` (`response_past_hold/4`, the answer by
+`answer_response_stream/5` with the upstream side cancelled), and the
+H1→H2 bridge's `spy_flush_over_cap/5` (`response_past_hold/2`,
+`answer_in_place/4`). A response body that has already started to go
+out cannot fail: its head is out.
 
 The editor's preview (`Pipelines.Preview`) runs the same: it holds a
 side's body by `BodyRewrite.hold_cap/3` over the pipeline it previews
@@ -2312,9 +2334,10 @@ bypass. Where each codec refuses:
 * A chunked or `Content-Length`-less body that crosses the hold while it
   is held: H1 request `read_chunked_raw` (`{:over_hold, …}`, the prefix
   pushed back), H1 response `spy_collect_chunk/7`, which stops the receive
-  with `:response_body_refused` for `recv_spy_buffered_body/6` to answer,
-  H2 request `flush_deferred_overcap/3` (`refused_held_stream/4` serves
-  the answer in place of the held stream), H2 response
+  with `{:response_body_refused, parsed}` for `recv_spy_buffered_body/6`
+  to answer, H2 request `flush_deferred_overcap/3` (`refused_held_stream/4`
+  serves the answer in place of the held stream; with no stop it records
+  the refused outcomes and the stream goes on), H2 response
   `accumulate_spy_buffer/5` (`answer_response_stream/5`, the upstream side
   cancelled), and the bridge's `spy_flush_over_cap/5` (`answer_in_place/4`,
   the upstream stream reset).
@@ -2712,7 +2735,8 @@ not write it and every byte read was still in memory ("spool failed",
 <<body-hold>>), when its
 coding cannot be decoded (an unknown coding or several), when it is not a
 complete encoded stream, for a request without a body, and for a 206, a
-HEAD, 204 or 304 response or a `text/event-stream` response. A JSON
+HEAD, 204 or 304 response or a `text/event-stream` response, each time
+unless a step must run without it (`unheld/5`, <<body-transformations>>). A JSON
 operation on a body that is not a JSON object is skipped on its own and
 the others still run. What became of a side's body is written, for each
 pipeline with a step that asked for it, into that pipeline's execution

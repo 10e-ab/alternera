@@ -4114,14 +4114,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # A buffered response over its hold is refused when the hold refuses and
   # the refusal leaves a stop (On error's answer or the 502).
-  defp refuses_buffered_response?(state, sid, entry) do
+  # The response steps of a body that goes past its hold, nothing sent yet:
+  # refused over a refusing hold (`BodyRewrite.refused/5`), otherwise run
+  # without the body (`skip_reason`, or over the hold), where a step that
+  # requires it (Validate) fails (`BodyRewrite.unheld/5`). A stop they
+  # leave is answered in place of the response (`answer_response_stream/5`);
+  # none means the body goes on as it came.
+  defp response_past_hold(state, sid, entry, skip_reason) do
     case {Map.get(entry, :response_hold), Map.get(entry, :response_rewrite, [])} do
-      {%{over_limit: :refuse} = hold, [_ | _] = pipelines} ->
-        refused = refused_response_body(state, sid, entry.buffered_headers, pipelines, hold)
-        Runner.stop(stream_exchange(refused, sid)) != nil
+      {_hold, []} ->
+        state
 
-      _ ->
-        false
+      {%{over_limit: :refuse} = hold, pipelines} when is_nil(skip_reason) ->
+        refused_response_body(state, sid, entry.buffered_headers, pipelines, hold)
+
+      {hold, pipelines} ->
+        reason = skip_reason || BodyRewrite.over_body_reason(hold || entry.spy_buffer_cap)
+        Logger.info("[H2HolderCodec] response body not held (stream #{sid}): #{reason}")
+        unheld_response_body(state, sid, entry.buffered_headers, pipelines, reason)
+    end
+  end
+
+  # The buffered response went past its hold (or its spool failed,
+  # `skip_reason`): answered with the stop the steps leave, the upstream
+  # side cancelled, or flushed as it came (the overflow leg).
+  defp over_response_hold(state, sid, entry, data, size, end_stream?, skip_reason) do
+    state = response_past_hold(state, sid, entry, skip_reason)
+
+    case Runner.stop(stream_exchange(state, sid)) do
+      nil ->
+        cap = Map.get(entry, :spy_buffer_cap) || SpyInjection.body_cap(state.tenant_id)
+
+        if is_nil(skip_reason) and spy_needs_body_buffering?(state, sid),
+          do: emit_spy_body_truncated(state, sid, size, cap)
+
+        flush_spy_buffer(state, sid, entry, data, size, _overflowed? = true, end_stream?)
+
+      stop ->
+        HeldBytesBudget.release(Map.get(entry, :response_held_claim))
+        answer_response_stream(state, sid, entry.buffered_headers, stop, not end_stream?)
     end
   end
 
@@ -4162,38 +4193,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       # buffered bytes are still forwarded and END_STREAM still travels — pass
       # the real `end_stream?` so the final case isn't split into a dangling
       # half-open stream.
-      new_size > cap and refuses_buffered_response?(state, sid, entry) ->
-        # Over a refusing hold, nothing sent yet: answer with the stop and
-        # cancel the upstream side (`answer_response_stream/5`).
-        HeldBytesBudget.release(Map.get(entry, :response_held_claim))
-        hold = Map.fetch!(entry, :response_hold)
-
-        state =
-          refused_response_body(state, sid, entry.buffered_headers, entry.response_rewrite, hold)
-
-        answer_response_stream(
-          state,
-          sid,
-          entry.buffered_headers,
-          Runner.stop(stream_exchange(state, sid)),
-          not end_stream?
-        )
-
+      # Over the hold, nothing sent yet (`over_response_hold/7`).
       new_size > cap ->
-        if spy_needs_body_buffering?(state, sid),
-          do: emit_spy_body_truncated(state, sid, new_size, cap)
-
-        state =
-          if Map.get(entry, :response_rewrite, []) != [],
-            do:
-              skip_response_body_rewrite(
-                state,
-                sid,
-                BodyRewrite.over_body_reason(Map.get(entry, :response_hold) || cap)
-              ),
-            else: state
-
-        flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = true, end_stream?)
+        over_response_hold(state, sid, entry, new_data, new_size, end_stream?, nil)
 
       end_stream? ->
         flush_spy_buffer(state, sid, entry, new_data, new_size, _overflowed? = false, true)
@@ -4241,9 +4243,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         %{state | streams: Map.put(state.streams, sid, updated)}
 
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
-        state = skip_response_body_rewrite(state, sid, "spool failed")
         entry = %{entry | response_spool: nil}
-        flush_spy_buffer(state, sid, entry, [recovered], new_size, true, end_stream?)
+        over_response_hold(state, sid, entry, [recovered], new_size, end_stream?, "spool failed")
 
       {:error, :spool_failed, nil} ->
         spool_lost(state, sid)
@@ -6483,8 +6484,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # goes to the target they leave. No test is matched, as above.
   # A body held for the steps that crossed a refusing hold is answered in
   # place of the held stream (`refused_held_stream/4`); the body still
-  # coming goes nowhere. Otherwise the held bytes are flushed upstream and
-  # the rest streams.
+  # coming goes nowhere. So is one whose request steps fail or answer
+  # without the body (`unheld_held_stream/4`: a Validate step fails rather
+  # than letting the body through unchecked). Otherwise the held bytes are
+  # flushed upstream and the rest streams.
   defp flush_deferred_overcap(state, sid, end_stream?) do
     with {:ok, %{deferred?: true, body_match: :transform} = entry} <-
            Map.fetch(state.streams, sid),
@@ -6492,13 +6495,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
          {:answered, state} <- refused_held_stream(state, sid, entry, request_hold(state, sid)) do
       state
     else
-      _ -> do_flush_deferred_overcap(state, sid, end_stream?)
+      {:go, state} -> do_flush_deferred_overcap(state, sid, end_stream?, :refused)
+      _ -> do_flush_deferred_overcap(state, sid, end_stream?, :unheld)
     end
   end
 
   # A held body that crossed a refusing hold: the request steps run without
   # it (`BodyRewrite.refused/5`). A stop (On error's answer or the 413) is
-  # served in place of the held stream; none means it goes on as it came.
+  # served in place of the held stream; none means it goes on as it came,
+  # with the refused outcomes recorded (`{:go, state}`).
   defp refused_held_stream(state, sid, entry, %{over_limit: :refuse} = hold) do
     pipelines = request_transformations(state, sid)
     content_type = h2_header_value(entry.deferred_headers, "content-type")
@@ -6506,71 +6511,118 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     {:unchanged, outcomes, exchange} =
       BodyRewrite.refused(pipelines, :request, hold, content_type, pending_exchange(state, sid))
 
+    state =
+      state
+      |> record_request_body_outcome(sid, {:unchanged, outcomes})
+      |> put_pending_exchange(sid, exchange)
+
     case Runner.stop(exchange) do
       nil ->
-        :bypass
+        {:go, state}
 
       stop ->
         _ = release_buffer(entry.inspection_buffer)
-
-        state =
-          state
-          |> record_request_body_outcome(sid, {:unchanged, outcomes})
-          |> put_pending_exchange(sid, exchange)
-
         {:answered, serve_held_answer(state, sid, entry.deferred_headers, stop)}
     end
   end
 
   defp refused_held_stream(_state, _sid, _entry, _hold), do: :bypass
 
-  defp do_flush_deferred_overcap(state, sid, end_stream?) do
+  # `steps`: `:refused` when the request steps ran already
+  # (`refused_held_stream/4`), `:unheld` when they run here.
+  defp do_flush_deferred_overcap(state, sid, end_stream?, steps) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{deferred?: true} = entry} ->
         HeldBytesBudget.release(Map.get(entry, :request_held_claim))
 
         # Held for a pipeline's body transformation: the body is forwarded as it
-        # came, and the pipeline execution says why.
-        {state, entry} =
+        # came, and the pipeline execution says why; a step that requires
+        # the body (Validate) fails instead (`unheld_held_stream/4`).
+        {state, entry, reason} =
           case entry.body_match do
             :pipelines ->
               {state, entry} = apply_pipelines_to_held_stream(state, sid, entry, :unavailable)
+              {state, entry, "body over the body matching cap"}
 
-              if request_transformations(state, sid) == [],
-                do: {state, entry},
-                else:
-                  {skip_request_body_rewrite(
-                     state,
-                     sid,
-                     entry.deferred_headers,
-                     "body over the body matching cap"
-                   ), entry}
+            :transform when steps == :refused ->
+              {state, entry, nil}
 
             :transform ->
               reason =
                 Map.get(entry, :skip_reason) ||
                   BodyRewrite.over_body_reason(request_hold(state, sid))
 
-              {skip_request_body_rewrite(state, sid, entry.deferred_headers, reason), entry}
+              {state, entry, reason}
 
             _ ->
-              {state, entry}
+              {state, entry, nil}
           end
 
-        headers = entry.deferred_headers
-
-        emit_phase_b_over_cap_dispatched(state, sid, :flush)
-        if entry.inspection_buffer, do: _ = InspectionBuffer.complete(entry.inspection_buffer)
-
-        buffered = held_prefix(entry)
-        state = %{state | streams: Map.delete(state.streams, sid)}
-        state = %{state | streams_total: state.streams_total - 1}
-        state = open_held_upstream_stream(state, sid, headers)
-        flush_overcap_body(state, sid, buffered, end_stream?)
+        case unheld_held_stream(state, sid, entry, reason) do
+          {:answered, state} -> state
+          {:go, state} -> flush_overcap_upstream(state, sid, entry, end_stream?)
+        end
 
       _ ->
         state
     end
+  end
+
+  # The request steps of a held stream that goes on without its body
+  # (`reason`; nil for a stream held for matching alone): skipped, unless a
+  # step requires the body (Validate) or answers or fails wherever the walk
+  # reaches it (`BodyRewrite.unheld/5`), as the H1 door does for a body over
+  # its hold. A stop is served in place of the held stream; the body still
+  # coming goes nowhere.
+  defp unheld_held_stream(state, _sid, _entry, nil), do: {:go, state}
+
+  defp unheld_held_stream(state, sid, entry, reason) do
+    headers = entry.deferred_headers
+
+    case request_transformations(state, sid) do
+      [] ->
+        {:go, state}
+
+      pipelines ->
+        content_type = h2_header_value(headers, "content-type")
+
+        case BodyRewrite.unheld(
+               pipelines,
+               :request,
+               reason,
+               content_type,
+               pending_exchange(state, sid)
+             ) do
+          {:skip, reason} ->
+            {:go, skip_request_body_rewrite(state, sid, headers, reason)}
+
+          {:unchanged, outcomes, exchange} ->
+            state =
+              state
+              |> record_request_body_outcome(sid, {:unchanged, outcomes})
+              |> put_pending_exchange(sid, exchange)
+
+            case Runner.stop(exchange) do
+              nil ->
+                {:go, state}
+
+              stop ->
+                _ = release_buffer(entry.inspection_buffer)
+                {:answered, serve_held_answer(state, sid, headers, stop)}
+            end
+        end
+    end
+  end
+
+  defp flush_overcap_upstream(state, sid, entry, end_stream?) do
+    emit_phase_b_over_cap_dispatched(state, sid, :flush)
+    if entry.inspection_buffer, do: _ = InspectionBuffer.complete(entry.inspection_buffer)
+
+    buffered = held_prefix(entry)
+    state = %{state | streams: Map.delete(state.streams, sid)}
+    state = %{state | streams_total: state.streams_total - 1}
+    state = open_held_upstream_stream(state, sid, entry.deferred_headers)
+    flush_overcap_body(state, sid, buffered, end_stream?)
   end
 
   # What was held before the stream went over the hold: the spool's bytes
