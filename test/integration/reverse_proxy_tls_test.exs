@@ -14,8 +14,10 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
 
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.ReverseProxyTestHelpers
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.RawTlsHello
 
   @moduletag :integration
@@ -136,6 +138,36 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
       assert request_line == "GET /tls-hello HTTP/1.1"
       assert header_value(headers, "x-forwarded-proto") == "https"
       assert header_value(headers, "x-forwarded-host") == ctx.host
+    end
+
+    # The pipeline sees the client-facing scheme, https on this listener; a
+    # step that leaves the target alone must not make that the dial scheme.
+    # It did: the site's plain upstream was dialed with TLS and the client
+    # got a 502.
+    test "a header-only pipeline still dials a plain upstream in plain HTTP", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "header only",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [
+          %{"type" => "headers", "add" => %{"X-Pipeline" => "ran"}}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      assert {:ok, response} =
+               tls_h1_request(ctx.tls_port, sni: ctx.host, host: ctx.host, path: "/piped")
+
+      assert response.status == 200
+      assert response.body =~ "upstream-ok"
+
+      assert [raw] = upstream_requests(ctx.upstream)
+      {request_line, headers} = parse_h1_head(raw)
+      assert request_line == "GET /piped HTTP/1.1"
+      assert header_value(headers, "x-pipeline") == "ran"
     end
   end
 

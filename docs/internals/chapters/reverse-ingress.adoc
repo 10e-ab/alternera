@@ -560,7 +560,15 @@ names another host or port than the client's, captured before the
 pipelines ran, and the fixed upstream otherwise. Both compare host and
 port, not text: a pipeline that changes anything has the `:authority`
 rebuilt without a default port, so `site.test:443` comes back as
-`site.test` and is still the client's target. A WebSocket handshake runs
+`site.test` and is still the client's target. The pipelines see the
+scheme the client reached the listener over, `https` on the TLS
+listener, not the site's upstream scheme, so neither door takes the
+pipeline's scheme as the dial scheme unless a step changed something:
+`apply_upstream_target_rewrite/3` stashes it as `:rewritten_scheme` only
+when the scheme, host or port differs from the request the pipelines were
+given, and `H2HolderCodec` reads `:scheme` only for a moved `:authority`.
+A header-only pipeline on the TLS listener therefore still dials a plain
+`http` upstream in plain HTTP. A WebSocket handshake runs
 through the pipelines as well, but
 `WebSocketUpgrade.reverse_dial_override/1` pins its dial to the site's
 fixed upstream, so a pipeline never moves it. A rewritten target is not
