@@ -219,6 +219,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
            ]
   end
 
+  test "a script that defines each(record) is said to run per element; a plain one is not", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = open(conn, pipeline, "on_send")
+
+    type_into(view, "#{@response_card}-source", "function each(r) return r end\n")
+
+    assert view |> element("##{@response_card}-records") |> render() =~
+             "Runs once per element of a JSON array body"
+
+    type_into(view, "#{@response_card}-source", "return res.body\n")
+    refute has_element?(view, "##{@response_card}-records")
+  end
+
   test "a Script step shows Timeout (ms); its value is saved as the step's", %{
     conn: conn,
     tenant: tenant,

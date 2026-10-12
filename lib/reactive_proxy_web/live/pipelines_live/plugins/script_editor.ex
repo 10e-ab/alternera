@@ -279,6 +279,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         reads: Reads.analyse(settings["source"] || ""),
+        each?: Reads.each?(settings["source"] || ""),
         error_line: error_line,
         error_message: error_message
       )
@@ -423,6 +424,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               title="Found in the script before it runs: the bodies it reads are the ones held for it"
             >
               Reads: <span class="font-mono">{Reads.describe(@reads)}</span>
+            </p>
+            <p
+              :if={@each?}
+              id={"#{@prefix}-records"}
+              class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+              title="The script defines each(record): the proxy calls it per element and streams the array"
+            >
+              Runs once per element of a JSON array body (<span class="font-mono">each</span>)
             </p>
           </div>
         </div>

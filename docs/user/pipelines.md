@@ -1367,6 +1367,8 @@ returns on, so a large array costs only the memory of one element. It
 holds the body as before, with the same result, when another step of the
 side holds it, and when the script also reads its whole body (`res.body`
 or `req.body`) or writes somewhere other than its body.
+The Script editor says so under the script, beside what it reads, while
+the script defines `each`.
 
 - A body that is not a JSON array goes on unchanged, and the step is
   recorded as skipped.
@@ -1461,8 +1463,10 @@ get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
 and neither does the script, so there is no input to build from). For a
-JSON object or array the script decodes the body into `local input`,
-builds `local output` with an `obj(...)` per object, keys in the input's
+JSON array of objects the script is a [record script](#a-script-per-record):
+`function each(item)` returns each element rebuilt with `obj(...)`, so the
+step is called per element and streams. For a JSON object the script
+decodes the body into `local input`, builds `local output` with an `obj(...)` per object, keys in the input's
 order, and a `map(...)` per array of objects, and returns it through
 `json.encode`, with no content type, so that as written it
 returns its input unchanged and every field is there to rename, drop or
@@ -2424,7 +2428,9 @@ it change the body as it passes, without holding it
 ([streaming](#streaming-the-body)). When a section has such a step, each
 of its other body steps is marked **holds the body**, and pointing at the
 mark says why (for example "regex_replace needs the whole body"). A
-section with no streaming step shows neither mark.
+section with no streaming step shows neither mark. The preview's step
+rows carry the same marks, though the preview itself always holds the
+body.
 
 Below the header, **Id & description** opens the node's id and
 description fields; they are closed until you open them, and open on

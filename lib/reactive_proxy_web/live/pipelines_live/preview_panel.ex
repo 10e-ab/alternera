@@ -55,7 +55,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   no body step runs on (`result.passed`) has nothing to diff and is shown
   whole behind a Show body toggle. The diffs and the body views are
   `Components.BeforeAfterComponents`, shared with the Pipeline Executions
-  modal's Changes view.
+  modal's Changes view. A body step's row carries the editor
+  card's streams / holds the body cue (`streaming`,
+  `PipelineExecutionComponents.streaming_cue/1`); the preview itself always
+  holds the body, which the streams cue's title says.
 
   Each part is a collapsible section (each body a section of its own inside
   its side's), and a collapsed section sums up in its heading what happened
@@ -210,6 +213,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: %{},
     doc: "proxy user id => display name, for a Request step's \"would call … as …\""
 
+  attr :streaming, :map,
+    default: %{},
+    doc:
+      "step id => whether the body step streams on live traffic (`true`) or holds its body (`{:holds, reason}`), for the cue on its row"
+
   attr :target, :any, required: true
 
   attr :recorded_at, :any,
@@ -303,6 +311,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         result={elem(@preview, 1)}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        streaming={@streaming}
         viewer={@viewer}
       />
     </section>
@@ -312,6 +321,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
 
   defp result(assigns) do
@@ -376,6 +386,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           body={@result.bodies.request || passed(@result, :request)}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
+          streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.request_body}
         />
@@ -502,6 +513,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           body={@result.bodies.response || passed(@result, :response)}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
+          streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.response_body}
         />
@@ -706,6 +718,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
 
@@ -733,6 +746,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         body={@body}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        streaming={@streaming}
         viewer={@viewer}
         controls_for={@controls_for}
       />
@@ -746,6 +760,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :body, :any, required: true
   attr :descriptions, :map, default: %{}
   attr :proxy_user_names, :map, default: %{}
+  attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
 
@@ -816,6 +831,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        streaming={@streaming}
+        streams_title="Streams on live traffic; the preview holds the body"
       />
     </div>
     """
@@ -841,6 +858,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        streaming={@streaming}
+        streams_title="Streams on live traffic; the preview holds the body"
         controls_for={@controls_for}
       >
         <:step_state :let={step}>
@@ -872,6 +891,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         steps={@body.outcomes}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
+        streaming={@streaming}
+        streams_title="Streams on live traffic; the preview holds the body"
         controls_for={@controls_for}
       >
         <:step_state :let={step}>
