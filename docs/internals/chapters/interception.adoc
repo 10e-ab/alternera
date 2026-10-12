@@ -2720,6 +2720,28 @@ has the step's time left; the stream as a whole the tenant's
 `{:error, reason}` (`:script_error`, `:invalid_result`, `:timeout`,
 `:memory_limit`), and the codec cuts the body off (<<streaming-steps>>).
 
+A body that is no JSON array may be XML. `Plugins.XmlRecordStream`
+splits a document, in pieces cut anywhere, into `{:record, text}` for
+each child element of the root and `{:text, bytes}` for everything else
+(the prolog, the root's tags, and the text, comments, processing
+instructions and CDATA between the records); it refuses a `DOCTYPE`,
+text outside the root, a root end tag naming another element and a body
+that ends inside the root, and answers `{:not_xml, bytes}` for a body
+whose first byte that is not whitespace (after a UTF-8 byte order mark)
+is not `<`. The stream filter tries it on the bytes `JsonArrayStream`
+gave back as no array, and only a body that is neither passes through
+skipped. Each record is decoded with `Script.Xml.decode/1` (namespace
+prefixes stay in the names, so a record decodes without its root's
+declarations) and the worker is set up with `records: :xml`
+(`Lua.setup_records/3`'s `format`): `each` returns an element, written
+by `Script.Xml.encode/2`, a string, written as it is, or nil.
+`Lua.splice_records/2` puts the outputs back between the text pieces, a
+dropped record leaving the whitespace around it. The held path runs the
+same scanner over the whole body inside the sandbox
+(`Lua.run_records/3`), so both give the same bytes; it marks the result
+as `xml.encode` output, and a document or record that is not well-formed
+is a `:not_xml` skip there, an error once streaming.
+
 A Script step is `{"direction", "language": "lua", "source",
 "target"}`; the source is at most 64 KiB and `target` a
 `Plugins.Location`, the direction's whole body when absent, refused when

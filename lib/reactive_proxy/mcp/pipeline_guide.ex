@@ -63,7 +63,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     each returns the element's replacement (nil leaves it out), the body
     becomes the array of results, and it streams (the array is never
     held); its state goes back to after setup every 1000 records, and it
-    cannot use pipeline.call. An invalid value
+    cannot use pipeline.call. On an XML body the records are the root's
+    child elements (as xml.decode gives them): each returns an element,
+    a string or nil, and the rest of the document stays as it came. An invalid value
     (control characters, empty, over 256 bytes) fails the step. The
     bodies a step holds follow from what its text reads: a request
     script that never names req.body holds no request body.

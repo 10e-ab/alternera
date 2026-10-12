@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Xml
+  alias ReactiveProxy.Plugins.XmlRecordStream
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
 
@@ -343,13 +344,21 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   @typedoc "A record script's state between batches (`setup_records/3`)."
-  @type records :: %{st: tuple(), each: term(), markers: markers(), max: pos_integer()}
+  @type records :: %{
+          st: tuple(),
+          each: term(),
+          markers: markers(),
+          max: pos_integer(),
+          format: :json | :xml
+        }
 
   @doc """
   A record script (046 3c) set up: its top-level code run once in the env
   (the heads and `vars` readable, `req.body` / `res.body` nil), and its
   global `each` found. `{:ok, records}`, or the error the code raised, or
   `{:error, {:result, _}}` when it defines no `each` function after all.
+  `env.records` names the body's format: `:xml` for the child elements of
+  an XML root, anything else for the elements of a JSON array.
   """
   @spec setup_records(prepared(), env(), pos_integer()) ::
           {:ok, records()} | {:error, {:lua | :result, String.t()}} | :memory_limit
@@ -360,7 +369,14 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:ok, _returned, st} ->
         case :luerl.get_table_keys(["each"], st) do
           {:ok, each, st} when each != nil ->
-            {:ok, %{st: st, each: each, markers: markers, max: max_string_bytes}}
+            {:ok,
+             %{
+               st: st,
+               each: each,
+               markers: markers,
+               max: max_string_bytes,
+               format: if(Map.get(env, :records) == :xml, do: :xml, else: :json)
+             }}
 
           _none ->
             {:error, {:result, "the script defines no function each"}}
@@ -380,12 +396,29 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   `{:ok, {:records, json, count, dropped}, {:encoded, :json, incoming}}`, so
   the step's content type follows `json.encode`'s rule; `{:skip,
   :not_json}` or `{:skip, :each_not_an_array}` for a body that is not one.
+  An XML body (`XmlRecordStream`) is split into its root's child elements
+  instead, mapped as elements, and the result marked `{:encoded, :xml, _}`;
+  `{:skip, :not_xml}` for one that is not well-formed.
   """
   @spec run_records(prepared(), env(), pos_integer()) :: term()
   def run_records(prepared, env, max_string_bytes) do
     own = Map.get(env, :own, :res)
     message = Map.get(env, own) || %{}
 
+    case held_xml(Map.get(message, :body)) do
+      {:ok, pieces} ->
+        env = env |> Map.put(:records, :xml) |> Map.put(own, Map.put(message, :body, nil))
+        run_xml_records(prepared, env, max_string_bytes, pieces, Map.get(message, :content_type))
+
+      :not_xml ->
+        run_json_records(prepared, env, max_string_bytes, own, message)
+
+      {:skip, _reason} = skip ->
+        skip
+    end
+  end
+
+  defp run_json_records(prepared, env, max_string_bytes, own, message) do
     with {:ok, body} <- held_array(Map.get(message, :body)),
          env = Map.put(env, own, Map.put(message, :body, nil)),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
@@ -396,6 +429,71 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:ok, {:records, json, length(outputs), length(outputs) - length(kept)},
        {:encoded, :json, Map.get(message, :content_type)}}
     end
+  end
+
+  # A held XML body split as a streamed one is (`XmlRecordStream`), so the
+  # two give the same bytes: the records mapped, everything else as it came.
+  defp run_xml_records(prepared, env, max_string_bytes, pieces, content_type) do
+    with {:ok, elements} <- xml_records(pieces),
+         {:ok, records} <- setup_records(prepared, env, max_string_bytes),
+         {:ok, outputs, _records} <- call_each(records, elements) do
+      xml = pieces |> splice_records(outputs) |> IO.iodata_to_binary()
+      dropped = Enum.count(outputs, &(&1 == :dropped))
+
+      {:ok, {:records, xml, length(outputs), dropped}, {:encoded, :xml, content_type}}
+    end
+  end
+
+  defp held_xml(body) when is_binary(body) do
+    with {:ok, pieces, scan} <- XmlRecordStream.feed(XmlRecordStream.new(), body),
+         {:ok, more} <- XmlRecordStream.finish(scan) do
+      {:ok, pieces ++ more}
+    else
+      {:not_xml, _seen} -> :not_xml
+      :not_xml -> :not_xml
+      {:error, _reason} -> {:skip, :not_xml}
+    end
+  end
+
+  defp held_xml(_body), do: :not_xml
+
+  @doc """
+  The records of `XmlRecordStream` pieces decoded (`Script.Xml.decode/1`),
+  in order: `{:ok, elements}` or `{:skip, :not_xml}` for one that is not
+  well-formed.
+  """
+  @spec xml_records([XmlRecordStream.piece()]) :: {:ok, [term()]} | {:skip, :not_xml}
+  def xml_records(pieces) do
+    Enum.reduce_while(pieces, {:ok, []}, fn
+      {:record, text}, {:ok, acc} ->
+        case Xml.decode(text) do
+          {:ok, element} -> {:cont, {:ok, [element | acc]}}
+          {:error, _message} -> {:halt, {:skip, :not_xml}}
+        end
+
+      {:text, _text}, acc ->
+        {:cont, acc}
+    end)
+    |> then(fn
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      skip -> skip
+    end)
+  end
+
+  @doc """
+  `XmlRecordStream` pieces with each record replaced by its output in turn
+  (a dropped one by nothing), the text around them as it came.
+  """
+  @spec splice_records([XmlRecordStream.piece()], [binary() | :dropped]) :: iodata()
+  def splice_records(pieces, outputs) do
+    {out, []} =
+      Enum.map_reduce(pieces, outputs, fn
+        {:text, text}, outputs -> {text, outputs}
+        {:record, _text}, [:dropped | rest] -> {[], rest}
+        {:record, _text}, [output | rest] -> {output, rest}
+      end)
+
+    out
   end
 
   defp held_array(body) when is_binary(body) do
@@ -436,13 +534,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         call_each(%{records | st: st}, rest, [:dropped | outputs])
 
       {:ok, [value | _rest], st} ->
-        json =
-          value
-          |> from_lua(st, markers, max)
-          |> Jason.encode_to_iodata!()
-          |> IO.iodata_to_binary()
-
-        call_each(%{records | st: st}, rest, [json | outputs])
+        output = encode_record(records.format, value, st, markers, max)
+        call_each(%{records | st: st}, rest, [output | outputs])
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
@@ -455,7 +548,30 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:error, {:result, "each returned what JSON cannot hold: #{Exception.message(error)}"}}
   catch
     {:too_large, _cap} -> :memory_limit
+    {:not_xml, message} -> {:error, {:result, "each returned what XML cannot hold: " <> message}}
   end
+
+  # A JSON record's output is what `each` returned, JSON-encoded. An XML
+  # record's is a string as it is, or an element written as `xml.encode`
+  # writes one.
+  defp encode_record(:json, value, st, markers, max) do
+    value
+    |> from_lua(st, markers, max)
+    |> Jason.encode_to_iodata!()
+    |> IO.iodata_to_binary()
+  end
+
+  defp encode_record(:xml, value, _st, _markers, _max) when is_binary(value), do: value
+
+  defp encode_record(:xml, {:tref, _index} = value, st, markers, max) do
+    case value |> from_lua(st, markers, max) |> Xml.encode() do
+      {:ok, iodata} -> IO.iodata_to_binary(iodata)
+      {:error, message} -> throw({:not_xml, message})
+    end
+  end
+
+  defp encode_record(:xml, _value, _st, _markers, _max),
+    do: throw({:not_xml, "expected an element, a string or nil"})
 
   # `req`, `res` and `vars` replaced by what `env` holds (after a
   # `pipeline.call`).

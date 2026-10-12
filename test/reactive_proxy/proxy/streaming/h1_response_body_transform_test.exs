@@ -1174,6 +1174,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert dechunk(body) == ~s([{"id":1},{"id":2}])
     end
 
+    test "a record script maps an XML root's children as they arrive", %{tenant: tenant} do
+      tenant =
+        record_script(tenant, """
+        function each(order)
+          return xml.element("o", obj("id", xml.attr(order, "id")), nil)
+        end
+        """)
+
+      {first, rest} =
+        {~s(<orders>\n  <order id="1"/>\n  <ord), ~s(er id="2">x</order>\n</orders>)}
+
+      head =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\n" <>
+          "Content-Length: #{byte_size(first <> rest)}\r\nConnection: close\r\n\r\n"
+
+      {upstream_port, upstream} = start_gated_upstream(head, first, rest)
+      {client, task} = open_exchange(tenant, upstream_port)
+
+      early = recv_until(client, ~s(<o id="1"/>))
+      send(upstream, :go)
+      response = early <> recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == ~s(<orders>\n  <o id="1"/>\n  <o id="2"/>\n</orders>)
+    end
+
     test "a record script error mid-body cuts the response off", %{tenant: tenant} do
       tenant = record_script(tenant, "function each(r) return r.a.b end")
       {head, body} = exchange(tenant, upstream_response(~s([{"Id":1}])))
