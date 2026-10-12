@@ -322,6 +322,21 @@ defmodule ReactiveProxy.Proxy.BodyTeeTest do
       assert File.stat!(path).size == 3_000
     end
 
+    test "a failed write of the bytes that reach the cap is a capture failure" do
+      tee = spilling(3_000) |> BodyTee.capture(:binary.copy("x", 2_000))
+      assert tee.mode == :file
+      path = tee.file_path
+
+      # The fd closed under the tee: the partial write at the cap fails, as a
+      # failed overflow-suffix write does (both go through the file path).
+      :ok = File.close(tee.fd)
+      tee = BodyTee.capture(tee, :binary.copy("y", 2_000))
+
+      assert tee.capture_failed?
+      refute File.exists?(path)
+      assert {:capture_failed, 4_000} = BodyTee.finalize(tee)
+    end
+
     test "a cap crossed by the chunk that overflows the threshold applies at once" do
       tee = spilling(1_500) |> BodyTee.capture(:binary.copy("y", 4_000))
 
