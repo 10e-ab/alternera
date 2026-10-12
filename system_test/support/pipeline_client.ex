@@ -15,9 +15,10 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   to the TLS listener, with Host, `:authority` and SNI set to the site host
   through Mint's `:hostname` option. The site decides the upstream.
 
-  Bodies may be a binary or `{:gen, bytes, seed, kind}` (`BodyGen`), which
-  is streamed and never built in memory; `chunked: true` sends an HTTP/1.1
-  body without a length. Responses are read whole (`read: :full`) or only
+  Bodies may be a binary, `{:gen, bytes, seed, kind}` (`BodyGen`), which
+  is streamed and never built in memory, or `{:chunks, [binary]}`, each
+  written on its own; `chunked: true` sends an HTTP/1.1 body without a
+  length. Responses are read whole (`read: :full`) or only
   hashed (`read: :hash`). `abort_after: n` closes the connection after `n`
   body bytes went out. The result always carries the timing of the head
   and of the first body byte, for the streaming cases.
@@ -181,6 +182,12 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
       {:gen, bytes, seed, kind} ->
         headers = put_length(headers, bytes, opts)
         stream_body(conn, method, path, headers, BodyGen.stream(bytes, seed, kind), opts)
+
+      # Each binary its own write: an HTTP/1.1 chunk (with `chunked: true`)
+      # or an HTTP/2 DATA frame, so a test can split a value across frames.
+      {:chunks, chunks} ->
+        headers = put_length(headers, chunks |> Enum.map(&byte_size/1) |> Enum.sum(), opts)
+        stream_body(conn, method, path, headers, chunks, opts)
     end
   end
 

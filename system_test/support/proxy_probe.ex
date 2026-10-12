@@ -42,6 +42,12 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
     end
   end
 
+  @doc """
+  The proxy's log directory (`logs/` under the proxy node's working
+  directory): `error.log`, `debug.log` and the info log.
+  """
+  def log_dir, do: Path.join(rpc!(File, :cwd!, []), "logs")
+
   @doc "Memory by class, from `LoadTestProbe.snapshot/1`."
   def memory, do: rpc!(@load_probe, :snapshot, [1]).memory
 

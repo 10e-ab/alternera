@@ -125,6 +125,17 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert {:error, ["Request: the url's scheme, host and port are fixed" <> _]} =
                Request.init(settings(%{"url" => "https://${var.host}/x"}))
 
+      # A tenant variable may not pick the host either: a secret there would
+      # send the value to a host its text chose (046 FR-016).
+      for url <- [
+            "https://{{API_HOST}}/x",
+            "https://api.example.com:{{PORT}}/x",
+            "https://{{secret.TOKEN}}.example.com/x"
+          ] do
+        assert {:error, ["Request: the url's scheme, host and port are fixed" <> _]} =
+                 Request.init(settings(%{"url" => url}))
+      end
+
       assert {:error, ["Request: url must be an http:// or https:// URL" <> _]} =
                Request.init(settings(%{"url" => "ftp://h/x"}))
 

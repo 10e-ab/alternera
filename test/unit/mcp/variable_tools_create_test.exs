@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
   alias ReactiveProxy.Mcp.AdminTools
   alias ReactiveProxy.TestHelpers
   alias ReactiveProxy.Testing.Environment
+  alias ReactiveProxy.Testing.Variable
 
   defp run(args, tenant) do
     actor = TestHelpers.member_with_key(tenant, :tenant_admin)
@@ -42,5 +43,17 @@ defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
 
   test "an explicit is_global: false without an environment is still refused", %{tenant: tenant} do
     assert {:error, _} = run(%{key: "NOWHERE", value: "v", is_global: false}, tenant)
+  end
+
+  # 046 FR-020: a secret's value never comes back through MCP, only the mask.
+  test "a secret variable comes back masked, a plain one as it is", %{tenant: tenant} do
+    assert {:ok, %{value: masked, is_secret: true}} =
+             run(%{key: "API_TOKEN", value: "s3cr3t-value", is_secret: true}, tenant)
+
+    assert masked == Variable.masked_value()
+    refute masked =~ "s3cr3t"
+
+    assert {:ok, %{value: "plain-value", is_secret: false}} =
+             run(%{key: "API_ENV", value: "plain-value"}, tenant)
   end
 end
