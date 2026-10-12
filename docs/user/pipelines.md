@@ -911,8 +911,9 @@ The side's body is held as described below instead when any body step on
 it holds (another action, a From or To, a value that names a
 [secret](#tenant-variables-and-secrets), or another plugin), when the
 body is compressed, when a spy checks the body, when a response step
-reads the request body, when a pipeline's [body limit](#body-size) is set
-to refuse, when the client speaks HTTP/1.0 (it cannot take a chunked
+reads the request body, when a pipeline's [body limit](#body-size) is a
+number of bytes set to refuse (a limit of 0 never refuses, so it does not
+hold the body), when the client speaks HTTP/1.0 (it cannot take a chunked
 body), and, for a request, when the body was already read to match on or
 the request goes on over HTTP/2 from an HTTP/1.1 client. The editor
 marks which steps stream and why the others hold, and
@@ -982,7 +983,9 @@ not all at once.
   what was read of the body before it crossed the limit is sent on from
   memory, so a larger limit must refuse. Saving a pipeline with a larger
   limit and **Bypass** is refused. A limit of 0 is never crossed, so the
-  choice does not apply to it, and the editor hides it.
+  choice does not apply to it, and the editor hides it. Since the
+  largest limit applies, a pipeline at 0 also lifts the limit of every
+  other pipeline the exchange matches: nothing is refused.
 
 A body over the tenant's cap that no pipeline's limit covers goes
 through untouched, as before, unless a

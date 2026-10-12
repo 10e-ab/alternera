@@ -2644,9 +2644,14 @@ array goes on as it came.
 Before it holds a side's body, each codec asks
 `BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no
 streaming encoder to put the coding back) and one whose hold refuses a
-body over a pipeline's limit (a streamed body is never measured);
-otherwise it calls `Runner.plan_body/4`, which walks the side's body phase
-as `run_body/6` would (the exchange's head, variables and choices), with
+body over a pipeline's finite limit (a streamed body is never measured);
+an unlimited refusing hold (`cap: :infinity`, a `body_max_bytes` of 0)
+streams, since no body is over it. Its refusal only covers a held body
+over `cap_bytes/1`'s in-memory bound, which a streamed body never is.
+Since the largest limit sets the hold, a pipeline at 0 lifts the limit
+of every other pipeline on that side, refusing ones included. Otherwise
+it calls `Runner.plan_body/4`, which walks the side's body phase as
+`run_body/6` would (the exchange's head, variables and choices), with
 `:stream_plan` on the exchange. A step that streams adds its filter and
 the outcome `:streamed`; one whose `stream_init/2` skips is `:skipped`;
 the first step that holds marks the plan held and every later step is
