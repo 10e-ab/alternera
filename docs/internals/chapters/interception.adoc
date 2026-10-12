@@ -2702,8 +2702,9 @@ own whole body that reads no body as a whole streams (`streams?/1`):
 (`Sandbox.start_records/4`), started at the first element, maps a batch
 per piece with `Sandbox.records/2`. The worker is one process for the
 whole body with the single call's spawn options and watchdog polling,
-monitors its caller, exits after `@records_idle_ms` (120 s) without a
-batch, and goes back to the state just after setup at the end of the
+monitors its caller, exits after `:idle_ms` without a batch (the
+stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
+`@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
 batch that reaches every `@records_per_reset` (1 000) records. A batch
 has the step's time left; the stream as a whole the tenant's
 `read_timeout_ms`. A failure after records went out is the filter's
