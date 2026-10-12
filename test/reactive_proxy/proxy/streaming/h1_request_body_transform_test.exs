@@ -190,6 +190,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       end)
 
     :ok = :gen_tcp.send(client, String.replace(raw, "{upstream}", "127.0.0.1:#{upstream_port}"))
+    if body = opts[:stream_body], do: stream_body(client, body)
     response = recv_all(client)
     result = Task.await(task, 3_000)
     # A request whose body failed ends the connection with the error.
@@ -198,6 +199,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     [head, body] = :binary.split(response, "\r\n\r\n")
     if opts[:full], do: {head, body}, else: body
   end
+
+  # The body in 64 KiB writes, as a client streaming an upload sends it. One
+  # large write is queued by the driver whole and reports nothing; a write
+  # after the proxy reset the connection fails.
+  defp stream_body(client, <<piece::binary-size(65_536), rest::binary>>) do
+    assert :ok = :gen_tcp.send(client, piece)
+    stream_body(client, rest)
+  end
+
+  defp stream_body(client, rest), do: assert(:ok = :gen_tcp.send(client, rest))
 
   defp recv_all(sock, acc \\ <<>>) do
     case :gen_tcp.recv(sock, 0, 2_000) do
@@ -446,6 +457,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert [%{"request_body" => %{"outcome" => "failed", "error_type" => "body_too_large"}}] =
                summary["steps"]
+    end
+
+    # D-9 (spec 047): the refusal leaves the upload unread. Closed plainly,
+    # the connection was reset under the client still writing it, and the
+    # client lost the 413; the lingering close drains it first.
+    test "a client still writing a large body over the limit reads the 413", %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{body_max_bytes: 1024}
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      size = 6 * 1024 * 1024
+
+      {head, _answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: #{size}\r\n\r\n",
+          full: true,
+          stream_body: :binary.copy("x", size)
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      assert head =~ ~r/\r\nconnection: close/i
+      refute_receive {:upstream_request, _}, 100
     end
 
     test "a chunked body that crosses a refusing pipeline's limit is answered 413", %{

@@ -185,6 +185,10 @@ Two budgets bound the read itself: the head may not exceed 64 KiB (431
 when the header fields grew, 400 when the request line did) and it must
 complete within thirty seconds overall, else 408, since a per-recv timeout
 alone would let a client trickling a byte at a time hold a handler open.
+A refusal at the head leaves any request body unread, so the ingress ends
+the connection with the same bounded lingering close as the codec
+(<<streaming-path>>), except after the 408, where lingering would give the
+slow client back its time.
 The later heads of a keep-alive connection are read by `H1PoolForwarder`
 under the same deadline, counted from the head's first byte; a connection
 that has sent nothing yet is idle, which the tenant's read timeout ends.

@@ -757,8 +757,15 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         "Connection: close\r\n\r\n"
 
     ProxyHelpers.send_to_socket(socket, response)
-    ProxyHelpers.close_socket(socket)
+    close_refused(socket, status)
   end
+
+  # A refusal at the head leaves any request body unread; linger so the client
+  # still sending it reads the status instead of a reset. Not after a 408: the
+  # slow-loris guard drops a client that is too slow, and lingering would hand
+  # it the time back.
+  defp close_refused(socket, 408), do: ProxyHelpers.close_socket(socket)
+  defp close_refused(socket, _status), do: ProxyHelpers.lingering_close_socket(socket)
 
   # H2-negotiated connections can't carry an H1 refusal: send the server
   # SETTINGS the client is waiting on, then GOAWAY(ENHANCE_YOUR_CALM), then

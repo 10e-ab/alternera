@@ -2164,7 +2164,7 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Request Header Fields Too Large - Too many headers"
         )
 
-        :gen_tcp.close(socket)
+        ProxyHelpers.lingering_close_socket(socket)
 
       {:error, :header_too_large} ->
         Logger.warning("Request rejected: header value too large")
@@ -2175,12 +2175,12 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
           "Request Header Fields Too Large - Header value exceeds size limit"
         )
 
-        :gen_tcp.close(socket)
+        ProxyHelpers.lingering_close_socket(socket)
 
       {:error, reason} ->
         Logger.error("Failed to parse request: #{inspect(reason)}")
         ProxyHelpers.send_error_response(socket, 400, "Bad Request")
-        :gen_tcp.close(socket)
+        ProxyHelpers.lingering_close_socket(socket)
     end
   end
 

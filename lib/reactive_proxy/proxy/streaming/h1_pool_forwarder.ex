@@ -53,6 +53,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.HttpUtils
+  alias ReactiveProxy.Proxy.LingeringClose
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.PassthroughStatsCollector
@@ -191,7 +192,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         _ ->
           flush_inbound_close(state, close_reason_from(result))
-          close_inbound(state)
+          close_inbound_after(state, result)
       end
 
       result
@@ -10040,6 +10041,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp close_inbound(%{inbound_socket: s, inbound_transport: :tcp}), do: :gen_tcp.close(s)
   defp close_inbound(%{inbound_socket: s, inbound_transport: :tls}), do: :ssl.close(s)
+
+  # The close at the end of a connection. A response written with
+  # `Connection: close` can leave the request body unread: a 413 at the head
+  # for a Content-Length over a limit, a 400, a pipeline's stop or a mock
+  # answered before the body. A plain close then resets the connection under
+  # a client still writing its upload, and the client loses the response.
+  # Linger instead (RFC 9112 §9.6, `LingeringClose`); when the client has
+  # already closed, the drain ends at once. A head that timed out is closed
+  # plainly: the client is idle between requests or too slow to finish a
+  # head, and lingering would only hand it the time back.
+  defp close_inbound_after(state, {:error, reason})
+       when reason in [:timeout, :head_deadline_exceeded],
+       do: close_inbound(state)
+
+  defp close_inbound_after(%{inbound_socket: s}, _result) do
+    _ = LingeringClose.close(s)
+    :ok
+  end
 
   # 503 means "temporarily overloaded, come back" (per-tenant StreamBudget
   # exhausted or upstream pool checkout timed out) — tell the client WHEN via
