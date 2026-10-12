@@ -111,8 +111,11 @@ defmodule ReactiveProxy.Pipelines.BodyTest do
       assert Body.keep_fresh(path, touched_at) == touched_at
       assert age_s(path) >= 7_200
 
+      # A minute on, it touches again and answers the time of that touch,
+      # which can fall in the same millisecond as the first one: the file's
+      # age is the proof it was touched.
       later = Body.keep_fresh(path, touched_at - 60_000)
-      assert later > touched_at
+      assert later >= touched_at
       assert age_s(path) < 60
     end
 
