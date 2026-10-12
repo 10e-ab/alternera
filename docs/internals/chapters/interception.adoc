@@ -2565,7 +2565,12 @@ Each codec also holds when it cannot stream:
   its queued bytes (`queued_input/3`): the upstream's window bounds the
   input as it bounds a plain response's queue, and a filter that makes
   the body larger would otherwise reset a stream whose peers both kept
-  to their windows.
+  to their windows. The caps therefore no longer bound such a queue's
+  memory: it holds up to the upstream's window of input times what the
+  steps make of it (a record script's output per record is bounded by
+  the sandbox's string limit), and the send-stall timeout
+  (`inbound_send_timeout_ms`) still resets a stream whose client stops
+  reading.
 * H2 request (`open_upstream_or_hold/4`): `open_streamed_request/4` opens
   the upstream stream at once without `content-length` and
   `stream_request_data/5` sends each payload through the filters to the

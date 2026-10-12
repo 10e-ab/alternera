@@ -328,8 +328,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   @doc "Stops a record worker (and its watchdog); nothing of it is left."
   @spec stop_records(records_worker()) :: :ok
   def stop_records(%{watchdog: watchdog, worker: worker, ref: ref}) do
-    Process.exit(worker, :kill)
+    # The watchdog first: killed second, it could see the worker's `:killed`
+    # and report a memory limit that never was.
     Process.exit(watchdog, :kill)
+    Process.exit(worker, :kill)
     flush_records(ref)
     :ok
   end
