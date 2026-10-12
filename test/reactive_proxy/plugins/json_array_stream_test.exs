@@ -1,13 +1,13 @@
-defmodule ReactiveProxy.Plugins.Map.ArrayStreamTest do
+defmodule ReactiveProxy.Plugins.JsonArrayStreamTest do
   @moduledoc """
-  `Map.ArrayStream` splits a top-level JSON array arriving in pieces into
+  `JsonArrayStream` splits a top-level JSON array arriving in pieces into
   its elements' text, however the pieces are cut; a body that is not an
   array is told apart before anything of it is consumed.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias ReactiveProxy.Plugins.Map.ArrayStream
+  alias ReactiveProxy.Plugins.JsonArrayStream, as: ArrayStream
 
   # Feeds `pieces` and returns the elements, or the first non-ok answer.
   defp run(pieces) do
@@ -75,6 +75,23 @@ defmodule ReactiveProxy.Plugins.Map.ArrayStreamTest do
     assert {:error, _} = run(["[\"open"])
     # Caught at once, not buffered until the body ends.
     assert {:error, :bad_nesting} = ArrayStream.feed(ArrayStream.new(), "[1}")
+  end
+
+  test "an element, or the whitespace before the array, over the cap is refused" do
+    small = ArrayStream.new(max_element_bytes: 8)
+
+    assert {:ok, ["12345678"], _st} = ArrayStream.feed(small, "[12345678]")
+    assert {:error, :element_too_large} = ArrayStream.feed(small, "[123456789]")
+
+    # Across pieces, before the element completes.
+    {:ok, [], st} = ArrayStream.feed(small, ~s(["abcd))
+    assert {:error, :element_too_large} = ArrayStream.feed(st, "efgh")
+
+    {:ok, [], st} = ArrayStream.feed(small, "     ")
+    assert {:error, :element_too_large} = ArrayStream.feed(st, "    ")
+
+    # The count starts over for each element.
+    assert {:ok, ["1234567", "1234567"], _st} = ArrayStream.feed(small, "[1234567,1234567]")
   end
 
   property "elements decode to what the whole array decodes to" do

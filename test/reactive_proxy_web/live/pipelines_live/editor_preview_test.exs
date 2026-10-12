@@ -556,6 +556,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       refute has_element?(view, "#pipeline-preview-body-response-diff")
     end
 
+    test "a body step's row carries the card's streams / holds the body cue", ctx do
+      pipeline =
+        insert_pipeline(ctx.tenant, %{
+          source_exchange_id: ctx.exchange.id,
+          steps: [
+            %{
+              "plugin" => "transform",
+              "settings" => %{
+                "direction" => "request",
+                "actions" => [%{"action" => "append", "value" => "<!>"}]
+              }
+            },
+            %{
+              "plugin" => "transform",
+              "settings" => %{
+                "direction" => "request",
+                "actions" => [
+                  %{"action" => "regex_replace", "pattern" => "q", "replacement" => "Q"}
+                ]
+              }
+            }
+          ]
+        })
+
+      update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
+
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+      # The preview runs the held path: the streaming step's cue says so.
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-request-steps-1-streams" <>
+                 "[title='Streams on live traffic; the preview holds the body']",
+               "streams"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-preview-body-request-steps-2-holds[title*='regex_replace needs the whole body']"
+             )
+    end
+
     test "a JSON body is diffed pretty-printed, by its content type", ctx do
       pipeline =
         insert_pipeline(ctx.tenant, %{

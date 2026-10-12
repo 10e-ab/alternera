@@ -118,21 +118,30 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert source =~ "map(item.lines or {}, function(item_2)\n"
   end
 
-  test "a root array of objects maps over the decoded body" do
-    source = assert_round_trip(~s([{"id": 1, "tags": ["a", "b"]}, {"id": 2, "tags": []}]))
+  # A record script (`each`): the same output, and the step streams.
+  test "a root array of objects becomes a record script" do
+    source =
+      assert_round_trip(
+        ~s([{"id": 1, "tags": ["a", "b"], "meta": {"k": 1}}, {"id": 2, "tags": [], "meta": {"k": 2}}])
+      )
 
     assert source == """
-           local input = json.decode(res.body)
+           -- Called once for each element of the array, as it arrives.
+           function each(item)
+             local meta = item.meta or {}
 
-           local output = map(input, function(item)
              return obj(
                "id", item.id,
-               "tags", item.tags
+               "tags", item.tags,
+               "meta", obj(
+                 "k", meta.k
+               )
              )
-           end)
-
-           return json.encode(output)
+           end
            """
+
+    assert {:ok, %{records: true}} =
+             Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
   end
 
   test "keys that are not Lua names are read with brackets and escaped" do

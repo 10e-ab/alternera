@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert %{id: "script", name: "Script", feature: nil} = Script.__plugin__()
     end
 
-    test "prepare into plain data: direction, source, its hash, target and reads" do
+    test "prepare into plain data: direction, source, its hash, target, reads and records" do
       source = "return req.body"
       opts = init!(source, "request")
 
@@ -69,7 +69,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                source: source,
                hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower),
                target: %{in: :request_body, path: nil},
-               reads: %{fields: ["req.body"], unknown: false}
+               reads: %{fields: ["req.body"], unknown: false},
+               records: false
              }
 
       assert Script.requirements(opts) == [:request_body]

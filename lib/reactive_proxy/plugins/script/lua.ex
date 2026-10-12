@@ -304,6 +304,13 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
   def run(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
+    st = env_state(st, env, markers, max_string_bytes)
+    call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
+  end
+
+  # The state a call runs in: the cap, `req`, `res`, `vars`, `err` and the
+  # private values the helpers read, set from `env`.
+  defp env_state(st, env, markers, max_string_bytes) do
     st = Limits.put_cap(st, max_string_bytes)
     {req, st} = message_table(env.req, st, markers)
     {:ok, st} = :luerl.set_table_keys(["req"], req, st)
@@ -332,7 +339,122 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         st
       )
 
-    call(chunk, st, markers, Map.get(env, :mode, :string), max_string_bytes)
+    st
+  end
+
+  @typedoc "A record script's state between batches (`setup_records/3`)."
+  @type records :: %{st: tuple(), each: term(), markers: markers(), max: pos_integer()}
+
+  @doc """
+  A record script (046 3c) set up: its top-level code run once in the env
+  (the heads and `vars` readable, `req.body` / `res.body` nil), and its
+  global `each` found. `{:ok, records}`, or the error the code raised, or
+  `{:error, {:result, _}}` when it defines no `each` function after all.
+  """
+  @spec setup_records(prepared(), env(), pos_integer()) ::
+          {:ok, records()} | {:error, {:lua | :result, String.t()}} | :memory_limit
+  def setup_records(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
+    st = env_state(st, env, markers, max_string_bytes)
+
+    case :luerl.call_function(chunk, [], st) do
+      {:ok, _returned, st} ->
+        case :luerl.get_table_keys(["each"], st) do
+          {:ok, each, st} when each != nil ->
+            {:ok, %{st: st, each: each, markers: markers, max: max_string_bytes}}
+
+          _none ->
+            {:error, {:result, "the script defines no function each"}}
+        end
+
+      {:lua_error, error, st} ->
+        {:error, {:lua, error_message(error, st)}}
+    end
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  @doc """
+  A record script on a whole held body: the body (the step's own message's,
+  `env.own`) decoded as a JSON array, the setup run without it, `each`
+  called on every element, the outputs joined into a JSON array.
+  `{:ok, {:records, json, count, dropped}, {:encoded, :json, incoming}}`, so
+  the step's content type follows `json.encode`'s rule; `{:skip,
+  :not_json}` or `{:skip, :each_not_an_array}` for a body that is not one.
+  """
+  @spec run_records(prepared(), env(), pos_integer()) :: term()
+  def run_records(prepared, env, max_string_bytes) do
+    own = Map.get(env, :own, :res)
+    message = Map.get(env, own) || %{}
+
+    with {:ok, body} <- held_array(Map.get(message, :body)),
+         env = Map.put(env, own, Map.put(message, :body, nil)),
+         {:ok, records} <- setup_records(prepared, env, max_string_bytes),
+         {:ok, outputs, _records} <- call_each(records, body) do
+      kept = Enum.reject(outputs, &(&1 == :dropped))
+      json = IO.iodata_to_binary(["[", Enum.intersperse(kept, ","), "]"])
+
+      {:ok, {:records, json, length(outputs), length(outputs) - length(kept)},
+       {:encoded, :json, Map.get(message, :content_type)}}
+    end
+  end
+
+  defp held_array(body) when is_binary(body) do
+    case JsonPath.decode(body) do
+      {:ok, list} when is_list(list) -> {:ok, list}
+      {:ok, _other} -> {:skip, :each_not_an_array}
+      {:error, _reason} -> {:skip, :not_json}
+    end
+  end
+
+  defp held_array(_body), do: {:skip, :not_json}
+
+  @doc """
+  `each` called on each decoded element in order: `{:ok, outputs,
+  records}`, each output the JSON text of what `each` returned or
+  `:dropped` for nil (or nothing). An error in a record stops the batch.
+  """
+  @spec call_each(records(), [term()]) ::
+          {:ok, [binary() | :dropped], records()}
+          | {:error, {:lua | :result, String.t()}}
+          | :memory_limit
+  def call_each(records, elements), do: call_each(records, elements, [])
+
+  defp call_each(records, [], outputs), do: {:ok, Enum.reverse(outputs), records}
+
+  defp call_each(
+         %{st: st, each: each, markers: markers, max: max} = records,
+         [element | rest],
+         outputs
+       ) do
+    {arg, st} = to_lua(element, st, markers)
+
+    case :luerl.call_function(each, [arg], st) do
+      {:ok, [], st} ->
+        call_each(%{records | st: st}, rest, [:dropped | outputs])
+
+      {:ok, [nil | _rest], st} ->
+        call_each(%{records | st: st}, rest, [:dropped | outputs])
+
+      {:ok, [value | _rest], st} ->
+        json =
+          value
+          |> from_lua(st, markers, max)
+          |> Jason.encode_to_iodata!()
+          |> IO.iodata_to_binary()
+
+        call_each(%{records | st: st}, rest, [json | outputs])
+
+      {:lua_error, {:unresolved_variable, message}, _st} ->
+        {:error, {:unresolved_variable, message}}
+
+      {:lua_error, error, st} ->
+        {:error, {:lua, error_message(error, st)}}
+    end
+  rescue
+    error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
+      {:error, {:result, "each returned what JSON cannot hold: #{Exception.message(error)}"}}
+  catch
+    {:too_large, _cap} -> :memory_limit
   end
 
   # `req`, `res` and `vars` replaced by what `env` holds (after a

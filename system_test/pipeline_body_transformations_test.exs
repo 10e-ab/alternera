@@ -57,6 +57,23 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
         response_transformations: [
           %{type: "body", action: "regex_replace", pattern: "secret", replacement: "*****"}
         ]
+      }),
+      # A record script (046 3c): each(record) per element, streamed.
+      pipeline("response records", "/xform-resp-records", %{
+        on_send: [
+          %{
+            plugin: "script",
+            settings: %{
+              language: "lua",
+              source: """
+              function each(r)
+                if r.n % 2 == 0 then return nil end
+                return obj("id", r.n)
+              end
+              """
+            }
+          }
+        ]
       })
     ]
 
@@ -196,6 +213,24 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
         {headers, body} = upstream_received()
         assert body == "hello world"
         assert header(headers, "content-length") == nil
+      end
+
+      test "a record script maps a large array record by record", %{protocol: protocol} do
+        allow_transformations(true)
+        records = for n <- 1..5_000, do: %{"n" => n, "pad" => String.duplicate("p", 40)}
+        body = Jason.encode!(records)
+
+        url =
+          upstream(
+            "/xform-resp-records/#{protocol}",
+            {200, [{"content-type", "application/json"}], body}
+          )
+
+        response = send_request(protocol, :get, url)
+        assert response.status == 200
+
+        assert Jason.decode!(response.body) ==
+                 for(n <- 1..5_000, rem(n, 2) == 1, do: %{"id" => n})
       end
 
       test "a gzip request body is decoded, rewritten and compressed again",

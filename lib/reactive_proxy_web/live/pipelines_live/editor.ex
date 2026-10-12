@@ -901,6 +901,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end)
   end
 
+  # `streaming_cues/1` keyed by the step's effective id rather than its
+  # node key, for the preview's step rows, which know a step by its id.
+  defp step_streaming(sections, previous) do
+    info = node_info(sections, previous)
+
+    sections
+    |> streaming_cues()
+    |> Enum.reduce(%{}, fn {key, streams}, acc ->
+      case Map.get(info, key) do
+        %{id: id} when is_binary(id) -> Map.put_new(acc, id, streams)
+        _without -> acc
+      end
+    end)
+  end
+
   # A read-only editor (the member may not write pipelines) renders its fields
   # disabled and has no Save, so none of the editing events can come from the
   # page itself. One pushed by hand changes nothing, not even the form state.
@@ -3132,7 +3147,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               :if={@node.kind == :step and side_effect?(@node.plugin)}
               id={"#{@dom}-outside"}
             />
-            <.streaming_cue
+            <PipelineExecutionComponents.streaming_cue
               :if={@node.kind == :step and Map.has_key?(@ctx.streaming, @node.key)}
               dom={@dom}
               streams={Map.fetch!(@ctx.streaming, @node.key)}
@@ -3556,42 +3571,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       class="inline-flex align-middle ml-0.5"
     >
       <.icon name="hero-globe-alt" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-    </span>
-    """
-  end
-
-  # Whether a body step filters its body as it passes or holds it
-  # (`ReactiveProxy.Plugin.streams/2`): a muted pill beside its name.
-  # `streaming_cues/1` only hands one out when some step streams.
-  attr :dom, :string, required: true
-  attr :streams, :any, required: true
-
-  defp streaming_cue(%{streams: true} = assigns) do
-    ~H"""
-    <span
-      id={"#{@dom}-streams"}
-      data-streams
-      title="Filters the body as it passes, without holding it"
-      aria-label="Streams the body"
-      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-    >
-      <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
-    </span>
-    """
-  end
-
-  defp streaming_cue(%{streams: {:holds, reason}} = assigns) do
-    assigns = assign(assigns, :reason, reason)
-
-    ~H"""
-    <span
-      id={"#{@dom}-holds"}
-      data-holds
-      title={@reason}
-      aria-label={"Holds the body: #{@reason}"}
-      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
-    >
-      <.icon name="hero-pause" class="w-3 h-3" /> holds the body
     </span>
     """
   end
@@ -5462,6 +5441,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               copy_at={@preview_copy_at}
               current_user={@current_user}
               descriptions={step_descriptions(@sections, @previous)}
+              streaming={step_streaming(@sections, @previous)}
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
               recorded_at={recorded_at(@preview_exchange)}

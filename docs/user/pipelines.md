@@ -860,7 +860,8 @@ is not an object) is refused when you save it.
 #### Streaming the body
 
 A Transform step on its own body whose actions are all **Replace**,
-**Append** and **Prepend** works on the body as it passes. When every
+**Append** and **Prepend** works on the body as it passes, and so does a
+[Script with `each`](#a-script-per-record). When every
 body step of a side does so, the proxy does not hold that body: the
 upstream or the client gets it as it arrives, with the values added
 before and after it (or in its place, for Replace), and with its length
@@ -1338,6 +1339,55 @@ the root element, and one nested deeper than 256 elements. As with
 `pcall`. `xml.encode` raises an error for a name that is not an XML name
 and for text with characters XML cannot hold.
 
+### A script per record
+
+A script that defines a function `each` at its top level is called once
+for each element of a JSON array body, instead of once for the whole
+body:
+
+```lua
+local currency = vars.currency          -- runs once, before the first record
+
+function each(record)
+  if record.status == "deleted" then return nil end   -- left out
+  return obj("id", record.Id, "price", record.Price, "currency", currency)
+end
+```
+
+The code outside `each` runs once, before the first record: it can read
+the headers, `vars` and the other message, but not the body. `each` gets
+one element, decoded, and returns what goes in its place; `nil` (or
+nothing) leaves the element out. The body becomes a JSON array of what
+`each` returned, in order, with `Content-Type: application/json` unless
+the message already says JSON.
+
+Such a step [streams](#streaming-the-body): the proxy does not hold the
+array, it calls `each` on the elements as they arrive and sends what it
+returns on, so a large array costs only the memory of one element. It
+holds the body as before, with the same result, when another step of the
+side holds it, and when the script also reads its whole body (`res.body`
+or `req.body`) or writes somewhere other than its body.
+The Script editor says so under the script, beside what it reads, while
+the script defines `each`.
+
+- A body that is not a JSON array goes on unchanged, and the step is
+  recorded as skipped.
+- Every 1,000 records the script goes back to the state it had just
+  after its top-level code ran: globals that code set stay, changes
+  `each` made to them are lost. Do not count or collect across records in
+  globals.
+- The step's **Timeout** applies to the records of each piece of the
+  body as it arrives; the whole body may take at most the tenant's read
+  timeout. The memory limit applies to the records being mapped, not to
+  the body.
+- A script with `each` cannot call `pipeline.call`: saving one is
+  refused.
+- Only JSON arrays: an XML body is not split into records.
+- An error in `each`, or a limit, after records already went out cannot
+  get an error status any more: a response is cut off where it stopped,
+  a request's client gets the proxy's error, and on HTTP/2 the stream is
+  reset.
+
 ### Limits and failures
 
 A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
@@ -1413,8 +1463,10 @@ get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
 and neither does the script, so there is no input to build from). For a
-JSON object or array the script decodes the body into `local input`,
-builds `local output` with an `obj(...)` per object, keys in the input's
+JSON array of objects the script is a [record script](#a-script-per-record):
+`function each(item)` returns each element rebuilt with `obj(...)`, so the
+step is called per element and streams. For a JSON object the script
+decodes the body into `local input`, builds `local output` with an `obj(...)` per object, keys in the input's
 order, and a `map(...)` per array of objects, and returns it through
 `json.encode`, with no content type, so that as written it
 returns its input unchanged and every field is there to rename, drop or
@@ -2376,7 +2428,9 @@ it change the body as it passes, without holding it
 ([streaming](#streaming-the-body)). When a section has such a step, each
 of its other body steps is marked **holds the body**, and pointing at the
 mark says why (for example "regex_replace needs the whole body"). A
-section with no streaming step shows neither mark.
+section with no streaming step shows neither mark. The preview's step
+rows carry the same marks, though the preview itself always holds the
+body.
 
 Below the header, **Id & description** opens the node's id and
 description fields; they are closed until you open them, and open on

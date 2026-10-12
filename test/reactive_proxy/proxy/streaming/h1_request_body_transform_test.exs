@@ -962,6 +962,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert body == "hello!"
       assert declared_length(head) == 6
     end
+
+    # An upstream that tells the test of each connection, reads until it has
+    # seen `seen`, then resets the connection without answering.
+    defp start_resetting_upstream(seen) do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      parent = self()
+      spawn_link(fn -> reset_each(listener, parent, seen) end)
+      port
+    end
+
+    defp reset_each(listener, parent, seen) do
+      case :gen_tcp.accept(listener, 5_000) do
+        {:ok, sock} ->
+          send(parent, :upstream_connection)
+          read_until(sock, seen, <<>>)
+          :ok = :inet.setopts(sock, linger: {true, 0})
+          :gen_tcp.close(sock)
+          reset_each(listener, parent, seen)
+
+        {:error, _} ->
+          :ok
+      end
+    end
+
+    defp read_until(sock, seen, acc) do
+      if String.contains?(acc, seen) do
+        :ok
+      else
+        case :gen_tcp.recv(sock, 0, 2_000) do
+          {:ok, bytes} -> read_until(sock, seen, acc <> bytes)
+          {:error, _} -> :ok
+        end
+      end
+    end
+
+    defp count_connections(n \\ 0) do
+      receive do
+        :upstream_connection -> count_connections(n + 1)
+      after
+        300 -> n
+      end
+    end
+
+    # S9: a streamed body is not kept, so it cannot be sent again. Under a
+    # policy that retries every method, an upstream that resets once the body
+    # began sees one connection, and the client gets no answer from a second
+    # attempt. (A held body is not re-sent here either: the retry sites act
+    # before the body goes out. This pins that a streamed body stays so.)
+    test "a request whose upstream resets after the body began is not retried", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{retry_policy: :all_methods})
+      {client, task, host} = open_client(tenant, start_resetting_upstream("first"))
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "POST /orders HTTP/1.1\r\nHost: #{host}\r\nContent-Length: 10\r\n" <>
+            "Connection: close\r\n\r\nfirst"
+        )
+
+      assert_receive :upstream_connection, 2_000
+      Process.sleep(100)
+      _ = :gen_tcp.send(client, "-last")
+
+      response = recv_all(client)
+      refute response =~ "HTTP/1.1 200"
+      Task.await(task, 3_000)
+      assert count_connections() == 0
+    end
   end
 
   defp dechunk(body), do: dechunk(body, [])

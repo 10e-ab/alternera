@@ -8,7 +8,10 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   response step `res` (`Script.Lua`); the examples here are a response
   step's:
 
-    * a JSON object or array gets a Lua chunk that decodes the body into
+    * a JSON array of objects gets a record script, `function each(item)`
+      returning the element rebuilt as it is: the step is called per
+      element and streams (`Plugins.Script`);
+    * a JSON object gets a Lua chunk that decodes the body into
       `input` (`json.decode(res.body)`), rebuilds it as it is into `output`,
       every key in its place and in its order, and returns
       `json.encode(output)`, with no content type: JSON in, JSON out, the
@@ -506,9 +509,20 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
     decode(side) <> locals_block(locals) <> "local output = " <> body <> "\n" <> return()
   end
 
-  defp render({:map, fields}, side) do
-    {body, _st} = map_call(fields, "input", 0, new_state())
-    decode(side) <> "\nlocal output = " <> body <> "\n" <> return()
+  # A root array of objects: a record script (`each`), called per element
+  # as the array arrives, so the step streams (`Plugins.Script`).
+  defp render({:map, fields}, _side) do
+    {item, st} = fresh("item", new_state())
+    {body, st} = obj(fields, item, 2, st)
+
+    locals =
+      case Enum.reverse(st.locals) do
+        [] -> ""
+        lines -> Enum.map_join(lines, "", &("  " <> &1 <> "\n")) <> "\n"
+      end
+
+    "-- Called once for each element of the array, as it arrives.\n" <>
+      "function each(#{item})\n" <> locals <> "  return " <> body <> "\nend\n"
   end
 
   defp render(:value, side), do: default_source(side)

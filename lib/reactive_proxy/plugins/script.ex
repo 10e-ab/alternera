@@ -91,10 +91,14 @@ defmodule ReactiveProxy.Plugins.Script do
 
   alias ReactiveProxy.MediaType
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Plugins.JsonArrayStream
+  alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Plugins.Script.Settings
+  alias ReactiveProxy.Settings, as: TenantSettings
+  alias ReactiveProxy.Settings.Defaults
 
   @impl true
   def init(settings), do: Settings.init(settings)
@@ -108,6 +112,187 @@ defmodule ReactiveProxy.Plugins.Script do
     if Reads.reads_body?(reads(opts), base(direction)) or Location.body(target(opts)) == own,
       do: [own],
       else: [direction]
+  end
+
+  # A record script (`each`, 046 3c) streams on its own body: the proxy
+  # calls `each` per element as the array arrives (`stream_chunk/2`). One
+  # that also reads its whole body, or writes elsewhere, holds.
+  @impl true
+  def streams?(%{records: true, direction: direction} = opts) do
+    cond do
+      target(opts) != %{in: Settings.own_body(direction), path: nil} ->
+        {:holds, "writes elsewhere than its body"}
+
+      Reads.reads_body?(reads(opts), base(direction)) ->
+        {:holds, "reads the whole body"}
+
+      true ->
+        true
+    end
+  end
+
+  def streams?(_opts), do: {:holds, "not a record script"}
+
+  # The filter: `JsonArrayStream` hands over each element as it completes;
+  # a record worker (`Sandbox.start_records/4`), started at the first
+  # element, maps them a batch per piece. A body that is not an array is
+  # told apart before anything is sent and goes on as it came, without a
+  # worker. The step's time left bounds each batch; the tenant's read
+  # timeout bounds the whole stream.
+  @impl true
+  def stream_init(opts, context) do
+    env = opts |> then(&env(nil, &1, context, :value)) |> Map.put(:records, true)
+
+    {:ok, [],
+     %{
+       opts: opts,
+       env: env,
+       limits: stream_limits(context),
+       deadline: System.monotonic_time(:millisecond) + stream_total_ms(context),
+       scan: JsonArrayStream.new(),
+       mode: :scan,
+       worker: nil,
+       opened?: false,
+       records: 0,
+       dropped: 0
+     }}
+  end
+
+  @impl true
+  def stream_chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
+
+  def stream_chunk(bytes, %{mode: :scan} = state) do
+    case JsonArrayStream.feed(state.scan, bytes) do
+      {:ok, elements, scan} ->
+        opened? = JsonArrayStream.opened?(scan)
+        opening = if opened? and not state.opened?, do: "[", else: []
+        state = %{state | scan: scan, opened?: opened?}
+
+        case each_records(elements, state) do
+          {:ok, out, state} ->
+            {:ok, [opening, out], state}
+
+          {:error, _reason} = error ->
+            stop_worker(state)
+            error
+        end
+
+      {:not_array, seen} ->
+        {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
+
+      {:error, reason} ->
+        stop_worker(state)
+        {:error, {:not_json, reason}}
+    end
+  end
+
+  @impl true
+  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
+
+  def stream_finish(state) do
+    stop_worker(state)
+
+    case JsonArrayStream.finish(state.scan) do
+      :ok -> {:ok, "]", %{records: state.records, dropped: state.dropped}}
+      :not_array -> {:ok, JsonArrayStream.pending(state.scan), %{skipped: "not_json"}}
+      {:error, reason} -> {:error, {:not_json, reason}}
+    end
+  end
+
+  defp each_records([], state), do: {:ok, [], state}
+
+  defp each_records(elements, state) do
+    with :ok <- within_stream_time(state),
+         {:ok, decoded} <- decode_records(elements),
+         {:ok, state} <- ensure_worker(state) do
+      case Sandbox.records(state.worker, decoded) do
+        {:ok, outputs} ->
+          {:ok, encode_outputs(outputs, state), counted(outputs, state)}
+
+        # The caller only has the state from before `ensure_worker/1`: stop
+        # the worker here, so no path that leaves it alive can leak it.
+        other ->
+          stop_worker(state)
+          {:error, stream_error(other)}
+      end
+    end
+  end
+
+  defp decode_records(elements) do
+    Enum.reduce_while(elements, {:ok, []}, fn text, {:ok, acc} ->
+      case JsonPath.decode(text) do
+        {:ok, json} -> {:cont, {:ok, [json | acc]}}
+        {:error, _reason} -> {:halt, {:error, {:not_json, :element}}}
+      end
+    end)
+    |> then(fn
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      error -> error
+    end)
+  end
+
+  defp ensure_worker(%{worker: nil} = state) do
+    case Sandbox.start_records(state.opts.source, state.opts.hash, state.env, state.limits) do
+      {:ok, worker} -> {:ok, %{state | worker: worker}}
+      other -> {:error, stream_error(other)}
+    end
+  end
+
+  defp ensure_worker(state), do: {:ok, state}
+
+  # The kept outputs, comma-separated, after what earlier pieces sent.
+  defp encode_outputs(outputs, state) do
+    outputs
+    |> Enum.reject(&(&1 == :dropped))
+    |> Enum.with_index(state.records - state.dropped)
+    |> Enum.map(fn {json, index} -> if index > 0, do: [",", json], else: json end)
+  end
+
+  defp counted(outputs, state) do
+    dropped = Enum.count(outputs, &(&1 == :dropped))
+    %{state | records: state.records + length(outputs), dropped: state.dropped + dropped}
+  end
+
+  defp within_stream_time(state) do
+    if System.monotonic_time(:millisecond) <= state.deadline,
+      do: :ok,
+      else: {:error, :timeout}
+  end
+
+  defp stop_worker(%{worker: nil}), do: :ok
+  defp stop_worker(%{worker: worker}), do: Sandbox.stop_records(worker)
+
+  defp stream_error({:error, {:lua, message}}), do: {:script_error, message}
+  defp stream_error({:error, {:crash, message}}), do: {:script_error, message}
+  defp stream_error({:error, {:result, message}}), do: {:invalid_result, message}
+
+  defp stream_error({:error, {:unresolved_variable, message}}),
+    do: {:unresolved_variable, message}
+
+  defp stream_error(:timeout), do: :timeout
+  defp stream_error(:memory_limit), do: :memory_limit
+
+  # A batch has the step's time left; the whole stream the tenant's read
+  # timeout (what a client would wait for anyway). The worker stays that
+  # long between batches too: one that left after its own idle time would
+  # make the next batch wait out its timeout instead of failing at once.
+  defp stream_limits(context) do
+    idle = [idle_ms: stream_total_ms(context)]
+
+    case Map.get(context, :time_left_ms) do
+      ms when is_integer(ms) and ms > 0 -> [timeout_ms: ms] ++ idle
+      _none -> idle
+    end
+  end
+
+  defp stream_total_ms(context) do
+    case Map.get(context, :tenant_id) do
+      tenant_id when is_binary(tenant_id) ->
+        TenantSettings.get_pool_setting(tenant_id, :read_timeout_ms)
+
+      _none ->
+        Defaults.pool_defaults()[:read_timeout_ms]
+    end
   end
 
   @impl true
@@ -270,6 +455,9 @@ defmodule ReactiveProxy.Plugins.Script do
     target = target(opts)
     whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
     env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
+    # A record script (`each`) on its own whole body runs per element.
+    records? = whole_body? and Map.get(opts, :records, false)
+    env = if records?, do: Map.put(env, :records, true), else: env
 
     # The step's time left is the sandbox's wall clock, unless a caller (a
     # test) set its own.
@@ -284,11 +472,29 @@ defmodule ReactiveProxy.Plugins.Script do
     {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
+    {result, counts} = record_counts(result)
+
     result
     |> encoded_type(body)
     |> settle(body, target, whole_body?, elapsed, limits, context)
     |> after_calls(calls, whole_body?, body)
+    |> put_counts(counts)
   end
+
+  # A record script's result is the joined array plus its counts, which go
+  # into the summary.
+  defp record_counts({:ok, {:records, json, count, dropped}, content_type}),
+    do: {{:ok, json, content_type}, %{records: count, dropped: dropped}}
+
+  defp record_counts(result), do: {result, nil}
+
+  defp put_counts(result, nil), do: result
+  defp put_counts({:ok, body, summary}, counts), do: {:ok, body, Map.merge(summary, counts)}
+
+  defp put_counts({:ok, body, summary, extras}, counts),
+    do: {:ok, body, Map.merge(summary, counts), extras}
+
+  defp put_counts(result, _counts), do: result
 
   # A body `json.encode` or `xml.encode` made, returned without a content
   # type: its kind's type, unless the message's type when the script

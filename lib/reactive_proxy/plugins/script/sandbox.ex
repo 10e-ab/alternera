@@ -204,6 +204,234 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     bodies + vars
   end
 
+  # ── record scripts (046 3c) ───────────────────────────────────────────
+
+  # A record worker resets its state every this many records, and goes when
+  # it has had no batch for this long (a stream its caller dropped).
+  @records_per_reset 1_000
+  @records_idle_ms 120_000
+
+  @typedoc "A running record worker (`start_records/4`)."
+  @type records_worker :: %{
+          worker: pid(),
+          watchdog: pid(),
+          ref: reference(),
+          timeout: pos_integer()
+        }
+
+  @doc """
+  Starts a record worker for a record script (`each`): one sandboxed
+  process for a whole streamed body. It runs the script's setup once in
+  `env` (`Script.Lua.setup_records/3`) and keeps the resulting state for
+  `records/2`. Limits (`limits`): `:timeout_ms` per batch (and for the
+  setup; default #{@timeout_ms}), `:max_heap_words` (default the floor,
+  #{@max_heap_floor_words} words: a record's size is not known up front),
+  `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
+  no batch exits, `:cache`.
+
+  The process has the same `max_heap_size` and the same watchdog polling as
+  a single call (`run_with_calls/5`), monitors its caller, and goes back to
+  the state just after setup every #{@records_per_reset} records, at the end of
+  the batch that reaches it, so globals a script grows per record cannot
+  grow without bound.
+  """
+  @spec start_records(String.t(), String.t(), Lua.env(), keyword()) ::
+          {:ok, records_worker()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def start_records(source, hash, env, limits \\ []) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
+    max_heap = Keyword.get(limits, :max_heap_words, @max_heap_floor_words)
+    idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
+    cache = Keyword.get(limits, :cache, Cache)
+    max_bytes = max_heap * :erlang.system_info(:wordsize)
+
+    spawn_opts = [
+      :monitor,
+      max_heap_size: %{
+        size: max_heap,
+        kill: true,
+        error_logger: false,
+        include_shared_binaries: true
+      },
+      min_heap_size: min_heap_words(0, max_heap)
+    ]
+
+    caller = self()
+    ref = make_ref()
+
+    job = fn ->
+      records_worker(caller, ref, {source, hash, env, cache}, div(max_bytes, 4), idle_ms)
+    end
+
+    {watchdog, monitor} =
+      spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
+
+    receive do
+      {^ref, {:ready, worker}} ->
+        Process.demonitor(monitor, [:flush])
+        {:ok, %{worker: worker, watchdog: watchdog, ref: ref, timeout: timeout}}
+
+      {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
+        result
+    after
+      timeout ->
+        stop_setup(watchdog, monitor, ref)
+        :timeout
+    end
+  end
+
+  # A setup past its time: only the watchdog knows the worker, so it is
+  # asked to kill it and go. Killing the watchdog alone would leave the
+  # worker running the script's top level with nothing watching it.
+  defp stop_setup(watchdog, monitor, ref) do
+    send(watchdog, {ref, :stop})
+
+    receive do
+      {:DOWN, ^monitor, :process, ^watchdog, _reason} -> :ok
+    after
+      @poll_ms * 10 -> Process.exit(watchdog, :kill)
+    end
+
+    Process.demonitor(monitor, [:flush])
+    flush_records(ref)
+  end
+
+  @doc """
+  Maps a batch of decoded records with `each`: `{:ok, outputs}` (each the
+  JSON text `each` returned, or `:dropped`), `{:error, reason}` for an error
+  in the script, `:timeout` past the batch's time, `:memory_limit`. The
+  worker is gone after anything but `{:ok, _}`.
+  """
+  @spec records(records_worker(), [term()]) ::
+          {:ok, [binary() | :dropped]} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def records(%{worker: worker, ref: ref, timeout: timeout} = handle, elements) do
+    # A worker gone after `:idle_ms` (or killed) would never answer, and a
+    # send to it is silent: fail at once rather than wait out `timeout`.
+    if Process.alive?(worker) do
+      send(worker, {ref, :batch, elements})
+
+      receive do
+        {^ref, {:batch, result}} -> result
+        # The watchdog's own verdicts (`:memory_limit`, a crash) come bare.
+        {^ref, result} -> result
+      after
+        timeout ->
+          stop_records(handle)
+          :timeout
+      end
+    else
+      stop_records(handle)
+      :timeout
+    end
+  end
+
+  @doc "Stops a record worker (and its watchdog); nothing of it is left."
+  @spec stop_records(records_worker()) :: :ok
+  def stop_records(%{watchdog: watchdog, worker: worker, ref: ref}) do
+    # The watchdog first: killed second, it could see the worker's `:killed`
+    # and report a memory limit that never was.
+    Process.exit(watchdog, :kill)
+    Process.exit(worker, :kill)
+    flush_records(ref)
+    :ok
+  end
+
+  defp flush_records(ref) do
+    receive do
+      {^ref, _result} -> flush_records(ref)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp records_watch(caller, ref, job, spawn_opts, max_bytes) do
+    caller_monitor = Process.monitor(caller)
+    {worker, worker_monitor} = :erlang.spawn_opt(job, spawn_opts)
+
+    records_await(%{
+      caller: caller,
+      caller_monitor: caller_monitor,
+      worker: worker,
+      worker_monitor: worker_monitor,
+      ref: ref,
+      max_bytes: max_bytes
+    })
+  end
+
+  defp records_await(
+         %{worker: worker, worker_monitor: worker_monitor, caller_monitor: caller_monitor} = w
+       ) do
+    receive do
+      {:DOWN, ^worker_monitor, :process, ^worker, :killed} ->
+        send(w.caller, {w.ref, :memory_limit})
+
+      {:DOWN, ^worker_monitor, :process, ^worker, reason} when reason in [:normal, :shutdown] ->
+        :ok
+
+      {:DOWN, ^worker_monitor, :process, ^worker, reason} ->
+        send(w.caller, {w.ref, {:error, {:crash, crash_message(reason)}}})
+
+      {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
+        Process.exit(worker, :kill)
+
+      {ref, :stop} when ref == w.ref ->
+        Process.exit(worker, :kill)
+    after
+      @poll_ms ->
+        if memory(worker) > w.max_bytes do
+          Process.exit(worker, :kill)
+          send(w.caller, {w.ref, :memory_limit})
+        else
+          records_await(w)
+        end
+    end
+  end
+
+  defp records_worker(caller, ref, {source, hash, env, cache}, max_string_bytes, idle_ms) do
+    result =
+      case Cache.fetch(hash, source, cache) do
+        {:ok, prepared} -> Lua.setup_records(prepared, env, max_string_bytes)
+        {:error, message} -> {:error, {:lua, message}}
+      end
+
+    case result do
+      {:ok, records} ->
+        send(caller, {ref, {:ready, self()}})
+        records_loop(caller, ref, records, records, 0, idle_ms)
+
+      other ->
+        send(caller, {ref, other})
+    end
+  catch
+    kind, reason ->
+      send(
+        caller,
+        {ref, {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}}
+      )
+  end
+
+  # `snapshot` is the state just after setup, put back every
+  # `@records_per_reset` records.
+  defp records_loop(caller, ref, records, snapshot, count, idle_ms) do
+    receive do
+      {^ref, :batch, elements} ->
+        case Lua.call_each(records, elements) do
+          {:ok, outputs, records} ->
+            send(caller, {ref, {:batch, {:ok, outputs}}})
+            count = count + length(elements)
+
+            if count >= @records_per_reset,
+              do: records_loop(caller, ref, snapshot, snapshot, 0, idle_ms),
+              else: records_loop(caller, ref, records, snapshot, count, idle_ms)
+
+          other ->
+            send(caller, {ref, {:batch, other}})
+        end
+    after
+      idle_ms -> :ok
+    end
+  end
+
   @doc false
   # Two words per body byte, at least the floor, at most half the maximum.
   @spec min_heap_words(non_neg_integer(), pos_integer()) :: pos_integer()
@@ -280,8 +508,13 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
   defp work(source, hash, env, cache, max_string_bytes) do
     case Cache.fetch(hash, source, cache) do
-      {:ok, prepared} -> Lua.run(prepared, env, max_string_bytes)
-      {:error, message} -> {:error, {:lua, message}}
+      {:ok, prepared} ->
+        if Map.get(env, :records),
+          do: Lua.run_records(prepared, env, max_string_bytes),
+          else: Lua.run(prepared, env, max_string_bytes)
+
+      {:error, message} ->
+        {:error, {:lua, message}}
     end
   catch
     kind, reason -> {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}

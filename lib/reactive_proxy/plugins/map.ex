@@ -41,8 +41,8 @@ defmodule ReactiveProxy.Plugins.Map do
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
+  alias ReactiveProxy.Plugins.JsonArrayStream, as: ArrayStream
   alias ReactiveProxy.Plugins.JsonPath
-  alias ReactiveProxy.Plugins.Map.ArrayStream
   alias ReactiveProxy.Plugins.Map.Mapper
   alias ReactiveProxy.Plugins.Map.Settings
 
@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Plugins.Map do
   def response_body(body, opts, _context), do: Mapper.run(body, opts)
 
   # `each` over the root array streams (`ReactiveProxy.Plugin`'s "Streaming
-  # steps"): `Map.ArrayStream` hands over each element's text as it
+  # steps"): `JsonArrayStream` hands over each element's text as it
   # completes, decoded and mapped as the held path maps it, so the body is
   # never held; memory is bounded by the largest element. A body that is not
   # an array is told apart before anything is sent and goes on as it came,

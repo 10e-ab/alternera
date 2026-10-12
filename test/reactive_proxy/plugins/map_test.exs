@@ -372,7 +372,7 @@ defmodule ReactiveProxy.Plugins.MapTest do
   end
 
   # `each` over the root array streams (`ReactiveProxy.Plugin`'s "Streaming
-  # steps"): each element is mapped as it completes (`Map.ArrayStream`).
+  # steps"): each element is mapped as it completes (`JsonArrayStream`).
   describe "streaming" do
     @fields [
       %{"to" => "id", "from" => "Id"},

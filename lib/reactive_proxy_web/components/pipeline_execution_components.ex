@@ -1202,6 +1202,53 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   @doc """
+  Whether a body step filters its body as it passes or holds it
+  (`ReactiveProxy.Plugin.streams/2`): a muted pill beside the step's name,
+  on the editor's step cards and the preview's step rows. Their callers
+  only hand one out when some body step of the section streams: holding is
+  the norm, so it is only worth saying beside one that streams. `title`
+  replaces the streaming pill's title (the preview, which always holds the
+  body). It uses `<.icon>`: no stream row renders it, `step_outcomes/1`
+  gets a `streaming` map only from the editor's preview.
+  """
+  attr :dom, :string,
+    required: true,
+    doc: "the id prefix; the pill is `<dom>-streams` or `<dom>-holds`"
+
+  attr :streams, :any, required: true, doc: "`true` or `{:holds, reason}`"
+  attr :title, :string, default: nil
+
+  def streaming_cue(%{streams: true} = assigns) do
+    ~H"""
+    <span
+      id={"#{@dom}-streams"}
+      data-streams
+      title={@title || "Filters the body as it passes, without holding it"}
+      aria-label="Streams the body"
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
+    </span>
+    """
+  end
+
+  def streaming_cue(%{streams: {:holds, reason}} = assigns) do
+    assigns = assign(assigns, :reason, reason)
+
+    ~H"""
+    <span
+      id={"#{@dom}-holds"}
+      data-holds
+      title={@reason}
+      aria-label={"Holds the body: #{@reason}"}
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-pause" class="w-3 h-3" /> holds the body
+    </span>
+    """
+  end
+
+  @doc """
   One row per pipeline step: its position, its step id and its plugin's
   name (`1. rewrite-1 · Rewrite`; a step recorded before steps had ids
   shows its plugin's name alone), the step's description when `descriptions`
@@ -1270,6 +1317,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: nil,
     doc:
       "the step ids whose rows render `step_controls` (a list or MapSet), or nil for every step that reaches outside"
+
+  attr :streaming, :map,
+    default: %{},
+    doc:
+      "step id => `true` or `{:holds, reason}` (`ReactiveProxy.Plugin.streams/2`): the step's row carries `streaming_cue/1` (the editor's preview)"
+
+  attr :streams_title, :string,
+    default: nil,
+    doc: "the title of a streaming step's cue, when it should say more than the default"
 
   slot :step_state,
     doc:
@@ -1373,6 +1429,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
               title="Reaches outside the proxy"
               aria-label="Reaches outside the proxy"
               class="hero-globe-alt w-3.5 h-3.5 ml-0.5 align-middle text-amber-600 dark:text-amber-400"
+            />
+            <.streaming_cue
+              :if={row.step_id != nil and Map.has_key?(@streaming, row.step_id)}
+              dom={"#{@id}-#{row.position}"}
+              streams={Map.fetch!(@streaming, row.step_id)}
+              title={@streams_title}
             />
           </span>
           <span class={[

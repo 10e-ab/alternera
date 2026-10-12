@@ -2480,11 +2480,13 @@ and the step's summary). They run in the codec's process, in walk order,
 each filter's output the next one's input; a filter's first and last
 pieces pass through the filters after it, so the order of the steps
 composes as on the held path. `prepare/2` records the answer on the step
-as `:streams?`. Transform streams, and so does the experimental Map for
+as `:streams?`. Transform streams, so does a Script that defines
+`each(record)` (<<script-plugin>>), and so does the experimental Map for
 `each` over the root array (<<map-and-script>>).
 
 `stream_chunk/2` and `stream_finish/1` may return `{:error, reason}` for
-a body the filter cannot go on with (Map: JSON that breaks off partway);
+a body the filter cannot go on with (Map and a record Script: JSON that
+breaks off partway; a record Script also an error or a limit in `each`);
 `Runner.stream_start/1`, `stream_chunk/2` and `stream_finish/1` then
 return it, and the codec ends the body where it is, logs a warning and
 records the exchange, since what went out cannot be taken back:
@@ -2552,8 +2554,23 @@ Each codec also holds when it cannot stream:
   `content-length` and each DATA payload goes through the filters to
   `send_data_with_flow_control/4`; the last piece goes before END_STREAM
   or before the upstream's trailers. The upstream is credited as bytes
-  reach the client (`send_one_data_chunk/5`); what a filter drops never
-  would be, so `handle_response_data/4` credits it at once.
+  reach the client (`credit_upstream_sent/3`), but only for the input
+  the stream has taken and not yet credited (`uncredited_input`): the
+  bytes a filter adds came from no upstream `DATA`, and crediting them
+  would let the upstream run ahead of the client. What a filter drops
+  never reaches the client, so `handle_response_data/4` credits it at
+  once. Every output byte still to send covers at least one uncredited
+  input byte, so the input is credited in full once the body is out. The
+  send-queue caps weigh such a stream by that uncredited input, not by
+  its queued bytes (`queued_input/3`): the upstream's window bounds the
+  input as it bounds a plain response's queue, and a filter that makes
+  the body larger would otherwise reset a stream whose peers both kept
+  to their windows. The caps therefore no longer bound such a queue's
+  memory: it holds up to the upstream's window of input times what the
+  steps make of it (a record script's output per record is bounded by
+  the sandbox's string limit), and the send-stall timeout
+  (`inbound_send_timeout_ms`) still resets a stream whose client stops
+  reading.
 * H2 request (`open_upstream_or_hold/4`): `open_streamed_request/4` opens
   the upstream stream at once without `content-length` and
   `stream_request_data/5` sends each payload through the filters to the
@@ -2655,10 +2672,14 @@ and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
 With `each` over the root array (`each: []`) the step streams
 (<<streaming-steps>>); without `each`, or with an array inside the body,
 it holds, since the scanner gets no key before its value.
-`Plugins.Map.ArrayStream` splits the array as it arrives into each
+`Plugins.JsonArrayStream` splits the array as it arrives into each
 element's text, tracking only strings (with escapes), the depth and the
 top-level commas and closing bracket, so memory is bounded by the largest
-element. Each element is decoded with `JsonPath.decode/1` and mapped by
+element. A streamed body passes no hold cap, and an element is decoded whole
+in memory, so one over `:max_element_bytes` (16 MiB, the per-stream
+send-queue cap), or more whitespace than that before the array, is refused
+with `:element_too_large`, which the codec treats as any filter error. Each
+element is decoded with `JsonPath.decode/1` and mapped by
 `Mapper.element/2`, the held path's own functions, so the output is the
 same bytes. The filter sends `[` once the opening bracket is read, `,`
 between elements and `]` at the end. A body whose first byte that is not
@@ -2672,6 +2693,32 @@ element could not be handed out between pieces.
 
 [[script-plugin]]
 ==== Script
+
+A record script defines a top-level global `each`
+(`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
+the chunk, never a `local` one or `M.each`); `Settings.init/1` records
+it as `records: true` and refuses one that also names `pipeline.call`
+(`Reads.calls_pipeline?/1`), which would run a pipeline per record. On a
+held body `Script.run/4` passes `records: true` in the env and the
+sandbox call runs `Lua.run_records/3`: the body decoded as a JSON array
+(`:not_json` or `:each_not_an_array` skip otherwise), the top-level code
+run once with the body hidden (`Lua.setup_records/3`), `each` called per
+element (`Lua.call_each/2`, nil dropping it), the results joined into an
+array marked as `json.encode` output, so the content type follows that
+rule; the summary adds `records` and `dropped`. A record script on its
+own whole body that reads no body as a whole streams (`streams?/1`):
+`JsonArrayStream` splits the array, and a record worker
+(`Sandbox.start_records/4`), started at the first element, maps a batch
+per piece with `Sandbox.records/2`. The worker is one process for the
+whole body with the single call's spawn options and watchdog polling,
+monitors its caller, exits after `:idle_ms` without a batch (the
+stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
+`@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
+batch that reaches every `@records_per_reset` (1 000) records. A batch
+has the step's time left; the stream as a whole the tenant's
+`read_timeout_ms`. A failure after records went out is the filter's
+`{:error, reason}` (`:script_error`, `:invalid_result`, `:timeout`,
+`:memory_limit`), and the codec cuts the body off (<<streaming-steps>>).
 
 A Script step is `{"direction", "language": "lua", "source",
 "target"}`; the source is at most 64 KiB and `target` a

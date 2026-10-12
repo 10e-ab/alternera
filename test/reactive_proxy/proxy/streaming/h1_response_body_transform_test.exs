@@ -1001,6 +1001,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert dechunk(body) == "new"
     end
 
+    # The plan is the walk the response takes: a Respond in On send before
+    # the Transform answers, and the Transform never runs, so nothing streams.
+    test "a Respond before the Transform answers", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        on_send: [
+          %{
+            "plugin" => "respond",
+            "settings" => %{"status" => 201, "body" => "local", "content_type" => "text/plain"}
+          },
+          %{
+            "plugin" => "transform",
+            "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+          }
+        ]
+      })
+
+      tenant = allow_transformations(tenant)
+      {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
+      assert head =~ ~r/^HTTP\/1.1 201/
+      refute head =~ ~r/transfer-encoding: chunked/i
+      assert body == "local"
+    end
+
     test "is not held: over the tenant's cap it is still changed", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
@@ -1105,6 +1128,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       # The broken array arrives in one piece, and a piece the step cannot
       # go on with sends nothing: the client has the head and no end.
       {head, body} = exchange(tenant, upstream_response(~s([{"Id":1},{"Id" 2}])))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      refute String.ends_with?(body, "0\r\n\r\n")
+    end
+
+    # A Script step with each(record) streams too, a record at a time.
+    defp record_script(tenant, source) do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{"direction" => "response", "language" => "lua", "source" => source}
+          }
+        ]
+      })
+
+      allow_transformations(tenant)
+    end
+
+    test "a record script maps each record as it arrives", %{tenant: tenant} do
+      tenant =
+        record_script(tenant, """
+        function each(r)
+          if r.skip then return nil end
+          return obj("id", r.Id)
+        end
+        """)
+
+      {first, rest} = {~s([{"Id":1},{"skip":true},), ~s({"Id":2}])}
+
+      head =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(first <> rest)}\r\nConnection: close\r\n\r\n"
+
+      {upstream_port, upstream} = start_gated_upstream(head, first, rest)
+      {client, task} = open_exchange(tenant, upstream_port)
+
+      early = recv_until(client, ~s({"id":1}))
+      send(upstream, :go)
+      response = early <> recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == ~s([{"id":1},{"id":2}])
+    end
+
+    test "a record script error mid-body cuts the response off", %{tenant: tenant} do
+      tenant = record_script(tenant, "function each(r) return r.a.b end")
+      {head, body} = exchange(tenant, upstream_response(~s([{"Id":1}])))
       assert head =~ ~r/transfer-encoding: chunked/i
       refute String.ends_with?(body, "0\r\n\r\n")
     end
