@@ -1,6 +1,7 @@
 defmodule ReactiveProxy.Plugins.LocationTest do
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.Response
 
@@ -129,6 +130,49 @@ defmodule ReactiveProxy.Plugins.LocationTest do
              "response body at a.0"
 
     assert Location.describe(parse!(%{"in" => "vars", "name" => "v"})) == "variable v"
+  end
+
+  describe "a path inside a variable" do
+    test "parses, round-trips and describes; an empty path is the variable itself" do
+      location = parse!(%{"in" => "vars", "name" => "order", "path" => "$.items.0"})
+      assert location == %{in: :vars, name: "order", path: ["items", "0"]}
+
+      assert Location.to_settings(location) ==
+               %{"in" => "vars", "name" => "order", "path" => "items.0"}
+
+      assert Location.describe(location) == "variable order at items.0"
+
+      assert parse!(%{"in" => "vars", "name" => "order", "path" => ""}) == %{
+               in: :vars,
+               name: "order"
+             }
+
+      assert {:error, "the path of vars is not text"} =
+               Location.parse(%{"in" => "vars", "name" => "order", "path" => 1})
+    end
+
+    test "reads the value there, missing when the path leads nowhere" do
+      {:ok, order} = JsonPath.decode(~s({"items":[{"sku":"a"}]}))
+      vars = %{"order" => order, "h" => %{"etag" => "v1"}, "text" => ~s({"a":1})}
+      view = view(%{vars: vars})
+
+      read = fn settings -> Location.read(parse!(Map.put(settings, "in", "vars")), view) end
+
+      assert read.(%{"name" => "order", "path" => "items.0.sku"}) == {:ok, "a"}
+      assert read.(%{"name" => "h", "path" => "etag"}) == {:ok, "v1"}
+      assert read.(%{"name" => "text", "path" => "a"}) == {:ok, 1}
+      assert read.(%{"name" => "order", "path" => "items.5"}) == :missing
+      assert read.(%{"name" => "nope", "path" => "a"}) == :missing
+    end
+
+    test "is read only" do
+      location = parse!(%{"in" => "vars", "name" => "order", "path" => "status"})
+
+      assert {:error, "a path inside a variable is read only: write the variable order"} =
+               Location.allowed(location, :request, :write)
+
+      assert :ok = Location.allowed(location, :request, :read)
+    end
   end
 
   describe "read/2" do

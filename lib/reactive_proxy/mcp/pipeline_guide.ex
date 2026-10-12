@@ -33,7 +33,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "rewrite" => """
     settings: {"rewrites": [<rewrite>...]}
     In On receive: headers, query, path, rewrite_host, protocol. In On
-    send: headers only. A value may name a variable: "${var.user}"
+    send: headers only. A value may name a variable: "${var.user}", or a
+    value inside one: "${var.order.items.0.sku}"
     (a JSON value as JSON text, nothing when unset).
     """,
     "transform" => """
@@ -185,7 +186,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
     runs the first catch that matches a failure in its steps. Branch and
     catch conditions use the conditions below (no body conditions) plus
-    {"type": "var", "name": "kind", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "x"},
+    {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "x"},
     {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "xml"}
     (both On send and On error only; a header condition reads the request) and
@@ -278,7 +279,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     without a name all of them, likewise), "request_body" / "response_body"
     (the whole body, or with "path" the JSON value at a dot path like
     "user.id"), "vars" (a variable of the exchange, by name: letters,
-    digits and _, at most 64), "response_status", and "error" (read only:
+    digits and _, at most 64; as a source also with "path", a dot path
+    inside it, text read as JSON first; never on a target),
+    "response_status", and "error" (read only:
     the error a catch or On error handles). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's

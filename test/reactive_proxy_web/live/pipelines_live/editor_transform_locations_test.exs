@@ -137,6 +137,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     refute Map.has_key?(stored(pipeline, tenant), "target")
   end
 
+  test "a variable as the source takes a path inside it; a variable as the target does not", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    pick(view, "source", "vars", "order")
+    path_name = "pipeline-step-on_receive-0-loc-source-path"
+    assert has_element?(view, "##{path_name}")
+
+    view
+    |> element("##{path_name}")
+    |> render_change(%{"_target" => [path_name], path_name => "items.0"})
+
+    pick(view, "target", "vars", "first")
+    refute has_element?(view, "#pipeline-step-on_receive-0-loc-target-path")
+    save(view, pipeline)
+
+    assert %{
+             "source" => %{"in" => "vars", "name" => "order", "path" => "items.0"},
+             "target" => %{"in" => "vars", "name" => "first"}
+           } = stored(pipeline, tenant)
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    assert has_element?(view, "##{path_name}[value='items.0']")
+    # Renaming the variable keeps its path.
+    pick_address(view, "source", "items")
+    save(view, pipeline)
+    assert %{"source" => %{"name" => "items", "path" => "items.0"}} = stored(pipeline, tenant)
+  end
+
+  defp pick_address(view, role, address) do
+    address_name = "pipeline-step-on_receive-0-loc-#{role}-address"
+
+    view
+    |> element("##{address_name}")
+    |> render_change(%{"_target" => [address_name], address_name => address})
+  end
+
   test "a response step offers every kind to read and the response to write", %{
     conn: conn,
     tenant: tenant

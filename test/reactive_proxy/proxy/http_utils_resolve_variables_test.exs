@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.HttpUtils
 
   @data %{client_ip: "10.1.2.3", request_id: "req-1", method: "POST", path: "/api"}
@@ -56,6 +57,31 @@ defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
     assert HttpUtils.resolve_variables("[${error.outputs.missing}]", data) == "[]"
     # Outside a catch or On error there is nothing.
     assert HttpUtils.resolve_variables("[${error.outputs.st}]", @data) == "[]"
+  end
+
+  test "${var.<name>.<path>} reads inside a variable" do
+    {:ok, order} =
+      JsonPath.decode(~s({"status":"shipped","items":[{"sku":"a","n":2}]}))
+
+    data =
+      Map.put(@data, :pipeline_vars, %{
+        "order" => order,
+        "h" => %{"etag" => "\"v1\""},
+        "text" => ~s({"a":{"b":"c"}}),
+        "plain" => "${var.order.status}"
+      })
+
+    resolve = &HttpUtils.resolve_variables(&1, data)
+
+    assert resolve.("${var.order.status}") == "shipped"
+    assert resolve.("${var.order.items.0.sku}/${var.order.items.0.n}") == "a/2"
+    assert resolve.("${var.order.items.0}") == ~s({"sku":"a","n":2})
+    assert resolve.("${var.h.etag}") == "\"v1\""
+    assert resolve.("${var.text.a.b}") == "c"
+    assert resolve.("[${var.order.missing}] [${var.nope.a}]") == "[] []"
+    # Without a path, as before; a value is never read as a template.
+    assert resolve.("${var.plain}") == "${var.order.status}"
+    assert resolve.("${var.order.}") == ~s({"status":"shipped","items":[{"sku":"a","n":2}]})
   end
 
   test "a value that is not a binary is returned unchanged" do

@@ -174,7 +174,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
 
       key = last_condition_key(view, "#{@choice}-branch-0-when")
 
-      for {field, value} <- [{"name", "kind"}, {"value", "a"}] do
+      for {field, value} <- [{"name", "kind"}, {"path", "tier"}, {"value", "a"}] do
         view
         |> element("#pipeline-condition-#{key}-#{field}")
         |> render_change(%{
@@ -215,7 +215,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
                  "type" => "choice",
                  "branches" => [
                    %{
-                     "when" => [%{"type" => "var", "name" => "kind", "value" => "a"}],
+                     "when" => [
+                       %{"type" => "var", "name" => "kind", "path" => "tier", "value" => "a"}
+                     ],
                      "steps" => [%{"id" => "rewrite-1", "plugin" => "rewrite"}]
                    },
                    %{"when" => [%{"type" => "method", "value" => "GET"}], "steps" => []}

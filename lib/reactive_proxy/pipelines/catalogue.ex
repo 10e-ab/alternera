@@ -258,7 +258,12 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
     %{
       type: "var",
       operators: SectionsCheck.var_operators(),
-      keys: %{"name" => "the variable", "value" => "compared as text; a JSON value as its JSON"},
+      keys: %{
+        "name" => "the variable",
+        "path" =>
+          "optional: a JSON path inside the variable, like items.0.sku (text is read as JSON first)",
+        "value" => "compared as text; a JSON value as its JSON"
+      },
       sections: Sections.names()
     }
   end

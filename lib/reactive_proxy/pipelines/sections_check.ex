@@ -495,6 +495,9 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       not (is_binary(condition["name"]) and Regex.match?(@var_name, condition["name"])) ->
         "a variable condition needs a variable name"
 
+      not (is_nil(condition["path"]) or is_binary(condition["path"])) ->
+        "the path of a variable condition is text, like items.0.sku"
+
       operator not in @var_operators ->
         "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"
 

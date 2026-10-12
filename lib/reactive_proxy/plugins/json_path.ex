@@ -87,7 +87,34 @@ defmodule ReactiveProxy.Plugins.JsonPath do
     end
   end
 
+  # A plain map (a head's headers as a variable holds them) is walked by key.
+  def fetch(%{} = map, [key | rest]) when not is_struct(map) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> fetch(value, rest)
+      :error -> :error
+    end
+  end
+
   def fetch(_scalar, _segments), do: :error
+
+  @doc """
+  The value at `segments` inside a variable's value (`Plugins.Location`'s
+  `vars` with a path, a `${var.name.path}` template): as `fetch/2`, except
+  that text is read as JSON first, as a body path reads the body, so a
+  variable holding JSON as text can be walked. Text that is not JSON has
+  nothing inside it.
+  """
+  @spec dig(term(), segments()) :: {:ok, term()} | :error
+  def dig(value, []), do: {:ok, value}
+
+  def dig(text, segments) when is_binary(text) do
+    case decode(text) do
+      {:ok, json} -> fetch(json, segments)
+      {:error, _reason} -> :error
+    end
+  end
+
+  def dig(value, segments), do: fetch(value, segments)
 
   @doc """
   Sets the value at `segments` under `json`: `{:ok, json}`, or

@@ -268,6 +268,16 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
       assert m =~ "operator"
     end
 
+    test "a variable condition's path is text" do
+      var = %{"type" => "var", "name" => "order", "operator" => "exists"}
+
+      assert {:ok, _} =
+               check(%{"on_send" => [choice([branch([Map.put(var, "path", "items.0")])])]})
+
+      assert [m] = messages(check(%{"on_send" => [choice([branch([Map.put(var, "path", 1)])])]}))
+      assert m =~ "the path of a variable condition is text"
+    end
+
     test "an error condition on outputs needs a key" do
       outputs = %{
         "type" => "error",

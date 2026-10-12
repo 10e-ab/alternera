@@ -200,7 +200,7 @@ send and On error too; to branch on what the upstream answered, use
 
 | Condition | Holds when | Example |
 |-----------|-----------|---------|
-| Variable | a [variable](#sources-targets-and-variables) `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "kind", "operator": "equals", "value": "gold"}` |
+| Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Response status | in On send or On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in On send or On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
@@ -397,7 +397,7 @@ needs one, a name or a JSON path:
 | Query parameter | a parameter of the request's query, by name; without a name, all of them | `{"in": "query", "name": "page"}` |
 | Request header, Response header | a header, by name, whatever its case; without a name, all of them | `{"in": "request_headers", "name": "X-User-Id"}` |
 | Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
-| Variable | a variable of the exchange, by name | `{"in": "vars", "name": "order_id"}` |
+| Variable | a variable of the exchange, by name; as a From, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 
@@ -441,6 +441,18 @@ full size; the exchange itself keeps the whole value. Its name is letters,
 digits and `_`, starting with a letter or `_`, at most 64 characters.
 Nothing outlives the exchange. A [Rewrite](#the-rewrite-and-transform-plugins)
 value reads one as `${var.order_id}`.
+
+A **path** reads one value inside a variable, with the dot syntax of a
+body path: keys separated by dots, a number indexing an array.
+`${var.order.customer.id}`, `${var.order.items.0.sku}` and, for all the
+headers a [Request](#the-request-plugin) step wrote to `h`,
+`${var.h.etag}` (header names there are lower case). A variable that
+holds text is read as JSON first, so a header carrying JSON works too;
+text that is not JSON has nothing inside it. A path that leads nowhere
+reads as an unset variable does: nothing in a template, absent in a
+condition. The same path goes on a **Variable** condition (**Path**) and
+on a variable used as a From (`{"in": "vars", "name": "order", "path":
+"items"}`); a To never takes one: write the whole variable.
 
 A variable is shown and recorded like a header of the same name: the
 tenant's header [masking](recording.md#masking) and
@@ -748,7 +760,8 @@ What each one does exactly:
   values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}`, `${path}` and `${var.<name>}`, an exchange
   [variable](#sources-targets-and-variables) an earlier step set (a JSON
-  value as JSON text, nothing when no step set it), and the tenant's own
+  value as JSON text, nothing when no step set it), or
+  `${var.<name>.<path>}`, a value inside it, and the tenant's own
   [variables](#tenant-variables-and-secrets) as `{{NAME}}` and
   `{{secret.NAME}}`. A header name has to be a
   valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no

@@ -257,7 +257,7 @@ defmodule ReactiveProxy.Plugins.Respond do
         type: :list,
         required: false,
         description:
-          "Headers of the answer. Values are templates (`${var.<name>}`, `${error.<name>}`, a plain tenant variable `{{NAME}}`; never a secret, which does not go to the client). Content-Length and Transfer-Encoding are set by the proxy.",
+          "Headers of the answer. Values are templates (`${var.<name>}`, `${var.<name>.<path>}`, `${error.<name>}`, a plain tenant variable `{{NAME}}`; never a secret, which does not go to the client). Content-Length and Transfer-Encoding are set by the proxy.",
         item: %{
           fields: [
             %{key: "name", type: :string, required: true, description: "The header name."},
