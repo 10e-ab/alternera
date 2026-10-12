@@ -72,6 +72,9 @@ defmodule ReactiveProxy.TempFileCleanup do
     file_age_threshold = Keyword.get(opts, :file_age_threshold_ms, @file_age_threshold_ms)
     full_held_scan_every = Keyword.get(opts, :full_held_scan_every, @full_held_scan_every)
 
+    unless is_integer(full_held_scan_every) and full_held_scan_every > 0,
+      do: raise(ArgumentError, "full_held_scan_every must be a positive integer")
+
     state = %{
       cleanup_interval: cleanup_interval,
       file_age_threshold: file_age_threshold,
