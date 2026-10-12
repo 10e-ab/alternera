@@ -19,7 +19,10 @@ defmodule ReactiveProxy.Testing.LoadTestProbeTest do
 
       assert %{limit_bytes: _, held_bytes: held, claims: claims} = snapshot.held
       assert is_integer(held) and is_integer(claims)
-      assert %{files: files, bytes: bytes} = snapshot.spool
+
+      # The spool scan is a call of its own, never part of a sample.
+      refute Map.has_key?(snapshot, :spool)
+      assert %{files: files, bytes: bytes} = LoadTestProbe.spool()
       assert is_integer(files) and is_integer(bytes)
 
       # Crosses the distribution boundary: no pids, refs or funs anywhere.
