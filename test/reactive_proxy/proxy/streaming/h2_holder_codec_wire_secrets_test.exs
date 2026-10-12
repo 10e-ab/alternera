@@ -4,7 +4,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
   the query reaches the upstream as the value, through the holder, and the
   recorded exchange shows the reference, never the exchange's token
   (`Pipelines.WireSecrets`). A reference the client wrote itself reaches
-  the upstream as the text it wrote.
+  the upstream as the text it wrote. A secret that cannot be sent in a
+  header is answered with a 502 and nothing reaches the upstream.
 
   async: false — the rows are written by the application's recorder buffer,
   which reaches the test's sandbox only in shared mode.
@@ -30,6 +31,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
       auth = conn |> Plug.Conn.get_req_header("authorization") |> List.first() || ""
       Plug.Conn.send_resp(conn, 200, "auth=#{auth};qs=#{conn.query_string}")
     end
+  end
+
+  defmodule ReportingPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(test_pid), do: test_pid
+
+    @impl Plug
+    def call(conn, test_pid) do
+      send(test_pid, :upstream_reached)
+      Plug.Conn.send_resp(conn, 200, "reached")
+    end
+  end
+
+  defp insert_header_secret_pipeline(tenant_id) do
+    insert_pipeline(%{
+      tenant_id: tenant_id,
+      name: "secrets",
+      host_pattern: "*",
+      enabled: true,
+      on_receive: [
+        %{
+          "plugin" => "rewrite",
+          "settings" => %{
+            "rewrites" => [
+              %{"type" => "headers", "set" => %{"Authorization" => "Bearer {{secret.TOKEN}}"}}
+            ]
+          }
+        }
+      ]
+    })
+
+    Pipelines.Engine.clear_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
   end
 
   defp await_row(tenant_id, attempts \\ 150) do
@@ -114,5 +151,63 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecWireSecretsTest do
            end)
 
     assert URI.decode_www_form(row.forwarded_url) =~ "key={{secret.TOKEN}}"
+  end
+
+  # D-7: a reverse HTTP/2 stream to a plain HTTP/1.1 upstream goes through
+  # the H2->H1 bridge (`start_bridge_translator/8`), which reset the stream
+  # with INTERNAL_ERROR where every other door answers 502.
+  @tag timeout: 15_000
+  test "a secret with a line break is refused for a header on the H2->H1 bridge with a 502" do
+    tenant = create_tenant()
+    create_variable(tenant.id, "TOKEN", "line\r\nInjected: yes", secret: true)
+    insert_header_secret_pipeline(tenant.id)
+
+    upstream_port = H2TestClient.start_bandit({ReportingPlug, self()})
+
+    conn =
+      H2TestClient.connect(tenant.id,
+        auth_info: %{},
+        reverse: %{
+          site_id: Ecto.UUID.generate(),
+          fixed_upstream: %{scheme: :http, host: "127.0.0.1", port: upstream_port},
+          host_header_policy: :preserve,
+          forward_headers: false,
+          client_ip: "127.0.0.1"
+        }
+      )
+
+    # No `:authority`: the stream is routed by the connection's pinned site.
+    conn =
+      H2TestClient.send_request(conn, 1, [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":path", "/orders"}
+      ])
+
+    {_conn, status, body, _headers} = H2TestClient.read_response(conn, 1)
+    assert status == "502"
+    assert body =~ "{{secret.TOKEN}}"
+    refute body =~ "Injected"
+    refute_received :upstream_reached
+
+    {:ok, %{rows: [[status_code, termination]]}} =
+      await_status(tenant.id)
+
+    assert status_code == 502
+    assert termination == "proxy_error"
+  end
+
+  defp await_status(tenant_id, attempts \\ 150) do
+    result =
+      TrafficRepo.query(
+        "SELECT status_code, termination FROM http_exchanges WHERE tenant_id = $1 LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [_]}} = found -> found
+      _ when attempts > 0 -> Process.sleep(20) && await_status(tenant_id, attempts - 1)
+      other -> flunk("no recorded exchange: #{inspect(other)}")
+    end
   end
 end

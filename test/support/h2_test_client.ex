@@ -205,9 +205,13 @@ defmodule ReactiveProxy.H2TestClient do
   `opts` are merged over the defaults (`tenant_id`, loopback `client_ip`,
   `upstream_scheme: :http`, a 10s idle timeout, and `auth_info:
   %{record_exchange: false}` — recording is off unless a test asks for it).
+  `recv_timeout_ms` is the client's own: how long `recv_frame/1` waits
+  for a frame (default #{@recv_timeout_ms}), for a test that moves enough
+  bytes to outlast it on a loaded machine.
   The codec's `{:codec_done, result}` is sent to the calling process.
   """
   def connect(tenant_id, opts \\ []) do
+    {recv_timeout_ms, opts} = Keyword.pop(opts, :recv_timeout_ms, @recv_timeout_ms)
     {test_sock, codec_sock} = loopback_pair()
     parent = self()
 
@@ -249,7 +253,8 @@ defmodule ReactiveProxy.H2TestClient do
       codec: codec_pid,
       router: H2FrameRouter.new(),
       pending: [],
-      hpack: H2HpackCodecPair.new(4096, 4096)
+      hpack: H2HpackCodecPair.new(4096, 4096),
+      recv_timeout_ms: recv_timeout_ms
     }
 
     {{:settings, false, _}, conn} = recv_frame(conn)
@@ -399,7 +404,7 @@ defmodule ReactiveProxy.H2TestClient do
   def recv_frame(%{pending: [frame | rest]} = conn), do: {frame, %{conn | pending: rest}}
 
   def recv_frame(%{pending: []} = conn) do
-    case :gen_tcp.recv(conn.sock, 0, @recv_timeout_ms) do
+    case :gen_tcp.recv(conn.sock, 0, Map.get(conn, :recv_timeout_ms, @recv_timeout_ms)) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(conn.router, bytes) do
           {:ok, [f | rest], router} -> {f, %{conn | router: router, pending: rest}}

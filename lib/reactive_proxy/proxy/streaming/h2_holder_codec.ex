@@ -6837,8 +6837,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The head as it goes to the upstream: the secret references the pipeline
   # steps left in it resolved (`Pipelines.WireSecrets`), after the recording
-  # takes the head as the steps left it. One that cannot be resolved fails
-  # the stream as an unreachable upstream does, naming no value.
+  # takes the head as the steps left it. One that cannot be resolved is
+  # logged here, naming no value, and the caller answers it with a 502
+  # (`refuse_secret_reference/7`).
   defp wire_request_headers(state, sid, decoded_headers) do
     case WireSecrets.resolve_headers(
            decoded_headers,
@@ -7380,6 +7381,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           streams_total: state.streams_total + 1
       }
     else
+      {:error, {:secret_reference, reason}} ->
+        refuse_secret_reference(
+          state,
+          inbound_sid,
+          decoded_headers,
+          {host, port, scheme},
+          "HTTP/2",
+          reason,
+          claimed?
+        )
+
       {:error, reason} ->
         # The ALPN fallback engages the bridge, so the tenant's `:disabled`
         # kill-switch applies here too — a `:disabled` stream can only reach
@@ -7508,6 +7520,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     state = send_bridge_refused(state, inbound_sid, 502, failure_body <> "\r\n")
     # Same refuse-before-promote leak guard as the sibling paths (drop
     # on the post-send state so the updated HPACK/byte accounting survives).
+    drop_pending_meta(state, inbound_sid)
+  end
+
+  # A secret reference the head holds could not be resolved
+  # (`wire_request_headers/3`, which logged it): nothing was sent. Answered
+  # at both H2 sites, the holder and the H2→H1 bridge, as the H1 pool
+  # answers it (`H1PoolForwarder.secret_reference_failure/4`): a 502 that
+  # names the reference, never a value, recorded as the proxy's failure.
+  # The upstream was never contacted, so no On error runs.
+  defp refuse_secret_reference(
+         state,
+         inbound_sid,
+         decoded_headers,
+         {host, port, scheme},
+         upstream_protocol,
+         reason,
+         claimed?
+       ) do
+    if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+
+    failure_body =
+      "Bad gateway - a secret reference in the request could not be resolved: #{reason}"
+
+    emit_bridge_refusal_recording(state, inbound_sid, %{
+      scheme: scheme,
+      host: host,
+      port: port,
+      decoded_headers: decoded_headers,
+      error_status: 502,
+      error_body: failure_body,
+      termination: {:secret_reference, reason},
+      upstream_protocol: upstream_protocol
+    })
+
+    state = send_bridge_refused(state, inbound_sid, 502, failure_body <> "\r\n")
     drop_pending_meta(state, inbound_sid)
   end
 
@@ -7968,6 +8015,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           flow: flow
       }
     else
+      {:error, {:secret_reference, reason}} ->
+        refuse_secret_reference(
+          state,
+          inbound_sid,
+          decoded_headers,
+          {host, port, scheme},
+          "HTTP/1.1",
+          reason,
+          claimed?
+        )
+
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] bridge translator start failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
