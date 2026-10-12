@@ -1002,6 +1002,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # the {:data} end-stream path.
         finalize_after_terminator(state, maybe_send_chunked_terminator(state, h1_trailers))
 
+      :close ->
+        # Close-delimited for an HTTP/1.0 client, which has no trailers
+        # (`http10_client?/1`): dropped from the wire, kept for the recording.
+        finalize_after_terminator(state, :ok)
+
       _ ->
         # The response head is already on the wire framed as content-length/
         # no-body, so we can't retroactively switch to chunked to carry these.
@@ -1146,6 +1151,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       :chunked when byte_size(bytes) > 0 ->
         size_hex = Integer.to_string(byte_size(bytes), 16)
         inbound_send(state, [size_hex, "\r\n", bytes, "\r\n"])
+
+      :close when byte_size(bytes) > 0 ->
+        inbound_send(state, bytes)
 
       :content_length when byte_size(bytes) > 0 ->
         # Running-total bound, mirroring the request-side check in
@@ -1392,6 +1400,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {framing, h1_headers} =
       decide_response_framing(status, String.upcase(method), h1_headers, end_stream?)
 
+    {framing, h1_headers} = close_delimited_for_http10(state, framing, h1_headers)
+
     response_line = "HTTP/1.1 #{status} #{reason_phrase(status)}\r\n"
 
     # A chunked framing the list did not declare is written on the head
@@ -1404,6 +1414,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
         :content_length ->
           {h1_headers, nil}
+
+        :close ->
+          added = {"connection", "close"}
+          {h1_headers ++ [added], [added]}
 
         :chunked ->
           if Enum.any?(h1_headers, fn {k, _} -> String.downcase(k) == "transfer-encoding" end) do
@@ -1455,6 +1469,31 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         end
     end
   end
+
+  # RFC 9112 §6.1: a server MUST NOT send Transfer-Encoding in a response to
+  # an HTTP/1.0 request; such a client cannot parse chunked (§7.1). A body
+  # whose length the head does not declare goes to one close-delimited
+  # (§6.3 rule 8, framing `:close`): no framing header, `Connection: close`,
+  # the DATA written as it comes, no terminator, trailers dropped (§7.1.2;
+  # the recording keeps them), and the connection closed after the last byte
+  # (`finalize/2`). A body in hand goes with its Content-Length. D-11
+  # (CONFORMANCE_FINDINGS F38); `H1PoolForwarder.http10_client?/1` is the
+  # same rule on the H1 upstream path.
+  defp http10_client?(%{request_line: {_method, _target, "HTTP/1.0"}}), do: true
+  defp http10_client?(_state), do: false
+
+  defp close_delimited_for_http10(state, :chunked, h1_headers) do
+    if http10_client?(state) do
+      {:close,
+       Enum.reject(h1_headers, fn {k, _} ->
+         String.downcase(k) in ["transfer-encoding", "connection", "keep-alive"]
+       end)}
+    else
+      {:chunked, h1_headers}
+    end
+  end
+
+  defp close_delimited_for_http10(_state, framing, h1_headers), do: {framing, h1_headers}
 
   # Content-Length framing only: the last transfer-coding is self-delimiting for
   # :chunked, so only :content_length needs the actual body byte count checked
@@ -1685,6 +1724,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Send the final chunked terminator; on a write failure the client closed
   # mid-response, so `throw` to the `handle_spy_buffer_data` catch which routes
   # to `abort_inbound_closed/2` (matches the head-send failure handling).
+  defp send_terminator_or_abort(%{response_framing: :close}), do: :ok
+
   defp send_terminator_or_abort(state) do
     case inbound_send(state, "0\r\n\r\n") do
       {:error, reason} -> throw({:inbound_closed, reason, state})
@@ -1837,7 +1878,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     if state.spy_info, do: emit_body_truncated_telemetry(state, new_size)
 
     {head_headers, state} = evaluate_buffered_spy(state, sb, sb.h1_headers, <<>>)
-    head = build_buffered_response_head(sb.status, head_headers)
+    framing = if http10_client?(state), do: :close, else: :chunked
+    head = build_buffered_response_head(sb.status, head_headers, framing: framing)
 
     buffered = buffered_prefix(sb)
 
@@ -1849,7 +1891,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # flushed); during buffering it stayed 0 with totals in `sb.size`.
     state =
       state
-      |> Map.put(:response_framing, :chunked)
+      |> Map.put(:response_framing, framing)
       |> Map.put(:response_body_size, new_size)
 
     case inbound_send(state, head) do
@@ -1984,11 +2026,21 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           {flush_parts(head, new_body, :content_length), :content_length,
            [{"Content-Length", Integer.to_string(size)}], size}
 
+        # Its length is known, so an HTTP/1.0 client gets it with one
+        # (`http10_client?/1`).
         :as_is ->
-          head = build_buffered_response_head(sb.status, head_headers)
+          if http10_client?(state) do
+            size = body_bytes(body)
+            head = build_buffered_response_head(sb.status, head_headers, content_length: size)
 
-          {flush_parts(head, body, :chunked), :chunked, [{"Transfer-Encoding", "chunked"}],
-           body_bytes(body)}
+            {flush_parts(head, body, :content_length), :content_length,
+             [{"Content-Length", Integer.to_string(size)}], size}
+          else
+            head = build_buffered_response_head(sb.status, head_headers)
+
+            {flush_parts(head, body, :chunked), :chunked, [{"Transfer-Encoding", "chunked"}],
+             body_bytes(body)}
+          end
       end
 
     # Enrich BEFORE the single flush write so an inbound close aborts with
@@ -2381,9 +2433,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       " ",
       reason_phrase(status),
       "\r\n",
-      case Keyword.fetch(opts, :content_length) do
-        {:ok, length} -> "Content-Length: #{length}\r\n"
-        :error -> "Transfer-Encoding: chunked\r\n"
+      case {Keyword.fetch(opts, :content_length), Keyword.get(opts, :framing, :chunked)} do
+        {{:ok, length}, _} -> "Content-Length: #{length}\r\n"
+        # Close-delimited (`http10_client?/1`).
+        {:error, :close} -> "Connection: close\r\n"
+        {:error, :chunked} -> "Transfer-Encoding: chunked\r\n"
       end,
       HeaderTranslator.serialize(filtered),
       "\r\n"
@@ -2419,7 +2473,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp send_chunk_or_abort(_state, <<>>), do: :ok
 
   defp send_chunk_or_abort(state, bytes) do
-    case inbound_send(state, chunk_frame(bytes)) do
+    framed = if state.response_framing == :close, do: bytes, else: chunk_frame(bytes)
+
+    case inbound_send(state, framed) do
       {:error, reason} -> throw({:inbound_closed, reason, state})
       _ok -> :ok
     end
@@ -2642,8 +2698,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # defers to the request-side keep-alive — and even then, never after the
     # fallback 502 announced `Connection: close` (a `:complete` with no real
     # response head is by definition wire-inconsistent).
+    # A close-delimited body (`http10_client?/1`) ends with the connection.
     keep_alive_override =
-      if reason == :complete and not wrote_fallback_502?,
+      if reason == :complete and not wrote_fallback_502? and state.response_framing != :close,
         do: %{},
         else: %{keep_alive?: false}
 

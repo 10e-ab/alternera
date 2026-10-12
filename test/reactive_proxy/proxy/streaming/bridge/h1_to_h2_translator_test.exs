@@ -355,6 +355,63 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       :gen_tcp.close(test_sock)
     end
+
+    # RFC 9112 §6.1: no Transfer-Encoding to an HTTP/1.0 client (F38). A
+    # response without content-length goes close-delimited instead.
+    for {version, close_delimited?} <- [{"HTTP/1.0", true}, {"HTTP/1.1", false}] do
+      test "a response without Content-Length to an #{version} client" do
+        Process.flag(:trap_exit, true)
+        {bandit_sup, upstream_port} = start_bandit(HeadNoCLPlug)
+
+        on_exit(fn ->
+          if Process.alive?(bandit_sup) do
+            try do
+              Supervisor.stop(bandit_sup, :normal, 1_000)
+            catch
+              :exit, _ -> :ok
+            end
+          end
+        end)
+
+        {test_sock, server_sock} = loopback_pair()
+        :ok = :gen_tcp.controlling_process(server_sock, self())
+
+        {:ok, handle} =
+          H1ToH2Translator.start(
+            server_sock,
+            {"GET", "/bridge-h1-get", unquote(version)},
+            [{"host", "127.0.0.1:#{upstream_port}"}],
+            {"127.0.0.1", upstream_port, :http},
+            tenant_id: Ecto.UUID.generate(),
+            request_end_stream?: true,
+            owner_pid: self()
+          )
+
+        ref = handle.ref
+
+        assert_receive {:h1_to_h2_translator, ^ref,
+                        {:exchange_done, %{status: 200, reason: :complete} = summary}},
+                       5_000
+
+        # The translator does not own the socket: what it wrote is all there.
+        [head, body] = :binary.split(recv_until(test_sock, "never", 300), "\r\n\r\n")
+
+        if unquote(close_delimited?) do
+          refute head =~ ~r/transfer-encoding/i
+          refute head =~ ~r/content-length/i
+          assert head =~ ~r/\r\nconnection: close(\r\n|$)/
+          assert body == "would-be-body"
+          assert summary.keep_alive? == false
+          assert summary.response_sent_headers == [{"connection", "close"}]
+        else
+          assert head =~ ~r/\r\ntransfer-encoding: chunked(\r\n|$)/
+          assert body == "D\r\nwould-be-body\r\n0\r\n\r\n"
+          refute Map.has_key?(summary, :keep_alive?)
+        end
+
+        :gen_tcp.close(test_sock)
+      end
+    end
   end
 
   describe "response body transformations" do

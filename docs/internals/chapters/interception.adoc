@@ -1922,10 +1922,10 @@ The row's response headers are the answer's own plus what the door
 wrote on the wire itself (`Recording.put_response_sent_headers/2`, which
 drops whatever was captured under content-length, transfer-encoding and
 connection, the names a door owns on a head it builds): on HTTP/1.1
-`build_mock_response_bytes/4` strips those from the answer and writes its
+`build_mock_response_bytes/5` strips those from the answer and writes its
 own `Connection` (keep-alive or close, from the request) and
 `Content-Length`, or `Transfer-Encoding: chunked` for a body over the
-inline threshold, and the recording gets those headers named as written;
+inline threshold unless the request was HTTP/1.0, and the recording gets those headers named as written;
 the bridge's `answer_in_place/4` does the same with a lower-case
 `content-length` and `connection: close`. The H2 door frames the body by
 DATA and END_STREAM and writes no `Connection`, but puts a
@@ -2147,7 +2147,8 @@ framing, and the recording says the same: on H1 the buffered leg puts the
 framing and the `Connection` it wrote on the captured head
 (`Recording.put_response_sent_headers/2`, a `Content-Length` for a
 rewritten body, `Transfer-Encoding: chunked` for one it held and sent on
-as it was, keep-alive or close as `build_buffered_response_head/4`
+as it was, a `Content-Length` for that one too when the request was
+HTTP/1.0, keep-alive or close as `build_buffered_response_head/4`
 decides from the request and the upstream's own header), on H2 a declared `content-length` is
 replaced by the length sent (`Recording.replace_response_content_length/2`,
 nothing added to a head that declared none), and the bridge reports the
@@ -3725,7 +3726,9 @@ nothing: the head is forwarded verbatim with the result lines spliced in.
 A spy whose assertions reference the response body cannot be:
 `recv_spy_buffered_body/6` holds the head back, buffers the decoded body
 to the tenant's cap, evaluates against the real bytes, and then emits the
-response re-framed as chunked so an over-cap tail still streams.
+response re-framed as chunked so an over-cap tail still streams (to an
+HTTP/1.0 client, a body in hand goes with its `Content-Length` and an
+over-cap tail close-delimited; see <<streaming-path>>).
 `H1Connection` hands the forwarder the upstream's header list with names
 lower-cased, so a head the H1 forwarder rebuilds (this one, a rewritten
 body's, or one a response step changed) takes each name the upstream sent

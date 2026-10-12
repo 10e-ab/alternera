@@ -976,6 +976,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert declared_length(head) == 4
     end
 
+    # Over the hold the steps are bypassed and the body goes as it came,
+    # but never chunked to an HTTP/1.0 client (RFC 9112 §6.1, F38): its
+    # length is not known when the head goes, so it is close-delimited.
+    test "an HTTP/1.0 client over the hold gets it untouched, close-delimited", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+      upstream =
+        start_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n" <>
+            "Connection: close\r\n\r\n" <>
+            "10\r\n0123456789abcdef\r\n10\r\n0123456789abcdef\r\n0\r\n\r\n"
+        )
+
+      {client, task} = open_exchange(tenant, upstream, "1.0")
+
+      response = recv_all(client)
+      assert Task.await(task, 3_000) == :ok
+      [head, body] = :binary.split(response, "\r\n\r\n")
+      refute head =~ ~r/transfer-encoding/i
+      refute head =~ ~r/content-length/i
+      assert head =~ ~r/\r\nconnection: close\r\n/i
+      assert body == "0123456789abcdef0123456789abcdef"
+    end
+
     # Decided before streaming is considered (`response_skip_reason/5`): a
     # response without a body by the protocol never streams or gets one.
     test "a response without a body is not streamed", %{tenant: tenant} do
