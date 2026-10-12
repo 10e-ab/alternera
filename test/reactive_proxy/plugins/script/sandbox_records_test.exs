@@ -138,9 +138,13 @@ defmodule ReactiveProxy.Plugins.Script.SandboxRecordsTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
   end
 
-  test "an idle worker goes by itself" do
+  test "an idle worker goes by itself, and a batch after that fails at once" do
     {:ok, worker} = start(@counting, idle_ms: 50)
     ref = Process.monitor(worker.worker)
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 1_000
+
+    {elapsed_us, result} = :timer.tc(fn -> Sandbox.records(worker, [%{"id" => 1}]) end)
+    assert result == :timeout
+    assert elapsed_us < 1_000_000
   end
 end

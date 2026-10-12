@@ -305,15 +305,23 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   @spec records(records_worker(), [term()]) ::
           {:ok, [binary() | :dropped]} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
   def records(%{worker: worker, ref: ref, timeout: timeout} = handle, elements) do
-    send(worker, {ref, :batch, elements})
+    # A worker gone after `:idle_ms` (or killed) would never answer, and a
+    # send to it is silent: fail at once rather than wait out `timeout`.
+    if Process.alive?(worker) do
+      send(worker, {ref, :batch, elements})
 
-    receive do
-      {^ref, {:batch, result}} -> result
-      {^ref, result} -> result
-    after
-      timeout ->
-        stop_records(handle)
-        :timeout
+      receive do
+        {^ref, {:batch, result}} -> result
+        # The watchdog's own verdicts (`:memory_limit`, a crash) come bare.
+        {^ref, result} -> result
+      after
+        timeout ->
+          stop_records(handle)
+          :timeout
+      end
+    else
+      stop_records(handle)
+      :timeout
     end
   end
 
