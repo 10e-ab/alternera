@@ -84,7 +84,7 @@ defmodule ReactiveProxy.Plugins.Script do
     directional: true,
     name: "Script",
     description:
-      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body.",
+      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
     feature: nil
 
   require Logger
@@ -394,8 +394,15 @@ defmodule ReactiveProxy.Plugins.Script do
   # it reads anything, and writes its direction's whole body.
   defp reads(opts), do: Map.get(opts, :reads) || %{fields: [], unknown: true}
 
-  defp target(%{direction: direction} = opts),
-    do: Map.get(opts, :target) || %{in: Settings.own_body(direction), path: nil}
+  # nil: a step whose To list has only outputs rows discards what the
+  # script returns. A step prepared before targets has no key: its
+  # direction's whole body.
+  defp target(%{direction: direction} = opts) do
+    case Map.fetch(opts, :target) do
+      {:ok, target} -> target
+      :error -> %{in: Settings.own_body(direction), path: nil}
+    end
+  end
 
   defp base(:request), do: "req"
   defp base(:response), do: "res"
@@ -505,14 +512,17 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On send `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On send `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query`; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
       },
       Location.schema_field(
         "target",
         "Where the returned value goes. Defaults to the whole body of the step's direction. A request step writes the request and the variables; a response step the response and the variables.",
         false
       ),
-      Targets.schema_field(outputs(), "A Script step takes one row.")
+      Targets.schema_field(
+        outputs(),
+        "The returned value goes to one place at most (a Result row; a list of outputs rows only discards it); any number of outputs rows, each a name the script sets in its global outputs table (outputs.order_id = 42). A record script (each) takes no outputs rows."
+      )
     ]
   end
 
@@ -548,6 +558,7 @@ defmodule ReactiveProxy.Plugins.Script do
     {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
+    {values, result} = split_outputs(result)
     {result, counts} = record_counts(result)
 
     result
@@ -555,6 +566,35 @@ defmodule ReactiveProxy.Plugins.Script do
     |> settle(body, target, whole_body?, elapsed, limits, context)
     |> after_calls(calls, whole_body?, body)
     |> put_counts(counts)
+    |> put_outputs(body, Map.get(opts, :outputs, []), values, elapsed)
+  end
+
+  # The named values the script set in `outputs` (`Script.Lua`), beside
+  # what it returned.
+  defp split_outputs({:outputs, values, result}), do: {values, result}
+  defp split_outputs(result), do: {%{}, result}
+
+  # The `outputs` rows' writes join the step's own. A script that returned
+  # nothing still writes them; a failed one writes nothing.
+  defp put_outputs(result, _body, [], _values, _elapsed), do: result
+
+  defp put_outputs(result, body, rows, values, elapsed) do
+    case {result, Targets.writes(rows, %{"outputs" => values})} do
+      {result, []} ->
+        result
+
+      {{:ok, new_body, summary}, writes} ->
+        {:ok, new_body, summary, %{writes: writes}}
+
+      {{:ok, new_body, summary, extras}, writes} ->
+        {:ok, new_body, summary, Map.update(extras, :writes, writes, &(&1 ++ writes))}
+
+      {{:skip, _reason}, writes} ->
+        {:ok, body, %{time_us: elapsed}, %{writes: writes}}
+
+      {failure, _writes} ->
+        failure
+    end
   end
 
   # A record script's result is the joined array plus its counts, which go
@@ -602,6 +642,10 @@ defmodule ReactiveProxy.Plugins.Script do
       {:ok, new_body, content_type} when whole_body? ->
         {:ok, new_body, %{time_us: elapsed, content_type: content_type},
          %{content_type: content_type}}
+
+      # No place for what the script returned: only its outputs count.
+      {:ok, _value, _content_type} when is_nil(target) ->
+        {:ok, body, %{time_us: elapsed}}
 
       # A content type goes with a body: ignored for a header, a query
       # parameter or a variable.
@@ -727,6 +771,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
   # A body, a header or a query parameter takes a string; a variable any
   # JSON value.
+  defp string_target?(nil), do: false
   defp string_target?(%{in: :vars}), do: false
   defp string_target?(_target), do: true
 

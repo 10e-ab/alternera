@@ -2101,6 +2101,21 @@ with the outcomes of the body steps that ran before it and the stop, and
 after a head-phase stop no response body step runs. `Preview.mask/2`
 masks that stop's answer as it masks a head stop's.
 
+A Validate step (`Plugins.Validate`) registers two outputs, `valid` and
+`errors` (`:value`, no default), takes a To list (`targets`) and
+`on_invalid`, `:fail` by default. `outcome/4` turns a body into `:valid`
+or `{:invalid, message, errors}`: the message the step fails with
+(`JsonSchema` paths and schema words, at most 2,000 bytes) and the list
+the `errors` output holds (`error_entries/1`: `%{"path", "message"}`, at
+most 50, each message at most 500 bytes, plus one counting the rest); a
+body that is not JSON or not held (`context.unheld`) is invalid with one
+entry naming why. A match, and a mismatch under `:continue`, write the
+rows (`Targets.writes/2`) and apply; a mismatch under `:fail` fails with
+`validation` and the 400 or 502 status, and hands the rows' values over
+as `%{status:, outputs:}` (`Runner.Error`'s `outputs`) when there are
+any, the bare status otherwise. A step prepared before outputs has no
+`targets` and fails as it always did.
+
 `JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
 regexes inside `JsonXema`, which compiles them with `Regex` itself: they
 do not go through `RegexCache` and its `match_limit` of 100,000, but run
@@ -2836,6 +2851,24 @@ element could not be handed out between pieces.
 [[script-plugin]]
 ==== Script
 
+A script hands over named values through a global table `outputs`, which
+`Lua.env_state/4` sets empty before every run. After a run that did not
+fail, `Lua.with_outputs/4` reads it back with `from_lua/4` (the `:value`
+conversion and budget) and, when it holds any, wraps the result as
+`{:outputs, values, result}`; that passes through the sandbox and
+`Script.run/4` splits it off (`split_outputs/1`) before the result is
+settled, then `put_outputs/5` adds the writes of the step's `outputs`
+rows (`Targets.writes/2`, keyed by name) to whatever the result writes,
+and turns a `{:skip, :no_result}` into an applied step when they write
+anything. A failed run carries none. The step registers `body` and the
+keyed `outputs` output; `Settings.init/1` parses a To list
+(`Targets.parse/3`) into its one `body` row, checked as the single
+`target` always was, and the `outputs` rows (`opts.outputs`); a list of
+`outputs` rows only makes `target` nil, so the returned value is dropped
+and the step needs no body (`requirements/1`), and a record script with
+`outputs` rows is refused. `Reads.output_names/1` lists the
+`outputs.<name> =` names a source assigns, for the editor's suggestions.
+
 A record script defines a top-level global `each`
 (`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
 the chunk, never a `local` one or `M.each`); `Settings.init/1` records
@@ -3072,6 +3105,7 @@ alike) or the body is the one the step got, unchanged. A `pipeline.call`
 in a body phase replies with the content type the callee left the body
 with (`Runner`'s `call_view/1`), and the script reads it as its own
 message's `content_type`;
+for a nil target (a To list of `outputs` rows only) the value dropped;
 for any other target the phase's message unchanged with
 `%{writes: [{target, value}]}` (a body phase returns the body as it came;
 a head phase, `run(nil, …)`, returns `{:cont, message, extras}`) and

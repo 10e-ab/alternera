@@ -3,24 +3,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   The **To** of a step whose plugin registers several outputs
   (`ReactiveProxy.Plugin`'s `outputs/0`, read by `Pipelines.Targets`): a
   list of rows, each one output written to one place. Mounted by the
-  `RequestEditor`.
+  `RequestEditor`, the `ValidateEditor` and the `ScriptEditor`.
 
   Each row has:
 
     * an **output** select of the plugin's registered outputs, and only
       those;
-    * a **key** field for a keyed output (one header by name), with the
-      names the editor knows as suggestions (`key_suggestions/3`, a
-      `<datalist>`); blank means the whole set;
+    * a **key** field for a keyed output (one header by name, one name a
+      script sets), with the names the editor knows as suggestions (a
+      `<datalist>`: one for every keyed output, or one per output when
+      the editor hands a map of output name to names); blank means the
+      whole set;
     * a `LocationPicker` (role `target`) offering only the kinds that fit
       the output (`kinds/3`): a status goes to a variable or the response
       status, one header to a variable or one header of the side, the
-      whole headers to a variable, a body anywhere the side allows;
+      whole headers to a variable, a body anywhere the side allows (whole,
+      never a JSON path in it, for the outputs the editor names in
+      `whole_body`);
     * a remove button.
 
   **Add target** appends a row of the next output no row writes yet (all
   written: the first keyed output, which may repeat with another key,
-  else the first), to a suggested variable (`suggested_name/2`).
+  else the first), to a suggested variable (`suggested_name/2`); given
+  keys per output (`add/3`), a keyed row starts with the first of them no
+  row of that output has yet.
 
   A row is stored as `Targets` reads it, `%{"output" => name, "key" =>
   text, "to" => location}` (no `"key"` when blank), always with its `to`
@@ -31,8 +37,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   and `<prefix>-to-<row>-loc-target-in|address` (rows from 0) and report
   through the editor's `targets` event, whose params go to `changed/5`;
   the buttons send `add_target` and `remove_target` (`phx-value-row`),
-  for `add/2` and `remove/2`. A save error about a row (`To row N …`,
-  rows from 1) shows under it; one about the list as a whole above the
+  for `add/3` and `remove/2`. A save error about a row (`To row N …`,
+  rows from 1, after the plugin's `Request: `, `Validate: ` or
+  `Script: `) shows under it; one about the list as a whole above the
   rows.
   """
   use ReactiveProxyWeb, :html
@@ -152,21 +159,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
 
   @doc """
   The rows with one more: the next output no row writes, else the first
-  keyed output, else the first, to a suggested variable.
+  keyed output, else the first, to a suggested variable. `keys` maps an
+  output's name to the keys suggested for it: a keyed row starts with the
+  first of them no row of that output has yet.
   """
-  @spec add([map()], [map()]) :: [map()]
-  def add(rows, [first | _] = outputs) do
+  @spec add([map()], [map()], %{optional(String.t()) => [String.t()]}) :: [map()]
+  def add(rows, outputs, keys \\ %{})
+
+  def add(rows, [first | _] = outputs, keys) do
     used = MapSet.new(rows, & &1["output"])
 
     output =
       Enum.find(outputs, &(not MapSet.member?(used, &1.name))) ||
         Enum.find(outputs, & &1.keyed?) || first
 
-    row = %{"output" => output.name}
+    row = with_key(%{"output" => output.name}, output, rows, Map.get(keys, output.name, []))
     rows ++ [Map.put(row, "to", %{"in" => "vars", "name" => suggested_name(row, rows)})]
   end
 
-  def add(rows, []), do: rows
+  def add(rows, [], _keys), do: rows
+
+  defp with_key(row, %{keyed?: true, name: name}, rows, suggested) do
+    taken = for %{"output" => ^name, "key" => key} <- rows, do: key
+
+    case Enum.find(suggested, &(&1 not in taken)) do
+      nil -> row
+      key -> Map.put(row, "key", key)
+    end
+  end
+
+  defp with_key(row, _output, _rows, _suggested), do: row
 
   @doc "The rows without the one at `at` (from 0), or `:error`."
   @spec remove([map()], term()) :: {:ok, [map()]} | :error
@@ -181,8 +203,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   The variable a row is suggested to write: `response` for a body,
   `request_status` for a status, `request_<key>` for one header (other
   than letters, digits and `_` becomes `_`), `request_headers` for all of
-  them, `request_<output>` otherwise; with `_2`, `_3`… when another of
-  `rows` writes a variable of that name.
+  them (a Request's outputs, the call's); for any other output its key
+  when it has one, else its name (a Validate's `valid`, a Script's
+  `order_id`); with `_2`, `_3`… when another of `rows` writes a variable
+  of that name.
   """
   @spec suggested_name(map(), [map()]) :: String.t()
   def suggested_name(row, rows) do
@@ -194,8 +218,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
         %{"output" => "headers", "key" => key} when is_binary(key) and key != "" ->
           "request_" <> safe(key)
 
+        %{"output" => output} when output in ["headers", "status"] ->
+          "request_" <> output
+
+        %{"output" => output, "key" => key} when is_binary(output) and is_binary(key) ->
+          if String.trim(key) == "", do: safe(output), else: safe(key)
+
         %{"output" => output} when is_binary(output) ->
-          "request_" <> safe(output)
+          safe(output)
 
         _ ->
           "response"
@@ -239,6 +269,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
 
   defp output_of(row, outputs), do: Enum.find(outputs, &(&1.name == row["output"]))
 
+  # The datalist a row's key field offers: the one list, or its output's.
+  defp key_list(prefix, suggestions, _output) when is_list(suggestions),
+    do: "#{prefix}-to-key-options"
+
+  defp key_list(prefix, suggestions, output) when is_map_key(suggestions, output),
+    do: "#{prefix}-to-key-options-#{output}"
+
+  defp key_list(_prefix, _suggestions, _output), do: nil
+
   @doc """
   The names a key is suggested from, lower-cased (an output's keys are):
   the headers of the step's played call or saved output (`played`), else
@@ -254,10 +293,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     |> Enum.find(&(&1 != []))
   end
 
+  # A save error about one row: `To row N (…): …`, after the plugin's name.
+  @row_error ~r/^(?:(?:Request|Validate|Script): )?To row (\d+)(?: \([^)]*\))?: (.*)$/s
+
   # The error about the row at `at` (from 0), without its "To row N (…):".
   defp row_error(errors, at) do
     Enum.find_value(errors || [], fn message ->
-      case Regex.run(~r/^(?:Request: )?To row (\d+)(?: \([^)]*\))?: (.*)$/s, message) do
+      case Regex.run(@row_error, message) do
         [_, index, text] -> if String.to_integer(index) == at + 1, do: capitalize(text)
         nil -> nil
       end
@@ -268,7 +310,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   defp list_error(errors) do
     Enum.find(errors || [], fn message ->
       LocationPicker.role_of_error(message) == "target" and
-        not Regex.match?(~r/^(?:Request: )?To row \d+/, message)
+        not Regex.match?(@row_error, message)
     end)
   end
 
@@ -285,7 +327,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     required: true,
     doc: "the location fields' suggestions (`LocationPicker.hints/2`)"
 
-  attr :key_suggestions, :list, default: []
+  attr :key_suggestions, :any,
+    default: [],
+    doc:
+      "the names a key is suggested from: a list for every keyed output, or a map of output name to its list"
+
+  attr :whole_body, :list,
+    default: [],
+    doc: "the outputs whose body location is the whole body, never a JSON path in it"
+
   attr :target, :any, required: true
   attr :input_class, :string, required: true
   attr :select_class, :string, required: true
@@ -324,8 +374,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
       <p :if={@rows == []} id={"#{@prefix}-to-empty"} class="text-xs text-gray-500 dark:text-gray-300">
         Nothing is written: add a target.
       </p>
-      <datalist :if={@keyed?} id={"#{@prefix}-to-key-options"}>
+      <datalist :if={@keyed? and is_list(@key_suggestions)} id={"#{@prefix}-to-key-options"}>
         <option :for={name <- @key_suggestions} value={name} />
+      </datalist>
+      <datalist
+        :for={{output, names} <- if(is_map(@key_suggestions), do: @key_suggestions, else: [])}
+        id={"#{@prefix}-to-key-options-#{output}"}
+      >
+        <option :for={name <- names} value={name} />
       </datalist>
       <.row
         :for={{row, at} <- Enum.with_index(@rows)}
@@ -336,6 +392,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
         side={@side}
         error={row_error(@errors, at)}
         hints={@hints}
+        key_list={key_list(@prefix, @key_suggestions, row["output"])}
+        paths={row["output"] not in @whole_body}
         target={@target}
         input_class={@input_class}
         select_class={@select_class}
@@ -351,6 +409,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   attr :side, :string, required: true
   attr :error, :string, default: nil
   attr :hints, :map, required: true
+  attr :key_list, :string, default: nil
+  attr :paths, :boolean, default: true
   attr :target, :any, required: true
   attr :input_class, :string, required: true
   attr :select_class, :string, required: true
@@ -406,7 +466,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
           id={"#{@dom}-key"}
           name={"#{@dom}-key"}
           value={@row["key"] || ""}
-          list={"#{@prefix}-to-key-options"}
+          list={@key_list}
           placeholder="Name (empty: all of them)"
           aria-label={"To row #{@at + 1}: name"}
           autocomplete="off"
@@ -436,6 +496,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
           kinds={@kinds}
           side={@side}
           settings={%{"target" => @row["to"]}}
+          paths={@paths}
           hints={@hints}
           target={@target}
           input_class={@input_class}

@@ -298,10 +298,19 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   content type without a value. Whether the content type is a valid
   header value is the runner's check
   (`ReactiveProxy.Plugin.check_content_type/1`).
+
+  The script also gets an empty global table `outputs` to set named
+  values in (`outputs.order_id = 42`). When it set any, the result comes
+  back wrapped as `{:outputs, values, result}`, `values` a map of name to
+  JSON value (converted as a `:value` env's return value is), so a step
+  whose To list maps them can write them (`Plugins.Script`); a value JSON
+  cannot hold is `{:error, {:result, message}}`. A failed run carries
+  none.
   """
   @spec run(prepared(), env(), pos_integer()) ::
           {:ok, term(), String.t() | {:encoded, :json | :xml, String.t() | nil} | nil}
           | {:skip, :no_result}
+          | {:outputs, %{String.t() => term()}, term()}
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
   def run(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
@@ -328,6 +337,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       end
 
     {:ok, st} = :luerl.set_table_keys(["err"], err, st)
+    {outputs, st} = to_lua(json_object(%{}), st, markers)
+    {:ok, st} = :luerl.set_table_keys(["outputs"], outputs, st)
     st = :luerl.put_private(@pipeline_call, Map.get(env, :call), st)
     st = :luerl.put_private(@encoded, [], st)
     st = :luerl.put_private(@own, Map.get(env, :own), st)
@@ -620,26 +631,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   defp json_object(map) when is_map(map),
     do: %OrderedObject{values: map |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort()}
 
-  defp call(chunk, st, markers, :value, max_string_bytes) do
+  defp call(chunk, st, markers, mode, max_string_bytes) do
     case :luerl.call_function(chunk, [], st) do
-      {:ok, [], _st} ->
-        {:skip, :no_result}
-
-      {:ok, [nil | _rest], _st} ->
-        {:skip, :no_result}
-
-      {:ok, [value], st} ->
-        value_result(value, nil, st, markers, max_string_bytes)
-
-      {:ok, [value, content_type | _rest], st}
-      when is_binary(content_type) or is_nil(content_type) ->
-        value_result(value, content_type, st, markers, max_string_bytes)
-
-      {:ok, [_value, content_type | _rest], _st} ->
-        {:error,
-         {:result,
-          "the content type (the second value) must be a string or nil; got " <>
-            result_kind(content_type, markers)}}
+      {:ok, returned, st} ->
+        returned
+        |> returned(st, markers, mode, max_string_bytes)
+        |> with_outputs(st, markers, max_string_bytes)
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
@@ -649,34 +646,66 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     end
   end
 
-  defp call(chunk, st, markers, :string, _max_string_bytes) do
-    case :luerl.call_function(chunk, [], st) do
-      {:ok, [], _st} ->
-        {:skip, :no_result}
+  defp returned([], _st, _markers, _mode, _max), do: {:skip, :no_result}
+  defp returned([nil | _rest], _st, _markers, :value, _max), do: {:skip, :no_result}
 
-      {:ok, [nil], _st} ->
-        {:skip, :no_result}
+  defp returned([value], st, markers, :value, max),
+    do: value_result(value, nil, st, markers, max)
 
-      {:ok, [nil, nil | _rest], _st} ->
-        {:skip, :no_result}
+  defp returned([value, content_type | _rest], st, markers, :value, max)
+       when is_binary(content_type) or is_nil(content_type),
+       do: value_result(value, content_type, st, markers, max)
 
-      {:ok, [nil, _content_type | _rest], _st} ->
-        {:error,
-         {:result,
-          "a content type needs a body string: the script returned nil and a content type"}}
+  defp returned([_value, content_type | _rest], _st, markers, :value, _max),
+    do:
+      {:error,
+       {:result,
+        "the content type (the second value) must be a string or nil; got " <>
+          result_kind(content_type, markers)}}
 
-      {:ok, [value], st} ->
-        result(value, nil, st, markers)
+  defp returned([nil], _st, _markers, :string, _max), do: {:skip, :no_result}
+  defp returned([nil, nil | _rest], _st, _markers, :string, _max), do: {:skip, :no_result}
 
-      {:ok, [value, content_type | _rest], st} ->
-        result(value, content_type, st, markers)
+  defp returned([nil, _content_type | _rest], _st, _markers, :string, _max),
+    do:
+      {:error,
+       {:result, "a content type needs a body string: the script returned nil and a content type"}}
 
-      {:lua_error, {:unresolved_variable, message}, _st} ->
-        {:error, {:unresolved_variable, message}}
+  defp returned([value], st, markers, :string, _max), do: result(value, nil, st, markers)
 
-      {:lua_error, error, st} ->
-        {:error, {:lua, error_message(error, st)}}
+  defp returned([value, content_type | _rest], st, markers, :string, _max),
+    do: result(value, content_type, st, markers)
+
+  # The named values the script set in `outputs`, beside what it returned;
+  # a result that is already an error carries none.
+  defp with_outputs({:error, _reason} = error, _st, _markers, _max), do: error
+  defp with_outputs(:memory_limit, _st, _markers, _max), do: :memory_limit
+
+  defp with_outputs(result, st, markers, max) do
+    case :luerl.get_table_keys(["outputs"], st) do
+      {:ok, nil, _st} ->
+        result
+
+      {:ok, table, st} ->
+        case output_values(table, st, markers, max) do
+          {:ok, values} when values == %{} -> result
+          {:ok, values} -> {:outputs, values, result}
+          error -> error
+        end
     end
+  end
+
+  defp output_values(table, st, markers, max) do
+    case from_lua(table, st, markers, max) do
+      %Jason.OrderedObject{values: values} -> {:ok, Map.new(values)}
+      [] -> {:ok, %{}}
+      _other -> {:error, {:result, "outputs must be a table of names to values"}}
+    end
+  rescue
+    error in ArgumentError ->
+      {:error, {:result, "outputs holds what JSON cannot hold: #{Exception.message(error)}"}}
+  catch
+    {:too_large, _cap} -> :memory_limit
   end
 
   # A value target takes what JSON holds: the value read back as JSON
