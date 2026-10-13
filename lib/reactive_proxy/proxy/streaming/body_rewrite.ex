@@ -678,8 +678,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   `content-encoding`, or `identity`), since there is no streaming encoder
   to put a coding back. A hold that refuses a body over a pipeline's
   limit (`hold:`, from `hold_cap/3`) holds too: a streamed body is never
-  measured against it. `{:stream, plan}` or `{:hold, reason}`; the codec
-  asks this only for a body it would otherwise hold.
+  measured against it. An unlimited one (`cap: :infinity`, a pipeline's
+  `body_max_bytes` of 0) does not: no body is over it, so there is nothing
+  to refuse. Its refusal still covers a held body the codec cannot keep
+  in memory (`cap_bytes/1`), which a streamed body never is. Since the
+  largest limit sets the hold, a cascade with one pipeline at 0 refuses
+  nothing, whatever the other pipelines' limits. `{:stream, plan}` or
+  `{:hold, reason}`; the codec asks this only for a body it would
+  otherwise hold.
   """
   @spec stream_or_hold(
           [map()],
@@ -691,9 +697,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
         ) :: {:stream, map()} | {:hold, String.t()}
   def stream_or_hold(pipelines, side, content_encoding, content_type, exchange, opts \\ []) do
     case {Compression.normalize_encoding(content_encoding), Keyword.get(opts, :hold)} do
-      {"identity", %{over_limit: :refuse}} -> {:hold, "a pipeline refuses bodies over its limit"}
-      {"identity", _hold} -> Runner.plan_body(pipelines, phase(side), exchange, content_type)
-      {coding, _hold} -> {:hold, "the body is coded (#{coding})"}
+      {"identity", %{over_limit: :refuse, cap: cap}} when cap != :infinity ->
+        {:hold, "a pipeline refuses bodies over its limit"}
+
+      {"identity", _hold} ->
+        Runner.plan_body(pipelines, phase(side), exchange, content_type)
+
+      {coding, _hold} ->
+        {:hold, "the body is coded (#{coding})"}
     end
   end
 

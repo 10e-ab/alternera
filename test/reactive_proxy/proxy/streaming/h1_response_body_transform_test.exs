@@ -1033,6 +1033,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert dechunk(body) == big <> "!"
     end
 
+    # A refusing hold forces a hold only when its limit is finite: no body
+    # is over an unlimited one, so there is nothing to refuse (D-10).
+    test "a pipeline with no limit (0) that refuses still streams", %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 0,
+          over_limit: "refuse"
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      big = String.duplicate("x", 64)
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == big <> "!"
+      assert {%{"status" => "streamed"}, _summary, _} = await_body_outcome(tenant.id, :response)
+    end
+
     test "a step that does not stream holds the whole side", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [
         body_op("json_set", %{"field" => "b", "value" => "2"}),

@@ -265,6 +265,35 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                )
     end
 
+    test "an unlimited refusing hold streams: no body is over it" do
+      hold = %{cap: :infinity, over_limit: :refuse, source: {:pipeline, "p"}}
+
+      assert {:stream, %{outcomes: [[%{outcome: :streamed}]]}} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, nil, nil, hold: hold)
+
+      assert {:hold, "the body is coded (gzip)"} =
+               BodyRewrite.stream_or_hold(pipelines(@append), :request, "gzip", nil, nil,
+                 hold: hold
+               )
+    end
+
+    test "a cascade with one pipeline at 0 streams, whatever the others' limits" do
+      [unlimited] = pipelines(@append)
+      [limited] = pipelines(@append)
+      unlimited = Map.merge(unlimited, %{name: "unlimited", body_max_bytes: 0})
+
+      limited =
+        Map.merge(limited, %{name: "limited", body_max_bytes: 4_194_304, over_limit: "refuse"})
+
+      hold = BodyRewrite.hold_cap([unlimited, limited], :request, 1024)
+      assert %{cap: :infinity, over_limit: :refuse} = hold
+
+      assert {:stream, _plan} =
+               BodyRewrite.stream_or_hold([unlimited, limited], :request, nil, nil, nil,
+                 hold: hold
+               )
+    end
+
     test "a step that does not stream holds, with its reason" do
       regex = [%{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}]
 

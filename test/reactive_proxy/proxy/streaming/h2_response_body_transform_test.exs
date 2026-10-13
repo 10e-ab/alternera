@@ -349,6 +349,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       refute_received {:overflow, _}
     end
 
+    # A refusing hold forces a hold only when its limit is finite: no body
+    # is over an unlimited one, so there is nothing to refuse (D-10).
+    test "a pipeline with no limit (0) that refuses still streams", ctx do
+      create_pipeline(
+        ctx.tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{body_max_bytes: 0, over_limit: "refuse"}
+      )
+
+      allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+      big = String.duplicate("x", 64)
+
+      assert {"200", headers, body} = fetch(ctx, 200, [], big)
+      assert body == big <> "!"
+      assert header(headers, "content-length") == nil
+    end
+
     test "a step that does not stream holds the whole side", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [
         body_op("json_remove", %{"field" => "secret"}),

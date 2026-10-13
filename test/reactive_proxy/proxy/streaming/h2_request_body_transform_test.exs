@@ -149,6 +149,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       assert header(hit, "content-length") == nil
     end
 
+    # A refusing hold forces a hold only when its limit is finite: no body
+    # is over an unlimited one, so there is nothing to refuse (D-10).
+    test "a pipeline with no limit (0) that refuses still streams", ctx do
+      create_pipeline(
+        ctx.tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{body_max_bytes: 0, over_limit: "refuse"}
+      )
+
+      allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
+
+      hit = upstream_hit()
+      assert hit.body == body <> "!"
+      assert header(hit, "content-length") == nil
+    end
+
     # The upstream already has part of it: the stream is reset on both sides.
     test "a client array that breaks off partway resets the stream", ctx do
       create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{

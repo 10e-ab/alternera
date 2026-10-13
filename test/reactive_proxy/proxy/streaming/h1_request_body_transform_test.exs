@@ -697,6 +697,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    # The JSON action cannot stream, so the body is held (an append alone
+    # would stream: no body is over an unlimited limit, D-10).
     test "a pipeline without a limit (0) holds a body past the tenant's cap", %{
       tenant: tenant,
       scratch: scratch
@@ -704,7 +706,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       create_pipeline(
         tenant,
         [path_condition("/orders")],
-        [body_op("append", %{"value" => "!"})],
+        [body_op("json_remove", %{"field" => "missing"}), body_op("append", %{"value" => "!"})],
         %{
           body_max_bytes: 0
         }
@@ -979,6 +981,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert post(tenant, "/orders", body) == "upstream"
       {_head, forwarded} = split(upstream_request())
+      assert dechunk(forwarded) == body <> "!"
+    end
+
+    # A refusing hold forces a hold only when its limit is finite: no body
+    # is over an unlimited one, so there is nothing to refuse (D-10).
+    test "a pipeline with no limit (0) that refuses still streams", %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          body_max_bytes: 0,
+          over_limit: "refuse"
+        }
+      )
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      body = String.duplicate("x", 32)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      {head, forwarded} = split(upstream_request())
+      assert head =~ ~r/transfer-encoding: chunked/i
       assert dechunk(forwarded) == body <> "!"
     end
 
