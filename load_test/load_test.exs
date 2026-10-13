@@ -1379,6 +1379,26 @@ defmodule LoadTest.Runner do
   defp profile_scenarios(protocol, payload_mode, _profile),
     do: Scenarios.get_scenarios(protocol, payload_mode)
 
+  # A proxy built from code older than the pipeline axes answers the install
+  # with a bare `:undef`; say which node it was and how to pick another
+  # before the tenant is touched.
+  defp ensure_pipeline_profiles!(node) do
+    case :rpc.call(node, Code, :ensure_loaded?, [ReactiveProxy.Testing.PipelineProfiles]) do
+      true ->
+        :ok
+
+      false ->
+        abort!(
+          "the proxy on #{node} has no pipeline profiles (ReactiveProxy.Testing.PipelineProfiles " <>
+            "is not in its code); it runs a build without them, or PROXY_NODE names the wrong " <>
+            "proxy (set PROXY_NODE, PROXY_PORT and PHOENIX_PORT to the one you mean)"
+        )
+
+      other ->
+        abort!("cannot check the proxy on #{node} for pipeline profiles: #{inspect(other)}")
+    end
+  end
+
   # The reverse site has one fixed upstream, the first mock port.
   defp one_port_at_the_reverse_door(scenarios, :forward), do: scenarios
 
@@ -1402,6 +1422,7 @@ defmodule LoadTest.Runner do
   defp setup_pipeline_axes(cfg, ports) do
     node = LoadTest.Common.proxy_node()
     true = LoadTest.Common.connect_proxy(node) || abort!("cannot reach the proxy node #{node}")
+    ensure_pipeline_profiles!(node)
     mock = mock_upstream(cfg.protocol, hd(ports))
 
     site = if cfg.door == :reverse, do: put_up_reverse_site(node, mock)

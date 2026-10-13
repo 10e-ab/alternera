@@ -74,7 +74,9 @@ defmodule LoadTest.ConnectionTracker.Http2 do
   end
 
   def reset do
-    Agent.update(__MODULE__, fn _ -> %{connections: 0, requests: 0, errors: 0, request_times: []} end)
+    Agent.update(__MODULE__, fn _ ->
+      %{connections: 0, requests: 0, errors: 0, request_times: []}
+    end)
   end
 
   def increment_connections do

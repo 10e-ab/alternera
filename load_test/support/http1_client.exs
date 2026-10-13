@@ -266,24 +266,14 @@ defmodule LoadTest.Http1Client do
     end
   end
 
-  # The reverse door (047): the listener is the site's, the request target
-  # relative, and Host and SNI the site host. No proxy credentials: the site
-  # decides the tenant.
-  defp connect_reverse(protocol, site) do
+  defp connect(:https, port, :direct) do
     Tracker.increment_new()
 
-    {scheme, port, tls} =
-      if protocol == :https,
-        do:
-          {:https, site.tls_port,
-           [verify: :verify_none, server_name_indication: String.to_charlist(site.host)]},
-        else: {:http, site.http_port, []}
-
-    Mint.HTTP.connect(scheme, {127, 0, 0, 1}, port,
+    # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
+    Mint.HTTP.connect(:https, "localhost", port,
       mode: :passive,
-      hostname: site.host,
       protocols: [:http1],
-      transport_opts: LoadTest.Setup.bind_opts() ++ tls
+      transport_opts: LoadTest.Setup.bind_opts() ++ [verify: :verify_none]
     )
   end
 
@@ -303,17 +293,6 @@ defmodule LoadTest.Http1Client do
     )
   end
 
-  defp connect(:https, port, :direct) do
-    Tracker.increment_new()
-
-    # Force HTTP/1.1 to avoid HTTP/2 negotiation (we have a separate HTTP/2 client)
-    Mint.HTTP.connect(:https, "localhost", port,
-      mode: :passive,
-      protocols: [:http1],
-      transport_opts: LoadTest.Setup.bind_opts() ++ [verify: :verify_none]
-    )
-  end
-
   defp connect_forward(:https, port) do
     Tracker.increment_new()
 
@@ -328,6 +307,27 @@ defmodule LoadTest.Http1Client do
     else
       connect_https_via_plain_proxy(port)
     end
+  end
+
+  # The reverse door (047): the listener is the site's, the request target
+  # relative, and Host and SNI the site host. No proxy credentials: the site
+  # decides the tenant.
+  defp connect_reverse(protocol, site) do
+    Tracker.increment_new()
+
+    {scheme, port, tls} =
+      if protocol == :https,
+        do:
+          {:https, site.tls_port,
+           [verify: :verify_none, server_name_indication: String.to_charlist(site.host)]},
+        else: {:http, site.http_port, []}
+
+    Mint.HTTP.connect(scheme, {127, 0, 0, 1}, port,
+      mode: :passive,
+      hostname: site.host,
+      protocols: [:http1],
+      transport_opts: LoadTest.Setup.bind_opts() ++ tls
+    )
   end
 
   defp connect_https_via_plain_proxy(port) do
