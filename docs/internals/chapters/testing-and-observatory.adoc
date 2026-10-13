@@ -383,7 +383,9 @@ conformance fixtures (`Conformance.Fixtures`: reverse proxy enabled on the
 Load Test tenant, a self-signed certificate, the site). It keeps them in a
 holder process on the proxy node that monitors the load-test process, so a
 run that dies takes its site down with it, and `restore_reverse/1` takes it
-down in the fixtures' reverse order at the end. The clients then dial the
+down in the fixtures' reverse order at the end (or reports
+`{:error, :timeout}` when that takes over 30 s, leaving the site for the
+fixtures to reclaim on the next run). The clients then dial the
 reverse listener directly with the site host as Host, `:authority` and
 SNI, use one mock port, and send no proxy credentials. Only `http`,
 `https` and `http2` are allowed at the reverse door; anything else exits 2.
@@ -392,7 +394,9 @@ The end of a run removes the profile through
 `LoadTestSetup.reset_tenant_settings/0`, which now also calls
 `PipelineProfiles.remove_all/1` (it leaves the tenant interpreted) and
 puts the held-bytes budget back to its configured value
-(`PipelineProbe.reset_budget_limit/1`). `run_load_test.sh` sets an `EXIT`
+(`PipelineProbe.reset_budget_limit/1`). Both need test mode, so a reset
+without it skips them: nothing could have installed a profile or cut the
+budget. `run_load_test.sh` sets an `EXIT`
 trap that calls the test API's tenant reset, which runs the same code, so
 an interrupted or failed run leaves no profile and no cut budget behind.
 

@@ -1465,8 +1465,11 @@ defmodule LoadTest.Runner do
 
     if site = pipeline[:site] do
       LoadTest.Setup.configure_reverse_site(nil)
-      :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
-      IO.puts("✅ Reverse site removed")
+
+      case :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000) do
+        :ok -> IO.puts("✅ Reverse site removed")
+        other -> IO.puts("⚠️  Reverse site teardown: #{inspect(other)} — the next run reclaims it")
+      end
     end
 
     if before = pipeline[:budget] do

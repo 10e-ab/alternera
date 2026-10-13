@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
   alias ReactiveProxy.Conformance.Fixtures
+  alias ReactiveProxy.ScopedEnv
   alias ReactiveProxy.Testing.PipelineProbe
   alias ReactiveProxy.Testing.PipelineProfiles
 
@@ -408,10 +409,20 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # Private functions
 
-  # A pipeline profile left by a run (`PipelineProfiles.install/3`) goes with
-  # the reset, which also puts the tenant back into interpreted mode. A
-  # failure is logged; the reset itself stands.
+  # A pipeline profile left by a run (`PipelineProfiles.install/4`) goes with
+  # the reset, which also puts the tenant back into interpreted mode, and so
+  # does a cut held-bytes budget (`--held-budget-mb`). Both need test mode;
+  # without it nothing could have installed or cut them, so a reset skips
+  # them rather than log a refusal. A failure is logged; the reset stands.
   defp remove_pipeline_profiles(tenant_id) do
+    if ScopedEnv.get(:test_mode_enabled, false) == true do
+      remove_profiles_and_budget(tenant_id)
+    else
+      :ok
+    end
+  end
+
+  defp remove_profiles_and_budget(tenant_id) do
     case PipelineProfiles.remove_all(tenant_id) do
       :ok ->
         :ok
@@ -422,13 +433,8 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         )
     end
 
-    # A run may have cut the held-bytes budget (`--held-budget-mb`); without
-    # test mode nothing could have changed it.
     case PipelineProbe.reset_budget_limit() do
       {:ok, _before} ->
-        :ok
-
-      {:error, :test_mode_disabled} ->
         :ok
 
       {:error, reason} ->
@@ -475,8 +481,12 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     end
   end
 
-  @doc "Takes down what `enable_reverse_for_run/2` put up."
-  @spec restore_reverse(map() | pid()) :: :ok
+  @doc """
+  Takes down what `enable_reverse_for_run/2` put up. `{:error, :timeout}`
+  when the teardown did not finish within 30 s: the site may still be there
+  (the conformance fixtures reclaim it on the next run).
+  """
+  @spec restore_reverse(map() | pid()) :: :ok | {:error, :timeout}
   def restore_reverse(%{holder: holder}), do: restore_reverse(holder)
 
   def restore_reverse(holder) when is_pid(holder) do
@@ -492,8 +502,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         :ok
     after
       30_000 ->
+        Process.demonitor(ref, [:flush])
         Logger.error("Load Test reverse door: teardown did not finish within 30 s")
-        :ok
+        {:error, :timeout}
     end
   end
 

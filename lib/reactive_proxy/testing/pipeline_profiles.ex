@@ -77,7 +77,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   @type mode :: :interpreted | :compiled | String.t()
 
-  @doc "The profile names `install/3` takes."
+  @doc "The profile names `install/4` takes."
   @spec profiles() :: [String.t()]
   def profiles, do: @profiles
 
