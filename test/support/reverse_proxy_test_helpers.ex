@@ -38,6 +38,7 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
   require Logger
 
   @localhost {127, 0, 0, 1}
+  @listen_attempts 5
 
   # ────────────────────────────────────────────────────────────────────
   # Ports & listener lifecycle
@@ -67,12 +68,19 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
       (skip with `license: false`)
 
   Returns `%{http_port: port, tls_port: port, supervisor: pid}`.
+
+  A port `free_port/0` picked can be taken by another socket before the
+  listener binds it (`:eaddrinuse`): with ports of its own choosing it
+  tries fresh ones, up to #{@listen_attempts} times.
   """
   def start_reverse_listeners!(opts \\ []) do
+    if Keyword.get(opts, :license, true), do: put_reverse_proxy_feature(true)
+    start_reverse_listeners!(opts, @listen_attempts)
+  end
+
+  defp start_reverse_listeners!(opts, attempts) do
     http_port = Keyword.get_lazy(opts, :http_port, &free_port/0)
     tls_port = Keyword.get_lazy(opts, :tls_port, &free_port/0)
-
-    if Keyword.get(opts, :license, true), do: put_reverse_proxy_feature(true)
 
     put_reverse_proxy_config(
       enabled: true,
@@ -81,10 +89,29 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
       accept_workers: Keyword.get(opts, :accept_workers, 2)
     )
 
-    supervisor = ExUnit.Callbacks.start_supervised!(ReactiveProxy.ReverseProxy.Supervisor)
+    case ExUnit.Callbacks.start_supervised(ReactiveProxy.ReverseProxy.Supervisor) do
+      {:ok, supervisor} ->
+        %{http_port: http_port, tls_port: tls_port, supervisor: supervisor}
 
-    %{http_port: http_port, tls_port: tls_port, supervisor: supervisor}
+      {:error, reason} ->
+        own_ports? =
+          not Keyword.has_key?(opts, :http_port) and not Keyword.has_key?(opts, :tls_port)
+
+        if attempts > 1 and own_ports? and address_in_use?(reason) do
+          start_reverse_listeners!(opts, attempts - 1)
+        else
+          raise "failed to start ReactiveProxy.ReverseProxy.Supervisor: #{inspect(reason)}"
+        end
+    end
   end
+
+  defp address_in_use?(:eaddrinuse), do: true
+
+  defp address_in_use?(term) when is_tuple(term),
+    do: term |> Tuple.to_list() |> Enum.any?(&address_in_use?/1)
+
+  defp address_in_use?(term) when is_list(term), do: Enum.any?(term, &address_in_use?/1)
+  defp address_in_use?(_term), do: false
 
   @doc """
   Polls until `port` accepts TCP connections. Returns `:ok` or
