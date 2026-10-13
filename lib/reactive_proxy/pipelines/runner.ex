@@ -67,8 +67,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   (`decisions`), so the body phase follows the branch the head phase
   took. A choice after a body step waits for the body (`waits?`): the
   head phase passes it and the body phase decides it, as a Respond or
-  Fail after a body step runs there. `try` runs its steps; a failure in them runs the first catch whose
-  error types and conditions match, in the phase the failure happened in.
+  Fail after a body step runs there. `try` runs its steps; a failure in
+  them runs the first catch whose error types and conditions match, in
+  the phase the failure happened in.
   A catch that does not answer ends in `continue` (the steps after the try
   run) or `propagate` (the error goes on to the enclosing try, or out). A
   catch's own failure goes to the enclosing try, never to a sibling catch.
