@@ -13,6 +13,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   require Logger
 
+  alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.SystemTest.SystemTestHelper
 
@@ -170,6 +171,33 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   @doc "A Request step."
   def request(settings), do: %{"plugin" => "request", "settings" => settings}
+
+  @doc """
+  A proxy user pipelines may act as, for Request steps (`request_as/2`);
+  removed when the run ends.
+  """
+  def caller!(ctx) do
+    {:ok, caller} =
+      ProxyUser.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          display_name: "#{ctx.prefix} caller #{System.unique_integer([:positive])}",
+          auth_methods: [:password],
+          auth_match: :any,
+          active: true,
+          pipelines_may_act_as: true
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    SystemTestHelper.ResourceTracker.track_proxy_user(caller.id)
+    caller
+  end
+
+  @doc "A Request step acting as `caller` (`caller!/1`)."
+  def request_as(caller, settings),
+    do: request(Map.merge(%{"proxy_user_id" => caller.id}, settings))
 
   @doc "A choice: `branches` is a list of `{conditions, steps}`, `otherwise` a step list."
   def choice(branches, otherwise \\ []),

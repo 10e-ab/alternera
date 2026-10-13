@@ -12,6 +12,8 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
     * `:json_array` — a JSON array of records
       `{"id":N,"name":"item-N","v":"…"}` padded to exactly `bytes`.
     * `:json_object` — `{"items":[…records…]}` padded to exactly `bytes`.
+    * `:json_array_wide` — as `:json_array`, with 40 000-byte values: few,
+      large records (200 MB is about 5 000 of them).
 
   JSON bodies are exact in size: the last record's `v` absorbs the remainder.
   Bodies below the smallest valid document are refused.
@@ -19,8 +21,9 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
 
   @chunk 65_536
   @record_value_bytes 64
+  @wide_value_bytes 40_000
 
-  @type kind :: :binary | :json_array | :json_object
+  @type kind :: :binary | :json_array | :json_object | :json_array_wide
 
   @doc "The body as a stream of binaries, `#{@chunk}` bytes or fewer each."
   @spec stream(non_neg_integer(), integer(), kind()) :: Enumerable.t()
@@ -35,8 +38,9 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
     end)
   end
 
-  def stream(bytes, seed, kind) when kind in [:json_array, :json_object] do
-    {open, close} = if kind == :json_array, do: {"[", "]"}, else: {~s({"items":[), "]}"}
+  def stream(bytes, seed, kind) when kind in [:json_array, :json_object, :json_array_wide] do
+    {open, close} = if kind == :json_object, do: {~s({"items":[), "]}"}, else: {"[", "]"}
+    value_bytes = if kind == :json_array_wide, do: @wide_value_bytes, else: @record_value_bytes
     framing = byte_size(open) + byte_size(close)
     first = record(0, seed, "")
 
@@ -44,7 +48,7 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
       raise ArgumentError, "a #{kind} body needs at least #{framing + byte_size(first)} bytes"
     end
 
-    Stream.concat([[open], records(bytes - framing, seed), [close]])
+    Stream.concat([[open], records(bytes - framing, seed, value_bytes), [close]])
     |> rechunk()
   end
 
@@ -70,14 +74,14 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
   # Records separated by commas, filling exactly `budget` bytes: whole
   # records while another one fits, then one last record whose value is
   # padded or cut to land on the byte.
-  defp records(budget, seed) do
+  defp records(budget, seed, value_bytes) do
     Stream.unfold({budget, 0}, fn
       {0, _n} ->
         nil
 
       {left, n} ->
         separator = if n == 0, do: "", else: ","
-        full = separator <> record(n, seed, nil)
+        full = separator <> record(n, seed, printable(seed, n, value_bytes))
         # A full record goes out only when what is left still holds the
         # smallest next one, so the last record can always be padded to fit.
         smallest_next = byte_size("," <> record(n + 1, seed, ""))
@@ -100,8 +104,6 @@ defmodule ReactiveProxy.SystemTest.BodyGen do
 
     separator <> record(n, seed, printable(seed, n, pad))
   end
-
-  defp record(n, seed, nil), do: record(n, seed, printable(seed, n, @record_value_bytes))
 
   defp record(n, _seed, value),
     do: ~s({"id":#{n},"name":"item-#{n}","v":"#{value}"})

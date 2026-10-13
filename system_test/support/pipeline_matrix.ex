@@ -27,8 +27,11 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
   tenant-wide, which is why these files stay `async: false`.
 
   Protocols per door: the forward door takes `:http1`, `:h2c`, `:http2`
-  and `:https1`; the reverse door `:http1` (plain listener), `:https1` and
-  `:http2` (TLS listener). A forward-only protocol asked of the reverse
+  and `:https1`, and the two bridges, `:bridge_h1_h2` (an HTTP/1.1 client,
+  the upstream dialled with h2c) and `:bridge_h2_h1` (an h2c client, the
+  upstream dialled with HTTP/1.1), which set the tenant's outbound
+  protocol for the row; the reverse door `:http1` (plain listener),
+  `:https1` and `:http2` (TLS listener). A forward-only protocol asked of the reverse
   door is dropped, and so is every reverse row when the reverse listener
   does not answer — each drop is printed with its reason, never silent.
   """
@@ -44,7 +47,7 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
   @doors [:forward, :reverse]
   @modes [:interpreted, :compiled]
   @door_protocols %{
-    forward: [:http1, :h2c, :http2, :https1],
+    forward: [:http1, :h2c, :http2, :https1, :bridge_h1_h2, :bridge_h2_h1],
     reverse: [:http1, :https1, :http2]
   }
 
@@ -64,7 +67,12 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
           door <- doors,
           protocol <- protocols,
           supported?(door, protocol) do
-        %{door: door, mode: mode, protocol: protocol, label: "door=#{door} mode=#{mode} proto=#{protocol}"}
+        %{
+          door: door,
+          mode: mode,
+          protocol: protocol,
+          label: "door=#{door} mode=#{mode} proto=#{protocol}"
+        }
       end
 
     if rows == [] do
@@ -140,10 +148,13 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
 
     put_mode!(ctx, row.mode)
     ExUnit.Callbacks.on_exit(fn -> restore_mode(base.tenant.id, was_compiled?) end)
+    put_outbound!(ctx, row.protocol)
 
     # The TLS listener's certificate is self-signed; setup_context! puts the
     # tenant's skip list back on exit.
-    skip = Enum.uniq((base.tenant.ssl_skip_verification_hostnames || []) ++ ["localhost", "127.0.0.1"])
+    skip =
+      Enum.uniq((base.tenant.ssl_skip_verification_hostnames || []) ++ ["localhost", "127.0.0.1"])
+
     {:ok, _} = SystemTestHelper.update_tenant_ssl_skip_hosts(base.tenant, skip)
 
     case row.door do
@@ -179,6 +190,41 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
     end
   end
 
+  @outbound_keys [
+    :allowed_outbound_protocols,
+    :outbound_protocol_preference,
+    :http2_fallback_to_http1
+  ]
+
+  # A bridge row dials the upstream in the other HTTP version than the
+  # client speaks; the tenant's outbound settings are put back on exit.
+  defp put_outbound!(ctx, protocol) when protocol in [:bridge_h1_h2, :bridge_h2_h1] do
+    original = Map.take(SystemTestHelper.get_system_test_tenant(), @outbound_keys)
+    outbound = if protocol == :bridge_h1_h2, do: :http2, else: :http1
+
+    case SystemTestHelper.update_tenant_outbound_protocol(ctx.tenant, outbound) do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        raise "could not set the outbound protocol for #{protocol}: #{inspect(error)}"
+    end
+
+    ExUnit.Callbacks.on_exit(fn ->
+      case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, original) do
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "PipelineMatrix: could not restore #{inspect(original)}: #{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  defp put_outbound!(_ctx, _protocol), do: :ok
+
   defp put_mode!(ctx, :compiled) do
     case SystemTestHelper.compile_and_activate_pipelines(ctx.tenant.id) do
       {:ok, _} -> :ok
@@ -188,22 +234,31 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
 
   defp put_mode!(ctx, :interpreted) do
     case SystemTestHelper.deactivate_compiled_mode(ctx.tenant.id) do
-      :ok -> :ok
-      {:error, reason} -> raise "could not switch the tenant to interpreted mode: #{inspect(reason)}"
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        raise "could not switch the tenant to interpreted mode: #{inspect(reason)}"
     end
   end
 
   defp restore_mode(tenant_id, true) do
     case SystemTestHelper.compile_and_activate_pipelines(tenant_id) do
-      {:ok, _} -> :ok
-      {:error, reason} -> Logger.error("PipelineMatrix: could not restore compiled mode: #{inspect(reason)}")
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("PipelineMatrix: could not restore compiled mode: #{inspect(reason)}")
     end
   end
 
   defp restore_mode(tenant_id, false) do
     case SystemTestHelper.deactivate_compiled_mode(tenant_id) do
-      :ok -> :ok
-      {:error, reason} -> Logger.error("PipelineMatrix: could not restore interpreted mode: #{inspect(reason)}")
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("PipelineMatrix: could not restore interpreted mode: #{inspect(reason)}")
     end
   end
 
@@ -215,14 +270,22 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
     original = Map.take(SystemTestHelper.get_system_test_tenant(), Map.keys(attrs))
 
     case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, attrs) do
-      {:ok, _} -> :ok
-      {:error, error} -> raise "could not set tenant settings #{inspect(attrs)}: #{inspect(error)}"
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        raise "could not set tenant settings #{inspect(attrs)}: #{inspect(error)}"
     end
 
     ExUnit.Callbacks.on_exit(fn ->
       case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, original) do
-        {:ok, _} -> :ok
-        {:error, error} -> Logger.error("PipelineMatrix: could not restore #{inspect(original)}: #{inspect(error)}")
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "PipelineMatrix: could not restore #{inspect(original)}: #{inspect(error)}"
+          )
       end
     end)
 
