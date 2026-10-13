@@ -86,6 +86,7 @@ MULTIPLIER="${LOAD_TEST_MULTIPLIER:-}"
 WARMUP=""
 REPLICATES=""
 SAMPLER_ARGS=""
+PIPELINE_ARGS=""
 DELAY=""
 PAYLOAD=""
 METHODS=""
@@ -164,6 +165,19 @@ show_usage() {
     echo "  --max-binary-growth-mb <n>  FAIL if peak binary memory grows more than n MB"
     echo "  --max-mailbox <n>           FAIL if any process mailbox exceeds n messages"
     echo "  --max-process-mb <n>        FAIL if any single process exceeds n MB"
+    echo "  --max-held-bytes-settled <n>   FAIL if pipelines still hold n+ bytes after cleanup"
+    echo "  --max-spool-files-settled <n>  FAIL if more than n pipeline spool files are left"
+    echo ""
+    echo "Pipeline axes (spec 047): the report label becomes pl-<profile>-<door>-<mode>-<protocol>"
+    echo "  --door forward|reverse      Enter by the forward port (default) or the reverse"
+    echo "                              listener through a load-reverse.test site (http, https, http2)"
+    echo "  --pipeline-profile <name>   none (default), headers, json_transform, script, branching,"
+    echo "                              request_step, secrets, large_body:hold, large_body:stream"
+    echo "  --mode interpreted|compiled Evaluation mode for the profile (default interpreted)"
+    echo "  --held-budget-mb <n>        Cut the held-bytes budget to n MiB for the run (L-3)"
+    echo "  --abort-ratio <r>           With -P large and POST/PUT: abort this share of uploads (L-4)"
+    echo "  --slow-reader-ms <n>        With -P large: pause n ms after each read through the proxy (L-5)"
+    echo "  The profile is installed for the run and removed on exit, also on failure."
     echo ""
     echo "  --setup-network           Add loopback alias 127.0.0.4 (Load Test tenant IP) before running"
     echo "  --cleanup-network         Remove the loopback alias after the test completes"
@@ -277,7 +291,11 @@ while [[ $# -gt 0 ]]; do
             REPLICATES="$2"
             shift 2
             ;;
-        --sample-interval|--max-mem-growth-mb|--max-binary-growth-mb|--max-mailbox|--max-process-mb)
+        --door|--pipeline-profile|--mode|--held-budget-mb|--abort-ratio|--slow-reader-ms)
+            PIPELINE_ARGS="$PIPELINE_ARGS $1 $2"
+            shift 2
+            ;;
+        --sample-interval|--max-mem-growth-mb|--max-binary-growth-mb|--max-mailbox|--max-process-mb|--max-held-bytes-settled|--max-spool-files-settled)
             SAMPLER_ARGS="$SAMPLER_ARGS $1 $2"
             shift 2
             ;;
@@ -360,6 +378,10 @@ fi
 
 if [ -n "$SAMPLER_ARGS" ]; then
     EXTRA_ARGS="$EXTRA_ARGS$SAMPLER_ARGS"
+fi
+
+if [ -n "$PIPELINE_ARGS" ]; then
+    EXTRA_ARGS="$EXTRA_ARGS$PIPELINE_ARGS"
 fi
 
 if [ -n "$DELAY" ]; then
@@ -588,6 +610,13 @@ if echo "$result" | grep -q '"success":true'; then
 else
     echo "✗ Failed to reset tenant: $result"
     exit 1
+fi
+
+# A pipeline profile (load_test.exs installs it over RPC) must not outlive the
+# run, also when the run fails or is interrupted: the reset removes it and
+# leaves the tenant interpreted. load_test.exs resets too on a normal end.
+if [ -n "$PIPELINE_ARGS" ]; then
+    trap 'api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/reset" "" > /dev/null || true' EXIT
 fi
 
 # Configure Load Test tenant for the protocol

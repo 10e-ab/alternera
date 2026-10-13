@@ -954,7 +954,6 @@ defmodule LoadTest.WebSocketClient do
           ])
         )
       end
-
     end
   end
 

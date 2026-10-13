@@ -1,0 +1,677 @@
+defmodule ReactiveProxy.Testing.PipelineProfiles do
+  @moduledoc """
+  The pipeline profiles of the load harness: named sets of pipelines the
+  load test installs on the load tenant before a run and removes after it,
+  so the same traffic is measured with and without pipeline work and in
+  both evaluation modes (spec 047, FR-062 to FR-068).
+
+  Called over RPC from `load_test/load_test.exs` and `run_load_test.sh`
+  (like `LoadTestProbe`); it lives in `lib/` because a closure from an
+  `.exs` script cannot run on a remote node.
+
+  Every pipeline is named `LOADTEST PROFILE <profile> <part>`, matches
+  every host and every path, and is created with the system actor.
+  `install/4` first removes any such pipeline, creates the profile, then
+  applies the mode and invalidates the tenant's pipeline caches.
+  `remove_all/1` undoes it, including the `LOADTEST_KEY` variable of the
+  `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
+  `request_step` profile acts as, and leaves the tenant interpreted.
+
+  Both calls change the tenant, so both are refused with
+  `{:error, :test_mode_disabled}` unless `:test_mode_enabled` is on, the
+  switch that guards `/api/test/*`. Errors are logged and returned.
+
+  ## The traffic a profile reacts to
+
+  The load clients send these headers, so the profiles do work on most of
+  the requests but not on all:
+
+    * `x-loadtest-variant: body`: also runs the `script` profile's second
+      pipeline, whose script reads `req.body`.
+    * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
+      branch (anything else takes `otherwise`).
+    * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
+      (the client sets it on 1 request in 10); its catch sets a header and
+      carries on.
+
+  ## The `request_step` profile's service
+
+  A Request step names its host in the settings, so the profile calls
+  `http://localhost:9999/health`, the first port of the load test's
+  cleartext mock server. A run against another mock port passes
+  `service_url:` in the options of `install/4`.
+
+  The `large_body:request` profile (L-7) has a Request step send the held
+  request body, spooled to a file past the spool threshold, to the same
+  mock's `/upload/service`, which hashes it; the step's own call is kept
+  out of the profile's pipeline by a path condition.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.CompilationSupervisor
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Runtime
+  alias ReactiveProxy.Pipelines.Storage
+  alias ReactiveProxy.ScopedEnv
+  alias ReactiveProxy.SettingsCache
+  alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.Variable
+
+  @name_prefix "LOADTEST PROFILE"
+  # The profiles whose steps work on bodies: the tenant's
+  # `body_transformations_enabled` is on for them and off for the others, so
+  # a run measures what its profile says (a body step on a tenant with it
+  # off is skipped, "body transformations are off for this tenant").
+  @body_profiles ~w(json_transform script large_body:hold large_body:stream large_body:request)
+  @caller_name "#{@name_prefix} caller"
+  @secret_key "LOADTEST_KEY"
+  @default_service_url "http://localhost:9999/health"
+
+  @profiles ~w(none headers json_transform script branching request_step secrets
+               large_body:hold large_body:stream large_body:request)
+
+  @type mode :: :interpreted | :compiled | String.t()
+
+  @doc "The profile names `install/4` takes."
+  @spec profiles() :: [String.t()]
+  def profiles, do: @profiles
+
+  @doc """
+  Installs `profile` on the tenant in `mode` (`"interpreted"` or
+  `"compiled"`, or the atom).
+
+  Returns the ids of the pipelines it created and the compiled version it
+  activated (nil in interpreted mode). Options: `service_url:` for the
+  `request_step` profile.
+  """
+  @spec install(String.t(), String.t(), mode(), keyword()) ::
+          {:ok, %{pipeline_ids: [String.t()], compiled_version: integer() | nil}}
+          | {:error, term()}
+  def install(tenant_id, profile, mode, opts \\ []) do
+    with :ok <- test_mode(),
+         {:ok, profile} <- check_profile(profile),
+         {:ok, mode} <- check_mode(mode),
+         :ok <- remove_pipelines(tenant_id),
+         :ok <- remove_support(tenant_id),
+         {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
+         :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
+         {:ok, version} <- apply_mode(tenant_id, mode) do
+      {:ok, %{pipeline_ids: ids, compiled_version: version}}
+    else
+      {:error, reason} = error ->
+        Logger.error(
+          "PipelineProfiles: installing #{inspect(profile)} (#{inspect(mode)}) on tenant " <>
+            "#{tenant_id} failed: #{inspect(reason)}"
+        )
+
+        error
+    end
+  end
+
+  @doc """
+  Deletes every `LOADTEST PROFILE` pipeline of the tenant, the `LOADTEST_KEY`
+  variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
+  back into interpreted mode and clears its pipeline caches.
+  """
+  @spec remove_all(String.t()) :: :ok | {:error, term()}
+  def remove_all(tenant_id) do
+    with :ok <- test_mode(),
+         :ok <- remove_pipelines(tenant_id),
+         :ok <- remove_support(tenant_id),
+         {:ok, nil} <- apply_mode(tenant_id, :interpreted) do
+      :ok
+    else
+      {:error, reason} = error ->
+        Logger.error(
+          "PipelineProfiles: removing the profiles of tenant #{tenant_id} failed: " <>
+            inspect(reason)
+        )
+
+        error
+    end
+  end
+
+  # A profile whose creation fails partway is not left half installed: the
+  # pipelines it did create go again (the failure itself is logged by
+  # `install/4`).
+  defp create_profile_or_undo(tenant_id, profile, opts) do
+    case create_profile(tenant_id, profile, opts) do
+      {:ok, _ids} = ok ->
+        ok
+
+      {:error, _reason} = error ->
+        _ = remove_pipelines(tenant_id)
+        _ = remove_support(tenant_id)
+        error
+    end
+  end
+
+  defp put_body_transformations(tenant_id, enabled?) do
+    with {:ok, tenant} <- Ash.get(Tenant, tenant_id, authorize?: false),
+         {:ok, tenant} <-
+           Tenant.update(tenant, %{body_transformations_enabled: enabled?}, authorize?: false) do
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      :ok
+    else
+      {:error, reason} -> {:error, {:body_transformations, reason}}
+    end
+  end
+
+  ## Checks
+
+  defp test_mode do
+    if ScopedEnv.get(:test_mode_enabled, false) == true do
+      :ok
+    else
+      Logger.warning("PipelineProfiles: refused, :test_mode_enabled is off")
+      {:error, :test_mode_disabled}
+    end
+  end
+
+  defp check_profile(profile) when profile in @profiles, do: {:ok, profile}
+  defp check_profile(profile), do: {:error, {:unknown_profile, profile}}
+
+  defp check_mode(mode) when mode in ["interpreted", :interpreted], do: {:ok, :interpreted}
+  defp check_mode(mode) when mode in ["compiled", :compiled], do: {:ok, :compiled}
+  defp check_mode(mode), do: {:error, {:unknown_mode, mode}}
+
+  ## Mode
+
+  # Interpreted: no active compiled version. Compiled: compile
+  # synchronously and activate that version. Both are what
+  # `TestController.deactivate_compiled/2` and `compile_and_activate/2` do.
+  # The caches are cleared FIRST in compiled mode: the clearing unloads the
+  # tenant's compiled module, and it must not undo the activation.
+  # `Storage.set_active_version/2` logs its own failure; a mode it could not
+  # set fails the install or removal, which `install/4` and `remove_all/1`
+  # log with the profile.
+  defp apply_mode(tenant_id, :interpreted) do
+    with {:ok, _status} <- set_active_version(tenant_id, nil) do
+      invalidate_caches(tenant_id)
+      {:ok, nil}
+    end
+  end
+
+  defp apply_mode(tenant_id, :compiled) do
+    invalidate_caches(tenant_id)
+
+    with :ok <- CompilationSupervisor.compile_tenant(tenant_id, async: false),
+         {:ok, %{module_version: version}} when is_integer(version) <-
+           Storage.get_compilation_status(tenant_id),
+         {:ok, _status} <- set_active_version(tenant_id, version) do
+      Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+      Pipelines.Engine.clear_cache(tenant_id)
+      {:ok, version}
+    else
+      {:ok, status} -> {:error, {:no_compiled_version, status}}
+      {:error, {:active_version, _reason}} = error -> error
+      {:error, reason} -> {:error, {:compile_failed, reason}}
+    end
+  end
+
+  defp set_active_version(tenant_id, version) do
+    case Storage.set_active_version(tenant_id, version) do
+      {:ok, status} -> {:ok, status}
+      {:error, reason} -> {:error, {:active_version, reason}}
+    end
+  end
+
+  # The same clearing `SystemController.invalidate_pipelines_cache/2` does.
+  defp invalidate_caches(tenant_id) do
+    Pipelines.Engine.clear_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
+    Runtime.unload_module(tenant_id)
+
+    try do
+      :ets.delete(:pipelines_cache, {tenant_id, :pipelines})
+      :ets.delete(:pipelines_cache, tenant_id)
+
+      :ets.select_delete(:pipelines_cache, [
+        {{{:"$1", :host_has_pipelines, :_}, :_}, [{:==, :"$1", tenant_id}], [true]}
+      ])
+    rescue
+      ArgumentError -> :ok
+    end
+
+    :ok
+  end
+
+  ## Removal
+
+  defp remove_pipelines(tenant_id) do
+    case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipelines} ->
+        pipelines
+        |> Enum.filter(&String.starts_with?(&1.name, @name_prefix))
+        |> Enum.reduce_while(:ok, fn pipeline, :ok ->
+          case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+            :ok ->
+              {:cont, :ok}
+
+            {:error, error} ->
+              Logger.error(
+                "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
+              )
+
+              {:halt, {:error, {:delete_pipeline, pipeline.name, error}}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
+        {:error, {:list_pipelines, error}}
+    end
+  end
+
+  defp remove_support(tenant_id) do
+    with :ok <- remove_variable(tenant_id) do
+      remove_caller(tenant_id)
+    end
+  end
+
+  defp remove_variable(tenant_id) do
+    query = Ash.Query.filter(Variable, key == ^@secret_key)
+
+    case Ash.read(query, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, variables} ->
+        each_ok(variables, fn variable ->
+          case Ash.destroy(variable, actor: SystemActor.new(), tenant: tenant_id) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("PipelineProfiles: cannot delete #{@secret_key}: #{inspect(error)}")
+              {:error, {:delete_variable, error}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot look up #{@secret_key}: #{inspect(error)}")
+        {:error, {:read_variable, error}}
+    end
+  end
+
+  # `:destroy_minted_test_identity`, not `:destroy`: the caller served
+  # traffic during the run, which the guarded `:destroy` refuses.
+  defp remove_caller(tenant_id) do
+    query = Ash.Query.filter(ProxyUser, display_name == ^@caller_name)
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, users} ->
+        each_ok(users, fn user ->
+          case Ash.destroy(user,
+                 action: :destroy_minted_test_identity,
+                 authorize?: false,
+                 tenant: tenant_id
+               ) do
+            :ok ->
+              :ok
+
+            {:error, error} ->
+              Logger.error("PipelineProfiles: cannot delete the caller: #{inspect(error)}")
+              {:error, {:delete_caller, error}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot look up the caller: #{inspect(error)}")
+        {:error, {:read_caller, error}}
+    end
+  end
+
+  defp each_ok(list, fun) do
+    Enum.reduce_while(list, :ok, fn item, :ok ->
+      case fun.(item) do
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  ## Creation
+
+  defp create_profile(_tenant_id, "none", _opts), do: {:ok, []}
+
+  defp create_profile(tenant_id, "secrets", opts) do
+    with :ok <- create_secret(tenant_id) do
+      create_all(tenant_id, definitions("secrets", nil, opts))
+    end
+  end
+
+  defp create_profile(tenant_id, profile, opts)
+       when profile in ["request_step", "large_body:request"] do
+    with {:ok, caller} <- create_caller(tenant_id) do
+      create_all(tenant_id, definitions(profile, caller, opts))
+    end
+  end
+
+  defp create_profile(tenant_id, profile, opts),
+    do: create_all(tenant_id, definitions(profile, nil, opts))
+
+  defp create_all(tenant_id, definitions) do
+    definitions
+    |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
+      case create_pipeline(tenant_id, name, sections) do
+        {:ok, id} -> {:cont, {:ok, [id | ids]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp create_pipeline(tenant_id, name, sections) do
+    attrs =
+      Map.merge(
+        %{
+          name: "#{@name_prefix} #{name}",
+          enabled: true,
+          host_pattern: "^.*$",
+          priority: 1,
+          tenant_id: tenant_id,
+          conditions: []
+        },
+        sections
+      )
+
+    case Ash.create(Pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {:ok, pipeline.id}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create pipeline #{attrs.name}: #{inspect(error)}")
+        {:error, {:create_pipeline, attrs.name, error}}
+    end
+  end
+
+  defp create_secret(tenant_id) do
+    attrs = %{
+      key: @secret_key,
+      value: "loadtest-secret-#{System.unique_integer([:positive])}",
+      is_secret: true,
+      is_global: true,
+      tenant_id: tenant_id
+    }
+
+    case Ash.create(Variable, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, _variable} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create #{@secret_key}: #{inspect(error)}")
+        {:error, {:create_variable, error}}
+    end
+  end
+
+  defp create_caller(tenant_id) do
+    attrs = %{
+      tenant_id: tenant_id,
+      display_name: @caller_name,
+      auth_methods: [:password],
+      auth_match: :any,
+      active: true,
+      pipelines_may_act_as: true
+    }
+
+    case Ash.create(ProxyUser, attrs, authorize?: false, tenant: tenant_id) do
+      {:ok, caller} ->
+        {:ok, caller}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot create the caller: #{inspect(error)}")
+        {:error, {:create_caller, error}}
+    end
+  end
+
+  ## The profiles: `{name, sections}` per pipeline
+
+  defp definitions("headers", _caller, _opts) do
+    [
+      {"headers",
+       %{
+         on_receive: [
+           rewrite([
+             %{
+               "type" => "headers",
+               "set" => %{"X-Loadtest-One" => "1", "X-Loadtest-Two" => "2"}
+             }
+           ])
+         ],
+         on_send: [set_header("X-Loadtest-Resp", "ok")]
+       }}
+    ]
+  end
+
+  defp definitions("json_transform", _caller, _opts) do
+    [
+      {"json_transform",
+       %{
+         on_receive: [
+           transform([
+             %{"action" => "json_set", "field" => "loadtest", "value" => ~s("set")},
+             %{"action" => "json_remove", "field" => "loadtest_remove"}
+           ])
+         ],
+         on_send: [
+           transform([
+             %{"action" => "json_set", "field" => "loadtest", "value" => ~s("set")},
+             %{"action" => "json_remove", "field" => "loadtest_remove"}
+           ])
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("script", _caller, _opts) do
+    [
+      {"script header",
+       %{
+         on_receive: [
+           script(~s|return req.headers["x-loadtest-note"] or "none"|, %{
+             "target" => %{"in" => "vars", "name" => "note"}
+           })
+         ],
+         on_send: [set_header("X-Loadtest-Note", "${var.note}")]
+       }},
+      {"script body",
+       %{
+         conditions: [header_is("x-loadtest-variant", "body")],
+         on_receive: [
+           script(~s|local b = req.body or "" return tostring(#b)|, %{
+             "target" => %{"in" => "vars", "name" => "blen"}
+           })
+         ],
+         on_send: [set_header("X-Loadtest-Body-Len", "${var.blen}")]
+       }}
+    ]
+  end
+
+  defp definitions("branching", _caller, _opts) do
+    [
+      {"branching",
+       %{
+         on_receive: [
+           choice(
+             [
+               {[header_is("x-loadtest-branch", "a")], [set_header("X-Loadtest-Branch", "a")]},
+               {[header_is("x-loadtest-branch", "b")], [set_header("X-Loadtest-Branch", "b")]},
+               {[header_is("x-loadtest-branch", "c")], [set_header("X-Loadtest-Branch", "c")]}
+             ],
+             [set_header("X-Loadtest-Branch", "other")]
+           ),
+           %{
+             "type" => "try",
+             "steps" => [
+               choice([
+                 {[header_is("x-loadtest-fail", "1")],
+                  [
+                    %{
+                      "plugin" => "fail",
+                      "settings" => %{"type" => "loadtest", "message" => "load test failure"}
+                    }
+                  ]}
+               ])
+             ],
+             "catches" => [
+               %{
+                 "errors" => ["*"],
+                 "steps" => [set_header("X-Loadtest-Caught", "1")],
+                 "then" => "continue"
+               }
+             ]
+           }
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("request_step", caller, opts) do
+    url = Keyword.get(opts, :service_url, @default_service_url)
+
+    [
+      {"request_step",
+       %{
+         # The call goes out through the forward side, where this pipeline
+         # would match it again and call again, until the call depth runs out.
+         conditions: [
+           %{
+             "type" => "path",
+             "operator" => "starts_with",
+             "pattern" => URI.parse(url).path || "/",
+             "negate" => true
+           }
+         ],
+         on_receive: [
+           %{
+             "plugin" => "request",
+             "settings" => %{
+               "method" => "GET",
+               "url" => url,
+               "proxy_user_id" => caller.id,
+               "timeout_ms" => 10_000,
+               "targets" => [
+                 %{
+                   "output" => "status",
+                   "to" => %{"in" => "vars", "name" => "svc_status"}
+                 }
+               ]
+             }
+           },
+           set_header("X-Loadtest-Svc", "${var.svc_status}")
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("secrets", _caller, _opts) do
+    ref = "{{secret.#{@secret_key}}}"
+
+    [
+      {"secrets",
+       %{
+         on_receive: [
+           rewrite([
+             %{"type" => "headers", "set" => %{"X-Loadtest-Key" => ref}},
+             %{"type" => "query", "add" => %{"lkey" => ref}}
+           ])
+         ]
+       }}
+    ]
+  end
+
+  defp definitions("large_body:hold", _caller, _opts) do
+    regex = [%{"action" => "regex_replace", "pattern" => "A", "replacement" => "a"}]
+
+    [
+      {"large_body hold",
+       %{body_max_bytes: 0, on_receive: [transform(regex)], on_send: [transform(regex)]}}
+    ]
+  end
+
+  defp definitions("large_body:stream", _caller, _opts) do
+    append = [%{"action" => "append", "value" => "x"}]
+
+    [
+      {"large_body stream", %{on_receive: [transform(append)], on_send: [transform(append)]}}
+    ]
+  end
+
+  # L-7: the held body (no limit, so spooled past the threshold) is the
+  # Request step's source; the mock hashes what it gets. The call itself
+  # goes out through the forward side, so its path is kept out.
+  defp definitions("large_body:request", caller, opts) do
+    url =
+      opts
+      |> Keyword.get(:service_url, @default_service_url)
+      |> URI.parse()
+      |> Map.put(:path, "/upload/service")
+      |> Map.put(:query, nil)
+      |> URI.to_string()
+
+    [
+      {"large_body request",
+       %{
+         body_max_bytes: 0,
+         conditions: [
+           %{
+             "type" => "path",
+             "operator" => "starts_with",
+             "pattern" => "/upload/service",
+             "negate" => true
+           }
+         ],
+         on_receive: [
+           %{
+             "plugin" => "request",
+             "settings" => %{
+               "method" => "POST",
+               "url" => url,
+               "proxy_user_id" => caller.id,
+               "timeout_ms" => 60_000,
+               "source" => %{"in" => "request_body"},
+               "targets" => [
+                 %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}
+               ]
+             }
+           },
+           set_header("X-Loadtest-Svc", "${var.svc_status}")
+         ]
+       }}
+    ]
+  end
+
+  ## Step builders (the shapes of `system_test/support/pipeline_scenario_helper.ex`)
+
+  defp rewrite(rewrites),
+    do: %{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}
+
+  defp set_header(name, value), do: rewrite([%{"type" => "headers", "set" => %{name => value}}])
+
+  defp transform(actions), do: %{"plugin" => "transform", "settings" => %{"actions" => actions}}
+
+  defp script(source, extra),
+    do: %{
+      "plugin" => "script",
+      "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
+    }
+
+  defp header_is(name, value),
+    do: %{"type" => "header", "name" => name, "operator" => "equals", "value" => value}
+
+  defp choice(branches, otherwise \\ []),
+    do: %{
+      "type" => "choice",
+      "branches" =>
+        Enum.map(branches, fn {conditions, steps} -> %{"when" => conditions, "steps" => steps} end),
+      "otherwise" => otherwise
+    }
+end

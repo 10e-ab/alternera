@@ -50,7 +50,23 @@
       max_mem_growth_mb: :integer,
       max_binary_growth_mb: :integer,
       max_mailbox: :integer,
-      max_process_mb: :integer
+      max_process_mb: :integer,
+      # Pipeline axes (spec 047): which door the traffic enters by, which
+      # pipeline profile the Load Test tenant runs (PipelineProfiles, installed
+      # over RPC for the run) and in which evaluation mode.
+      door: :string,
+      pipeline_profile: :string,
+      mode: :string,
+      # Settled ceilings: what the pipelines may still hold once the run is
+      # over. Exceeding one fails the run (exit 1).
+      max_held_bytes_settled: :integer,
+      max_spool_files_settled: :integer,
+      # Large-body profiles (L-3, L-4): the held-bytes budget for the run, in
+      # MiB, and the share of large uploads the client aborts halfway.
+      held_budget_mb: :integer,
+      abort_ratio: :float,
+      # L-5: large downloads through the proxy read this many ms apart.
+      slow_reader_ms: :integer
     ],
     aliases: [
       p: :protocol,
@@ -98,6 +114,18 @@ if opts[:help] do
                        Env: LOAD_TEST_CORES
     -S, --summary      Show summary/tips at end of test (default: false)
     -l, --list         List available scenarios and exit
+    --door <d>         forward (default) or reverse: through the reverse listener and a
+                       load-reverse.test site on the first mock port (http, https, http2 only)
+    --pipeline-profile <p>  Run with a pipeline profile installed on the Load Test tenant:
+                       none (default), headers, json_transform, script, branching,
+                       request_step, secrets, large_body:hold, large_body:stream
+    --mode <m>         interpreted (default) or compiled; profile none is always interpreted
+                       With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
+    --held-budget-mb <n>  Run with the proxy's held-bytes budget cut to n MiB (put back after)
+    --abort-ratio <r>  -P large with POST/PUT: abort this share (0.0-1.0) of uploads halfway
+    --slow-reader-ms <n>  -P large: through the proxy, pause n ms after each read of a download
+    --max-held-bytes-settled <n>   FAIL if the held-bytes budget still holds n+ bytes after cleanup
+    --max-spool-files-settled <n>  FAIL if more than n spool files are left after cleanup
     -h, --help         Show this help message
 
   Protocols:
@@ -429,6 +457,64 @@ if proxy_ingress != :none and protocol not in secure_ingress_capable do
 
   System.halt(1)
 end
+
+# Pipeline axes (spec 047). A run that names none of them is today's run.
+pipeline_axes? = opts[:door] != nil or opts[:pipeline_profile] != nil or opts[:mode] != nil
+
+door =
+  case opts[:door] do
+    nil ->
+      :forward
+
+    "forward" ->
+      :forward
+
+    "reverse" ->
+      :reverse
+
+    other ->
+      IO.puts("Error: Invalid --door '#{other}'. Must be forward or reverse.") && System.halt(2)
+  end
+
+pipeline_profile = opts[:pipeline_profile] || "none"
+
+pipeline_mode =
+  case {pipeline_profile, opts[:mode]} do
+    # Without pipelines the mode changes nothing: the baseline is interpreted.
+    {"none", _mode} ->
+      "interpreted"
+
+    {_profile, nil} ->
+      "interpreted"
+
+    {_profile, mode} when mode in ["interpreted", "compiled"] ->
+      mode
+
+    {_profile, other} ->
+      IO.puts("Error: Invalid --mode '#{other}'. Must be interpreted or compiled.") &&
+        System.halt(2)
+  end
+
+# The reverse listener takes plain HTTP/1.1 and TLS (HTTP/1.1 or h2); a
+# CONNECT, h2c or a bridge chosen by the client's protocol has no meaning there.
+if door == :reverse and protocol not in [:http, :https, :http2] do
+  IO.puts("Error: --door reverse supports the http, https and http2 protocols, not #{protocol}.")
+  System.halt(2)
+end
+
+if door == :reverse and proxy_ingress != :none do
+  IO.puts("Error: --door reverse does not go through the forward port; drop --proxy-ingress.")
+  System.halt(2)
+end
+
+LoadTest.Setup.configure_pipeline_profile(pipeline_profile)
+LoadTest.Setup.configure_abort_ratio(opts[:abort_ratio] || 0.0)
+LoadTest.Setup.configure_slow_reader_ms(opts[:slow_reader_ms] || 0)
+
+pipeline_label =
+  if pipeline_axes?,
+    do:
+      "pl-#{String.replace(pipeline_profile, ":", "_")}-#{door}-#{pipeline_mode}-#{opts[:protocol]}"
 
 # Identity-mode startup (FR-051/FR-054):
 #   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
@@ -946,6 +1032,45 @@ defmodule LoadTest.Scenarios do
   end
 
   @doc "Get scenarios for a protocol and payload mode"
+  # Large-body pipeline profiles (spec 047, audit L table), in the Light…
+  # Overload names so a scenario's number stays the same in every report
+  # (FR-068). {name, file MB, concurrency, requests, ports}.
+  #   large_body:hold   — L-1: 2/10/50 MiB at c=16 and c=64, held and spooled;
+  #                       Peak is L-3's row (run it with --held-budget-mb 32).
+  #   large_body:stream — L-2: up to 100 MiB at c=8, streamed through an append.
+  #   large_body:request — L-7: a Request step sends each held upload (POST)
+  #                       on to the mock; 10 MiB at c=16 is the Heavy row.
+  # L-5 is large_body:hold's Heavy row over http2 with --slow-reader-ms.
+  def for_profile_large(_protocol, "large_body:hold") do
+    [
+      {"Light load", 2, 16, 64, 16},
+      {"Medium load", 10, 16, 64, 16},
+      {"Heavy load", 50, 16, 32, 16},
+      {"Peak load", 10, 64, 128, 64},
+      {"Overload", 50, 64, 64, 64}
+    ]
+  end
+
+  def for_profile_large(_protocol, "large_body:stream") do
+    [
+      {"Light load", 10, 8, 32, 8},
+      {"Medium load", 50, 8, 16, 8},
+      {"Heavy load", 100, 8, 16, 8},
+      {"Peak load", 100, 16, 16, 16},
+      {"Overload", 100, 32, 32, 32}
+    ]
+  end
+
+  def for_profile_large(_protocol, "large_body:request") do
+    [
+      {"Light load", 2, 4, 16, 4},
+      {"Medium load", 10, 4, 16, 4},
+      {"Heavy load", 10, 16, 32, 16},
+      {"Peak load", 10, 32, 64, 32},
+      {"Overload", 50, 16, 32, 16}
+    ]
+  end
+
   def get_scenarios(protocol, :small), do: for_protocol(protocol)
   def get_scenarios(protocol, :medium), do: for_protocol_medium(protocol)
   def get_scenarios(protocol, :large), do: for_protocol_large(protocol)
@@ -998,11 +1123,21 @@ defmodule LoadTest.Scenarios do
 
   defp match_named_scenario(trimmed, raw_filter) do
     cond do
-      String.contains?(trimmed, "light") -> [1]
-      String.contains?(trimmed, "medium") -> [2]
-      trimmed == "heavy" -> [3]
-      String.contains?(trimmed, "peak") -> [4]
-      String.contains?(trimmed, "overload") -> [5]
+      String.contains?(trimmed, "light") ->
+        [1]
+
+      String.contains?(trimmed, "medium") ->
+        [2]
+
+      trimmed == "heavy" ->
+        [3]
+
+      String.contains?(trimmed, "peak") ->
+        [4]
+
+      String.contains?(trimmed, "overload") ->
+        [5]
+
       true ->
         IO.puts("Warning: Unknown scenario filter '#{raw_filter}', ignoring")
         []
@@ -1062,7 +1197,7 @@ defmodule LoadTest.Scenarios do
   end
 
   def apply_multiplier(scenarios, multiplier, mode) when mode in [:small, :medium] do
-    iterations = round(multiplier)
+    iterations = max(round(multiplier), 1)
 
     Enum.map(scenarios, fn {name, concurrency, total, ports} ->
       {name, concurrency, total, ports, iterations}
@@ -1077,7 +1212,9 @@ defmodule LoadTest.Scenarios do
   end
 
   def apply_multiplier(scenarios, multiplier, :large) do
-    iterations = round(multiplier)
+    # At least one pass: `round(0.25)` is 0, and `1..0` counts down, so a
+    # small multiplier ran two passes and reported against a total of 0.
+    iterations = max(round(multiplier), 1)
 
     Enum.map(scenarios, fn {name, file_size_mb, concurrency, num_requests, ports} ->
       {name, file_size_mb, concurrency, num_requests, ports, iterations}
@@ -1129,6 +1266,8 @@ defmodule LoadTest.Runner do
     start_tracker(protocol)
 
     proxy_available = check_and_configure_proxy(protocol)
+    pipeline = if proxy_available, do: setup_pipeline_axes(cfg, ports), else: %{}
+    cfg = Map.put(cfg, :compiled_version, pipeline[:compiled_version])
     scenarios = build_scenarios(cfg)
 
     show_scenario_summary(scenarios, cfg)
@@ -1161,9 +1300,10 @@ defmodule LoadTest.Runner do
         cfg.payload_mode
       )
 
-    save_json_results(cfg.report_label, results, cfg.payload_mode)
+    save_json_results(cfg.report_label, results, cfg.payload_mode, report_axes(cfg))
 
     if mock_servers, do: MockServer.stop(mock_servers)
+    teardown_pipeline_axes(pipeline)
     if proxy_available, do: reset_tenant_settings()
 
     pass_status =
@@ -1222,7 +1362,180 @@ defmodule LoadTest.Runner do
       # a protocol but MUST NOT share a label — the Observatory attributes
       # metrics by matching <label>_<timestamp>.json.
       report_label: Keyword.get(opts, :report_label) || to_string(protocol),
-      title: protocol_title(protocol) <> ingress_suffix()
+      title: protocol_title(protocol) <> ingress_suffix(),
+      pipeline_axes?: Keyword.get(opts, :pipeline_axes?, false),
+      door: Keyword.get(opts, :door, :forward),
+      pipeline_profile: Keyword.get(opts, :pipeline_profile, "none"),
+      pipeline_mode: Keyword.get(opts, :pipeline_mode, "interpreted"),
+      held_budget_mb: Keyword.get(opts, :held_budget_mb)
+    }
+  end
+
+  # The large-body profiles have tables of their own (L-1, L-2); every other
+  # run keeps the protocol's.
+  defp profile_scenarios(protocol, :large, "large_body:" <> _ = profile),
+    do: Scenarios.for_profile_large(protocol, profile)
+
+  defp profile_scenarios(protocol, payload_mode, _profile),
+    do: Scenarios.get_scenarios(protocol, payload_mode)
+
+  # A proxy built from code older than the pipeline axes answers the install
+  # with a bare `:undef`; say which node it was and how to pick another
+  # before the tenant is touched.
+  defp ensure_pipeline_profiles!(node) do
+    case :rpc.call(node, Code, :ensure_loaded?, [ReactiveProxy.Testing.PipelineProfiles]) do
+      true ->
+        :ok
+
+      false ->
+        abort!(
+          "the proxy on #{node} has no pipeline profiles (ReactiveProxy.Testing.PipelineProfiles " <>
+            "is not in its code); it runs a build without them, or PROXY_NODE names the wrong " <>
+            "proxy (set PROXY_NODE, PROXY_PORT and PHOENIX_PORT to the one you mean)"
+        )
+
+      other ->
+        abort!("cannot check the proxy on #{node} for pipeline profiles: #{inspect(other)}")
+    end
+  end
+
+  # The reverse site has one fixed upstream, the first mock port.
+  defp one_port_at_the_reverse_door(scenarios, :forward), do: scenarios
+
+  defp one_port_at_the_reverse_door(scenarios, :reverse) do
+    Enum.map(scenarios, fn
+      {name, concurrency, total, _ports, iterations} ->
+        {name, concurrency, total, 1, iterations}
+
+      {name, size_mb, concurrency, total, _ports, iterations} ->
+        {name, size_mb, concurrency, total, 1, iterations}
+    end)
+  end
+
+  ## ── pipeline axes (spec 047) ───────────────────────────────────────────
+
+  # The reverse site, then the pipeline profile, over RPC. Either failing
+  # aborts the run: numbers taken without the setup they are labelled with
+  # would be filed under the wrong name.
+  defp setup_pipeline_axes(%{pipeline_axes?: false, held_budget_mb: nil}, _ports), do: %{}
+
+  defp setup_pipeline_axes(cfg, ports) do
+    node = LoadTest.Common.proxy_node()
+    true = LoadTest.Common.connect_proxy(node) || abort!("cannot reach the proxy node #{node}")
+    ensure_pipeline_profiles!(node)
+    mock = mock_upstream(cfg.protocol, hd(ports))
+
+    site = if cfg.door == :reverse, do: put_up_reverse_site(node, mock)
+
+    tenant_id =
+      case :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :get_tenant, []) do
+        {:ok, %{id: id}} -> id
+        other -> abort!("no Load Test tenant: #{inspect(other)}")
+      end
+
+    service_url = "#{mock.scheme}://#{mock.host}:#{mock.port}/health"
+
+    case :rpc.call(
+           node,
+           ReactiveProxy.Testing.PipelineProfiles,
+           :install,
+           [tenant_id, cfg.pipeline_profile, cfg.pipeline_mode, [service_url: service_url]],
+           120_000
+         ) do
+      {:ok, %{pipeline_ids: ids, compiled_version: version}} ->
+        IO.puts(
+          "✅ Pipeline profile #{cfg.pipeline_profile} (#{cfg.pipeline_mode}): " <>
+            "#{length(ids)} pipeline(s)#{if version, do: ", compiled version #{version}", else: ""}"
+        )
+
+        %{
+          site: site,
+          compiled_version: version,
+          budget: put_held_budget(node, cfg.held_budget_mb)
+        }
+
+      other ->
+        if site,
+          do:
+            :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000)
+
+        abort!("could not install pipeline profile #{cfg.pipeline_profile}: #{inspect(other)}")
+    end
+  end
+
+  defp put_up_reverse_site(node, mock) do
+    case :rpc.call(
+           node,
+           ReactiveProxy.Testing.LoadTestSetup,
+           :enable_reverse_for_run,
+           [mock, self()],
+           60_000
+         ) do
+      {:ok, site} ->
+        LoadTest.Setup.configure_reverse_site(site)
+        IO.puts("✅ Reverse door: #{site.host} → #{mock.scheme}://#{mock.host}:#{mock.port}")
+        site
+
+      other ->
+        abort!("could not put up the reverse site: #{inspect(other)}")
+    end
+  end
+
+  defp teardown_pipeline_axes(pipeline) do
+    node = LoadTest.Common.proxy_node()
+
+    if site = pipeline[:site] do
+      LoadTest.Setup.configure_reverse_site(nil)
+
+      case :rpc.call(node, ReactiveProxy.Testing.LoadTestSetup, :restore_reverse, [site], 60_000) do
+        :ok -> IO.puts("✅ Reverse site removed")
+        other -> IO.puts("⚠️  Reverse site teardown: #{inspect(other)} — the next run reclaims it")
+      end
+    end
+
+    if before = pipeline[:budget] do
+      :rpc.call(node, ReactiveProxy.Testing.PipelineProbe, :set_budget_limit, [before])
+      IO.puts("✅ Held-bytes budget put back to #{div(before, 1_048_576)} MiB")
+    end
+  end
+
+  # L-3: a smaller held-bytes budget for the run. The limit before is what
+  # the teardown puts back; the tenant reset puts the configured one back
+  # if the run dies first.
+  defp put_held_budget(_node, nil), do: nil
+
+  defp put_held_budget(node, mb) do
+    case :rpc.call(node, ReactiveProxy.Testing.PipelineProbe, :set_budget_limit, [mb * 1_048_576]) do
+      {:ok, before} ->
+        IO.puts("✅ Held-bytes budget cut to #{mb} MiB for the run")
+        before
+
+      other ->
+        abort!("could not set the held-bytes budget: #{inspect(other)}")
+    end
+  end
+
+  # Where the run's first mock server answers: the reverse site's upstream
+  # and the request_step profile's service.
+  defp mock_upstream(protocol, port) do
+    scheme = if mock_server_protocol(protocol) in [:http, :h2c], do: "http", else: "https"
+    %{scheme: scheme, host: "localhost", port: port}
+  end
+
+  defp abort!(message) do
+    IO.puts("\n#{IO.ANSI.red()}Error: #{message}#{IO.ANSI.reset()}")
+    reset_tenant_settings()
+    System.halt(1)
+  end
+
+  defp report_axes(%{pipeline_axes?: false}), do: %{}
+
+  defp report_axes(cfg) do
+    %{
+      door: to_string(cfg.door),
+      pipeline_profile: cfg.pipeline_profile,
+      mode: cfg.pipeline_mode,
+      compiled_version: cfg[:compiled_version]
     }
   end
 
@@ -1314,10 +1627,12 @@ defmodule LoadTest.Runner do
 
   defp build_scenarios(cfg) do
     scenarios =
-      Scenarios.get_scenarios(cfg.protocol, cfg.payload_mode)
+      cfg.protocol
+      |> profile_scenarios(cfg.payload_mode, cfg.pipeline_profile)
       |> Scenarios.filter(cfg.scenario_filter)
       |> Scenarios.scale_for_cores(cfg.cores_override, cfg.payload_mode)
       |> Scenarios.apply_multiplier(cfg.request_multiplier, cfg.payload_mode)
+      |> one_port_at_the_reverse_door(cfg.door)
 
     if scenarios == [] do
       IO.puts(
@@ -1757,7 +2072,16 @@ defmodule LoadTest.Runner do
       unpack_scenario(scenario, ctx.payload_mode)
 
     effective_total = total * iterations
-    print_scenario_header(name, file_size_mb, concurrency, total, num_ports, iterations, ctx.payload_mode)
+
+    print_scenario_header(
+      name,
+      file_size_mb,
+      concurrency,
+      total,
+      num_ports,
+      iterations,
+      ctx.payload_mode
+    )
 
     # Direct and proxy alternate INSIDE each replicate, so whatever drifts
     # between replicates hits both sides of a pair (Replicates.paired_overhead/4).
@@ -1809,7 +2133,15 @@ defmodule LoadTest.Runner do
 
         ProxySampler.measure(
           fn ->
-            run_scenario_mode(:proxy, file_size_mb, concurrency, total, num_ports, iterations, ctx)
+            run_scenario_mode(
+              :proxy,
+              file_size_mb,
+              concurrency,
+              total,
+              num_ports,
+              iterations,
+              ctx
+            )
           end,
           ctx.sampler_opts
         )
@@ -1841,7 +2173,15 @@ defmodule LoadTest.Runner do
 
   defp served_requests(_results, _attempted), do: nil
 
-  defp print_scenario_header(name, file_size_mb, concurrency, total, num_ports, iterations, :large) do
+  defp print_scenario_header(
+         name,
+         file_size_mb,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         :large
+       ) do
     iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
     total_mb = file_size_mb * total * iterations
 
@@ -1850,7 +2190,15 @@ defmodule LoadTest.Runner do
     )
   end
 
-  defp print_scenario_header(name, _file_size_mb, concurrency, total, num_ports, iterations, _mode) do
+  defp print_scenario_header(
+         name,
+         _file_size_mb,
+         concurrency,
+         total,
+         num_ports,
+         iterations,
+         _mode
+       ) do
     iter_info = if iterations > 1, do: " x#{iterations} iterations", else: ""
 
     IO.puts(
@@ -2366,7 +2714,7 @@ defmodule LoadTest.Runner do
          mode,
          ports,
          delay_ms,
-         _http_methods
+         http_methods
        )
        when protocol in [
               :http,
@@ -2396,7 +2744,8 @@ defmodule LoadTest.Runner do
         other -> other
       end
 
-    # Large file scenarios always use GET for downloads
+    # GET downloads; POST and PUT upload (spec 047), some of them aborted
+    # halfway when --abort-ratio says so.
     {all_results, duration, total_requests, extra_stats} =
       LargeFileClient.run_scenario(
         client_protocol,
@@ -2407,7 +2756,9 @@ defmodule LoadTest.Runner do
         iterations,
         mode,
         ports,
-        delay_ms
+        delay_ms,
+        methods: http_methods,
+        abort_ratio: if(mode == :proxy, do: LoadTest.Setup.abort_ratio(), else: 0.0)
       )
 
     Common.analyze_results(all_results, duration, total_requests, extra_stats)
@@ -2457,7 +2808,7 @@ defmodule LoadTest.Runner do
   # JSON Results Output
   # =============================================================================
 
-  defp save_json_results(protocol, results, _payload_mode) do
+  defp save_json_results(protocol, results, _payload_mode, axes) do
     scenarios =
       Enum.map(results, fn {name, concurrency, total, _num_ports, direct, proxy} ->
         base = %{
@@ -2473,11 +2824,15 @@ defmodule LoadTest.Runner do
         if file_size_mb, do: Map.put(base, :file_size_mb, file_size_mb), else: base
       end)
 
-    json_data = %{
-      protocol: to_string(protocol),
-      timestamp: DateTime.to_iso8601(DateTime.utc_now()),
-      scenarios: scenarios
-    }
+    json_data =
+      Map.merge(
+        %{
+          protocol: to_string(protocol),
+          timestamp: DateTime.to_iso8601(DateTime.utc_now()),
+          scenarios: scenarios
+        },
+        axes
+      )
 
     reports_dir = Path.join([File.cwd!(), "load_test", "reports"])
     File.mkdir_p!(reports_dir)
@@ -2601,14 +2956,33 @@ defmodule LoadTest.Runner do
          proxy_available,
          payload_mode
        ) do
-    print_scenario_result_header(name, concurrency, total, scenario_num_ports, direct, proxy, protocol, payload_mode)
+    print_scenario_result_header(
+      name,
+      concurrency,
+      total,
+      scenario_num_ports,
+      direct,
+      proxy,
+      protocol,
+      payload_mode
+    )
+
     display_metrics(direct, proxy, protocol, proxy_available, payload_mode)
     display_scenario_errors(direct, proxy, protocol, proxy_available)
     Replicates.print_spread(direct, proxy)
     ProxySampler.print(proxy && proxy[:proxy_node])
   end
 
-  defp print_scenario_result_header(name, concurrency, total, scenario_num_ports, direct, proxy, _protocol, :large) do
+  defp print_scenario_result_header(
+         name,
+         concurrency,
+         total,
+         scenario_num_ports,
+         direct,
+         proxy,
+         _protocol,
+         :large
+       ) do
     file_size_mb = direct[:file_size_mb] || (proxy && proxy[:file_size_mb]) || 0
     total_mb = file_size_mb * total
 
@@ -2621,7 +2995,16 @@ defmodule LoadTest.Runner do
     IO.puts(String.duplicate("-", 80))
   end
 
-  defp print_scenario_result_header(name, concurrency, total, scenario_num_ports, _direct, _proxy, protocol, _mode) do
+  defp print_scenario_result_header(
+         name,
+         concurrency,
+         total,
+         scenario_num_ports,
+         _direct,
+         _proxy,
+         protocol,
+         _mode
+       ) do
     Common.display_scenario_header(name, concurrency, total, scenario_num_ports)
     Common.display_table_header(protocol)
   end
@@ -2878,7 +3261,12 @@ run_status =
     http_methods: http_methods,
     show_summary: show_summary,
     cores_override: cores_override,
-    report_label: opts[:label],
+    report_label: opts[:label] || pipeline_label,
+    pipeline_axes?: pipeline_axes?,
+    door: door,
+    pipeline_profile: pipeline_profile,
+    pipeline_mode: pipeline_mode,
+    held_budget_mb: opts[:held_budget_mb],
     replicates: opts[:replicates] || 1,
     sampler_enabled: opts[:no_sampler] != true,
     sample_interval_ms: opts[:sample_interval] || 250,
@@ -2886,7 +3274,9 @@ run_status =
       max_mem_growth_mb: opts[:max_mem_growth_mb],
       max_binary_growth_mb: opts[:max_binary_growth_mb],
       max_mailbox: opts[:max_mailbox],
-      max_process_mb: opts[:max_process_mb]
+      max_process_mb: opts[:max_process_mb],
+      max_held_bytes_settled: opts[:max_held_bytes_settled],
+      max_spool_files_settled: opts[:max_spool_files_settled]
     ]
   )
 

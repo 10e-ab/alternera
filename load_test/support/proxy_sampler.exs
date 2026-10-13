@@ -10,6 +10,13 @@
 # When the node is unreachable, or runs a build that predates the probe, the
 # sampler reports itself unavailable once and every call becomes a no-op: a
 # load test never fails because it could not be observed.
+#
+# What the pipelines hold for their body steps is read the same way: the
+# held-bytes budget rides on every snapshot (`held`), and the count of spool
+# files on disk (`LoadTestProbe.spool/0`, a directory scan) is taken at the
+# baseline and after the settle. A settled reading that still holds bytes,
+# claims or extra spool files is a leak, which the settled ceilings turn into
+# a failed run.
 
 defmodule LoadTest.ProxySampler do
   @probe ReactiveProxy.Testing.LoadTestProbe
@@ -60,6 +67,16 @@ defmodule LoadTest.ProxySampler do
     end
   end
 
+  @doc "The pipelines' spool files on disk (`%{files, bytes}`), or nil."
+  def spool do
+    if available?() do
+      case :rpc.call(LoadTest.Common.proxy_node(), @probe, :spool, [], @rpc_timeout_ms) do
+        %{files: _} = spool -> spool
+        {:badrpc, _reason} -> nil
+      end
+    end
+  end
+
   @doc "One snapshot, or nil when the proxy cannot be sampled."
   def snapshot(top_n \\ 5) do
     if available?() do
@@ -81,11 +98,15 @@ defmodule LoadTest.ProxySampler do
     if Keyword.get(opts, :enabled, true) and available?() do
       interval_ms = Keyword.get(opts, :interval_ms, @default_interval_ms)
       baseline = snapshot()
+      baseline_spool = spool()
       sampler = start(interval_ms)
 
       try do
         result = fun.()
-        {result, summarize(baseline, stop(sampler))}
+        summary = summarize(baseline, stop(sampler))
+
+        {result,
+         summary && put_if(summary, :baseline_spool_files, baseline_spool && baseline_spool.files)}
       rescue
         error ->
           stop(sampler)
@@ -109,6 +130,7 @@ defmodule LoadTest.ProxySampler do
 
       settled ->
         summary
+        |> Map.merge(settled_held(settled, summary))
         |> Map.merge(%{
           settled_total_mb: mb(settled.memory.total),
           settled_growth_mb: mb(settled.memory.total - summary.baseline_total_bytes),
@@ -127,6 +149,25 @@ defmodule LoadTest.ProxySampler do
           )
         )
     end
+  end
+
+  # What the pipelines still hold once the run is over: the budget's bytes
+  # and claims, and the spool files beyond the baseline's.
+  defp settled_held(settled, summary) do
+    held = Map.get(settled, :held) || %{}
+
+    files_left =
+      case {spool(), summary[:baseline_spool_files]} do
+        {%{files: now}, before} when is_integer(before) -> max(now - before, 0)
+        {%{files: now}, nil} -> now
+        _ -> nil
+      end
+
+    %{
+      settled_held_bytes: Map.get(held, :held_bytes),
+      settled_held_claims: Map.get(held, :claims),
+      settled_spool_files_left: files_left
+    }
   end
 
   defp start(interval_ms) do
@@ -177,7 +218,9 @@ defmodule LoadTest.ProxySampler do
     peak_processes = peak(samples, & &1.memory.processes)
     peak_ets = peak(samples, & &1.memory.ets)
 
-    deepest = samples |> Enum.flat_map(& &1.top_mailboxes) |> Enum.max_by(& &1.value, fn -> nil end)
+    deepest =
+      samples |> Enum.flat_map(& &1.top_mailboxes) |> Enum.max_by(& &1.value, fn -> nil end)
+
     heaviest = samples |> Enum.flat_map(& &1.top_memory) |> Enum.max_by(& &1.value, fn -> nil end)
 
     %{
@@ -198,7 +241,9 @@ defmodule LoadTest.ProxySampler do
       max_process_memory_mb: mb(peak(samples, & &1.max_process_memory)),
       max_process_memory_process: heaviest && heaviest.name,
       peak_buffer_queued: peak_buffers(samples, :queued),
-      peak_buffer_mailbox: peak_buffers(samples, :mailbox)
+      peak_buffer_mailbox: peak_buffers(samples, :mailbox),
+      peak_held_bytes: peak(samples, &held(&1, :held_bytes)),
+      peak_held_claims: peak(samples, &held(&1, :claims))
     }
     |> Map.merge(cpu_between(baseline, List.last(samples), ""))
     |> Map.put(:baseline_cpu, Map.get(baseline, :cpu))
@@ -264,9 +309,18 @@ defmodule LoadTest.ProxySampler do
       reductions = Map.get(acc, :"cpu_reductions#{suffix}")
 
       acc
-      |> put_if(:"cpu_us_per_request#{suffix}", core_ms && Float.round(core_ms * 1000 / requests, 1))
-      |> put_if(:"cpu_runtime_us_per_request#{suffix}", runtime_ms && Float.round(runtime_ms * 1000 / requests, 1))
-      |> put_if(:"cpu_reductions_per_request#{suffix}", reductions && round(reductions / requests))
+      |> put_if(
+        :"cpu_us_per_request#{suffix}",
+        core_ms && Float.round(core_ms * 1000 / requests, 1)
+      )
+      |> put_if(
+        :"cpu_runtime_us_per_request#{suffix}",
+        runtime_ms && Float.round(runtime_ms * 1000 / requests, 1)
+      )
+      |> put_if(
+        :"cpu_reductions_per_request#{suffix}",
+        reductions && round(reductions / requests)
+      )
     end)
     |> Map.put(:cpu_requests, requests)
   end
@@ -298,6 +352,9 @@ defmodule LoadTest.ProxySampler do
   end
 
   defp peak(samples, fun), do: samples |> Enum.map(fun) |> Enum.max()
+
+  # A probe that predates the held-bytes field reads as nothing held.
+  defp held(sample, key), do: get_in(sample, [Access.key(:held, %{}), key]) || 0
 
   defp peak_buffers(samples, field) do
     Enum.reduce(samples, %{}, fn sample, acc ->
@@ -348,7 +405,9 @@ defmodule LoadTest.ProxySampler do
 
   defp worst_of(key, values)
        when key in [:peak_buffer_queued, :peak_buffer_mailbox, :settled_buffer_queued] do
-    Enum.reduce(values, %{}, fn map, acc -> Map.merge(acc, map || %{}, fn _k, a, b -> max(a, b) end) end)
+    Enum.reduce(values, %{}, fn map, acc ->
+      Map.merge(acc, map || %{}, fn _k, a, b -> max(a, b) end)
+    end)
   end
 
   defp worst_of(key, _values) when key in [:baseline_cpu, :baseline_at_ms], do: nil
@@ -404,6 +463,14 @@ defmodule LoadTest.ProxySampler do
       "     peaks            #{s.peak_connections} connections, #{s.peak_process_count} processes, " <>
         "run queue #{s.peak_run_queue}"
     )
+
+    if Map.get(s, :peak_held_bytes, 0) > 0 or Map.has_key?(s, :settled_held_bytes) do
+      IO.puts(
+        "     held bodies      peak #{mb(s.peak_held_bytes)} MB in #{s.peak_held_claims} claims; " <>
+          "after cleanup #{s[:settled_held_bytes] || "?"} bytes, #{s[:settled_held_claims] || "?"} claims, " <>
+          "#{s[:settled_spool_files_left] || "?"} spool files left"
+      )
+    end
 
     print_cpu(s)
 
@@ -477,7 +544,24 @@ defmodule LoadTest.ProxySampler do
             over(summary.peak_binary_growth_mb, limit, "peak binary memory growth", "MB", nil)
 
           {:max_mailbox, limit} ->
-            over(summary.max_mailbox, limit, "deepest mailbox", "messages", summary.max_mailbox_process)
+            over(
+              summary.max_mailbox,
+              limit,
+              "deepest mailbox",
+              "messages",
+              summary.max_mailbox_process
+            )
+
+          {:max_held_bytes_settled, limit} ->
+            settled_over(summary[:settled_held_bytes], limit, "held bytes after cleanup", "bytes")
+
+          {:max_spool_files_settled, limit} ->
+            settled_over(
+              summary[:settled_spool_files_left],
+              limit,
+              "spool files left after cleanup",
+              "files"
+            )
 
           {:max_process_mb, limit} ->
             over(
@@ -490,6 +574,12 @@ defmodule LoadTest.ProxySampler do
         end)
     end
   end
+
+  # A settled ceiling with no settled reading was not met.
+  defp settled_over(nil, limit, label, unit),
+    do: ["#{label} could not be read (ceiling #{limit} #{unit})"]
+
+  defp settled_over(value, limit, label, unit), do: over(value, limit, label, unit, nil)
 
   defp over(value, limit, label, unit, process) when value > limit do
     who = if process, do: " (#{process})", else: ""

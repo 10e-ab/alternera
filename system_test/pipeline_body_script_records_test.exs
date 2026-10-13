@@ -17,8 +17,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
       element is mapped, in order;
     * a record that raises midway, after mapped elements went out: the
       response is cut off (HTTP/1.1 closes, HTTP/2 resets the stream).
-      The failure is missing from the execution row and blamed on the
-      upstream: D-12, pinned.
+      The step is recorded failed (`script_error`) and the exchange
+      blames the pipeline (`proxy_error` / `pipeline_failed`): D-12.
 
   Every test ends with `ProxyProbe.await_baseline!/3`.
 
@@ -119,18 +119,25 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
     execution = H.execution!(ctx, response.test_id)
     exchange = H.recorded!(ctx, response.test_id)
 
-    # Pins D-12 (spec 047): a streamed step that fails after the head is
-    # not in the execution row (success, no steps, no error) and the
-    # exchange blames the upstream. Flip to the step `failed` with
-    # `script_error` and a proxy-side termination when task chip
-    # task_107e3d57 lands.
-    assert execution["summary"]["steps"] == [],
-           "#{ctx.label}: D-12 changed: #{inspect(execution["summary"])}"
+    # D-12 (spec 047), fixed: the step that failed after the head is on the
+    # execution row as a held step's failure is, and the exchange blames
+    # the pipeline, not the upstream.
+    step = H.step!(execution, "each-fail")
 
-    assert execution["success"] == true
+    assert %{"outcome" => "failed", "error_type" => "script_error"} = step,
+           "#{ctx.label}: #{inspect(step)}"
 
-    assert exchange.termination == :upstream_aborted,
-           "#{ctx.label}: D-12 changed: #{inspect(exchange.termination)}"
+    assert step["error"] =~ "record #{@fail_at}", "#{ctx.label}: #{inspect(step)}"
+    assert execution["success"] == false, "#{ctx.label}: #{inspect(execution)}"
+
+    assert %{"type" => "script_error", "step_id" => "each-fail"} = execution["summary"]["error"],
+           "#{ctx.label}: #{inspect(execution["summary"])}"
+
+    assert %{"status" => "failed"} = get_in(execution, ["summary", "body", "response"])
+
+    assert {exchange.termination, exchange.termination_reason, exchange.termination_phase} ==
+             {:proxy_error, :pipeline_failed, :response_body},
+           "#{ctx.label}: #{inspect(Map.take(exchange, [:termination, :termination_reason, :termination_phase]))}"
 
     settle(ctx)
   end

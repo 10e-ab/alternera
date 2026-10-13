@@ -153,14 +153,20 @@ defmodule LoadTest.Common do
       get_scenario_context()
       |> Enum.map(fn {k, v} -> {"x-load-test-#{k}", to_string(v)} end)
 
-    [{"x-load-test-run-id", run_id()} | tenant_headers ++ scenario_headers]
+    [{"x-load-test-run-id", run_id()} | tenant_headers ++ scenario_headers] ++
+      LoadTest.Setup.profile_headers()
   end
 
   @doc """
   Check if the proxy server is available on the configured port.
   """
   def check_proxy do
-    case :gen_tcp.connect(String.to_charlist(@proxy_host), @proxy_port, [:binary, active: false], 1000) do
+    case :gen_tcp.connect(
+           String.to_charlist(@proxy_host),
+           @proxy_port,
+           [:binary, active: false],
+           1000
+         ) do
       {:ok, socket} ->
         :gen_tcp.close(socket)
         true
@@ -371,6 +377,7 @@ defmodule LoadTest.Common do
   defp display_header_title(:https), do: "HTTPS PERFORMANCE COMPARISON RESULTS"
   defp display_header_title(:http2), do: "HTTP/2 INBOUND PERFORMANCE COMPARISON RESULTS"
   defp display_header_title(:http2c), do: "HTTP/2 CLEARTEXT (h2c) PERFORMANCE COMPARISON RESULTS"
+
   defp display_header_title(:http1_http2),
     do: "HTTP/1 → HTTP/2 OUTBOUND PERFORMANCE COMPARISON RESULTS"
 
@@ -477,7 +484,13 @@ defmodule LoadTest.Common do
       )
     end
 
-    print_optional_response_row("Median response", direct, proxy, &Map.fetch!(&1, :median_response))
+    print_optional_response_row(
+      "Median response",
+      direct,
+      proxy,
+      &Map.fetch!(&1, :median_response)
+    )
+
     print_optional_response_row("Avg response", direct, proxy, &Map.fetch!(&1, :avg_response))
     print_optional_response_row("95th percentile", direct, proxy, &Map.fetch!(&1, :p95_response))
     print_optional_response_row("Max response", direct, proxy, &Map.fetch!(&1, :max_response))
@@ -495,7 +508,14 @@ defmodule LoadTest.Common do
           "-"
         end
 
-      print_response_row(label, direct_val, direct.success_rate, proxy_val, proxy.success_rate, overhead)
+      print_response_row(
+        label,
+        direct_val,
+        direct.success_rate,
+        proxy_val,
+        proxy.success_rate,
+        overhead
+      )
     end
   end
 
@@ -648,7 +668,16 @@ defmodule LoadTest.Common do
 
     if direct_bytes > 0 do
       direct_mbps = Map.get(direct, :mb_per_sec, 0.0)
-      IO.puts(format_row(["Data throughput", "#{:erlang.float_to_binary(direct_mbps, decimals: 2)} MB/s", "N/A", "N/A"]))
+
+      IO.puts(
+        format_row([
+          "Data throughput",
+          "#{:erlang.float_to_binary(direct_mbps, decimals: 2)} MB/s",
+          "N/A",
+          "N/A"
+        ])
+      )
+
       IO.puts(format_row(["Bytes transferred", format_bytes(direct_bytes), "N/A", "N/A"]))
     end
 

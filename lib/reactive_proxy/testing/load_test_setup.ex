@@ -14,11 +14,16 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.UserTenantMembership
+  alias ReactiveProxy.Conformance.Fixtures
+  alias ReactiveProxy.ScopedEnv
+  alias ReactiveProxy.Testing.PipelineProbe
+  alias ReactiveProxy.Testing.PipelineProfiles
 
   @tenant_name "Load Test"
   @proxy_user_display_name "Load Test User"
   @api_key_name "Load Test Runner API Key"
   @load_test_ip "127.0.0.4"
+  @reverse_host "load-reverse.test"
 
   @all_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
   @all_outbound_protocols [:http1, :https1, :h2c, :h2]
@@ -45,7 +50,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
     websocket_enabled: false,
     allowed_protocol_bridges: [],
     recording_mode: :record_all,
-    recorded_hosts: []
+    recorded_hosts: [],
+    # A pipeline profile switches it on for its body steps (PipelineProfiles).
+    body_transformations_enabled: false
   }
 
   @doc """
@@ -217,6 +224,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               updated_tenant
             )
 
+            remove_pipeline_profiles(updated_tenant)
             Logger.info("Load Test tenant reset to default settings")
             {:ok, updated_tenant}
 
@@ -400,6 +408,210 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   end
 
   # Private functions
+
+  # What a load run changes besides the tenant's settings goes with the
+  # Load Test tenant's reset: the pipeline profile (`PipelineProfiles.install/4`;
+  # removing it also puts the tenant back into interpreted mode) and a
+  # held-bytes budget the run cut (`--held-budget-mb`). Only that tenant's:
+  # profiles are installed there alone, the budget is the whole instance's,
+  # and removing a profile drops the tenant's compiled version, which another
+  # tenant's reset must not do. Both need test mode; without it nothing could
+  # have installed or cut them, so a reset skips them rather than log a
+  # refusal. A failure is logged; the reset stands.
+  defp remove_pipeline_profiles(%{name: @tenant_name} = tenant) do
+    if ScopedEnv.get(:test_mode_enabled, false) == true do
+      remove_profiles(tenant.id)
+      reset_held_budget()
+    end
+
+    :ok
+  end
+
+  defp remove_pipeline_profiles(_other_tenant), do: :ok
+
+  defp remove_profiles(tenant_id) do
+    case PipelineProfiles.remove_all(tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Load Test reset: could not remove the pipeline profile of #{tenant_id}: #{inspect(reason)}"
+        )
+    end
+  end
+
+  defp reset_held_budget do
+    case PipelineProbe.reset_budget_limit() do
+      {:ok, _before} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Load Test reset: could not restore the held-bytes budget: #{inspect(reason)}"
+        )
+    end
+  end
+
+  @doc """
+  Puts the reverse door up for a load run (spec 047, `--door reverse`): the
+  Load Test tenant with reverse proxy enabled, a self-signed certificate for
+  `#{@reverse_host}` and a site for it whose fixed upstream is `upstream`
+  (`%{scheme: "http" | "https", host, port}`), the run's first mock server.
+
+  The site lives in a holder process on this node, built from
+  `Conformance.Fixtures`, so teardown runs in their reverse order (site,
+  certificate, tenant flag). It ends on `restore_reverse/1`, or when
+  `caller` (the load-test process, on its own node) goes away, so a run
+  that dies leaves no site behind. Returns `{:ok, %{host, http_port,
+  tls_port, holder}}` or `{:error, reason}`.
+  """
+  @spec enable_reverse_for_run(map(), pid() | nil) :: {:ok, map()} | {:error, term()}
+  def enable_reverse_for_run(upstream, caller \\ nil) do
+    with {:ok, tenant} when not is_nil(tenant) <- get_tenant(),
+         {:ok, api_key} <- ensure_api_key(tenant) do
+      api =
+        Fixtures.new(
+          api_base_url: ReactiveProxyWeb.Endpoint.url(),
+          api_key: api_key,
+          tenant_id: tenant.id,
+          tag: "loadtest"
+        )
+
+      start_reverse_holder(api, upstream, caller)
+    else
+      {:ok, nil} ->
+        Logger.error("Load Test reverse door: the Load Test tenant does not exist")
+        {:error, :tenant_not_found}
+
+      {:error, reason} = error ->
+        Logger.error("Load Test reverse door: #{inspect(reason)}")
+        error
+    end
+  end
+
+  @doc """
+  Takes down what `enable_reverse_for_run/2` put up. `{:error, :timeout}`
+  when the teardown did not finish within 30 s: the site may still be there
+  (the conformance fixtures reclaim it on the next run).
+  """
+  @spec restore_reverse(map() | pid()) :: :ok | {:error, :timeout}
+  def restore_reverse(%{holder: holder}), do: restore_reverse(holder)
+
+  def restore_reverse(holder) when is_pid(holder) do
+    ref = Process.monitor(holder)
+    send(holder, {:reverse_down, self()})
+
+    receive do
+      {:reverse_gone, ^holder} ->
+        Process.demonitor(ref, [:flush])
+        :ok
+
+      {:DOWN, ^ref, :process, ^holder, _reason} ->
+        :ok
+    after
+      30_000 ->
+        Process.demonitor(ref, [:flush])
+        Logger.error("Load Test reverse door: teardown did not finish within 30 s")
+        {:error, :timeout}
+    end
+  end
+
+  defp start_reverse_holder(api, upstream, caller) do
+    parent = self()
+    log = fn line -> Logger.info(line) end
+    config = Application.get_env(:reactive_proxy, :reverse_proxy, [])
+
+    site = %{
+      host: @reverse_host,
+      http_port: Keyword.get(config, :http_port, 8080),
+      tls_port: Keyword.get(config, :tls_port, 8443)
+    }
+
+    attributes = %{
+      upstream_scheme: upstream.scheme,
+      upstream_host: upstream.host,
+      upstream_port: upstream.port
+    }
+
+    holder =
+      spawn(fn ->
+        watch = if is_pid(caller), do: Process.monitor(caller)
+
+        result =
+          Fixtures.with_reverse_proxy_enabled(api, log, fn ->
+            Fixtures.with_certificate(api, log, [@reverse_host], fn cert_id ->
+              attrs = Map.put(attributes, :server_certificate_id, cert_id)
+
+              Fixtures.with_site(api, log, [@reverse_host], attrs, fn _site_id ->
+                send(parent, {:reverse_up, self()})
+                await_reverse_down(watch)
+              end)
+            end)
+          end)
+
+        case result do
+          {:released, from} when is_pid(from) ->
+            send(from, {:reverse_gone, self()})
+
+          {:released, :caller_gone} ->
+            Logger.warning("Load Test reverse door: the run went away; site removed")
+
+          {:released, :abandoned} ->
+            Logger.warning("Load Test reverse door: a timed-out setup was torn down")
+
+          # A fixture may fail with a reason that is not text; the caller
+          # interpolates it into a log line.
+          {:error, message} when is_binary(message) ->
+            send(parent, {:reverse_failed, self(), message})
+
+          {:error, reason} ->
+            send(parent, {:reverse_failed, self(), inspect(reason)})
+
+          other ->
+            send(parent, {:reverse_failed, self(), inspect(other)})
+        end
+      end)
+
+    ref = Process.monitor(holder)
+
+    receive do
+      {:reverse_up, ^holder} ->
+        Process.demonitor(ref, [:flush])
+        {:ok, Map.put(site, :holder, holder)}
+
+      {:reverse_failed, ^holder, message} ->
+        Process.demonitor(ref, [:flush])
+        Logger.error("Load Test reverse door: #{message}")
+        {:error, message}
+
+      {:DOWN, ^ref, :process, ^holder, reason} ->
+        Logger.error("Load Test reverse door: setup crashed: #{inspect(reason)}")
+        {:error, {:crashed, reason}}
+    after
+      # Not killed: a killed holder would skip the fixtures' teardown and
+      # leave the site, the certificate and the tenant flag behind. Asked to
+      # stand down, a holder still setting up finds the request once it is
+      # up and tears it all down in order (each fixture call has its own
+      # request timeout, so it does get there).
+      30_000 ->
+        Process.demonitor(ref, [:flush])
+        send(holder, {:reverse_down, :abandoned})
+
+        Logger.error(
+          "Load Test reverse door: setup timed out; the holder will tear down what it put up"
+        )
+
+        {:error, :timeout}
+    end
+  end
+
+  defp await_reverse_down(watch) do
+    receive do
+      {:reverse_down, from} -> {:released, from}
+      {:DOWN, ^watch, :process, _pid, _reason} -> {:released, :caller_gone}
+    end
+  end
 
   defp ensure_tenant do
     case get_tenant() do
@@ -791,9 +1003,11 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               updated_tenant
             )
 
+            remove_pipeline_profiles(updated_tenant)
             {:ok, updated_tenant}
 
           error ->
+            Logger.error("Failed to reset tenant #{short_id(tenant_id)}: #{inspect(error)}")
             error
         end
 
