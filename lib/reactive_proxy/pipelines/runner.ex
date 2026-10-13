@@ -1490,10 +1490,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp stream_failure(filter, type, message) do
     step = filter.step
     type = to_string(type)
-    type = if Error.valid_type?(type), do: type, else: "failed"
+
+    # A type that is no slug is `failed`; the message keeps the one given.
+    {type, message} =
+      if Error.valid_type?(type),
+        do: {type, to_string(message)},
+        else: {"failed", "#{inspect(type)}: #{message}"}
 
     error =
-      Error.new(type, to_string(message),
+      Error.new(type, message,
         step_id: step.step_id,
         pipeline_id: step.pipeline_id
       )

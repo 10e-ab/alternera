@@ -372,6 +372,10 @@ defmodule ReactiveProxy.Plugins.Script do
 
   defp typed({:error, {type, message}}) when is_binary(message), do: {:error, type, message}
 
+  # A shape none of the above knows fails the step rather than the codec's
+  # process.
+  defp typed({:error, reason}), do: {:error, :script_error, inspect(reason)}
+
   # A batch has the step's time left; the whole stream the tenant's read
   # timeout (what a client would wait for anyway). The worker stays that
   # long between batches too: one that left after its own idle time would

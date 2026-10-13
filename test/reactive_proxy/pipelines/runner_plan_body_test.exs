@@ -321,7 +321,14 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       {_first, filters} = Runner.stream_start(filters)
 
       capture_log(fn ->
-        assert {:error, %{error: %Error{type: "failed", message: "cut short", step_id: "a"}}} =
+        assert {:error,
+                %{
+                  error: %Error{
+                    type: "failed",
+                    message: ~s("Not A Slug": cut short),
+                    step_id: "a"
+                  }
+                }} =
                  Runner.stream_finish(filters)
       end)
     end
