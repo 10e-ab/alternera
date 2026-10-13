@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetupTest do
   alias ReactiveProxy.ScopedEnv
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.LoadTestSetup
+  alias ReactiveProxy.Testing.PipelineProbe
   alias ReactiveProxy.Testing.PipelineProfiles
 
   setup do
@@ -45,5 +46,19 @@ defmodule ReactiveProxy.Testing.LoadTestSetupTest do
   } do
     assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
     assert Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id) == []
+  end
+
+  # The held-bytes budget is the whole instance's: resetting a tenant that
+  # is not the Load Test tenant must leave a cut limit alone.
+  test "reset_tenant_settings/1 of another tenant leaves the held-bytes budget alone",
+       %{tenant_id: tenant_id} do
+    {:ok, before} = PipelineProbe.set_budget_limit(12_345)
+
+    try do
+      assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
+      assert PipelineProbe.held_bytes().limit_bytes == 12_345
+    after
+      PipelineProbe.set_budget_limit(before)
+    end
   end
 end

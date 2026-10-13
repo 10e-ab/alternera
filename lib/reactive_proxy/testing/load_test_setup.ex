@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               updated_tenant
             )
 
-            remove_pipeline_profiles(updated_tenant.id)
+            remove_pipeline_profiles(updated_tenant)
             Logger.info("Load Test tenant reset to default settings")
             {:ok, updated_tenant}
 
@@ -410,19 +410,23 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
   # Private functions
 
   # A pipeline profile left by a run (`PipelineProfiles.install/4`) goes with
-  # the reset, which also puts the tenant back into interpreted mode, and so
-  # does a cut held-bytes budget (`--held-budget-mb`). Both need test mode;
-  # without it nothing could have installed or cut them, so a reset skips
-  # them rather than log a refusal. A failure is logged; the reset stands.
-  defp remove_pipeline_profiles(tenant_id) do
+  # the reset, which also puts the tenant back into interpreted mode. Only
+  # the Load Test tenant's reset also puts back the held-bytes budget a run
+  # may have cut (`--held-budget-mb`): the budget is one for the whole
+  # instance, and resetting another tenant must not change it. Both need test
+  # mode; without it nothing could have installed or cut them, so a reset
+  # skips them rather than log a refusal. A failure is logged; the reset
+  # stands.
+  defp remove_pipeline_profiles(tenant) do
     if ScopedEnv.get(:test_mode_enabled, false) == true do
-      remove_profiles_and_budget(tenant_id)
-    else
-      :ok
+      remove_profiles(tenant.id)
+      if tenant.name == @tenant_name, do: reset_held_budget()
     end
+
+    :ok
   end
 
-  defp remove_profiles_and_budget(tenant_id) do
+  defp remove_profiles(tenant_id) do
     case PipelineProfiles.remove_all(tenant_id) do
       :ok ->
         :ok
@@ -432,7 +436,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           "Load Test reset: could not remove the pipeline profile of #{tenant_id}: #{inspect(reason)}"
         )
     end
+  end
 
+  defp reset_held_budget do
     case PipelineProbe.reset_budget_limit() do
       {:ok, _before} ->
         :ok
@@ -976,7 +982,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
               updated_tenant
             )
 
-            remove_pipeline_profiles(updated_tenant.id)
+            remove_pipeline_profiles(updated_tenant)
             {:ok, updated_tenant}
 
           error ->
