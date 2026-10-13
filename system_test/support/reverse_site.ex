@@ -160,9 +160,15 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
         2_000
       )
 
-    case result do
-      {:ok, socket} ->
+    served =
+      with {:ok, socket} <- result do
+        served = served_for?(socket, host)
         :ssl.close(socket)
+        if served, do: :ok, else: {:error, :certificate_not_for_host}
+      end
+
+    case served do
+      :ok ->
         :ok
 
       {:error, reason} when attempts == 0 ->
@@ -171,6 +177,20 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
       {:error, _} ->
         Process.sleep(100)
         wait_until_routed(host, attempts - 1)
+    end
+  end
+
+  # The handshake counts only when the certificate is the site's own, so a
+  # listener that answered an unknown SNI with some default certificate
+  # would not pass for a routed site.
+  defp served_for?(socket, host) do
+    case :ssl.peercert(socket) do
+      {:ok, der} ->
+        cert = :public_key.pkix_decode_cert(der, :otp)
+        :public_key.pkix_verify_hostname(cert, dns_id: String.to_charlist(host))
+
+      {:error, _} ->
+        false
     end
   end
 
