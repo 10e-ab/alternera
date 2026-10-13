@@ -278,13 +278,13 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `json_transform`, `script`, `branching`, `request_step`, `secrets`, `large_body:hold`, `large_body:stream`, `large_body:request` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `large_body:request` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
 With any of the three, the report label, and with it the JSON file name and
 the Observatory's protocol, is `pl-<profile>-<door>-<mode>-<protocol>`, for
-example `pl-json_transform-reverse-compiled-http2`; the report also carries
+example `pl-transform_full-reverse-compiled-http2`; the report also carries
 `door`, `pipeline_profile`, `mode` and `compiled_version`. The profile is
 installed over RPC before the scenarios (the run aborts if that fails) and
 disabled (not deleted, so the run's pipeline executions still name
@@ -292,24 +292,47 @@ them) by the tenant reset at the end; the next install deletes them. The wrapper
 tenant in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
 Use `-M get,post` so the body profiles have request bodies to work on.
 
+Every body the clients send and the mock answers is a JSON array, at every
+size: GETs answer with records, a POST, PUT or PATCH sends records and gets
+back one element saying what the mock received (`records`, `marks`, the
+`first` element; for an upload `bytes` and `sha256` too), and a DELETE gets
+one element. That echo is how a run sees what a request-side step did.
+`-P large` is a JSON array of exactly N MiB of 1 KiB records.
+
+The four body profiles rewrite that array on both sides, in pairs that give
+the same body, one streamed and one held. A GET or DELETE has no request
+body, so their request step is skipped there.
+
+A profile is laid out like a real tenant's pipelines: one pipeline per
+route (`/fast`, `/json`, `/list`, `/medium`, `/small`, `/payload`,
+`/upload`) on the exact host the run's traffic names (`localhost`, or the
+reverse site's host at the reverse door), with the route as a path
+condition. Every profile but `none` also adds 24 active neighbours that
+are tried first and never match: 12 on the same host under
+`/api/v1/<resource>`, 12 on `svc-<n>.example.com`.
+
 | Profile | What it does |
 |---|---|
 | `headers` | Sets two request headers and one response header |
-| `json_transform` | `json_set` and `json_remove` on the request and the response |
-| `script` | Lua reads a header into a var and writes a response header; on about half the requests a body pipeline runs instead: its script decodes the JSON body, builds a new object field by field and writes it back: the request's on a POST, PUT or PATCH, the response's on a GET |
+| `transform:stream` | Prepend `[{"lt":"req"},` and Append `]` (`"res"` on the response): the array is wrapped and streams |
+| `transform:full` | The same body by two anchored Regex replaces, which hold it; no body limit |
+| `script:stream` | A Script with `each` sets `"lt": "req"` (`"res"`) on every record; streams |
+| `script:full` | The same by `json.decode` of the whole body and `json.encode`; holds, no body limit |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, its status into a header |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
-| `large_body:hold` | No body limit, a regex on both sides: bodies are held and spooled |
-| `large_body:stream` | An append on both sides: bodies stream through it |
 | `large_body:request` | A Request step sends each held upload on to the mock |
 
-With `-P large`, the large-body profiles use tables of their own under the
+With `-P large`, the body profiles use tables of their own under the
 usual five scenario names, so scenario numbers stay comparable. A GET
-downloads; a POST or PUT uploads the same pattern to the mock's `/upload`,
-streamed and hashed on both ends.
+downloads; a POST or PUT uploads the same array to the mock's `/upload`,
+streamed, hashed and counted on both ends. When a body profile rewrites
+the body the client checks its marks instead of its hash: one
+`"lt":"res"` in a download for a Transform profile, one per record for a
+Script profile, and in an upload's answer the mock's count of
+`"lt":"req"` the same way.
 
-| Scenario | `large_body:hold` | `large_body:stream` | `large_body:request` |
+| Scenario | `transform:full`, `script:full` | `transform:stream`, `script:stream` | `large_body:request` |
 |---|---|---|---|
 | 1 Light load | 2 MB, c=16 | 10 MB, c=8 | 2 MB, c=4 |
 | 2 Medium load | 10 MB, c=16 | 50 MB, c=8 | 10 MB, c=4 |
@@ -321,17 +344,17 @@ These are the audit's L cases:
 
 ```bash
 # L-1: hold and spool, the whole table (use -s to pick rows)
-./load_test/run_load_test.sh http -P large -M get,post --pipeline-profile large_body:hold \
+./load_test/run_load_test.sh http -P large -M get,post --pipeline-profile transform:full \
   --max-held-bytes-settled 0 --max-spool-files-settled 0
 # L-2: streaming, up to 100 MB
-./load_test/run_load_test.sh http -P large -s 3 -M get,post --pipeline-profile large_body:stream
+./load_test/run_load_test.sh http -P large -s 3 -M get,post --pipeline-profile script:stream
 # L-3: the held-bytes budget cut to 32 MiB for the run (put back afterwards)
-./load_test/run_load_test.sh http -P large -s 4 -M get,post --pipeline-profile large_body:hold --held-budget-mb 32
+./load_test/run_load_test.sh http -P large -s 4 -M get,post --pipeline-profile transform:full --held-budget-mb 32
 # L-4: half the uploads abandoned halfway
-./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:hold --abort-ratio 0.5 \
+./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile transform:full --abort-ratio 0.5 \
   --max-held-bytes-settled 0 --max-spool-files-settled 0
 # L-5: slow readers on rewritten HTTP/2 responses
-./load_test/run_load_test.sh http2 -P large -s 3 -M get --pipeline-profile large_body:hold --slow-reader-ms 5
+./load_test/run_load_test.sh http2 -P large -s 3 -M get --pipeline-profile transform:full --slow-reader-ms 5
 # L-7: a Request step sending each held upload on
 ./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:request
 ```

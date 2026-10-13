@@ -367,7 +367,7 @@ defmodule ReactiveProxy.Observatory.TestRun do
     attribute :pipeline_profile, :string do
       public? true
 
-      description ~s(Load run only: the pipeline profile, e.g. "none", "json_transform", "large_body:hold". Nil for a run without pipeline axes.)
+      description ~s(Load run only: the pipeline profile, e.g. "none", "transform:full", "script:stream". Nil for a run without pipeline axes.)
     end
 
     attribute :pipeline_mode, :string do

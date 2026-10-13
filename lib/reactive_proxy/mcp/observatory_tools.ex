@@ -612,7 +612,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       end
 
       argument :pipeline_profile, :string do
-        description "Filter load runs by pipeline profile (e.g. none, json_transform)"
+        description "Filter load runs by pipeline profile (e.g. none, transform:full)"
       end
 
       argument :pipeline_mode, :string do

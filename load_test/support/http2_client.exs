@@ -960,7 +960,7 @@ defmodule LoadTest.Http2Client do
     [
       {"GET", "/fast", nil},
       {"GET", "/json", nil},
-      {"GET", "/health", nil}
+      {"GET", "/list", nil}
     ]
   end
 
@@ -1006,41 +1006,39 @@ defmodule LoadTest.Http2Client do
     [{"DELETE", "/small/#{idx}", nil}]
   end
 
-  # Small JSON body for POST requests (~100 bytes)
+  # Every body is a JSON array (spec 047): the pipeline profiles' body
+  # steps stream over a root array.
+
+  # Small JSON body for POST requests (two records, ~150 bytes)
   defp small_json_body do
-    Jason.encode!(%{
-      name: "Test User",
-      email: "test@example.com",
-      timestamp: System.system_time(:millisecond)
-    })
+    now = System.system_time(:millisecond)
+
+    Jason.encode!([
+      %{id: 1, name: "Test User", email: "test@example.com", timestamp: now},
+      %{id: 2, name: "Other User", email: "other@example.com", timestamp: now}
+    ])
   end
 
   # Medium JSON body for POST/PUT/PATCH requests (~73KB)
   defp medium_json_body do
-    Jason.encode!(%{
-      data:
-        Enum.map(1..100, fn i ->
-          %{id: i, content: String.duplicate("x", 700)}
-        end)
-    })
+    Jason.encode!(Enum.map(1..100, &%{id: &1, content: String.duplicate("x", 700)}))
   end
 
   # Update body for PUT requests
   defp update_json_body(id) do
-    Jason.encode!(%{
-      id: id,
-      name: "Updated User #{id}",
-      email: "updated#{id}@example.com",
-      updated_at: System.system_time(:millisecond)
-    })
+    Jason.encode!([
+      %{
+        id: id,
+        name: "Updated User #{id}",
+        email: "updated#{id}@example.com",
+        updated_at: System.system_time(:millisecond)
+      }
+    ])
   end
 
   # Partial update body for PATCH requests
   defp patch_json_body do
-    Jason.encode!(%{
-      status: "active",
-      modified: true
-    })
+    Jason.encode!([%{id: 1, status: "active", modified: true}])
   end
 
   # =============================================================================
@@ -1117,7 +1115,7 @@ defmodule LoadTest.Http2Client do
     IO.puts("   ✅ Mock servers run on ports #{base_port}-#{base_port + num_ports - 1}")
     IO.puts("")
     IO.puts("   📌 Payload modes (-P option):")
-    IO.puts("   - small: /fast, /json, /health (~100B responses)")
+    IO.puts("   - small: /fast, /json, /list (JSON arrays, ~100B-700B)")
     IO.puts("   - medium: /medium endpoints (~73KB request/response bodies)")
     IO.puts("   - large: /payload/:size_mb (1-100MB file transfers)")
     IO.puts("")

@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetupTest do
     tenant_id = create_tenant(%{name: "Load Test"}).id
 
     assert {:ok, %{pipeline_ids: [_ | _], compiled_version: version}} =
-             PipelineProfiles.install(tenant_id, "json_transform", "compiled")
+             PipelineProfiles.install(tenant_id, "transform:full", "compiled")
 
     assert is_integer(version)
 

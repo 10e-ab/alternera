@@ -359,8 +359,11 @@ spins until the response arrives.
   any).
 - **Pipelines** — when pipelines applied: **Applied Pipelines**, the
   pipelines that matched, with the evaluation mode (**COMPILED** or
-  **INTERPRETED**), the total pipeline engine time and the compiled
-  pipelines version. **Show** opens every
+  **INTERPRETED**), the request-head time and the compiled pipelines
+  version. The request-head time covers finding and matching the
+  pipelines and the steps on the request head; body steps and On send
+  steps run later and are not in it, and each records its own time in
+  the execution. **Show** opens every
   pipeline execution for the exchange; **Edit** opens the pipeline. See
   [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline

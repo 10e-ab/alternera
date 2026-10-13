@@ -356,24 +356,37 @@ pipelines. `load_test.exs` installs the profile over RPC with
 `Testing.PipelineProfiles.install/4` once the tenant is configured for the
 protocol, and the run aborts with exit 1 if that fails: numbers taken
 without the setup they are labelled with would be filed under the wrong
-name. Every profile pipeline is named `LOADTEST PROFILE …`, matches every
-host and path, and `install/4` first deletes every `LOADTEST PROFILE`
-pipeline the tenant has (the disabled leftovers of earlier runs included). The
-profiles are `none` (no pipelines, the baseline), `headers`,
-`json_transform`, `script` (a head-only script, and a second pipeline
-that reads `req.body` when the client sends `x-loadtest-variant: body`),
+name. A profile is shaped like a real tenant's pipelines: one pipeline
+per route of the load traffic (`/fast`, `/json`, `/list`, `/medium`,
+`/small`, `/payload`, `/upload`), each with the exact host the run's
+traffic names (`load_test.exs` passes `host:`: the mock's host at the
+forward door, the reverse site's at the reverse door) and a path
+Starts with condition for its route, at the default priority 100. Every
+profile but `none` also installs 24 neighbours at priority 50, active
+pipelines that are tried first and never match the load: 12 on the run's
+host under `/api/v1/<resource>` with a method condition, which the matcher
+checks, and 12 on hosts `svc-<n>.example.com`, which the host lookup rules
+out. Every pipeline is named `LOADTEST PROFILE …`, and `install/4` first
+deletes every `LOADTEST PROFILE` pipeline the tenant has (the disabled
+leftovers of earlier runs included). The
+profiles are `none` (no pipelines, the baseline), `headers`, four body
+profiles in pairs that write the same body, one streamed and one held:
+`transform:stream` (Prepend `[{"lt":"req"},` and Append `]`, `"res"` on
+the response), `transform:full` (the same body by two anchored Regex
+replaces, no body limit), `script:stream` (a Script whose `each` sets
+`"lt"` on every record) and `script:full` (the same by `json.decode` of
+the whole body and `json.encode`, no body limit),
 `branching` (a choice on `x-loadtest-branch` and a try around a Fail that
 fires on `x-loadtest-fail: 1`, which the client sends on about one request
 in ten), `request_step` (a Request step to the first mock's `/health` as
 the proxy user `LOADTEST PROFILE caller`), `secrets` (the secret
-`LOADTEST_KEY` into a header and a query parameter), and three large-body
-ones: `large_body:hold` (no limit, a regex on both sides, so bodies are
-held and spooled), `large_body:stream` (an append, which streams) and
+`LOADTEST_KEY` into a header and a query parameter), and
 `large_body:request` (a Request step that sends the held upload on to the
 mock's `/upload/service`). A Request step's call goes out through the
-forward side of the same tenant, so both Request profiles carry a negated
-path condition for their own service path; without it the call matches
-its pipeline again until the call depth runs out. `install/4` also sets
+forward side of the same tenant, where a pipeline that matched it would
+call again until the call depth runs out: `/health` is no route of the
+profiles, and `large_body:request` carries a negated path condition for
+`/upload/service`, which its `/upload` route would otherwise cover. `install/4` also sets
 the tenant's `body_transformations_enabled`: on for the profiles with body
 steps and off for the others, since a body step on a tenant with it off is
 recorded skipped and does nothing. The install compiles and activates the
@@ -415,19 +428,35 @@ the pipelines it had created. `run_load_test.sh` sets an `EXIT`
 trap that calls the test API's tenant reset, which runs the same code, so
 an interrupted or failed run leaves no profile and no cut budget behind.
 
-The large-body profiles have scenario tables of their own under the same
-five names (Light load to Overload), so scenario numbers stay stable. They
-cover the audit's L cases: L-1 (`large_body:hold`, 2, 10 and 50 MiB at 16
-and 64 concurrent), L-2 (`large_body:stream`, up to 100 MiB), L-3 (the
-hold table's Peak row with `--held-budget-mb 32`, which cuts the budget for
-the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (the hold
+Every body the load clients send and the mock answers is a JSON array, so
+the body profiles have records to work on at every size: GETs answer with
+records, a POST, PUT or PATCH sends records and is answered with one
+element that says what the mock received (`records`, the objects with an
+`id`, nested arrays included; `marks`, those with `"lt": "req"`; and the
+`first` element), and a DELETE gets one element. A GET or DELETE has no
+request body, so a request-side body step is skipped on them. `/health`
+stays an object; it is not in the load rotation (`/list` took its place)
+but the `request_step` profile calls it.
+
+The body profiles have scenario tables of their own at `-P large` under
+the same five names (Light load to Overload), so scenario numbers stay
+stable. They cover the audit's L cases: L-1 (`transform:full` and
+`script:full`, 2, 10 and 50 MiB at 16 and 64 concurrent), L-2
+(`transform:stream` and `script:stream`, up to 100 MiB), L-3 (a full
+table's Peak row with `--held-budget-mb 32`, which cuts the budget for
+the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
 table over `http2` with `--slow-reader-ms`) and L-7 (`large_body:request`).
 L-6, a Map soak, waits for the Map plugin, which is experimental and not
-installed outside the test suite. In large mode a POST or PUT uploads the
-mock's 16-byte pattern to `/upload`, which hashes it as it arrives; the
-expected hash allows for what the profile appends (`x` for the stream
-profile). An aborted upload counts as done and is left out of the
-integrity figures.
+installed outside the test suite. The large payload is a JSON array of
+exactly N MiB of 1 KiB records (`load_test/support/json_payload.exs`),
+which the mock serves at `/payload/<n>` and the client uploads to
+`/upload` in the same bytes. The mock reads an upload unparsed and
+answers with its byte count, SHA-256, records (occurrences of `"id":`)
+and marks (`"lt":"req"`). The client checks a download's or an upload's
+SHA-256 when the body should arrive unchanged, and the marks when a body
+profile rewrote it: one for a Transform profile, one per record for a
+Script profile, counted as the bytes stream so nothing is held. An aborted
+upload counts as done and is left out of the integrity figures.
 
 The sampler reads what the pipelines hold as well. The held-bytes budget
 rides on every snapshot (`held`), and the count of spool files on disk

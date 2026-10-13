@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.PipelineAxes do
   filter them: `door`, `pipeline_profile` and `pipeline_mode` on
   `ReactiveProxy.Observatory.TestRun`. All three are nil on a run without
   pipelines, and a pipeline run keeps its real `protocol`, so the axes are what
-  tells a `json_transform` http2 run apart from a plain http2 one.
+  tells a `transform:full` http2 run apart from a plain http2 one.
 
   The vocabularies are `Observatory.load_doors/0`, `Observatory.pipeline_profiles/0`
   and `Observatory.pipeline_modes/0`. A filter value outside them is "" (Any).
@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.PipelineAxes do
   def mode_param(_value), do: ""
 
   @doc """
-  The compact axes label of a run, `"json_transform · reverse · compiled"`, or
+  The compact axes label of a run, `"transform:full · reverse · compiled"`, or
   nil for a run without pipeline axes. Axes that are nil are left out.
   """
   def label(%{} = run) do
@@ -85,7 +85,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.PipelineAxes do
 
   ⚠️ Unlike the run list, Any on all three axes does NOT mean "every run": it
   means plain runs only (`door` nil). A pipeline run keeps its real protocol,
-  so with no axis chosen an http2 json_transform run would land in the same
+  so with no axis chosen an http2 transform:full run would land in the same
   series as a plain http2 run and the line would jump between two different
   workloads. Choosing any of door, profile or mode selects pipeline runs only
   (`door` not nil) narrowed by the chosen axes; the axes left on Any then split

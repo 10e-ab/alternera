@@ -46,8 +46,8 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
     end
 
     test "a pipeline run is labelled as load_test.exs names its report" do
-      axes = %{door: "reverse", profile: "large_body:hold", mode: "compiled"}
-      assert TestWorker.run_label("http2", axes) == "pl-large_body_hold-reverse-compiled-http2"
+      axes = %{door: "reverse", profile: "script:full", mode: "compiled"}
+      assert TestWorker.run_label("http2", axes) == "pl-script_full-reverse-compiled-http2"
     end
   end
 
@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
 
       assert expanded["scenarios"] == "1"
       assert expanded["doors"] == ["forward", "reverse"]
-      assert expanded["pipeline_profiles"] == ["none", "headers", "json_transform"]
+      assert expanded["pipeline_profiles"] == ["none", "headers", "transform:full"]
     end
 
     test "no preset names scenarios: its runs take the configured ones, like any load run" do

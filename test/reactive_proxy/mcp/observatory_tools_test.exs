@@ -257,7 +257,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
     end
 
     test "list_test_runs returns the pipeline axes and filters on them" do
-      for {profile, door} <- [{"json_transform", "reverse"}, {"none", "reverse"}] do
+      for {profile, door} <- [{"transform:full", "reverse"}, {"none", "reverse"}] do
         {:ok, _} =
           TestRun.create(
             %{
@@ -273,12 +273,12 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
       end
 
       assert {:ok, %{runs: [run]}} =
-               run_tool(:list_test_runs, %{type: :load, pipeline_profile: "json_transform"})
+               run_tool(:list_test_runs, %{type: :load, pipeline_profile: "transform:full"})
 
       assert %{
                protocol: "http2",
                door: "reverse",
-               pipeline_profile: "json_transform",
+               pipeline_profile: "transform:full",
                pipeline_mode: "interpreted"
              } =
                run
@@ -292,7 +292,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
         assert {:ok, %{status: "queued"}} =
                  run_tool(:run_load_test, %{
                    protocols: ["http2"],
-                   pipeline_profiles: ["json_transform"],
+                   pipeline_profiles: ["transform:full"],
                    doors: ["reverse"],
                    modes: ["compiled"]
                  })
@@ -301,7 +301,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
 
         assert %{
                  "protocols" => ["http2"],
-                 "pipeline_profiles" => ["json_transform"],
+                 "pipeline_profiles" => ["transform:full"],
                  "doors" => ["reverse"],
                  "modes" => ["compiled"]
                } = job.args

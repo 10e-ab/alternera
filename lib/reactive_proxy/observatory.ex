@@ -93,8 +93,8 @@ defmodule ReactiveProxy.Observatory do
   # --door/--pipeline-profile/--mode`).
   @load_doors ~w(forward reverse)
   @pipeline_modes ~w(interpreted compiled)
-  @pipeline_profiles ~w(none headers json_transform script branching request_step secrets
-                        large_body:hold large_body:stream large_body:request)
+  @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
+                        branching request_step secrets large_body:request)
 
   # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
   @reverse_door_protocols ~w(http https http2)
@@ -121,12 +121,12 @@ defmodule ReactiveProxy.Observatory do
   # 95 s per large one, before the pipeline's own cost.
   #
   #   pipeline-smoke         5 profile/mode pairs x 2 doors x 2 protocols = 20 runs, ~20 min
-  #   pipeline-full-forward 13 pairs x 3 protocols = 39 runs, ~35 min
-  #   pipeline-full-reverse 13 pairs x 3 protocols = 39 runs, ~35 min
-  #   pipeline-large         3 pairs x 2 doors x 2 protocols = 12 large runs, ~20 min
+  #   pipeline-full-forward 17 pairs x 3 protocols = 51 runs, ~45 min
+  #   pipeline-full-reverse 17 pairs x 3 protocols = 51 runs, ~45 min
+  #   pipeline-large         5 pairs x 2 doors x 2 protocols = 20 large runs, ~35 min
   @presets %{
     "pipeline-smoke" => %{
-      "pipeline_profiles" => ~w(none headers json_transform),
+      "pipeline_profiles" => ~w(none headers transform:full),
       "doors" => ~w(forward reverse),
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http http2),
@@ -135,7 +135,8 @@ defmodule ReactiveProxy.Observatory do
     },
     "pipeline-full-forward" => %{
       "pipeline_profiles" =>
-        ~w(none headers json_transform script branching request_step secrets),
+        ~w(none headers transform:stream transform:full script:stream script:full branching
+           request_step secrets),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http https http2),
@@ -144,7 +145,8 @@ defmodule ReactiveProxy.Observatory do
     },
     "pipeline-full-reverse" => %{
       "pipeline_profiles" =>
-        ~w(none headers json_transform script branching request_step secrets),
+        ~w(none headers transform:stream transform:full script:stream script:full branching
+           request_step secrets),
       "doors" => ~w(reverse),
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http https http2),
@@ -152,7 +154,7 @@ defmodule ReactiveProxy.Observatory do
       "methods" => ~w(get post)
     },
     "pipeline-large" => %{
-      "pipeline_profiles" => ~w(none large_body:hold large_body:stream),
+      "pipeline_profiles" => ~w(none transform:stream transform:full script:stream script:full),
       "doors" => ~w(forward reverse),
       "modes" => ~w(compiled),
       "protocols" => ~w(http http2),

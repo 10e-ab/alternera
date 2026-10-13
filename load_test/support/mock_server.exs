@@ -49,18 +49,32 @@ defmodule LoadTest.MockServer.Router do
   @moduledoc """
   Simple Plug router for mock HTTP endpoints.
   Protocol is set dynamically based on the server configuration.
+
+  Every JSON body it sends is an array (spec 047), so the load profiles'
+  body steps, which stream over a root array, work on every answer: GETs
+  answer with records, and POST/PUT/PATCH/DELETE with one element saying
+  what came (`echo/3`). `/health` stays an object; it is the health check
+  and the `request_step` profile's service, not a load endpoint.
   """
 
   use Plug.Router
 
-  plug :match
-  # Uploads (octet-stream) pass unread: `/upload` reads and hashes them itself.
-  plug Plug.Parsers,
-    parsers: [:json],
-    pass: ["application/json", "application/octet-stream"],
-    json_decoder: Jason
+  alias LoadTest.JsonPayload
 
+  plug :match
+  plug :parse_unless_upload
   plug :dispatch
+
+  @parsers Plug.Parsers.init(
+             parsers: [:json],
+             pass: ["application/json", "application/octet-stream"],
+             json_decoder: Jason
+           )
+
+  # Uploads are read and counted as they arrive (`upload/1`), never parsed:
+  # they run to 100 MiB, past any parser limit.
+  defp parse_unless_upload(%{path_info: ["upload" | _]} = conn, _opts), do: conn
+  defp parse_unless_upload(conn, _opts), do: Plug.Parsers.call(conn, @parsers)
 
   # Protocol is stored in process dictionary during request handling
   # by the server setup, but we default to "unknown" here
@@ -68,253 +82,93 @@ defmodule LoadTest.MockServer.Router do
     Process.get(:mock_server_protocol, "unknown")
   end
 
-  get "/fast" do
-    Process.sleep(20)
-
+  defp send_json(conn, status, body) do
     conn
     |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(%{message: "Fast", protocol: protocol()}))
+    |> send_resp(status, Jason.encode!(body))
+  end
+
+  get "/fast" do
+    Process.sleep(20)
+    send_json(conn, 200, [%{id: 1, message: "Fast", protocol: protocol()}])
   end
 
   get "/slow" do
     Process.sleep(300)
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(%{message: "Slow", protocol: protocol()}))
+    send_json(conn, 200, [%{id: 1, message: "Slow", protocol: protocol()}])
   end
 
   get "/json" do
     Process.sleep(50)
-    body = %{users: Enum.map(1..10, &%{id: &1, name: "User #{&1}"}), protocol: protocol()}
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(body))
+    send_json(conn, 200, Enum.map(1..10, &%{id: &1, name: "User #{&1}", protocol: protocol()}))
+  end
+
+  # The small GET rotation's third endpoint (it was `/health`).
+  get "/list" do
+    send_json(conn, 200, Enum.map(1..3, &%{id: &1, name: "Item #{&1}"}))
   end
 
   get "/medium" do
     Process.sleep(70)
     # Generate approximately 73KB of JSON data
     # Each item is ~730 bytes, 100 items = ~73KB
-    data = Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 700)})
-    conn |> put_resp_content_type("application/json") |> send_resp(200, Jason.encode!(data))
+    send_json(conn, 200, Enum.map(1..100, &%{id: &1, data: String.duplicate("x", 700)}))
   end
 
-  # POST endpoint - accepts and echoes back request body
   post "/small" do
     Process.sleep(30)
-    body = conn.body_params || %{}
-
-    response = %{
-      method: "POST",
-      received: body,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(201, Jason.encode!(response))
+    echo(conn, 201, %{method: "POST"})
   end
 
-  # PUT endpoint - simulates updating a resource
   put "/small/:id" do
     Process.sleep(30)
-    body = conn.body_params || %{}
-
-    response = %{
-      method: "PUT",
-      id: id,
-      updated: body,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(response))
+    echo(conn, 200, %{method: "PUT", id: id})
   end
 
-  # PATCH endpoint - simulates partial update
   patch "/small/:id" do
     Process.sleep(20)
-    body = conn.body_params || %{}
-
-    response = %{
-      method: "PATCH",
-      id: id,
-      patched: body,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(response))
+    echo(conn, 200, %{method: "PATCH", id: id})
   end
 
-  # DELETE endpoint - simulates deleting a resource
   delete "/small/:id" do
     Process.sleep(10)
 
-    response = %{
-      method: "DELETE",
-      id: id,
-      deleted: true,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(response))
+    send_json(conn, 200, [
+      %{method: "DELETE", id: id, deleted: true, protocol: protocol(), timestamp: now()}
+    ])
   end
 
-  # Medium POST endpoint - accepts ~73KB payload and echoes size
   post "/medium" do
     Process.sleep(50)
-    body = conn.body_params || %{}
-    body_size = byte_size(Jason.encode!(body))
-
-    response = %{
-      method: "POST",
-      received_size: body_size,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(201, Jason.encode!(response))
+    echo(conn, 201, %{method: "POST"})
   end
 
-  # Medium PUT endpoint - accepts ~73KB payload and echoes size
   put "/medium/:id" do
     Process.sleep(50)
-    body = conn.body_params || %{}
-    body_size = byte_size(Jason.encode!(body))
-
-    response = %{
-      method: "PUT",
-      id: id,
-      received_size: body_size,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(response))
+    echo(conn, 200, %{method: "PUT", id: id})
   end
 
-  # Medium PATCH endpoint - accepts ~73KB payload and echoes size
   patch "/medium/:id" do
     Process.sleep(50)
-    body = conn.body_params || %{}
-    body_size = byte_size(Jason.encode!(body))
-
-    response = %{
-      method: "PATCH",
-      id: id,
-      received_size: body_size,
-      protocol: protocol(),
-      timestamp: System.system_time(:millisecond)
-    }
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(response))
+    echo(conn, 200, %{method: "PATCH", id: id})
   end
 
-  # Large payload endpoints for throughput testing
-  # These generate binary data of specified sizes
+  # Large payloads: a JSON array of exactly the asked size
+  # (`LoadTest.JsonPayload`), sent in chunks of 64 records.
   get "/payload/:size_mb" do
-    size_mb = String.to_integer(size_mb)
-    # Cap at 100MB for safety
-    size_mb = min(size_mb, 100)
-    size_bytes = size_mb * 1024 * 1024
-
-    # Generate payload in chunks to avoid memory issues
-    # Use a repeating pattern that's easy to verify
-    # 64KB chunks
-    chunk_size = 64 * 1024
-
-    chunk =
-      :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
-
-    conn =
-      conn
-      |> put_resp_content_type("application/octet-stream")
-      |> put_resp_header("content-length", Integer.to_string(size_bytes))
-      |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
-      |> send_chunked(200)
-
-    # Stream chunks
-    num_chunks = div(size_bytes, chunk_size)
-    remaining = rem(size_bytes, chunk_size)
-
-    conn =
-      Enum.reduce(1..num_chunks, conn, fn _, conn ->
-        case Plug.Conn.chunk(conn, chunk) do
-          {:ok, conn} -> conn
-          {:error, :closed} -> conn
-        end
-      end)
-
-    # Send remaining bytes if any
-    if remaining > 0 do
-      case Plug.Conn.chunk(conn, binary_part(chunk, 0, remaining)) do
-        {:ok, conn} -> conn
-        {:error, :closed} -> conn
-      end
-    else
-      conn
-    end
+    send_payload(conn, size_mb, 0)
   end
 
-  # Streaming payload with configurable chunk delay (simulates slow network)
+  # The same with 1 ms between chunks (simulates slow network)
   get "/payload/:size_mb/slow" do
-    size_mb = String.to_integer(size_mb)
-    size_mb = min(size_mb, 100)
-    size_bytes = size_mb * 1024 * 1024
-
-    chunk_size = 64 * 1024
-
-    chunk =
-      :binary.copy(<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>, div(chunk_size, 16))
-
-    conn =
-      conn
-      |> put_resp_content_type("application/octet-stream")
-      |> put_resp_header("content-length", Integer.to_string(size_bytes))
-      |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
-      |> send_chunked(200)
-
-    num_chunks = div(size_bytes, chunk_size)
-    remaining = rem(size_bytes, chunk_size)
-
-    # Add 1ms delay between chunks to simulate network latency
-    conn =
-      Enum.reduce(1..num_chunks, conn, fn _, conn ->
-        Process.sleep(1)
-
-        case Plug.Conn.chunk(conn, chunk) do
-          {:ok, conn} -> conn
-          {:error, :closed} -> conn
-        end
-      end)
-
-    if remaining > 0 do
-      case Plug.Conn.chunk(conn, binary_part(chunk, 0, remaining)) do
-        {:ok, conn} -> conn
-        {:error, :closed} -> conn
-      end
-    else
-      conn
-    end
+    send_payload(conn, size_mb, 1)
   end
 
-  # Large uploads (spec 047, the large-body pipeline profiles): the body is
-  # read in 1 MiB pieces and hashed as it arrives, never held, and the answer
-  # says what came: `{"bytes": n, "sha256": "<hex>"}`.
+  # Large uploads (spec 047): the body is read in 1 MiB pieces and hashed
+  # and counted as it arrives, never held, and the answer says what came:
+  # `[{"bytes": n, "sha256": "<hex>", "records": r, "marks": m}]`, where
+  # `records` counts `"id":` and `marks` counts `"lt":"req"`, the mark the
+  # body pipeline profiles put on the request.
   post "/upload" do
     upload(conn)
   end
@@ -329,34 +183,107 @@ defmodule LoadTest.MockServer.Router do
   end
 
   get "/health" do
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(%{status: "healthy"}))
-  end
-
-  defp upload(conn) do
-    {conn, bytes, hash} = read_upload(conn, 0, :crypto.hash_init(:sha256))
-    sha = hash |> :crypto.hash_final() |> Base.encode16(case: :lower)
-
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(200, Jason.encode!(%{bytes: bytes, sha256: sha}))
-  end
-
-  defp read_upload(conn, bytes, hash) do
-    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 1_048_576) do
-      {:ok, data, conn} ->
-        {conn, bytes + byte_size(data), :crypto.hash_update(hash, data)}
-
-      {:more, data, conn} ->
-        read_upload(conn, bytes + byte_size(data), :crypto.hash_update(hash, data))
-    end
+    send_json(conn, 200, %{status: "healthy"})
   end
 
   match _ do
-    conn
-    |> put_resp_content_type("application/json")
-    |> send_resp(404, Jason.encode!(%{error: "Not found"}))
+    send_json(conn, 404, %{error: "Not found"})
+  end
+
+  defp now, do: System.system_time(:millisecond)
+
+  # The answer to a body the mock received: one element saying what the
+  # upstream got, so a load run can see what a request-side pipeline step
+  # did. `records` counts the objects with an `id` (in nested arrays too,
+  # since the transform profiles wrap the array in another), `marks` the
+  # objects with `"lt": "req"`, and `first` is the body's first element.
+  defp echo(conn, status, fields) do
+    body =
+      case conn.body_params do
+        %{"_json" => json} -> json
+        %Plug.Conn.Unfetched{} -> nil
+        params -> params
+      end
+
+    send_json(conn, status, [
+      Map.merge(fields, %{
+        protocol: protocol(),
+        timestamp: now(),
+        records: count_records(body),
+        marks: count_marks(body),
+        first: if(is_list(body), do: List.first(body), else: body)
+      })
+    ])
+  end
+
+  defp count_records(list) when is_list(list),
+    do: list |> Enum.map(&count_records/1) |> Enum.sum()
+
+  defp count_records(%{"id" => _}), do: 1
+  defp count_records(_other), do: 0
+
+  defp count_marks(list) when is_list(list), do: list |> Enum.map(&count_marks/1) |> Enum.sum()
+  defp count_marks(%{"lt" => "req"}), do: 1
+  defp count_marks(_other), do: 0
+
+  defp send_payload(conn, size_mb, delay_ms) do
+    # Cap at 100MB for safety
+    size_mb = min(String.to_integer(size_mb), 100)
+    size_bytes = size_mb * 1024 * 1024
+
+    conn =
+      conn
+      |> put_resp_content_type("application/json")
+      |> put_resp_header("content-length", Integer.to_string(size_bytes))
+      |> put_resp_header("x-payload-size-mb", Integer.to_string(size_mb))
+      |> send_chunked(200)
+
+    size_bytes
+    |> JsonPayload.stream()
+    |> Enum.reduce_while(conn, fn chunk, conn ->
+      if delay_ms > 0, do: Process.sleep(delay_ms)
+
+      case Plug.Conn.chunk(conn, chunk) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, :closed} -> {:halt, conn}
+      end
+    end)
+  end
+
+  defp upload(conn) do
+    acc = %{
+      bytes: 0,
+      hash: :crypto.hash_init(:sha256),
+      records: JsonPayload.counter(~s("id":)),
+      marks: JsonPayload.counter(~s("lt":"req"))
+    }
+
+    {conn, acc} = read_upload(conn, acc)
+
+    send_json(conn, 200, [
+      %{
+        bytes: acc.bytes,
+        sha256: acc.hash |> :crypto.hash_final() |> Base.encode16(case: :lower),
+        records: JsonPayload.total(acc.records),
+        marks: JsonPayload.total(acc.marks)
+      }
+    ])
+  end
+
+  defp read_upload(conn, acc) do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 1_048_576) do
+      {:ok, data, conn} -> {conn, take(acc, data)}
+      {:more, data, conn} -> read_upload(conn, take(acc, data))
+    end
+  end
+
+  defp take(acc, data) do
+    %{
+      bytes: acc.bytes + byte_size(data),
+      hash: :crypto.hash_update(acc.hash, data),
+      records: JsonPayload.count(acc.records, data),
+      marks: JsonPayload.count(acc.marks, data)
+    }
   end
 end
 

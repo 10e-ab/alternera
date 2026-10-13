@@ -40,7 +40,12 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
 
     def stream_chunk("boom" <> _, _opts), do: {:error, :script_error, "boom"}
     def stream_chunk("torn" <> _, _opts), do: {:error, :malformed_body, "torn"}
-    def stream_chunk(chunk, opts), do: {:ok, change(chunk, opts), opts}
+
+    def stream_chunk(chunk, opts) do
+      if ms = Map.get(opts, :chunk_ms), do: Process.sleep(ms)
+      {:ok, change(chunk, opts), opts}
+    end
+
     def stream_finish(%{unfinished: true}), do: {:error, "Not A Slug", "cut short"}
     def stream_finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
 
@@ -390,7 +395,29 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       assert [%{outcome: :streamed, summary: summary}] =
                outcomes |> Runner.stream_outcomes(summaries) |> flat()
 
-      assert summary == %{note: "done", bytes_in: 3, bytes_out: 5}
+      assert %{note: "done", bytes_in: 3, bytes_out: 5, time_us: time_us} = summary
+      assert is_integer(time_us) and time_us >= 0
+    end
+
+    # The time in the step's plugin, summed over the pieces; the time the
+    # body takes to arrive between them is not the step's.
+    test "finish reports the time the step spent on the body" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "f", %{chunk_ms: 5})]})]
+
+      {:stream, %{filters: filters, outcomes: outcomes}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      {_out, filters} = Runner.stream_chunk(filters, "ab")
+      Process.sleep(20)
+      {_out, filters} = Runner.stream_chunk(filters, "cd")
+      {_last, summaries} = Runner.stream_finish(filters)
+
+      assert [%{summary: %{time_us: time_us}}] =
+               outcomes |> Runner.stream_outcomes(summaries) |> flat()
+
+      assert time_us >= 10_000
+      assert time_us < 20_000
     end
   end
 end

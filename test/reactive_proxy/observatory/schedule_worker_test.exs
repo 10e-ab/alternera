@@ -96,7 +96,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
           options: %{
             "preset" => "pipeline-smoke",
             "doors" => ["reverse"],
-            "pipeline_profiles" => ["json_transform"],
+            "pipeline_profiles" => ["transform:full"],
             "modes" => ["compiled"],
             "replicates" => 3,
             "ceilings" => %{"max_held_bytes_settled" => 0},
@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
                  "test_type" => "load",
                  "preset" => "pipeline-smoke",
                  "doors" => ["reverse"],
-                 "pipeline_profiles" => ["json_transform"],
+                 "pipeline_profiles" => ["transform:full"],
                  "modes" => ["compiled"],
                  "replicates" => 3,
                  "ceilings" => %{"max_held_bytes_settled" => 0}

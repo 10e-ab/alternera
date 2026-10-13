@@ -9,8 +9,23 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   (like `LoadTestProbe`); it lives in `lib/` because a closure from an
   `.exs` script cannot run on a remote node.
 
-  Every pipeline is named `LOADTEST PROFILE <profile> <part>`, matches
-  every host and every path, and is created with the system actor.
+  A profile is a set of pipelines shaped like a real tenant's: one per
+  route of the load traffic (`/fast`, `/json`, `/list`, `/medium`, `/small`,
+  `/payload`, `/upload`),
+  each naming the exact host the run's traffic goes to (`host:` in the
+  options of `install/4`: the mock's host at the forward door, the
+  reverse site's at the reverse door) and its route as a path condition.
+  Each pipeline is named `LOADTEST PROFILE <profile> <part> <route>` and is
+  created with the system actor, at the default priority (100).
+
+  Every profile but `none` also installs neighbours, active pipelines that
+  never match the load traffic, as a real tenant has pipelines for its
+  other APIs: 12 on the run's host under `/api/v1/<resource>`
+  (a path and a method condition the matcher checks) and 12 on
+  other hosts (`svc-<n>.example.com`, which the host lookup rules out),
+  all at priority 50, so they are tried first. `neighbours:` in the
+  options of `install/4` sets how many (24 unless given, half of each
+  kind); they are named `LOADTEST PROFILE neighbour <n>`.
   `install/4` first deletes every such pipeline (the disabled leftovers of
   earlier runs and any enabled ones, of any profile), creates the profile,
   then applies the mode and invalidates the tenant's pipeline caches.
@@ -27,15 +42,32 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   `{:error, :test_mode_disabled}` unless `:test_mode_enabled` is on, the
   switch that guards `/api/test/*`. Errors are logged and returned.
 
+  ## The body profiles
+
+  Every body the load harness sends or its mock answers is a JSON array,
+  so four profiles rewrite it, on the request (a POST, PUT or PATCH; a GET
+  or DELETE has no body there, and the request step is skipped) and on the
+  response (every method). Each pair produces the same body, once streamed
+  and once held, so a run compares only how the body goes through:
+
+    * `transform:stream`: Prepend `[{"lt":"req"},` and Append `]`, so
+      `[r1,r2]` becomes `[{"lt":"req"},[r1,r2]]` (`"res"` on the response).
+      Prepend and Append stream.
+    * `transform:full`: the same body by two Regex replaces, which hold it;
+      no body limit, so a large one is spooled.
+    * `script:stream`: a Script with `each` sets `"lt": "req"` (`"res"`) on
+      every record; it streams.
+    * `script:full`: the same by `json.decode` of the whole body, a loop and
+      `json.encode`; it holds, with no body limit.
+
+  `large_body:request` holds the request body for a Request step and sends
+  it on unchanged.
+
   ## The traffic a profile reacts to
 
   The load clients send these headers, so the profiles do work on most of
   the requests but not on all:
 
-    * `x-loadtest-variant: body`: runs one of the `script` profile's body
-      pipelines instead of `script header`: a script decodes the JSON body,
-      builds a new object field by field and writes it back, the request's
-      on a POST, PUT or PATCH and the response's on a GET.
     * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
       branch (anything else takes `otherwise`).
     * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
@@ -47,7 +79,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   A Request step names its host in the settings, so the profile calls
   `http://localhost:9999/health`, the first port of the load test's
   cleartext mock server. A run against another mock port passes
-  `service_url:` in the options of `install/4`.
+  `service_url:` in the options of `install/4`. `/health` is no route of
+  the profile, so the call, which goes out through the forward side of the
+  same tenant, matches none of its pipelines.
 
   The `large_body:request` profile (L-7) has a Request step send the held
   request body, spooled to a file past the spool threshold, to the same
@@ -75,38 +109,42 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # `body_transformations_enabled` is on for them and off for the others, so
   # a run measures what its profile says (a body step on a tenant with it
   # off is skipped, "body transformations are off for this tenant").
-  @body_profiles ~w(json_transform script large_body:hold large_body:stream large_body:request)
+  @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request)
   @caller_name "#{@name_prefix} caller"
 
-  @request_body_transform """
-  local input = json.decode(req.body)
-
-  local output = obj(
-    "name", input.name,
-    "timestamp", input.timestamp,
-    "email", input.email
-  )
-
-  return json.encode(output)
+  # The script profiles' sources, per side (`"req"` or `"res"`): the stream
+  # one is called per record of the root array, the full one reads the whole
+  # body, so it holds it. Both set the same field on every record.
+  @each_source """
+  function each(record)
+    record.lt = "MARK"
+    return record
+  end
   """
 
-  @response_body_transform """
-  local input = json.decode(res.body)
+  @full_source """
+  local records = json.decode(BODY)
 
-  local output = obj(
-    "message", input.message,
-    "status", input.status,
-    "protocol", input.protocol,
-    "users", input.users
-  )
+  for _, record in ipairs(records) do
+    record.lt = "MARK"
+  end
 
-  return json.encode(output)
+  return json.encode(records)
   """
+  @default_neighbours 24
+  @neighbour_priority 50
+  @neighbour_resources ~w(orders customers invoices products users payments carts shipments
+                          reviews inventory coupons reports)
+
+  # The routes the load clients and the mock use; a profile has a pipeline
+  # for each. `/health` is left out: it is the Request step's service.
+  @routes ~w(/fast /json /list /medium /small /payload /upload)
+  @default_host "localhost"
   @secret_key "LOADTEST_KEY"
   @default_service_url "http://localhost:9999/health"
 
-  @profiles ~w(none headers json_transform script branching request_step secrets
-               large_body:hold large_body:stream large_body:request)
+  @profiles ~w(none headers transform:stream transform:full script:stream script:full
+               branching request_step secrets large_body:request)
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -178,10 +216,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # pipelines it did create go again (the failure itself is logged by
   # `install/4`).
   defp create_profile_or_undo(tenant_id, profile, opts) do
-    case create_profile(tenant_id, profile, opts) do
-      {:ok, _ids} = ok ->
-        ok
-
+    with {:ok, ids} <- create_profile(tenant_id, profile, opts),
+         {:ok, neighbour_ids} <- create_neighbours(tenant_id, profile, opts) do
+      {:ok, ids ++ neighbour_ids}
+    else
       {:error, _reason} = error ->
         _ = remove_pipelines(tenant_id)
         _ = remove_support(tenant_id)
@@ -407,22 +445,31 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   defp create_profile(tenant_id, "secrets", opts) do
     with :ok <- create_secret(tenant_id) do
-      create_all(tenant_id, definitions("secrets", nil, opts))
+      create_all(tenant_id, definitions("secrets", nil, opts), opts)
     end
   end
 
   defp create_profile(tenant_id, profile, opts)
        when profile in ["request_step", "large_body:request"] do
     with {:ok, caller} <- create_caller(tenant_id) do
-      create_all(tenant_id, definitions(profile, caller, opts))
+      create_all(tenant_id, definitions(profile, caller, opts), opts)
     end
   end
 
   defp create_profile(tenant_id, profile, opts),
-    do: create_all(tenant_id, definitions(profile, nil, opts))
+    do: create_all(tenant_id, definitions(profile, nil, opts), opts)
 
-  defp create_all(tenant_id, definitions) do
+  # Each definition becomes one pipeline per route, on the run's host.
+  defp create_all(tenant_id, definitions, opts) do
+    host = Keyword.get(opts, :host, @default_host)
+
     definitions
+    |> Enum.flat_map(fn {name, sections} ->
+      for route <- @routes do
+        conditions = [path_starts_with(route) | Map.get(sections, :conditions, [])]
+        {"#{name} #{route}", Map.merge(sections, %{conditions: conditions, host_pattern: host})}
+      end
+    end)
     |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
       case create_pipeline(tenant_id, name, sections) do
         {:ok, id} -> {:cont, {:ok, [id | ids]}}
@@ -435,13 +482,59 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     end
   end
 
+  # The baseline stays without pipelines. Half the neighbours are on the
+  # run's host (the matcher checks their path and method), half on other
+  # hosts (the host lookup passes them by); none ever matches the traffic.
+  defp create_neighbours(_tenant_id, "none", _opts), do: {:ok, []}
+
+  defp create_neighbours(tenant_id, _profile, opts) do
+    host = Keyword.get(opts, :host, @default_host)
+    count = Keyword.get(opts, :neighbours, @default_neighbours)
+
+    1..count//1
+    |> Enum.map(fn n -> {"neighbour #{n}", neighbour(n, host)} end)
+    |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
+      case create_pipeline(tenant_id, name, sections) do
+        {:ok, id} -> {:cont, {:ok, [id | ids]}}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp neighbour(n, host) do
+    resource = Enum.at(@neighbour_resources, rem(n - 1, length(@neighbour_resources)))
+    step = set_header("X-Loadtest-Neighbour", Integer.to_string(n))
+
+    if rem(n, 2) == 1 do
+      %{
+        host_pattern: host,
+        priority: @neighbour_priority,
+        conditions: [
+          path_starts_with("/api/v1/#{resource}"),
+          %{"type" => "method", "value" => ~w(GET POST)}
+        ],
+        on_receive: [step]
+      }
+    else
+      %{
+        host_pattern: "svc-#{n}.example.com",
+        priority: @neighbour_priority,
+        conditions: [path_starts_with("/#{resource}")],
+        on_receive: [step]
+      }
+    end
+  end
+
   defp create_pipeline(tenant_id, name, sections) do
     attrs =
       Map.merge(
         %{
           name: "#{@name_prefix} #{name}",
           enabled: true,
-          host_pattern: "^.*$",
           priority: 1,
           tenant_id: tenant_id,
           conditions: []
@@ -517,66 +610,56 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     ]
   end
 
-  defp definitions("json_transform", _caller, _opts) do
+  defp definitions("transform:stream", _caller, _opts) do
+    wrap = fn mark ->
+      transform([
+        %{"action" => "prepend", "value" => ~s([{"lt":"#{mark}"},)},
+        %{"action" => "append", "value" => "]"}
+      ])
+    end
+
+    [{"transform stream", %{on_receive: [wrap.("req")], on_send: [wrap.("res")]}}]
+  end
+
+  # The same body as `transform:stream`, by actions that hold it: the
+  # anchored patterns match once, at the start and at the end.
+  defp definitions("transform:full", _caller, _opts) do
+    wrap = fn mark ->
+      transform([
+        %{
+          "action" => "regex_replace",
+          "pattern" => "\\A\\[",
+          "replacement" => ~s([{"lt":"#{mark}"},[)
+        },
+        %{"action" => "regex_replace", "pattern" => "\\]\\z", "replacement" => "]]"}
+      ])
+    end
+
     [
-      {"json_transform",
-       %{
-         on_receive: [
-           transform([
-             %{"action" => "json_set", "field" => "loadtest", "value" => ~s("set")},
-             %{"action" => "json_remove", "field" => "loadtest_remove"}
-           ])
-         ],
-         on_send: [
-           transform([
-             %{"action" => "json_set", "field" => "loadtest", "value" => ~s("set")},
-             %{"action" => "json_remove", "field" => "loadtest_remove"}
-           ])
-         ]
-       }}
+      {"transform full",
+       %{body_max_bytes: 0, on_receive: [wrap.("req")], on_send: [wrap.("res")]}}
     ]
   end
 
-  defp definitions("script", _caller, _opts) do
+  defp definitions("script:stream", _caller, _opts) do
+    each = fn mark -> script(String.replace(@each_source, "MARK", mark), %{}) end
+    [{"script stream", %{on_receive: [each.("req")], on_send: [each.("res")]}}]
+  end
+
+  defp definitions("script:full", _caller, _opts) do
+    full = fn mark, body ->
+      @full_source
+      |> String.replace("MARK", mark)
+      |> String.replace("BODY", body)
+      |> script(%{})
+    end
+
     [
-      {"script header",
+      {"script full",
        %{
-         on_receive: [
-           script(~s|return req.headers["x-loadtest-note"] or "none"|, %{
-             "target" => %{"in" => "vars", "name" => "note"}
-           })
-         ],
-         on_send: [set_header("X-Loadtest-Note", "${var.note}")]
-       }},
-      # The body variant reads the body the request has: a POST, PUT or
-      # PATCH its own, a GET (which has none) the response's. A body script
-      # on a GET's request would only be skipped ("request has no body").
-      # Both names sort before `script header`: every profile pipeline has
-      # priority 1, so the name decides which matches first.
-      {"script body request",
-       %{
-         conditions: [
-           header_is("x-loadtest-variant", "body"),
-           %{"type" => "method", "value" => ~w(POST PUT PATCH)}
-         ],
-         # A JSON transform: decode the client's body (`name`, `email`,
-         # `timestamp` from the load clients), build a new object field by
-         # field and encode it as the request body the upstream gets.
-         on_receive: [
-           script(@request_body_transform, %{"target" => %{"in" => "request_body"}})
-         ]
-       }},
-      {"script body response",
-       %{
-         conditions: [
-           header_is("x-loadtest-variant", "body"),
-           %{"type" => "method", "value" => ~w(GET)}
-         ],
-         # The same transform on the mock's answer (`/fast`, `/json`,
-         # `/health`): a field the answer lacks becomes null.
-         on_send: [
-           script(@response_body_transform, %{"target" => %{"in" => "response_body"}})
-         ]
+         body_max_bytes: 0,
+         on_receive: [full.("req", "req.body")],
+         on_send: [full.("res", "res.body")]
        }}
     ]
   end
@@ -626,16 +709,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     [
       {"request_step",
        %{
-         # The call goes out through the forward side, where this pipeline
-         # would match it again and call again, until the call depth runs out.
-         conditions: [
-           %{
-             "type" => "path",
-             "operator" => "starts_with",
-             "pattern" => URI.parse(url).path || "/",
-             "negate" => true
-           }
-         ],
+         # The call goes out through the forward side; its path is no route
+         # of the profile, so it matches none of these pipelines.
          on_receive: [
            %{
              "plugin" => "request",
@@ -671,23 +746,6 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
            ])
          ]
        }}
-    ]
-  end
-
-  defp definitions("large_body:hold", _caller, _opts) do
-    regex = [%{"action" => "regex_replace", "pattern" => "A", "replacement" => "a"}]
-
-    [
-      {"large_body hold",
-       %{body_max_bytes: 0, on_receive: [transform(regex)], on_send: [transform(regex)]}}
-    ]
-  end
-
-  defp definitions("large_body:stream", _caller, _opts) do
-    append = [%{"action" => "append", "value" => "x"}]
-
-    [
-      {"large_body stream", %{on_receive: [transform(append)], on_send: [transform(append)]}}
     ]
   end
 
@@ -749,6 +807,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
       "plugin" => "script",
       "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
     }
+
+  defp path_starts_with(route),
+    do: %{"type" => "path", "operator" => "starts_with", "pattern" => route}
 
   defp header_is(name, value),
     do: %{"type" => "header", "name" => name, "operator" => "equals", "value" => value}
