@@ -69,6 +69,25 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
     end
   end
 
+  # `outputs.name =`, not `==`: a name the script sets in its outputs table.
+  @output_assignment ~r/\boutputs\.([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/
+
+  @doc """
+  The names the script sets in its `outputs` table with `outputs.<name> =`,
+  first seen first: suggestions for the editor's To list keys, read from
+  the text. A name set another way (`outputs["x-y"]`, a loop) is not
+  found, and the script may still set it.
+  """
+  @spec output_names(String.t() | nil) :: [String.t()]
+  def output_names(source) when is_binary(source) do
+    @output_assignment
+    |> Regex.scan(source, capture: :all_but_first)
+    |> List.flatten()
+    |> Enum.uniq()
+  end
+
+  def output_names(_source), do: []
+
   @doc "Whether the script names `pipeline.call`."
   @spec calls_pipeline?(String.t()) :: boolean()
   def calls_pipeline?(source) when is_binary(source) do

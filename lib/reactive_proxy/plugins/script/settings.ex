@@ -13,8 +13,13 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   Transform step without actions does. `target` (`Plugins.Location`) is
   where the returned value goes, the direction's whole body when absent;
   the direction bounds it (`Location.allowed/3`), and a body target is
-  the whole body, never a path in it. The prepared form is
-  plain data, `%{direction, source, hash, target, reads}` (`source` and
+  the whole body, never a path in it. `targets` is the To list instead
+  (`Pipelines.Targets`): a `body` row for the returned value (at most one;
+  a list of `outputs` rows only discards it: `target` nil) and `outputs`
+  rows, each a name the script sets in its `outputs` table
+  (`Script.Lua`), which a record script (`each`) cannot have. The
+  prepared form is plain data, `%{direction, source, hash, target,
+  outputs, reads, records}` (`outputs` the `outputs` rows; `source` and
   `hash` nil without a source; `reads` is `Script.Reads.analyse/1` of the
   source): no Luerl state, which is built once per hash by `Script.Cache`
   where it runs.
@@ -27,14 +32,15 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   @directions ~w(request response)
   @languages ~w(lua)
-  @keys ~w(direction language source target)
+  @keys ~w(direction language source target targets)
   @max_source_bytes 64 * 1024
 
   @type opts :: %{
           direction: :request | :response,
           source: String.t() | nil,
           hash: String.t() | nil,
-          target: Location.t(),
+          target: Location.t() | nil,
+          outputs: [Targets.row()],
           reads: Reads.t(),
           records: boolean()
         }
@@ -45,8 +51,9 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   @doc """
   What a Script step produces (`ReactiveProxy.Plugin`'s `outputs/0`): the
-  value the script returns, written to its one To row (`"target"`, or a
-  one-row `"targets"`, `Pipelines.Targets.single_target/2`).
+  value the script returns (`body`, its `"target"` or a To-list row) and
+  the named values it sets in its `outputs` table (`outputs`, keyed by the
+  name).
   """
   @spec outputs() :: [ReactiveProxy.Plugin.output()]
   def outputs do
@@ -58,6 +65,15 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
         kind: :body,
         keyed?: false,
         default?: true
+      },
+      %{
+        name: "outputs",
+        label: "Output",
+        description:
+          "A value the script sets in its outputs table, by name (outputs.order_id = …)",
+        kind: :value,
+        keyed?: true,
+        default?: false
       }
     ]
   end
@@ -69,19 +85,20 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   def init(settings) when is_map(settings) do
     settings = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
 
-    with {:ok, settings} <- prefixed(Targets.single_target(settings, outputs()), "Script: "),
-         :ok <- known_keys(settings),
+    with :ok <- known_keys(settings),
          {:ok, direction} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),
          {:ok, records} <- records(source),
-         {:ok, target} <- target(settings["target"], direction) do
+         {:ok, target, output_rows} <- targets(settings, direction),
+         :ok <- record_outputs(records, output_rows) do
       {:ok,
        %{
          direction: direction,
          source: source,
          hash: source && hash(source),
          target: target,
+         outputs: output_rows,
          reads: if(source, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
          records: records
        }}
@@ -135,6 +152,39 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   defp direction(other),
     do: {:error, "Script direction must be request or response, got #{inspect(other)}"}
+
+  # The To list: its body row is the target, checked as one; the rest are
+  # `outputs` rows. Without a list, the single target as it always was.
+  defp targets(%{"targets" => _rows} = settings, direction) do
+    with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), direction), "Script: ") do
+      case Enum.split_with(rows, &(&1.output == "body")) do
+        {[], []} ->
+          {:ok, %{in: own_body(direction), path: nil}, []}
+
+        # Only outputs: what the script returns goes nowhere, so the step
+        # holds no body for it and runs on the head.
+        {[], output_rows} ->
+          {:ok, nil, output_rows}
+
+        {[row], output_rows} ->
+          with {:ok, target} <- target(Location.to_settings(row.to), direction),
+               do: {:ok, target, output_rows}
+
+        {_several, _output_rows} ->
+          {:error, "Script: the returned value goes to one place: one Result row"}
+      end
+    end
+  end
+
+  defp targets(settings, direction) do
+    with {:ok, target} <- target(settings["target"], direction), do: {:ok, target, []}
+  end
+
+  # A record script's outputs: when they would be written is not defined.
+  defp record_outputs(true, [_ | _]),
+    do: {:error, "Script: a record script (each) cannot write outputs rows"}
+
+  defp record_outputs(_records, _rows), do: :ok
 
   defp target(nil, direction), do: {:ok, %{in: own_body(direction), path: nil}}
 

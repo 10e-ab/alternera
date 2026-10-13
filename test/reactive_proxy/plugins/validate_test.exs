@@ -183,4 +183,90 @@ defmodule ReactiveProxy.Plugins.ValidateTest do
       assert %{status: :error} = Runner.stop(exchange)
     end
   end
+
+  describe "outputs" do
+    defp rows_opts(on_invalid) do
+      {:ok, opts} =
+        Validate.init(%{
+          "direction" => "request",
+          "schema" => @schema,
+          "on_invalid" => on_invalid,
+          "targets" => [
+            %{"output" => "valid", "to" => %{"in" => "vars", "name" => "ok"}},
+            %{"output" => "errors", "to" => %{"in" => "vars", "name" => "problems"}}
+          ]
+        })
+
+      opts
+    end
+
+    test "registers valid and errors; on_invalid is fail or continue" do
+      assert [%{name: "valid"}, %{name: "errors"}] = Validate.outputs()
+      assert %{on_invalid: :fail, targets: []} = init!()
+      assert %{on_invalid: :continue} = rows_opts("continue")
+
+      assert {:error, ["on_invalid \"maybe\" is not one of fail, continue"]} =
+               Validate.init(%{
+                 "direction" => "request",
+                 "schema" => @schema,
+                 "on_invalid" => "maybe"
+               })
+    end
+
+    test "a match writes valid true and no errors" do
+      body = ~s({"texts": ["a"]})
+
+      assert {:ok, ^body, %{validated: true}, %{writes: writes}} =
+               Validate.request_body(body, rows_opts("continue"), %{})
+
+      assert [{%{name: "ok"}, true}, {%{name: "problems"}, []}] = writes
+    end
+
+    test "continue: a mismatch is a result, written, never naming a value" do
+      body = ~s({"texts": ["fine", {"secret": "do-not-leak"}]})
+
+      assert {:ok, ^body, %{validated: false, errors: 1}, %{writes: writes}} =
+               Validate.request_body(body, rows_opts("continue"), %{})
+
+      assert [{_, false}, {_, [%{"path" => "$.texts[1]", "message" => message}]}] = writes
+      assert message =~ "type must be string"
+      refute inspect(writes) =~ "do-not-leak"
+    end
+
+    test "continue: a body that is not JSON or not held is a mismatch with the reason" do
+      assert {:ok, _, _,
+              %{writes: [{_, false}, {_, [%{"message" => "the request body is not JSON"}]}]}} =
+               Validate.request_body("nope", rows_opts("continue"), %{})
+
+      assert {:ok, _, _, %{writes: [{_, false}, {_, [%{"message" => message}]}]}} =
+               Validate.request_body("{}", rows_opts("continue"), %{unheld: "over the cap"})
+
+      assert message =~ "could not be checked: over the cap"
+    end
+
+    test "fail: the step fails and its rows' values ride on the error" do
+      assert {:error, "validation", _message, %{status: 400, outputs: outputs}} =
+               Validate.request_body("{}", rows_opts("fail"), %{})
+
+      assert %{"ok" => false, "problems" => [%{"path" => "$", "message" => "missing texts"}]} =
+               outputs
+    end
+
+    test "errors are capped, with a last entry counting the rest" do
+      schema = %{"type" => "array", "items" => %{"type" => "string"}}
+
+      {:ok, opts} =
+        Validate.init(%{
+          "direction" => "request",
+          "schema" => schema,
+          "on_invalid" => "continue",
+          "targets" => [%{"output" => "errors", "to" => %{"in" => "vars", "name" => "e"}}]
+        })
+
+      body = Jason.encode!(Enum.to_list(1..60))
+      assert {:ok, _, _, %{writes: [{_, errors}]}} = Validate.request_body(body, opts, %{})
+      assert length(errors) == 51
+      assert List.last(errors) == %{"path" => "", "message" => "… and 10 more"}
+    end
+  end
 end

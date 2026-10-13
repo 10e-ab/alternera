@@ -65,7 +65,9 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
              ] =
                by_id["transform"].outputs
 
-      assert [%{name: "body", default: true}] = by_id["script"].outputs
+      assert [%{name: "body", default: true}, %{name: "outputs", keyed: true}] =
+               by_id["script"].outputs
+
       assert by_id["respond"].outputs == []
     end
 

@@ -48,8 +48,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """,
     "script" => """
     settings: {"language": "lua", "source": "<Lua>", "target": <location>}
-    target (or a one-row "targets" of output "body") defaults to the
-    section's whole body. The script reads
+    target defaults to the section's whole body. Or a To list:
+    "targets": [{"output": "body", "to": <location>} (at most one),
+    {"output": "outputs", "key": "<name>", "to": <location>}...]: the
+    script sets named values in its global outputs table
+    (outputs.order_id = 42) and each outputs row writes one by name; a
+    list of outputs rows only drops the returned value; a record script
+    (each) takes no outputs rows. The script reads
     req (the request) and, on a response step, res (the response), each
     with headers (lower-case names), body (a string, nil when not held)
     and content_type, req.query (parameters by name), and vars. It
@@ -119,6 +124,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     it does not match or is not JSON; the message names where it failed,
     never a value. A body the proxy could not hold (body transformations
     off, over the body inspection cap, an undecodable coding) fails it too.
+    Optional: "on_invalid": "fail" (default) | "continue" and a To list,
+    "targets": [{"output": "valid" | "errors", "to": <location>}...]:
+    valid is true/false, errors a list of {path, message} (at most 50).
+    With continue a mismatch is written and the walk goes on; with fail
+    the step fails and the rows' values are on error.outputs.
     """,
     "request" => """
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",

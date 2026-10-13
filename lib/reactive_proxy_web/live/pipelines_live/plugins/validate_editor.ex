@@ -1,26 +1,44 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   @moduledoc """
   Editor for a Validate step's settings (`ReactiveProxy.Plugins.Validate`),
-  mounted by the pipeline editor once per step: **JSON Schema**, a
-  textarea holding the schema as JSON.
+  mounted by the pipeline editor once per step:
+
+    * **JSON Schema**, a textarea holding the schema as JSON. Text that
+      parses as a JSON object is the step's `schema`; any other text is
+      kept as typed, shown with the parse problem under the field, and
+      refused by name on save.
+    * **On mismatch**, Fail or Continue (`on_invalid`): stored only as
+      `"continue"`, the key left out for the default, Fail. With Continue
+      a mismatch does not fail the step; it writes `valid` and `errors`
+      where the To rows say, for later steps to read.
+    * **To** (`targets`), the `TargetList` of `Plugins.Validate.outputs/0`
+      (`valid`, `errors`): none by default, and left out of the settings
+      while there are none.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only` and `notify` (it ignores the others).
-  The schema reports as it is typed (`change`): text that parses as a JSON
-  object is the step's `schema`; any other text is kept as typed, shown
-  with the parse problem under the field, and refused by name on save.
-  The settings go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  `settings` (with the section's side in `direction`), `errors`,
+  `read_only`, `json_paths`, `name_hints` and `notify` (it ignores the
+  others). The schema and On mismatch report as they change (`change`,
+  `_target` naming the field), the To list through `targets`,
+  `add_target` and `remove_target`. The settings go to the pipeline
+  editor with `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Plugins.Validate
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
   @input_class "w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @row_input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
   @placeholder ~s({"type": "object", "required": ["id"]})
+
+  @on_invalid [{"Fail the step", "fail"}, {"Continue", "continue"}]
 
   @impl true
   def update(assigns, socket) do
@@ -30,6 +48,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:parse_error, fn -> nil end)
+     |> assign_new(:json_paths, fn -> %{} end)
+     |> assign_new(:name_hints, fn -> %{} end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -42,18 +62,60 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
     {:noreply, socket}
   end
 
-  def handle_event("change", params, socket) do
-    name = socket.assigns.prefix <> "-schema"
-
-    case Map.fetch(params, name) do
-      {:ok, text} ->
+  def handle_event("change", %{"_target" => [name]} = params, socket)
+      when is_map_key(params, name) do
+    case {String.replace_prefix(name, socket.assigns.prefix <> "-", ""), Map.fetch!(params, name)} do
+      {"schema", text} when is_binary(text) ->
         {schema, parse_error} = parse(text)
         settings = Map.put(settings(socket.assigns.settings), "schema", schema)
-        Editor.notify_step_settings_changed(socket.assigns, settings)
-        {:noreply, assign(socket, settings: settings, parse_error: parse_error)}
+        socket |> assign(:parse_error, parse_error) |> put_settings(settings)
+
+      {"on-invalid", "continue"} ->
+        put_settings(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
+
+      {"on-invalid", "fail"} ->
+        put_settings(socket, Map.delete(settings(socket.assigns.settings), "on_invalid"))
+
+      {field, value} ->
+        Logger.warning("ValidateEditor ignored a change of #{field} to #{inspect(value)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("change", params, socket) do
+    Logger.warning("ValidateEditor ignored a change of #{inspect(Map.keys(params))}")
+    {:noreply, socket}
+  end
+
+  # A To row's output or location.
+  def handle_event("targets", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+
+    case TargetList.changed(params, prefix, rows(settings), side(settings), Validate.outputs()) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
 
       :error ->
-        Logger.warning("ValidateEditor ignored a change of #{inspect(Map.keys(params))}")
+        Logger.warning("ValidateEditor ignored a To row change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_target", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), Validate.outputs())))
+  end
+
+  def handle_event("remove_target", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case TargetList.remove(rows(settings), row) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
+
+      :error ->
+        Logger.warning("ValidateEditor ignored remove_target #{inspect(row)}")
         {:noreply, socket}
     end
   end
@@ -61,6 +123,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   def handle_event(event, params, socket) do
     Logger.warning("ValidateEditor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
+  end
+
+  # The pipeline editor hears of a change only when the settings changed.
+  defp put_settings(socket, settings) do
+    if settings == settings(socket.assigns.settings) do
+      {:noreply, socket}
+    else
+      Editor.notify_step_settings_changed(socket.assigns, settings)
+      {:noreply, assign(socket, :settings, settings)}
+    end
   end
 
   # The schema as typed: a JSON object, or the text with what is wrong.
@@ -72,13 +144,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
     end
   end
 
+  # Only the keys the plugin reads, string keys; `on_invalid` only when it
+  # is not the default, `targets` only when it has rows.
   defp settings(settings) when is_map(settings) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
     settings
-    |> Map.new(fn {key, value} -> {to_string(key), value} end)
-    |> Map.take(["schema"])
+    |> Map.take(["direction", "schema", "on_invalid", "targets"])
+    |> then(&if(&1["on_invalid"] == "fail", do: Map.delete(&1, "on_invalid"), else: &1))
+    |> put_rows(TargetList.rows(settings, Validate.outputs()))
   end
 
   defp settings(_settings), do: %{}
+
+  defp rows(settings), do: TargetList.rows(settings, Validate.outputs())
+
+  defp put_rows(settings, []), do: Map.delete(settings, "targets")
+  defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
+
+  defp side(%{"direction" => "response"}), do: "response"
+  defp side(_settings), do: "request"
 
   defp schema_text(%{"schema" => %{} = schema}), do: Jason.encode!(schema, pretty: true)
   defp schema_text(%{"schema" => text}) when is_binary(text), do: text
@@ -86,10 +171,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
 
   @impl true
   def render(assigns) do
+    settings = settings(assigns.settings)
+
     assigns =
       assign(assigns,
-        text: schema_text(settings(assigns.settings)),
+        text: schema_text(settings),
+        on_invalid: Map.get(settings, "on_invalid", "fail"),
+        on_invalid_options: @on_invalid,
+        rows: rows(settings),
+        side: side(settings),
+        outputs: Validate.outputs(),
+        location_hints:
+          LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         input_class: @input_class,
+        row_input_class: @row_input_class,
+        select_class: @select_class,
         placeholder: @placeholder
       )
 
@@ -125,6 +221,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
         >
           {@parse_error}
         </p>
+
+        <div>
+          <label
+            for={"#{@prefix}-on-invalid"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            On mismatch
+          </label>
+          <select
+            id={"#{@prefix}-on-invalid"}
+            name={"#{@prefix}-on-invalid"}
+            phx-change="change"
+            phx-target={@myself}
+            class={@select_class}
+          >
+            {Phoenix.HTML.Form.options_for_select(@on_invalid_options, @on_invalid)}
+          </select>
+          <p id={"#{@prefix}-on-invalid-help"} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Continue does not fail the step on a mismatch: it writes Valid (false) and Errors where the To rows say, for later steps to read. A match writes Valid true and no errors either way.
+          </p>
+        </div>
+
+        <TargetList.list
+          prefix={@prefix}
+          rows={@rows}
+          outputs={@outputs}
+          side={@side}
+          errors={@errors}
+          hints={@location_hints}
+          target={@myself}
+          input_class={@row_input_class}
+          select_class={@select_class}
+        />
       </div>
     </div>
     """

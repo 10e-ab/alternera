@@ -1113,6 +1113,37 @@ stored as `target`. What the chunk returns is written there:
 | a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
 | nothing, or `nil` | the target as it was |
 
+A script can also hand over named values: it sets them in the global
+table `outputs`, and **To**, a [list](#the-request-plugin) like a
+Request step's, says where each goes:
+
+```
+local order = json.decode(res.body)
+outputs.order_id = order.id
+outputs.priority = order.total > 1000
+return res.body
+```
+
+```json
+"targets": [
+  {"output": "body", "to": {"in": "response_body"}},
+  {"output": "outputs", "key": "order_id", "to": {"in": "vars", "name": "order_id"}},
+  {"output": "outputs", "key": "priority", "to": {"in": "vars", "name": "priority"}}
+]
+```
+
+A **Result** row is where the returned value goes, at most one; an
+**Output** row names one value of `outputs` by its key. The editor
+suggests the names the script sets with `outputs.<name> =`; a name set
+another way (`outputs["order-id"]`) can still be typed. A value is
+converted as a returned value written to a variable is: any JSON value,
+a table becoming an object or an array; a function or another value JSON
+cannot hold fails the step. A name the script did not set writes
+nothing. A list with Output rows and no Result row throws the returned
+value away, so such a step holds no body for it and runs on the head.
+A script that fails writes none of its outputs. A
+[record script](#a-script-per-record) (`each`) takes no Output rows.
+
 `return res.body` on a response step sends the body on unchanged. The
 proxy writes a new `Content-Length` for a new body, and compresses it
 again when the body came compressed. Without a second value the
@@ -1739,6 +1770,43 @@ whose pipelines validate bodies.
 A schema's `pattern` and `patternProperties` are regular expressions run
 on the body for every request the step sees. Keep them simple: a pattern
 that backtracks heavily on some input costs time on every such request.
+
+### Acting on the result
+
+**On mismatch** says what a mismatch is. **Fail**, the default, is what
+is described above. **Continue** makes it a result: the step does not
+fail, and the walk goes on, so a [Choice](#choice-and-try) after it can
+decide. Under **To**, a [list](#the-request-plugin) like a Request
+step's, two outputs can be written:
+
+| Output | What it is |
+|--------|------------|
+| Valid  | `true` when the body matched, else `false` |
+| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes, and one last entry `… and N more` when there were more |
+
+A body that could not be checked (not JSON, not held) is a mismatch with
+one error saying why, its path empty. The errors name where the body
+failed and what the schema asked for, never a value from the body.
+
+```json
+{"plugin": "validate", "settings": {
+  "schema": {"type": "object", "required": ["texts"]},
+  "on_invalid": "continue",
+  "targets": [
+    {"output": "valid", "to": {"in": "vars", "name": "order_valid"}},
+    {"output": "errors", "to": {"in": "vars", "name": "order_errors"}}
+  ]}}
+```
+
+The step after it sees both: a Respond after it (which waits for the
+body, as a Respond after a body step does) can answer with
+`{"valid": ${var.order_valid}, "errors": ${var.order_errors}}`, a later
+pipeline or On send can branch on them. A [Choice](#choice-and-try) in
+the same section cannot: a choice is decided on the head, before the
+body is checked. To answer only a mismatch, keep **Fail**: the rows are
+not written, since the step fails, but their values go with the error,
+and [On error](#on-error) runs in the body phase the error happened in,
+so it can answer 422 with `{"errors": ${error.outputs.order_errors}}`.
 
 ## The Call pipeline plugin
 

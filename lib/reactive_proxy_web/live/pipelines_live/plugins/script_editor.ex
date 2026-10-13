@@ -30,9 +30,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   (and the second value that sets the content type), and the JSON and XML
   helpers.
 
-  **To** (`LocationPicker`, reported through `location`) picks where the
-  returned value goes, stored as `settings["target"]` and left out when it
-  is the side's whole body. Under the code, **Reads** says what the step
+  **To** (`TargetList`, reported through `targets`, `add_target` and
+  `remove_target`) lists where the script's outputs
+  (`Plugins.Script.outputs/0`) go: a **Result** row for the value it
+  returns (its location always a whole body, never a path in one) and any
+  number of **Output** rows, each a name the script sets in its `outputs`
+  table, suggested from the names the source assigns
+  (`Script.Reads.output_names/1`, as it is typed). A step with neither
+  `target` nor `targets` shows one Result row to the side's whole body,
+  as the plugin reads it. The list is stored in the shape the step had
+  before when it fits: nothing for that one default row, `"target"` for
+  one Result row elsewhere, and `"targets"` otherwise, the Result row
+  explicit (a list of Output rows only discards the returned value, so
+  removing the Result row next to an Output row does that); with no rows
+  left the step is back to its default. Under the code, **Reads** says what the step
   reads of the exchange (`Plugins.Script.Reads`), and so which bodies it
   holds. The side it works on is its section's (the pipeline editor hands
   it in `settings["direction"]`); there is no direction field.
@@ -58,7 +69,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   pipeline editor passes every step editor). The new settings go to the pipeline
   editor with `PipelinesLive.Editor.notify_step_settings_changed/2` as
   `%{"direction" => …, "language" => "lua", "source" => …}`, with
-  `"target"` when one is picked. A read-only
+  `"target"` or `"targets"` as the To list says. A read-only
   editor refuses every event, Generate included, as the other step editors
   do (the pipeline editor's fieldset disables its buttons).
   """
@@ -69,6 +80,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
 
   @impl true
   def update(assigns, socket) do
@@ -129,17 +141,37 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
-  # The To picker (`LocationPicker`).
-  def handle_event("location", params, socket) do
-    %{prefix: prefix, settings: settings} = socket.assigns
-    settings = settings(settings)
+  # A To row's output, key or location (`TargetList`).
+  def handle_event("targets", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    side = settings["direction"]
 
-    case LocationPicker.changed(params, prefix, settings, settings["direction"]) do
-      {:ok, settings} ->
-        put_settings(socket, settings)
+    case TargetList.changed(params, prefix, rows(settings), side, Script.outputs()) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
 
       :error ->
-        Logger.warning("ScriptEditor ignored a location change: #{inspect(Map.keys(params))}")
+        Logger.warning("ScriptEditor ignored a To row change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_target", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    rows = TargetList.add(rows(settings), Script.outputs(), key_suggestions(settings))
+    put_settings(socket, put_rows(settings, rows))
+  end
+
+  def handle_event("remove_target", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case TargetList.remove(rows(settings), row) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
+
+      :error ->
+        Logger.warning("ScriptEditor ignored remove_target #{inspect(row)}")
         {:noreply, socket}
     end
   end
@@ -208,7 +240,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   end
 
   # Only the keys the plugin reads, string keys, the language always lua;
-  # the target when there is one.
+  # the target or the To list when there is one.
   defp settings(settings) when is_map(settings) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
@@ -218,13 +250,52 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       "source" => Map.get(settings, "source", "")
     }
 
-    case Map.get(settings, "target") do
-      %{} = target -> Map.put(base, "target", target)
+    case settings do
+      %{"targets" => rows} when is_list(rows) -> Map.put(base, "targets", rows)
+      %{"target" => %{} = target} -> Map.put(base, "target", target)
       _none -> base
     end
   end
 
   defp settings(_settings), do: settings(%{})
+
+  # The To rows: the stored ones (a legacy `target` as one Result row), or,
+  # without any, the one Result row the plugin writes by default.
+  defp rows(settings) do
+    case TargetList.rows(settings, Script.outputs()) do
+      [] -> [default_row(settings["direction"])]
+      rows -> rows
+    end
+  end
+
+  defp default_row(side), do: %{"output" => "body", "to" => %{"in" => "#{side}_body"}}
+
+  # The rows stored in the shape the step had before when they fit one:
+  # nothing for the default Result row (or no row at all, which the plugin
+  # reads the same), a single `target` for one Result row elsewhere, the
+  # list otherwise.
+  defp put_rows(settings, rows) do
+    settings = Map.drop(settings, ["target", "targets"])
+    default = default_row(settings["direction"])
+
+    case rows do
+      [] ->
+        settings
+
+      [^default] ->
+        settings
+
+      [%{"output" => "body", "to" => %{} = to} = row] when map_size(row) == 2 ->
+        Map.put(settings, "target", to)
+
+      rows ->
+        Map.put(settings, "targets", rows)
+    end
+  end
+
+  # The names an Output row's key is suggested from: those the source
+  # assigns in its `outputs` table.
+  defp key_suggestions(settings), do: %{"outputs" => Reads.output_names(settings["source"])}
 
   defp source_of(settings), do: settings(settings)["source"]
 
@@ -261,6 +332,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   end
 
   @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
   @impl true
   def render(assigns) do
@@ -273,6 +345,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         direction: settings["direction"],
         source: settings["source"],
         input_class: @input_class,
+        select_class: @select_class,
+        rows: rows(settings),
+        outputs: Script.outputs(),
+        key_suggestions: key_suggestions(settings),
         max_kib: div(Script.Settings.max_source_bytes(), 1024),
         fields_json: fields_json(assigns.json_paths, settings["direction"]),
         settings: settings,
@@ -302,7 +378,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             holds the exchange's variables.
           </p>
           <p>
-            What it returns goes to <strong>To</strong>: a string for the whole body, a header or a query parameter, any JSON value for a variable. Nothing (or nil) leaves it unchanged; anything else fails the step.
+            What it returns goes where the <strong>Result</strong>
+            row of <strong>To</strong>
+            says: a string for the whole body, a header or a query parameter, any JSON value for a variable. Nothing (or nil) leaves it unchanged; anything else fails the step.
+          </p>
+          <p>
+            It can also set named values in its <code class="font-mono">outputs</code>
+            table (<code class="font-mono">outputs.order_id = 42</code>): each <strong>Output</strong>
+            row of <strong>To</strong>
+            writes one of them, by name, where it says. Without a Result row the returned value is not written.
           </p>
           <p>
             For JSON, decode with <code class="font-mono">json.decode(req.body)</code>
@@ -348,20 +432,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             {@generate_note}
           </p>
 
-          <LocationPicker.grid id={"#{@prefix}-locations"}>
-            <LocationPicker.picker
-              prefix={@prefix}
-              role="target"
-              label="To"
-              paths={false}
-              error={LocationPicker.error_for(@errors, "target")}
-              side={@direction}
-              settings={@settings}
-              hints={@location_hints}
-              target={@myself}
-              input_class={@input_class}
-            />
-          </LocationPicker.grid>
+          <TargetList.list
+            prefix={@prefix}
+            rows={@rows}
+            outputs={@outputs}
+            side={@direction}
+            errors={@errors}
+            hints={@location_hints}
+            key_suggestions={@key_suggestions}
+            whole_body={["body"]}
+            target={@myself}
+            input_class={@input_class}
+            select_class={@select_class}
+          />
 
           <div>
             <div class="flex items-center justify-between mb-1">

@@ -69,6 +69,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                source: source,
                hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower),
                target: %{in: :request_body, path: nil},
+               outputs: [],
                reads: %{fields: ["req.body"], unknown: false},
                records: false
              }
@@ -77,7 +78,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert Script.requirements(init!("return res.body", "response")) == [:response_body]
     end
 
-    test "a one-row To list is the target it names; more rows are refused" do
+    test "a one-row To list is the target it names; two Result rows are refused" do
       to = %{"in" => "vars", "name" => "out"}
       base = %{"direction" => "response", "source" => "return res.body"}
 
@@ -86,7 +87,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       row = %{"output" => "body", "to" => to}
 
-      assert {:error, ["Script: this step takes one To row"]} =
+      assert {:error, ["Script: To row 2 (body): writes where row 1 writes" <> _]} =
                Script.init(Map.put(base, "targets", [row, row]))
 
       assert {:error, ["Script target: a script writes a whole body" <> _]} =
@@ -96,7 +97,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                  ])
                )
 
-      assert [%{name: "body", default?: true}] = Script.outputs()
+      assert [%{name: "body", default?: true}, %{name: "outputs", keyed?: true}] =
+               Script.outputs()
     end
 
     test "a step without a source asks for no phase and skips" do

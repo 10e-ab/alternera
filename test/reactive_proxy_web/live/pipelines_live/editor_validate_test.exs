@@ -2,8 +2,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
   @moduledoc """
   The Validate step editor: a JSON Schema textarea whose text, when it is
   a JSON object, is saved as the step's schema; other text shows the
-  parse problem under the field and is refused on save. A Validate step
-  has no Timeout field (a timeout does not stop it).
+  parse problem under the field and is refused on save. On mismatch is
+  stored only as Continue, and the To list (`valid`, `errors`) has no
+  rows by default. A Validate step has no Timeout field (a timeout does
+  not stop it).
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -84,6 +86,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
              Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
 
     assert settings == %{"schema" => %{"type" => "object", "required" => ["texts"]}}
+  end
+
+  test "On mismatch: Continue and To rows for valid and errors are saved and reload", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    # Fail by default, and nothing is written.
+    assert has_element?(view, "##{@card}-on-invalid option[selected][value='fail']")
+    assert has_element?(view, "##{@card}-to-empty")
+    refute has_element?(view, "##{@card}-to-0")
+
+    type_schema(view, ~s({"type": "object"}))
+    on_invalid = "#{@card}-on-invalid"
+
+    view
+    |> element("##{on_invalid}")
+    |> render_change(%{"_target" => [on_invalid], on_invalid => "continue"})
+
+    view |> element("##{@card}-to-add") |> render_click()
+    view |> element("##{@card}-to-add") |> render_click()
+
+    assert has_element?(view, "##{@card}-to-0[data-output='valid']")
+    assert has_element?(view, "##{@card}-to-1[data-output='errors']")
+    refute has_element?(view, "##{@card}-to-0-key")
+
+    save(view, ctx.pipeline)
+
+    assert [%{"plugin" => "validate", "settings" => settings}] =
+             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+
+    assert settings == %{
+             "schema" => %{"type" => "object"},
+             "on_invalid" => "continue",
+             "targets" => [
+               %{"output" => "valid", "to" => %{"in" => "vars", "name" => "valid"}},
+               %{"output" => "errors", "to" => %{"in" => "vars", "name" => "errors"}}
+             ]
+           }
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+
+    assert has_element?(view, "##{@card}-on-invalid option[selected][value='continue']")
+    assert has_element?(view, "##{@card}-to-0[data-output='valid']")
+    assert has_element?(view, "##{@card}-to-1-loc-target-address[value='errors']")
+
+    # Back to Fail drops the key: the default is not stored.
+    view
+    |> element("##{on_invalid}")
+    |> render_change(%{"_target" => [on_invalid], on_invalid => "fail"})
+
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] =
+             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+
+    refute Map.has_key?(settings, "on_invalid")
+    assert length(settings["targets"]) == 2
   end
 
   test "text that is not a JSON object shows the problem and is not saved", ctx do
