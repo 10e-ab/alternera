@@ -21,7 +21,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   See `specs/022-byte-faithful-http/contracts/internal-modules.md`.
   """
 
-  defstruct buffer: <<>>, max_frame_size: 16_384, header_acc: nil, now_ms: 0
+  defstruct buffer: <<>>,
+            max_frame_size: 16_384,
+            header_acc: nil,
+            now_ms: 0,
+            empty_continuations: 0
 
   # While a HEADERS/PUSH_PROMISE → CONTINUATION sequence is in flight,
   # `header_acc` holds the partial header block:
@@ -30,11 +34,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
   #     fragments: iodata, size: bytes-accumulated, frames: count,
   #     opened_ms: the clock when its first frame arrived}
   # `now_ms` is the clock of the `feed/3` call being parsed.
+  # `empty_continuations` counts the CONTINUATION frames with an empty
+  # fragment since `take_empty_continuations/1` last read it: they carry
+  # nothing and never leave the router, so its owner charges them to its
+  # `H2ControlFrameAllowance` from here.
   @opaque t :: %__MODULE__{
             buffer: binary(),
             max_frame_size: pos_integer(),
             header_acc: map() | nil,
-            now_ms: integer()
+            now_ms: integer(),
+            empty_continuations: non_neg_integer()
           }
 
   # Cap on a reassembled header block. A peer can otherwise stream
@@ -149,6 +158,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
         :ok
     end
   end
+
+  @doc """
+  The number of CONTINUATION frames with an empty fragment parsed since the
+  last call, and the router with the count reset.
+  """
+  @spec take_empty_continuations(t()) :: {non_neg_integer(), t()}
+  def take_empty_continuations(%__MODULE__{empty_continuations: count} = state),
+    do: {count, %__MODULE__{state | empty_continuations: 0}}
 
   @doc "Bytes received but not yet parsed into a complete frame (partial-frame remainder)."
   @spec pending(t()) :: binary()
@@ -303,6 +320,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouter do
          %__MODULE__{header_acc: %{stream_id: sid} = acc} = state,
          {:continuation, sid, end_headers?, block}
        ) do
+    state =
+      if block == <<>>,
+        do: %__MODULE__{state | empty_continuations: state.empty_continuations + 1},
+        else: state
+
     size = acc.size + byte_size(block)
     frames = acc.frames + 1
 

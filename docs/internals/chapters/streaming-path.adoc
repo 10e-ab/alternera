@@ -874,6 +874,31 @@ uses. A reset of a stream that has already finished is not counted. The
 reset that finds the allowance empty still releases its stream, and then
 the connection ends with `GOAWAY(ENHANCE_YOUR_CALM)`.
 
+==== Control frames
+
+The receive windows bound how much `DATA` a peer can send, at either hop.
+Nothing bounds the other frames, and some of them cost us a write: every
+`PING` and every `SETTINGS` without the ACK flag must be answered with an
+ACK. Others cost a parse and a dispatch and move nothing along: `DATA` with
+an empty payload and no `END_STREAM`, `PRIORITY`, `PRIORITY_UPDATE`, a
+`WINDOW_UPDATE` for a stream no longer tracked, and a `CONTINUATION` with
+an empty fragment. The forward door dials arbitrary origins, so the holder
+is as exposed to this as the codec is to its clients.
+
+Both therefore keep a per-connection allowance for these frames,
+`H2ControlFrameAllowance`: a burst of 1,000, refilled at 100 a second.
+That covers a peer that pings or changes `SETTINGS` in a run, such as
+gRPC's bandwidth probe pinging once per read burst, and a peer that keeps
+doing so for the life of the connection; a flood runs at thousands a
+second. An empty `CONTINUATION` never leaves `H2FrameRouter`, which keeps
+a count of them that its owner reads after each `feed`. The frame that
+finds the allowance empty is not handled. The connection ends with
+`GOAWAY(ENHANCE_YOUR_CALM)` and an error in the log. At the codec, that
+connection is the client's. At the holder, it is the upstream connection,
+and every stream on it gets `{:closed, {:protocol_error, :control_frame_flood}}`.
+The `PING` and `SETTINGS` ACKs, `WINDOW_UPDATE` on the connection or on a
+tracked stream, and `DATA` with a payload are not counted.
+
 ==== Header list size
 
 HPACK is a compression format, and a header block of a few kilobytes can
