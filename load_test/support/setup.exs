@@ -58,6 +58,10 @@ defmodule LoadTest.Setup do
   @client_cert_key {:load_test_setup, :proxy_client_cert}
   @client_cert_common_name "Load Test Client"
   @ingress_key {:load_test_setup, :proxy_ingress}
+  @reverse_key {:load_test_setup, :reverse_site}
+  @profile_key {:load_test_setup, :pipeline_profile}
+  @abort_key {:load_test_setup, :abort_ratio}
+  @slow_reader_key {:load_test_setup, :slow_reader_ms}
   @tunnel_mode_key {:load_test_setup, :expected_tunnel_mode}
   # setup.exs lives at load_test/support/ — project root is two levels up.
   @project_root Path.expand("../..", __DIR__)
@@ -158,6 +162,64 @@ defmodule LoadTest.Setup do
 
   @doc "The configured ingress mode; `:none` unless `configure_proxy_ingress/1` said otherwise."
   def proxy_ingress, do: :persistent_term.get(@ingress_key, :none)
+
+  ## ── reverse door (047) ────────────────────────────────────────────────
+
+  @doc """
+  Records the reverse site a `--door reverse` run goes through
+  (`%{host, http_port, tls_port}`, from `LoadTestSetup.enable_reverse_for_run/2`).
+  With one set, the clients' proxy leg dials the reverse listener directly,
+  with the site host as Host and SNI, instead of the forward port.
+  """
+  def configure_reverse_site(site), do: :persistent_term.put(@reverse_key, site)
+
+  @doc "The reverse site of this run, or nil at the forward door."
+  def reverse_site, do: :persistent_term.get(@reverse_key, nil)
+
+  @doc "Records the share of large uploads to abort halfway (`--abort-ratio`)."
+  def configure_abort_ratio(ratio), do: :persistent_term.put(@abort_key, ratio)
+
+  @doc "The share of large uploads aborted halfway (0.0 unless set)."
+  def abort_ratio, do: :persistent_term.get(@abort_key, 0.0)
+
+  @doc "Records the pause after each read of a large download (`--slow-reader-ms`)."
+  def configure_slow_reader_ms(ms), do: :persistent_term.put(@slow_reader_key, ms)
+
+  @doc "The pause after each read of a large download through the proxy (0 unless set)."
+  def slow_reader_ms, do: :persistent_term.get(@slow_reader_key, 0)
+
+  @doc "Records the run's pipeline profile (`--pipeline-profile`)."
+  def configure_pipeline_profile(profile), do: :persistent_term.put(@profile_key, profile)
+
+  @doc """
+  What the run's pipeline profile appends to every body it streams: the
+  `large_body:stream` profile's append (`"x"`), else nothing. The large-file
+  client's expected hash allows for it.
+  """
+  def profile_body_suffix do
+    if :persistent_term.get(@profile_key, "none") == "large_body:stream", do: "x", else: ""
+  end
+
+  @doc """
+  The headers a request carries for the run's pipeline profile
+  (`ReactiveProxy.Testing.PipelineProfiles`): `branching` picks one of its
+  three branches at random and makes its Fail step fire on about 1 request
+  in 10; `script` runs its body-reading variant on about half. Other
+  profiles react to no header.
+  """
+  def profile_headers do
+    case :persistent_term.get(@profile_key, "none") do
+      "branching" ->
+        branch = [{"x-loadtest-branch", Enum.random(~w(a b c))}]
+        if :rand.uniform(10) == 1, do: [{"x-loadtest-fail", "1"} | branch], else: branch
+
+      "script" ->
+        if :rand.uniform(2) == 1, do: [{"x-loadtest-variant", "body"}], else: []
+
+      _other ->
+        []
+    end
+  end
 
   @doc """
   What the running protocol expects the proxy to do with a CONNECT tunnel's
@@ -357,8 +419,11 @@ defmodule LoadTest.Setup do
         case File.read(key_file) do
           {:ok, contents} ->
             case String.trim(contents) do
-              "" -> raise "#{auth_mode()} identity mode: #{key_file} is empty and TEST_API_KEY unset"
-              key -> key
+              "" ->
+                raise "#{auth_mode()} identity mode: #{key_file} is empty and TEST_API_KEY unset"
+
+              key ->
+                key
             end
 
           {:error, reason} ->

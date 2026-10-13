@@ -219,7 +219,15 @@ defmodule LoadTest.Http2Client do
     {results ++ send_errors, conn}
   end
 
-  defp send_one_request({req_port, method, path, body, i}, idx, {conn, pending, errors, deferred}, worker_id, port, mode, delay_ms) do
+  defp send_one_request(
+         {req_port, method, path, body, i},
+         idx,
+         {conn, pending, errors, deferred},
+         worker_id,
+         port,
+         mode,
+         delay_ms
+       ) do
     if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
     headers = build_h2_request_headers(req_port, body)
     req_start = System.monotonic_time(:millisecond)
@@ -227,7 +235,9 @@ defmodule LoadTest.Http2Client do
     case start_request(conn, method, path, headers, body) do
       {:ok, conn, ref, pending_body} ->
         Tracker.increment_requests()
-        {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending], errors, deferred}
+
+        {conn, [{ref, "#{method} #{path}", i, req_start, pending_body} | pending], errors,
+         deferred}
 
       {:error, conn, %Mint.HTTPError{reason: :too_many_concurrent_requests}} ->
         {conn, pending, errors, [{method, path, headers, body, i} | deferred]}
@@ -246,8 +256,10 @@ defmodule LoadTest.Http2Client do
 
     base_headers = Common.get_test_headers()
 
+    # At the reverse door the :authority is the site host (Mint's `hostname`);
+    # a host header naming the mock would contradict it.
     base_headers =
-      if target_port,
+      if target_port && LoadTest.Setup.reverse_site() == nil,
         do: [{"host", "#{Common.target_host()}:#{target_port}"} | base_headers],
         else: base_headers
 
@@ -279,7 +291,13 @@ defmodule LoadTest.Http2Client do
     deadline = System.monotonic_time(:millisecond) + 60_000
 
     {final_conn, _final_bodies, final_responses, _remaining_deferred} =
-      stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred_requests, deadline)
+      stream_and_collect_loop(
+        conn,
+        pending_bodies,
+        pending_responses,
+        deferred_requests,
+        deadline
+      )
 
     results =
       Enum.map(final_responses, fn {_ref, info} ->
@@ -613,7 +631,12 @@ defmodule LoadTest.Http2Client do
           # wait the full 60s deadline. This includes REFUSED_STREAM from budget
           # exhaustion and other stream-level errors.
           update_pending_map(acc, ref, fn info ->
-            %{info | done: true, stream_error: reason, end_time: System.monotonic_time(:millisecond)}
+            %{
+              info
+              | done: true,
+                stream_error: reason,
+                end_time: System.monotonic_time(:millisecond)
+            }
           end)
 
         _ ->
@@ -743,6 +766,9 @@ defmodule LoadTest.Http2Client do
 
   defp connect(:proxy, port, scheme) do
     cond do
+      LoadTest.Setup.reverse_site() != nil ->
+        connect_reverse(LoadTest.Setup.reverse_site())
+
       scheme == :https and LoadTest.Setup.proxy_ingress() != :none ->
         connect_proxy_secure_tunnel(port)
 
@@ -751,6 +777,30 @@ defmodule LoadTest.Http2Client do
 
       true ->
         connect_proxy_h2c(port)
+    end
+  end
+
+  # The reverse door (047): HTTP/2 over TLS to the reverse listener, ALPN h2,
+  # SNI and :authority the site host. The site decides the upstream.
+  defp connect_reverse(site) do
+    case Mint.HTTP.connect(:https, {127, 0, 0, 1}, site.tls_port,
+           mode: :active,
+           hostname: site.host,
+           protocols: [:http2],
+           transport_opts:
+             LoadTest.Setup.bind_opts() ++
+               [verify: :verify_none, server_name_indication: String.to_charlist(site.host)],
+           timeout: 5_000
+         ) do
+      {:ok, %Mint.HTTP2{} = conn} ->
+        process_initial_settings(conn)
+
+      {:ok, conn} ->
+        Mint.HTTP.close(conn)
+        {:error, :not_http2}
+
+      error ->
+        error
     end
   end
 
@@ -1040,9 +1090,21 @@ defmodule LoadTest.Http2Client do
   def display_no_proxy_h2_stats(direct) do
     IO.puts(String.duplicate("-", 80))
     IO.puts("📡 HTTP/2 Multiplexing Statistics:")
-    IO.puts(Common.format_row(["H2 connections", h2_field(direct, :h2_connections), "N/A", "N/A"]))
+
+    IO.puts(
+      Common.format_row(["H2 connections", h2_field(direct, :h2_connections), "N/A", "N/A"])
+    )
+
     IO.puts(Common.format_row(["H2 streams", h2_field(direct, :h2_requests), "N/A", "N/A"]))
-    IO.puts(Common.format_row(["Multiplex ratio", h2_field(direct, :h2_multiplex_ratio, "x"), "N/A", "N/A"]))
+
+    IO.puts(
+      Common.format_row([
+        "Multiplex ratio",
+        h2_field(direct, :h2_multiplex_ratio, "x"),
+        "N/A",
+        "N/A"
+      ])
+    )
   end
 
   def display_summary(base_port, num_ports) do

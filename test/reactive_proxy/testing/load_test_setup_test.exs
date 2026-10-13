@@ -1,0 +1,49 @@
+defmodule ReactiveProxy.Testing.LoadTestSetupTest do
+  @moduledoc """
+  `Testing.LoadTestSetup.reset_tenant_settings/1` also takes away a load
+  run's pipeline profile (spec 047, T071): its pipelines go and the tenant
+  is back in interpreted mode.
+  """
+  # async: false — the profile is installed compiled, which compiles off the
+  # test process (the sandbox must be shared) and loads a module into the one
+  # global code server.
+  use ReactiveProxy.DataCase, async: false
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.Storage
+  alias ReactiveProxy.ScopedEnv
+  alias ReactiveProxy.SystemActor
+  alias ReactiveProxy.Testing.LoadTestSetup
+  alias ReactiveProxy.Testing.PipelineProfiles
+
+  setup do
+    ScopedEnv.put_test_override(:test_mode_enabled, true)
+    %{tenant_id: create_tenant().id}
+  end
+
+  test "reset_tenant_settings/1 removes the pipeline profile and leaves the tenant interpreted",
+       %{tenant_id: tenant_id} do
+    assert {:ok, %{pipeline_ids: [_ | _], compiled_version: version}} =
+             PipelineProfiles.install(tenant_id, "json_transform", "compiled")
+
+    assert is_integer(version)
+
+    assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
+
+    assert Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id) == []
+
+    refute Ash.get!(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled
+
+    assert match?({:ok, %{active_version: nil}}, Storage.get_compilation_status(tenant_id)) or
+             match?({:error, _}, Storage.get_compilation_status(tenant_id))
+  end
+
+  test "reset_tenant_settings/1 on a tenant without a profile still resets", %{
+    tenant_id: tenant_id
+  } do
+    assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
+    assert Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id) == []
+  end
+end

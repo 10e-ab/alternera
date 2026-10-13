@@ -245,6 +245,99 @@ bound nobody measured was not met. Scenarios 7 and 8
 (`load_test/scenarios/`) run under the same sampler with a default binary
 ceiling of 32 MB.
 
+The sampler also reads what pipelines hold for their body steps: the
+held-bytes budget on every sample, and the spool files on disk before the
+scenario and after cleanup. The report line reads like this:
+
+```
+     held bodies      peak 13.0 MB in 13 claims; after cleanup 0 bytes, 0 claims, 0 spool files left
+```
+
+Two more ceilings turn a leak into a failed run:
+
+| Option | What it bounds |
+|---|---|
+| `--max-held-bytes-settled <n>` | Bytes the held-bytes budget still holds after cleanup (use 0) |
+| `--max-spool-files-settled <n>` | Spool files left after cleanup beyond those there before (use 0) |
+
+### Pipeline profiles, doors and modes
+
+These options run the traffic through pipelines installed on the Load Test
+tenant for the run:
+
+```bash
+# Forward door, a header-rewrite pipeline, compiled mode
+./load_test/run_load_test.sh http -s 1 --pipeline-profile headers --mode compiled
+
+# The same through the reverse door (a load-reverse.test site on the first mock port)
+./load_test/run_load_test.sh http2 -s 1 --door reverse --pipeline-profile headers
+
+# The baseline for comparison: the same door and protocol, no pipelines
+./load_test/run_load_test.sh http2 -s 1 --door reverse --pipeline-profile none
+```
+
+| Option | Values |
+|---|---|
+| `--pipeline-profile <p>` | `none` (default), `headers`, `json_transform`, `script`, `branching`, `request_step`, `secrets`, `large_body:hold`, `large_body:stream`, `large_body:request` |
+| `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
+| `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
+
+With any of the three, the report label, and with it the JSON file name and
+the Observatory's protocol, is `pl-<profile>-<door>-<mode>-<protocol>`, for
+example `pl-json_transform-reverse-compiled-http2`; the report also carries
+`door`, `pipeline_profile`, `mode` and `compiled_version`. The profile is
+installed over RPC before the scenarios (the run aborts if that fails) and
+removed by the tenant reset at the end. The wrapper also resets the tenant
+in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
+Use `-M get,post` so the body profiles have request bodies to work on.
+
+| Profile | What it does |
+|---|---|
+| `headers` | Sets two request headers and one response header |
+| `json_transform` | `json_set` and `json_remove` on the request and the response |
+| `script` | Lua reads a header into a var and writes a response header; a second pipeline reads `req.body` on about half the requests |
+| `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
+| `request_step` | A Request step to the first mock's `/health`, its status into a header |
+| `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
+| `large_body:hold` | No body limit, a regex on both sides: bodies are held and spooled |
+| `large_body:stream` | An append on both sides: bodies stream through it |
+| `large_body:request` | A Request step sends each held upload on to the mock |
+
+With `-P large`, the large-body profiles use tables of their own under the
+usual five scenario names, so scenario numbers stay comparable. A GET
+downloads; a POST or PUT uploads the same pattern to the mock's `/upload`,
+streamed and hashed on both ends.
+
+| Scenario | `large_body:hold` | `large_body:stream` | `large_body:request` |
+|---|---|---|---|
+| 1 Light load | 2 MB, c=16 | 10 MB, c=8 | 2 MB, c=4 |
+| 2 Medium load | 10 MB, c=16 | 50 MB, c=8 | 10 MB, c=4 |
+| 3 Heavy load | 50 MB, c=16 | 100 MB, c=8 | 10 MB, c=16 |
+| 4 Peak load | 10 MB, c=64 | 100 MB, c=16 | 10 MB, c=32 |
+| 5 Overload | 50 MB, c=64 | 100 MB, c=32 | 50 MB, c=16 |
+
+These are the audit's L cases:
+
+```bash
+# L-1: hold and spool, the whole table (use -s to pick rows)
+./load_test/run_load_test.sh http -P large -M get,post --pipeline-profile large_body:hold \
+  --max-held-bytes-settled 0 --max-spool-files-settled 0
+# L-2: streaming, up to 100 MB
+./load_test/run_load_test.sh http -P large -s 3 -M get,post --pipeline-profile large_body:stream
+# L-3: the held-bytes budget cut to 32 MiB for the run (put back afterwards)
+./load_test/run_load_test.sh http -P large -s 4 -M get,post --pipeline-profile large_body:hold --held-budget-mb 32
+# L-4: half the uploads abandoned halfway
+./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:hold --abort-ratio 0.5 \
+  --max-held-bytes-settled 0 --max-spool-files-settled 0
+# L-5: slow readers on rewritten HTTP/2 responses
+./load_test/run_load_test.sh http2 -P large -s 3 -M get --pipeline-profile large_body:hold --slow-reader-ms 5
+# L-7: a Request step sending each held upload on
+./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:request
+```
+
+L-6 (a Map soak) needs the Map plugin, which is experimental and not
+installed outside the test suite.
+
 ### Direct Script Usage
 
 ```bash

@@ -342,6 +342,81 @@ memory on an axis that may go below zero, because a node can end a run
 smaller than it started. Microseconds are shown as microseconds
 throughout for the same reason.
 
+==== Pipeline profiles, doors and modes
+
+`--pipeline-profile`, `--door` and `--mode` put a run's traffic through
+pipelines. `load_test.exs` installs the profile over RPC with
+`Testing.PipelineProfiles.install/4` once the tenant is configured for the
+protocol, and the run aborts with exit 1 if that fails: numbers taken
+without the setup they are labelled with would be filed under the wrong
+name. Every profile pipeline is named `LOADTEST PROFILE …`, matches every
+host and path, and `install/4` removes the previous profile first. The
+profiles are `none` (no pipelines, the baseline), `headers`,
+`json_transform`, `script` (a head-only script, and a second pipeline
+that reads `req.body` when the client sends `x-loadtest-variant: body`),
+`branching` (a choice on `x-loadtest-branch` and a try around a Fail that
+fires on `x-loadtest-fail: 1`, which the client sends on about one request
+in ten), `request_step` (a Request step to the first mock's `/health` as
+the proxy user `LOADTEST PROFILE caller`), `secrets` (the secret
+`LOADTEST_KEY` into a header and a query parameter), and three large-body
+ones: `large_body:hold` (no limit, a regex on both sides, so bodies are
+held and spooled), `large_body:stream` (an append, which streams) and
+`large_body:request` (a Request step that sends the held upload on to the
+mock's `/upload/service`). A Request step's call goes out through the
+forward side of the same tenant, so both Request profiles carry a negated
+path condition for their own service path; without it the call matches
+its pipeline again until the call depth runs out. `install/4` also sets
+the tenant's `body_transformations_enabled`: on for the profiles with body
+steps and off for the others, since a body step on a tenant with it off is
+recorded skipped and does nothing. The install compiles and activates the
+tenant for `--mode compiled`, or deactivates compiled mode, the way the
+test API's compile and deactivate routes do. `none` is always
+interpreted, because mode changes nothing without pipelines. The report
+label becomes `pl-<profile>-<door>-<mode>-<protocol>` (a `:` in the profile
+becomes `_`), and the JSON report gains `door`, `pipeline_profile`, `mode`
+and `compiled_version`.
+
+`--door reverse` runs the traffic through the reverse listener.
+`Testing.LoadTestSetup.enable_reverse_for_run/2` puts up the site
+`load-reverse.test`, whose fixed upstream is the first mock port, from the
+conformance fixtures (`Conformance.Fixtures`: reverse proxy enabled on the
+Load Test tenant, a self-signed certificate, the site). It keeps them in a
+holder process on the proxy node that monitors the load-test process, so a
+run that dies takes its site down with it, and `restore_reverse/1` takes it
+down in the fixtures' reverse order at the end. The clients then dial the
+reverse listener directly with the site host as Host, `:authority` and
+SNI, use one mock port, and send no proxy credentials. Only `http`,
+`https` and `http2` are allowed at the reverse door; anything else exits 2.
+
+The end of a run removes the profile through
+`LoadTestSetup.reset_tenant_settings/0`, which now also calls
+`PipelineProfiles.remove_all/1` (it leaves the tenant interpreted) and
+puts the held-bytes budget back to its configured value
+(`PipelineProbe.reset_budget_limit/1`). `run_load_test.sh` sets an `EXIT`
+trap that calls the test API's tenant reset, which runs the same code, so
+an interrupted or failed run leaves no profile and no cut budget behind.
+
+The large-body profiles have scenario tables of their own under the same
+five names (Light load to Overload), so scenario numbers stay stable. They
+cover the audit's L cases: L-1 (`large_body:hold`, 2, 10 and 50 MiB at 16
+and 64 concurrent), L-2 (`large_body:stream`, up to 100 MiB), L-3 (the
+hold table's Peak row with `--held-budget-mb 32`, which cuts the budget for
+the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (the hold
+table over `http2` with `--slow-reader-ms`) and L-7 (`large_body:request`).
+L-6, a Map soak, waits for the Map plugin, which is experimental and not
+installed outside the test suite. In large mode a POST or PUT uploads the
+mock's 16-byte pattern to `/upload`, which hashes it as it arrives; the
+expected hash allows for what the profile appends (`x` for the stream
+profile). An aborted upload counts as done and is left out of the
+integrity figures.
+
+The sampler reads what the pipelines hold as well. The held-bytes budget
+rides on every snapshot (`held`), and the count of spool files on disk
+(`LoadTestProbe.spool/0`, a directory scan) is taken at the baseline and
+after cleanup. The report shows the peak hold and what is still held after
+cleanup, and two settled ceilings, `--max-held-bytes-settled` and
+`--max-spool-files-settled`, fail the run when bytes or spool files remain.
+
 A load run is not one row. The run `PullWorker` creates is a wrapper
 parent with a `nil` protocol that the run list hides once it starts;
 while it is still `:pending` it is shown, because it has no children yet

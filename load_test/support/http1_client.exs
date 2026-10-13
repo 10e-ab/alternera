@@ -56,7 +56,16 @@ defmodule LoadTest.Http1Client do
             assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
 
             Task.async(fn ->
-              run_requests(protocol, requests_per_task, i, assigned_port, mode, delay_ms, http_methods, payload_mode)
+              run_requests(
+                protocol,
+                requests_per_task,
+                i,
+                assigned_port,
+                mode,
+                delay_ms,
+                http_methods,
+                payload_mode
+              )
             end)
           end
 
@@ -75,7 +84,16 @@ defmodule LoadTest.Http1Client do
     Common.analyze_results([all_results], duration, actual_total, conn_stats)
   end
 
-  defp run_requests(protocol, count, worker_id, assigned_port, mode, delay_ms, http_methods, payload_mode) do
+  defp run_requests(
+         protocol,
+         count,
+         worker_id,
+         assigned_port,
+         mode,
+         delay_ms,
+         http_methods,
+         payload_mode
+       ) do
     # Establish connection once and reuse for all requests
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
@@ -149,7 +167,9 @@ defmodule LoadTest.Http1Client do
 
     case make_request(conn, path, method, body, ctx) do
       {:ok, conn, status_code, bytes_received} ->
-        result = build_response_result(i, method, path, status_code, bytes_received, start_time, ctx)
+        result =
+          build_response_result(i, method, path, status_code, bytes_received, start_time, ctx)
+
         Tracker.increment_reused()
         {[result | results], conn}
 
@@ -239,7 +259,35 @@ defmodule LoadTest.Http1Client do
     )
   end
 
-  defp connect(:http, port, :proxy) do
+  defp connect(protocol, port, :proxy) when protocol in [:http, :https] do
+    case LoadTest.Setup.reverse_site() do
+      nil -> connect_forward(protocol, port)
+      site -> connect_reverse(protocol, site)
+    end
+  end
+
+  # The reverse door (047): the listener is the site's, the request target
+  # relative, and Host and SNI the site host. No proxy credentials: the site
+  # decides the tenant.
+  defp connect_reverse(protocol, site) do
+    Tracker.increment_new()
+
+    {scheme, port, tls} =
+      if protocol == :https,
+        do:
+          {:https, site.tls_port,
+           [verify: :verify_none, server_name_indication: String.to_charlist(site.host)]},
+        else: {:http, site.http_port, []}
+
+    Mint.HTTP.connect(scheme, {127, 0, 0, 1}, port,
+      mode: :passive,
+      hostname: site.host,
+      protocols: [:http1],
+      transport_opts: LoadTest.Setup.bind_opts() ++ tls
+    )
+  end
+
+  defp connect_forward(:http, port) do
     Tracker.increment_new()
 
     # Absolute-form requests through the proxy: in basic-auth identity mode
@@ -250,7 +298,8 @@ defmodule LoadTest.Http1Client do
     Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
       proxy:
-        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port, LoadTest.Setup.proxy_conn_opts()}
+        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port,
+         LoadTest.Setup.proxy_conn_opts()}
     )
   end
 
@@ -265,7 +314,7 @@ defmodule LoadTest.Http1Client do
     )
   end
 
-  defp connect(:https, port, :proxy) do
+  defp connect_forward(:https, port) do
     Tracker.increment_new()
 
     # CONNECT + inner TLS through a TLS proxy is TLS-in-TLS, which Mint
@@ -325,7 +374,10 @@ defmodule LoadTest.Http1Client do
   # (basic-auth identity mode) must ride each request. HTTPS-through-proxy
   # authenticates once on the CONNECT (see connect/3); direct connections
   # never carry proxy auth.
-  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}), do: LoadTest.Setup.proxy_auth_headers()
+  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}) do
+    if LoadTest.Setup.reverse_site(), do: [], else: LoadTest.Setup.proxy_auth_headers()
+  end
+
   defp proxy_auth_headers(_ctx), do: []
 
   defp receive_response(conn, ref, status, retries \\ 0, bytes_acc \\ 0)
@@ -343,10 +395,17 @@ defmodule LoadTest.Http1Client do
       {:ok, conn, responses} ->
         {conn, status, done?, bytes} =
           Enum.reduce(responses, {conn, status, false, 0}, fn
-            {:status, ^ref, new_status}, {conn, _, done?, bytes} -> {conn, new_status, done?, bytes}
-            {:data, ^ref, data}, {conn, status, done?, bytes} -> {conn, status, done?, bytes + byte_size(data)}
-            {:done, ^ref}, {conn, status, _, bytes} -> {conn, status, true, bytes}
-            _, acc -> acc
+            {:status, ^ref, new_status}, {conn, _, done?, bytes} ->
+              {conn, new_status, done?, bytes}
+
+            {:data, ^ref, data}, {conn, status, done?, bytes} ->
+              {conn, status, done?, bytes + byte_size(data)}
+
+            {:done, ^ref}, {conn, status, _, bytes} ->
+              {conn, status, true, bytes}
+
+            _, acc ->
+              acc
           end)
 
         total_bytes = bytes_acc + bytes
@@ -447,9 +506,10 @@ defmodule LoadTest.Http1Client do
   # Medium JSON body for POST/PUT/PATCH requests (~73KB)
   defp medium_json_body do
     Jason.encode!(%{
-      data: Enum.map(1..100, fn i ->
-        %{id: i, content: String.duplicate("x", 700)}
-      end)
+      data:
+        Enum.map(1..100, fn i ->
+          %{id: i, content: String.duplicate("x", 700)}
+        end)
     })
   end
 

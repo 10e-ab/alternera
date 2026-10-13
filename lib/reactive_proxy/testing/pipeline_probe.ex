@@ -75,6 +75,17 @@ defmodule ReactiveProxy.Testing.PipelineProbe do
   end
 
   @doc """
+  Puts the held-bytes budget's limit back to what the instance started with
+  (`HeldBytesBudget.configured_limit_bytes/0`). The load harness's tenant
+  reset calls it, so a run killed while it ran with a smaller budget
+  (`set_budget_limit/2`) does not leave it smaller.
+  """
+  @spec reset_budget_limit(atom()) ::
+          {:ok, non_neg_integer()} | {:error, :test_mode_disabled | :budget_not_running}
+  def reset_budget_limit(budget \\ HeldBytesBudget),
+    do: set_budget_limit(HeldBytesBudget.configured_limit_bytes(), budget)
+
+  @doc """
   Runs the held-body pass of `TempFileCleanup` now, removing spool files
   older than `max_age_ms`. Returns the sweep's stats.
   """

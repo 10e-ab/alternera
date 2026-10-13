@@ -93,6 +93,14 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
     before
   end
 
+  @doc """
+  The limit the instance starts with: `:held_bytes_budget_bytes`, or 25 %
+  of system memory when it is unset (`default_limit_bytes/1`). What
+  `set_limit/2` is put back to.
+  """
+  @spec configured_limit_bytes() :: non_neg_integer()
+  def configured_limit_bytes, do: configured_limit()
+
   @doc "The limit, the bytes held and the number of open claims."
   @spec stats(atom()) :: %{
           limit_bytes: non_neg_integer(),

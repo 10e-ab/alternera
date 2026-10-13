@@ -33,8 +33,7 @@ defmodule LoadTest.MockServer.CertGenerator do
              "/CN=localhost/O=MockServer",
              validity: 365 * 2,
              extensions: [
-               subject_alt_name:
-                 Extension.subject_alt_name(["localhost", "127.0.0.1", "::1"])
+               subject_alt_name: Extension.subject_alt_name(["localhost", "127.0.0.1", "::1"])
              ]
            ),
          :ok <- File.write(key_path, X509.PrivateKey.to_pem(private_key)),
@@ -55,7 +54,12 @@ defmodule LoadTest.MockServer.Router do
   use Plug.Router
 
   plug :match
-  plug Plug.Parsers, parsers: [:json], pass: ["application/json"], json_decoder: Jason
+  # Uploads (octet-stream) pass unread: `/upload` reads and hashes them itself.
+  plug Plug.Parsers,
+    parsers: [:json],
+    pass: ["application/json", "application/octet-stream"],
+    json_decoder: Jason
+
   plug :dispatch
 
   # Protocol is stored in process dictionary during request handling
@@ -308,10 +312,45 @@ defmodule LoadTest.MockServer.Router do
     end
   end
 
+  # Large uploads (spec 047, the large-body pipeline profiles): the body is
+  # read in 1 MiB pieces and hashed as it arrives, never held, and the answer
+  # says what came: `{"bytes": n, "sha256": "<hex>"}`.
+  post "/upload" do
+    upload(conn)
+  end
+
+  put "/upload" do
+    upload(conn)
+  end
+
+  # The large_body:request profile's Request step (L-7) posts here.
+  post "/upload/service" do
+    upload(conn)
+  end
+
   get "/health" do
     conn
     |> put_resp_content_type("application/json")
     |> send_resp(200, Jason.encode!(%{status: "healthy"}))
+  end
+
+  defp upload(conn) do
+    {conn, bytes, hash} = read_upload(conn, 0, :crypto.hash_init(:sha256))
+    sha = hash |> :crypto.hash_final() |> Base.encode16(case: :lower)
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(%{bytes: bytes, sha256: sha}))
+  end
+
+  defp read_upload(conn, bytes, hash) do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 1_048_576) do
+      {:ok, data, conn} ->
+        {conn, bytes + byte_size(data), :crypto.hash_update(hash, data)}
+
+      {:more, data, conn} ->
+        read_upload(conn, bytes + byte_size(data), :crypto.hash_update(hash, data))
+    end
   end
 
   match _ do

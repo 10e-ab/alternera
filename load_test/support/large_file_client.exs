@@ -31,6 +31,13 @@ defmodule LoadTest.LargeFileClient do
 
   Options:
   - verify_integrity: boolean (default: true) - compute SHA256 hash to verify payload integrity
+  - methods: the HTTP methods to cycle through per request (default `[:get]`):
+    GET downloads `/payload/<n>`; POST and PUT upload `n` MB of the same
+    pattern to `/upload`, streamed, which answers with what it received
+    (bytes and SHA-256), checked against what was sent (spec 047).
+  - abort_ratio: the share of uploads closed halfway (default 0.0): the
+    client walks away mid-body, as L-4 needs. They count as done, marked
+    `aborted`, and are left out of the integrity figures.
   """
   def run_scenario(
         protocol,
@@ -45,6 +52,8 @@ defmodule LoadTest.LargeFileClient do
         opts \\ []
       ) do
     verify_integrity = Keyword.get(opts, :verify_integrity, true)
+    methods = Keyword.get(opts, :methods, [:get])
+    abort_ratio = Keyword.get(opts, :abort_ratio, 0.0)
     # Reset telemetry counters before this scenario
     reset_tracker(protocol)
 
@@ -58,8 +67,11 @@ defmodule LoadTest.LargeFileClient do
     actual_total = concurrency * requests_per_task * iterations
     expected_bytes = file_size_mb * 1024 * 1024 * actual_total
 
+    verb = if Enum.any?(methods, &(&1 in [:post, :put])), do: "Transferring", else: "Downloading"
+
     IO.puts(
-      "      Downloading #{file_size_mb}MB files, #{actual_total} total requests (#{concurrency} concurrent)..."
+      "      #{verb} #{file_size_mb}MB files (#{Enum.map_join(methods, "/", &String.upcase(to_string(&1)))}), " <>
+        "#{actual_total} total requests (#{concurrency} concurrent)..."
     )
 
     # Run iterations
@@ -84,7 +96,7 @@ defmodule LoadTest.LargeFileClient do
                 assigned_port,
                 mode,
                 delay_ms,
-                verify_integrity
+                {verify_integrity, methods, abort_ratio}
               )
             end)
           end
@@ -155,7 +167,18 @@ defmodule LoadTest.LargeFileClient do
     }
   end
 
-  defp run_downloads(protocol, file_size_mb, count, worker_id, assigned_port, mode, delay_ms, verify_integrity) do
+  defp run_downloads(
+         protocol,
+         file_size_mb,
+         count,
+         worker_id,
+         assigned_port,
+         mode,
+         delay_ms,
+         transfer
+       ) do
+    Process.put(:large_mode, mode)
+
     # Establish connection once and reuse for all downloads
     case connect(protocol, assigned_port, mode) do
       {:ok, conn} ->
@@ -169,7 +192,7 @@ defmodule LoadTest.LargeFileClient do
             assigned_port,
             mode,
             delay_ms,
-            verify_integrity
+            transfer
           )
 
         # Close connection when done
@@ -207,9 +230,13 @@ defmodule LoadTest.LargeFileClient do
          assigned_port,
          mode,
          delay_ms,
-         verify_integrity
+         {verify_integrity, methods, abort_ratio}
        ) do
-    expected_hash = if verify_integrity, do: get_expected_hash(file_size_mb), else: nil
+    # Through the proxy a pipeline profile may change the body (the stream
+    # profile appends a suffix): the expected hash is of what the proxy
+    # should deliver, the same either way an upload or a download goes.
+    suffix = if mode == :proxy, do: LoadTest.Setup.profile_body_suffix(), else: ""
+    expected_hash = if verify_integrity, do: get_expected_hash(file_size_mb, suffix), else: nil
 
     ctx = %{
       protocol: protocol,
@@ -219,7 +246,10 @@ defmodule LoadTest.LargeFileClient do
       mode: mode,
       delay_ms: delay_ms,
       verify_integrity: verify_integrity,
-      expected_hash: expected_hash
+      expected_hash: expected_hash,
+      methods: methods,
+      abort_ratio: abort_ratio,
+      suffix: suffix
     }
 
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
@@ -231,13 +261,32 @@ defmodule LoadTest.LargeFileClient do
   defp run_one_download(i, conn, ctx, results) do
     if ctx.delay_ms > 0 and i > 1, do: Process.sleep(ctx.delay_ms)
 
+    case Enum.at(ctx.methods, rem(i - 1, length(ctx.methods))) do
+      :get -> run_one_get(i, conn, ctx, results)
+      method -> run_one_upload(i, conn, ctx, results, method)
+    end
+  end
+
+  defp run_one_get(i, conn, ctx, results) do
     path = "/payload/#{ctx.file_size_mb}"
     start_time = System.monotonic_time(:millisecond)
 
     case download_file(conn, path, start_time, ctx) do
       {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
         increment_reused(ctx.protocol)
-        result = build_download_result(i, status_code, bytes_received, ttfb, start_time, actual_hash, path, ctx)
+
+        result =
+          build_download_result(
+            i,
+            status_code,
+            bytes_received,
+            ttfb,
+            start_time,
+            actual_hash,
+            path,
+            ctx
+          )
+
         {[result | results], conn}
 
       {:error, conn, reason, _hash} ->
@@ -247,7 +296,167 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  defp build_download_result(i, status_code, bytes_received, ttfb, start_time, actual_hash, path, ctx) do
+  ## ── uploads (spec 047) ─────────────────────────────────────────────────
+
+  @upload_chunk 64 * 1024
+
+  defp run_one_upload(i, conn, ctx, results, method) do
+    path = "/upload"
+    start_time = System.monotonic_time(:millisecond)
+    size = ctx.file_size_mb * 1024 * 1024
+    abort? = ctx.abort_ratio > 0 and :rand.uniform() < ctx.abort_ratio
+
+    case upload_file(conn, method, path, size, abort?, ctx) do
+      {:aborted, conn, sent} ->
+        result = %{
+          status: :success,
+          aborted: true,
+          bytes_received: sent,
+          time_to_first_byte: 0,
+          total_time: elapsed_ms(start_time),
+          response_time: elapsed_ms(start_time),
+          endpoint: "#{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}",
+          worker_id: ctx.worker_id,
+          request_id: i,
+          hash_valid: nil,
+          integrity_verified: false
+        }
+
+        {[result | results], ensure_download_conn(conn, ctx)}
+
+      {:ok, conn, status_code, body, ttfb} ->
+        increment_reused(ctx.protocol)
+        actual_hash = upload_hash(body)
+
+        result =
+          build_download_result(i, status_code, size, ttfb, start_time, actual_hash, path, ctx)
+
+        {[result | results], conn}
+
+      {:error, conn, reason} ->
+        result = build_download_error(i, reason, start_time, path, ctx)
+        {[result | results], ensure_download_conn(conn, ctx)}
+    end
+  end
+
+  # The mock's answer is `{"bytes":…,"sha256":"…"}`; a profile may have
+  # appended to it on the way back, so the hash is read out, not decoded.
+  defp upload_hash(body) do
+    case Regex.run(~r/"sha256":"([0-9a-f]{64})"/, body || "") do
+      [_, hex] -> Base.decode16!(hex, case: :lower)
+      _ -> nil
+    end
+  end
+
+  defp upload_file(nil, _method, _path, _size, _abort?, _ctx), do: {:error, nil, :no_connection}
+
+  defp upload_file(conn, method, path, size, abort?, ctx) do
+    headers =
+      proxy_auth_headers(ctx) ++
+        Common.get_test_headers() ++
+        [
+          {"content-type", "application/octet-stream"},
+          {"content-length", Integer.to_string(size)}
+        ]
+
+    headers =
+      case Mint.HTTP.protocol(conn) do
+        :http1 -> [{"connection", "keep-alive"} | headers]
+        :http2 -> headers
+      end
+
+    headers =
+      case Process.get(:h2c_target_port) do
+        nil -> headers
+        target_port -> [{"host", "#{Common.target_host()}:#{target_port}"} | headers]
+      end
+
+    method = method |> to_string() |> String.upcase()
+    stop_at = if abort?, do: div(size, 2), else: size
+
+    with {:ok, conn, ref} <- Mint.HTTP.request(conn, method, path, headers, :stream),
+         {:ok, conn, sent} <- send_pattern(conn, ref, 0, stop_at) do
+      if abort? do
+        {:ok, conn} = Mint.HTTP.close(conn)
+        {:aborted, conn, sent}
+      else
+        finish_upload(conn, ref)
+      end
+    else
+      {:error, conn, reason} -> {:error, conn, reason}
+    end
+  end
+
+  defp finish_upload(conn, ref) do
+    start = System.monotonic_time(:millisecond)
+
+    case Mint.HTTP.stream_request_body(conn, ref, :eof) do
+      {:ok, conn} ->
+        case receive_download(conn, ref, start, 0, nil, nil, nil, 0, []) do
+          {:ok, conn, status, _bytes, ttfb, _hash, body} -> {:ok, conn, status, body, ttfb}
+          {:error, conn, reason, _hash} -> {:error, conn, reason}
+        end
+
+      {:error, conn, reason} ->
+        {:error, conn, reason}
+    end
+  end
+
+  # The payload pattern, `stop_at` bytes of it, in 64 KiB writes; over HTTP/2
+  # each write waits for flow-control window.
+  defp send_pattern(conn, _ref, sent, stop_at) when sent >= stop_at, do: {:ok, conn, sent}
+
+  defp send_pattern(conn, ref, sent, stop_at) do
+    size = min(@upload_chunk, stop_at - sent)
+
+    case window(conn, ref) do
+      :stream_gone ->
+        {:error, conn, :stream_closed_mid_upload}
+
+      0 ->
+        case Mint.HTTP.recv(conn, 0, 60_000) do
+          {:ok, conn, _responses} -> send_pattern(conn, ref, sent, stop_at)
+          {:error, conn, reason, _responses} -> {:error, conn, reason}
+        end
+
+      room ->
+        # The pattern continues where the last write stopped: a window can
+        # cut a write at any byte, not only on the 16-byte period.
+        piece = binary_part(pattern_chunk(), rem(sent, 16), min(size, room))
+
+        case Mint.HTTP.stream_request_body(conn, ref, piece) do
+          {:ok, conn} -> send_pattern(conn, ref, sent + byte_size(piece), stop_at)
+          {:error, conn, reason} -> {:error, conn, reason}
+        end
+    end
+  end
+
+  # A stream the peer already ended or reset has no window: the upload stops
+  # there and reads whatever answer came.
+  defp window(%Mint.HTTP2{} = conn, ref) do
+    min(
+      Mint.HTTP2.get_window_size(conn, :connection),
+      Mint.HTTP2.get_window_size(conn, {:request, ref})
+    )
+  rescue
+    ArgumentError -> :stream_gone
+  end
+
+  defp window(_conn, _ref), do: @upload_chunk
+
+  # One period longer than a write, so a write can start at any offset in it.
+  defp pattern_chunk, do: :binary.copy(@payload_pattern, div(@upload_chunk, 16) + 1)
+
+  defp build_download_result(
+         i,
+         status_code,
+         bytes_received,
+         ttfb,
+         start_time,
+         actual_hash,
+         path,
+         ctx
+       ) do
     elapsed = System.monotonic_time(:millisecond) - start_time
     success? = is_integer(status_code) and status_code >= 200 and status_code < 300
     endpoint = "#{ctx.protocol}://localhost:#{ctx.assigned_port}#{path}"
@@ -275,8 +484,7 @@ defmodule LoadTest.LargeFileClient do
         time_to_first_byte: ttfb,
         total_time: elapsed,
         response_time: elapsed,
-        error:
-          if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
+        error: if(is_integer(status_code), do: "HTTP #{status_code}", else: "no_status_received"),
         error_type: if(is_integer(status_code), do: :http_error, else: :no_status),
         endpoint: endpoint,
         worker_id: ctx.worker_id,
@@ -332,7 +540,35 @@ defmodule LoadTest.LargeFileClient do
     )
   end
 
-  defp connect(:http, port, :proxy) do
+  # The reverse door (047): straight to the reverse listener, Host and SNI
+  # the site host; the site's upstream is the first mock port.
+  defp connect(protocol, port, :proxy) when protocol in [:http, :https, :http2] do
+    case LoadTest.Setup.reverse_site() do
+      nil -> connect_forward(protocol, port)
+      site -> connect_reverse(protocol, site)
+    end
+  end
+
+  defp connect_reverse(protocol, site) do
+    increment_new(protocol)
+    sni = [verify: :verify_none, server_name_indication: String.to_charlist(site.host)]
+
+    {scheme, port, transport, protocols} =
+      case protocol do
+        :http -> {:http, site.http_port, [], [:http1]}
+        :https -> {:https, site.tls_port, sni, [:http1]}
+        :http2 -> {:https, site.tls_port, sni, [:http2]}
+      end
+
+    Mint.HTTP.connect(scheme, {127, 0, 0, 1}, port,
+      mode: :passive,
+      hostname: site.host,
+      protocols: protocols,
+      transport_opts: LoadTest.Setup.bind_opts() ++ transport
+    )
+  end
+
+  defp connect_forward(:http, port) do
     increment_new(:http)
 
     # Absolute-form requests through the proxy: in basic-auth identity mode
@@ -342,7 +578,8 @@ defmodule LoadTest.LargeFileClient do
     Mint.HTTP.connect(:http, Common.target_host(), port,
       mode: :passive,
       proxy:
-        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port, LoadTest.Setup.proxy_conn_opts()}
+        {LoadTest.Setup.proxy_scheme(), @proxy_host, @proxy_port,
+         LoadTest.Setup.proxy_conn_opts()}
     )
   end
 
@@ -356,7 +593,7 @@ defmodule LoadTest.LargeFileClient do
     )
   end
 
-  defp connect(:https, port, :proxy) do
+  defp connect_forward(:https, port) do
     increment_new(:https)
 
     # Under TLS/mTLS ingress the CONNECT rides inside the proxy leg's TLS,
@@ -394,7 +631,7 @@ defmodule LoadTest.LargeFileClient do
     )
   end
 
-  defp connect(:http2, port, :proxy) do
+  defp connect_forward(:http2, port) do
     increment_new(:http2)
 
     if LoadTest.Setup.proxy_ingress() != :none do
@@ -453,8 +690,9 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}),
-    do: LoadTest.Setup.proxy_auth_headers()
+  defp proxy_auth_headers(%{mode: :proxy, protocol: :http}) do
+    if LoadTest.Setup.reverse_site(), do: [], else: LoadTest.Setup.proxy_auth_headers()
+  end
 
   defp proxy_auth_headers(_ctx), do: []
 
@@ -494,16 +732,71 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  defp receive_download(conn, _ref, _start_time, _bytes_received, _ttfb, _hash_state, _status_code, retries)
+  defp receive_download(
+         conn,
+         ref,
+         start_time,
+         bytes_received,
+         ttfb,
+         hash_state,
+         status_code,
+         retries
+       ),
+       do:
+         receive_download(
+           conn,
+           ref,
+           start_time,
+           bytes_received,
+           ttfb,
+           hash_state,
+           status_code,
+           retries,
+           nil
+         )
+
+  # `body`: nil for a download (only hashed), a list to collect an upload's
+  # small answer; a collecting call returns the body as a seventh element.
+  defp receive_download(
+         conn,
+         _ref,
+         _start_time,
+         _bytes_received,
+         _ttfb,
+         _hash_state,
+         _status_code,
+         retries,
+         _body
+       )
        when retries > 1000 do
     {:error, conn, :timeout, nil}
   end
 
-  defp receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, retries) do
+  defp receive_download(
+         conn,
+         ref,
+         start_time,
+         bytes_received,
+         ttfb,
+         hash_state,
+         status_code,
+         retries,
+         body
+       ) do
     # Use longer timeout for large files (60 seconds)
     case Mint.HTTP.recv(conn, 0, 60_000) do
       {:ok, conn, []} ->
-        receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, retries + 1)
+        receive_download(
+          conn,
+          ref,
+          start_time,
+          bytes_received,
+          ttfb,
+          hash_state,
+          status_code,
+          retries + 1,
+          body
+        )
 
       {:ok, conn, responses} ->
         acc0 = {conn, status_code, bytes_received, ttfb, hash_state, false}
@@ -511,32 +804,92 @@ defmodule LoadTest.LargeFileClient do
         {conn, status_code, bytes_received, ttfb, hash_state, done?} =
           Enum.reduce(responses, acc0, &reduce_download_response(&1, &2, ref, start_time))
 
-        if done? do
-          final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
-          {:ok, conn, status_code, bytes_received, ttfb || 0, final_hash}
-        else
-          receive_download(conn, ref, start_time, bytes_received, ttfb, hash_state, status_code, 0)
-        end
+        body = collect_body(body, responses, ref)
+        slow_read(conn)
+
+        if done?,
+          do: finish_receive(conn, status_code, bytes_received, ttfb, hash_state, body),
+          else:
+            receive_download(
+              conn,
+              ref,
+              start_time,
+              bytes_received,
+              ttfb,
+              hash_state,
+              status_code,
+              0,
+              body
+            )
 
       {:error, conn, reason, _responses} ->
         {:error, conn, reason, nil}
     end
   end
 
-  defp reduce_download_response({:status, ref, new_status}, {conn, _status, bytes, ttfb, hash, done?}, ref, start_time) do
+  # L-5: a slow reader. Only through the proxy, and only for downloads: a
+  # passive connection reads no more until the next recv, so the proxy's
+  # send window to this client fills and its pacing has to hold.
+  defp slow_read(_conn) do
+    case Process.get(:large_mode) do
+      :proxy ->
+        ms = LoadTest.Setup.slow_reader_ms()
+        if ms > 0, do: Process.sleep(ms)
+
+      _direct ->
+        :ok
+    end
+  end
+
+  # A collecting call (an upload's answer) returns the body; a download its hash.
+  defp finish_receive(conn, status_code, bytes_received, ttfb, _hash_state, body)
+       when is_list(body),
+       do: {:ok, conn, status_code, bytes_received, ttfb || 0, nil, IO.iodata_to_binary(body)}
+
+  defp finish_receive(conn, status_code, bytes_received, ttfb, hash_state, nil) do
+    final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
+    {:ok, conn, status_code, bytes_received, ttfb || 0, final_hash}
+  end
+
+  defp collect_body(nil, _responses, _ref), do: nil
+
+  defp collect_body(body, responses, ref),
+    do: [body | for({:data, ^ref, data} <- responses, do: data)]
+
+  defp reduce_download_response(
+         {:status, ref, new_status},
+         {conn, _status, bytes, ttfb, hash, done?},
+         ref,
+         start_time
+       ) do
     {conn, new_status, bytes, ttfb || elapsed_ms(start_time), hash, done?}
   end
 
-  defp reduce_download_response({:headers, ref, _headers}, {conn, status, bytes, ttfb, hash, done?}, ref, start_time) do
+  defp reduce_download_response(
+         {:headers, ref, _headers},
+         {conn, status, bytes, ttfb, hash, done?},
+         ref,
+         start_time
+       ) do
     {conn, status, bytes, ttfb || elapsed_ms(start_time), hash, done?}
   end
 
-  defp reduce_download_response({:data, ref, data}, {conn, status, bytes, ttfb, hash, done?}, ref, start_time) do
+  defp reduce_download_response(
+         {:data, ref, data},
+         {conn, status, bytes, ttfb, hash, done?},
+         ref,
+         start_time
+       ) do
     new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
     {conn, status, bytes + byte_size(data), ttfb || elapsed_ms(start_time), new_hash, done?}
   end
 
-  defp reduce_download_response({:done, ref}, {conn, status, bytes, ttfb, hash, _}, ref, _start_time) do
+  defp reduce_download_response(
+         {:done, ref},
+         {conn, status, bytes, ttfb, hash, _},
+         ref,
+         _start_time
+       ) do
     {conn, status, bytes, ttfb, hash, true}
   end
 
@@ -553,7 +906,10 @@ defmodule LoadTest.LargeFileClient do
   The payload is a repeating 16-byte pattern: <<0, 1, 2, ..., 15>>.
   Uses streaming hash to avoid memory issues with large payloads.
   """
-  def compute_expected_hash(size_bytes) do
+  def compute_expected_hash(size_bytes),
+    do: size_bytes |> pattern_hash_state() |> :crypto.hash_final()
+
+  defp pattern_hash_state(size_bytes) do
     chunk_size = 64 * 1024
     pattern_chunk = :binary.copy(@payload_pattern, div(chunk_size, 16))
 
@@ -575,13 +931,20 @@ defmodule LoadTest.LargeFileClient do
         hash_state
       end
 
-    :crypto.hash_final(hash_state)
+    hash_state
   end
 
   # No pre-seeded cache: `@expected_hashes` was always an empty map, so the
   # lookup could only ever miss. Compute directly rather than pretend to cache.
-  defp get_expected_hash(size_mb) do
-    compute_expected_hash(size_mb * 1024 * 1024)
+  defp get_expected_hash(size_mb, suffix) do
+    if suffix == "" do
+      compute_expected_hash(size_mb * 1024 * 1024)
+    else
+      (size_mb * 1024 * 1024)
+      |> pattern_hash_state()
+      |> :crypto.hash_update(suffix)
+      |> :crypto.hash_final()
+    end
   end
 
   # =============================================================================
